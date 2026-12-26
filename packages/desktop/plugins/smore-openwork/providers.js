@@ -486,7 +486,7 @@ async function readConnectedIntegrationsAsync(Server) {
     }
     try {
         const res = await Server.RequestAsync("GET", "/api/integration");
-        const list = (res && res.json && (res.json.data || res.json)) || [];
+        const list = res && res.json && (res.json.data || res.json);
         if (!success(res) || !Array.isArray(list)) {
             return null;
         }
@@ -499,25 +499,28 @@ async function readConnectedIntegrationsAsync(Server) {
     }
 }
 
-// The ids of the server's providers that run on their own settings with nothing to connect: a key
-// or headers of their own, or an address on this computer, where a local model server asks for
-// none (the host's `wants_key`, `features/connect/src/catalog/decode.rs`). A key in the config
-// counts for a provider an integration could also connect, such as Anthropic's; an address on
-// this computer counts only for a provider no integration connects. Null when the server gave no
-// answer.
-async function readKeyedProvidersAsync(Server) {
+// Only a provider we know needs an account can justify replacing a saved model.
+// During startup the catalog can get ahead of /api/provider. Missing rows and
+// custom providers without recognizable credentials are inconclusive.
+async function readProviderAccessAsync(Server, linked) {
     if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) {
         return null;
     }
     try {
         const res = await Server.RequestAsync("GET", "/api/provider");
-        const list = (res && res.json && (res.json.data || res.json)) || [];
-        if (!success(res) || !Array.isArray(list)) {
-            return null;
+        const list = res && res.json && (res.json.data || res.json);
+        if (!success(res) || !Array.isArray(list)) return null;
+        const connected = linked.slice();
+        const disconnected = [];
+        for (const item of list) {
+            if (!item || !item.id || linked.includes(item.id)) continue;
+            if (ownKey(item) || (item.integrationID ? linked.includes(item.integrationID) : onThisComputer(item.settings && item.settings.baseURL))) {
+                connected.push(item.id);
+            } else if (item.integrationID || item.id === "opencode" || ALL_ACCOUNTS.some((a) => a.serverId === item.id)) {
+                disconnected.push(item.id);
+            }
         }
-        return list
-            .filter((item) => item && item.id && (ownKey(item) || (!item.integrationID && onThisComputer(item.settings && item.settings.baseURL))))
-            .map((item) => item.id);
+        return { connected, disconnected };
     } catch (_err) {
         return null;
     }
@@ -684,6 +687,6 @@ module.exports = {
     finishBrowserOAuthAsync,
     pollBrowserOAuthAsync,
     readConnectedIntegrationsAsync,
-    readKeyedProvidersAsync,
+    readProviderAccessAsync,
     seedOpenWorkDefaultsAsync,
 };

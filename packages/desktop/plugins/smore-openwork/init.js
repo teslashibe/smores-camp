@@ -546,17 +546,16 @@ module.exports = plugin.defineWindow((hostCtx) => {
     // Only publish the most recent response when plugins load in quick succession.
     let discovery = null;
     const localModels = {};
-    // The providers the server last reported able to run: an integration with a working connection,
-    // or a provider whose own settings need none (a key in the config). Null until it answers both.
-    let linkedIds = null;
+    // Unknown while either half of provider discovery is incomplete.
+    let providerAccess = null;
     let campTeam = null;
     async function refreshModels() {
         const request = {};
         discovery = request;
         const linked = await providers.readConnectedIntegrationsAsync(Server);
-        const keyed = linked && await providers.readKeyedProvidersAsync(Server);
+        const access = linked && await providers.readProviderAccessAsync(Server, linked);
         if (disposed || discovery !== request) return;
-        if (keyed) linkedIds = linked.concat(keyed);
+        providerAccess = access;
         const catalog = Models.List();
         const connected = {};
         const discovered = {};
@@ -572,16 +571,15 @@ module.exports = plugin.defineWindow((hostCtx) => {
             updateOnboarding({ connected, discovered });
         }
         startOnUsableModel();
-        if (keyed && campTeam) task.spawn(campTeam.repairModels);
+        if (access && access.disconnected.length && campTeam) task.spawn(campTeam.repairModels);
         return connected;
     }
 
-    // True only when a model is known not to run: the catalogue lists it, the server has said which
-    // providers can run, and it is neither free nor from one of them or a connected account.
+    // Absence from the connected list alone must never change a saved team model.
     function cannotRun(providerId, modelId) {
-        if (!linkedIds) return false;
+        if (!providerAccess || !providerAccess.disconnected.includes(providerId)) return false;
         const entry = Models.List().find((m) => m.providerId === providerId && m.modelId === modelId);
-        if (!entry || entry.free || linkedIds.includes(providerId)) return false;
+        if (!entry || entry.free) return false;
         const connected = readOnboarding().connected || {};
         return !providers.ALL_ACCOUNTS.some((a) => a.serverId === providerId && connected[a.key]);
     }
@@ -609,7 +607,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         task.spawn(async () => {
             await task.wait(0.5);
             modelCheckQueued = false;
-            if (readOnboarding().modelChecked || !linkedIds || !Composer.Active()) return;
+            if (readOnboarding().modelChecked || !providerAccess || !Composer.Active()) return;
             // A session that is still loading is not routed yet, so its tab is checked too.
             if (Sessions.Routed() || Tabs.List().some((t) => t.active && t.kind === "session")) return;
             if (!Composer.Model()) return;
@@ -642,7 +640,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         if (readOnboarding().connected[key]) return true;
         const account = providers.ALL_ACCOUNTS.find((a) => a.key === key);
         const local = key === "lm" || key === "ollama";
-        if (!account || (!local && !(linkedIds || []).includes(account.serverId))) return false;
+        if (!account || (!local && !(providerAccess && providerAccess.connected.includes(account.serverId)))) return false;
         const res = await Server.RequestAsync("GET", "/api/model", null, { timeout: 3 });
         const listed = res && res.status >= 200 && res.status < 300 && res.json && Array.isArray(res.json.data) ? res.json.data : [];
         const ids = listed
