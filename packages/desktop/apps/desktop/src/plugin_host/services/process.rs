@@ -20,6 +20,16 @@ pub fn init_resolver() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Resolved> {
+    // Resolve only the signed helper from this copy of Camp, never a program from PATH.
+    #[cfg(target_os = "macos")]
+    if program == "openwork-google" {
+        let helper = own_bundled().map(|dir| dir.join("openwork-google")).unwrap_or_default();
+        return Some(opencode_plugin_runtime::process::Resolved {
+            program: helper.to_string_lossy().into_owned(),
+            prefix_args: Vec::new(),
+            base_env: None,
+        });
+    }
     #[cfg(windows)]
     if matches!(program, "openwork-memory" | "openwork-python") {
         let root = std::env::current_exe().expect("installed executable").parent().expect("application directory").to_owned();

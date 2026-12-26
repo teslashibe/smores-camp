@@ -81,7 +81,13 @@ On an X11 desktop the app needs the `libxkbcommon-x11-0` package and names it at
 
 ## Building the macOS app
 
-Start each command block from the repository root. Run the desktop guardrails and build the `0.0.4` candidate:
+Start each command block from the repository root. Stable Mac builds use Go 1.26.12 to compile the Scout helper with google-go. Set `CAMP_GOOGLE_BUNDLE_CLIENT_FILE` to the absolute path of the S’more **desktop** OAuth JSON before building the signed candidate. Only the installed client ID and client secret go into the app. Anyone with the app can extract these values. Keep the source file outside Git and use a separate client for web services.
+
+Without that build setting, developers can provide an owner-only `~/.google-mcp/oauth-keys.json` (mode `0600`). An explicit `CAMP_GOOGLE_CLIENT_FILE` at runtime overrides either choice.
+
+Choose **Connect Google** on Scout’s card to authorize Gmail and Calendar read access in the browser. Camp stores the grant under `~/Library/Application Support/Smore Camp/Scout Google` and registers eight read-only tools in Scout’s local folder. Scout can draft replies in chat. The helper cannot send mail or change calendar events.
+
+Run the checks and build the Mac candidate from the repository root.
 
 ```bash
 cd packages/desktop
@@ -89,11 +95,11 @@ bash scripts/guardrails.sh
 bun check --no-script -p plugins/tsconfig.json
 
 OPENCODE_CLI_VERSION=2.6.6 \
-OPENCODE_RUNE_VERSION=0.0.4 \
+OPENCODE_RUNE_VERSION=0.0.5-rc.2 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
-bash apps/desktop/scripts/build-app.sh ../../dist/rc9
+bash apps/desktop/scripts/build-app.sh ../../dist/camp-mac
 ```
 
 ## Signing and packaging a release
@@ -104,7 +110,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/rc9
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist/rc9 0.0.4
+bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.2
 ```
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.

@@ -725,6 +725,43 @@ if [ -d "$ROOT/../../bundled" ]; then
   cp -R "$ROOT/../../bundled" "$APP/Contents/Resources/openwork-bundled"
 fi
 
+# Camp uses google-go as a local, read-only MCP server for Scout. Package
+# the desktop client only when explicitly supplied by the release builder.
+if [ "$BUNDLE_ID" = "com.makesmores.openwork" ]; then
+  google_arch=$([ "$target_triple" = "x86_64-apple-darwin" ] && echo amd64 || echo arm64)
+  resources="$APP/Contents/Resources/openwork-bundled"
+  mkdir -p "$resources"
+  resources=$(cd "$resources" && pwd)
+  (
+    cd "$ROOT/apps/desktop/google-camp"
+    CGO_ENABLED=0 GOOS=darwin GOARCH="$google_arch" go build -mod=readonly -trimpath -ldflags="-s -w" -o "$resources/openwork-google" .
+    cp "$(go list -mod=readonly -m -f '{{.Dir}}' github.com/teslashibe/google-go)/LICENSE" "$resources/google-go-LICENSE"
+  )
+  if [ -n "${CAMP_GOOGLE_BUNDLE_CLIENT_FILE:-}" ]; then
+    # This installed-app client is publicly recoverable from the signed app.
+    # Reject web and service clients. Never package the source file or grants.
+    python3 - "$resources/../camp-google-desktop.json" <<'PYTHON'
+import json, os, re, sys
+try:
+    with open(os.environ["CAMP_GOOGLE_BUNDLE_CLIENT_FILE"], "rb") as f:
+        data = json.loads(f.read(65537))
+    if set(data) != {"installed"}:
+        raise ValueError
+    app = data["installed"]
+    ident, secret = app["client_id"], app["client_secret"]
+    if (app["project_id"] != "makesmores-codex-mcp"
+        or "http://localhost" not in app["redirect_uris"]
+        or not re.fullmatch(r"[a-z0-9-]+[.]apps[.]googleusercontent[.]com", ident)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{10,128}", secret)):
+        raise ValueError
+except (KeyError, ValueError, TypeError, OSError):
+    sys.exit("Expected the S’more Google desktop OAuth client file")
+with open(sys.argv[1], "x") as out:
+    json.dump({"installed": {"client_id": ident, "client_secret": secret}}, out)
+PYTHON
+  fi
+fi
+
 ESC_NAME=$(xml_escape "$DISPLAY_NAME")
 ESC_PRODUCT=$(xml_escape "$PRODUCT_NAME")
 ESC_EXE=$(xml_escape "$EXE_NAME")

@@ -3,22 +3,18 @@
 // This module owns two things.
 //   camp.state.google  "off", "waiting" or "ready": the state Scout's card on the camp leader's page is
 //                      drawn from (camp_leader.js draws the card; absent reads as "off"). Only this module
-//                      writes it, once, in `install`, before the first draw, and only in memory: a forced
-//                      screen takes it from the screen's name and a live window is always "off".
+//                      writes it. Samples use fixed states. Live readiness requires both a Google
+//                      grant and a connected local server in Scout’s workspace.
 //   the guide's two tips, opened with Popover.Open as tips. The host draws the dark frame and the
 //   pointer; the render here draws only the inside.
 //     google-needs  "Scout needs Google", under the Connect Google button on Scout's card (element key
 //                   `leader-card-scout-action`). Live it starts once, on the camp leader's page, after the
 //                   tour, while Scout is on the team and that page has no message yet.
-//     google-ready  "Scout is ready", above the composer. Only the forced screen google-done shows it.
+//     google-ready  "Scout is ready", above the composer. Shown after an interactive connection.
 //
 // Exports `draw`, which returns null on every call (a tip opens from `install` and from the guide's own
 // state, never from a draw), `install(camp)`, `connect(camp)` and `openAgain(camp)`. Scout's card calls
 // the last two, and the first tip's Connect Google calls `connect`.
-//
-// Camp has no Google sign-in for mail and calendar yet (OWNER-decisions question 17). `connect` and
-// `openAgain` say so in one line, open no browser and change nothing, so the card stays on Connect
-// Google and nothing shows Waiting or Ready for a connection that does not exist.
 //
 // Live, the guide keeps one stored mark of its own, `googleGuide` in the onboarding record:
 //   "shown"   the tip has been on screen in a window, so the guide does not start again
@@ -44,7 +40,12 @@ const WORDS = {
     "ready.quiet": "Not now",
     "ready.main": "Try it",
     ask: "What needs me today?",
-    notReady: "Connecting Google isn’t ready in this build yet",
+    noClient: "Google needs a Desktop OAuth client in ~/.google-mcp/oauth-keys.json on this Mac",
+    denied: "To connect Scout, allow read access to Gmail and Calendar",
+    busy: "Finish connecting Google in the other Camp window",
+    offline: "Scout needs the local Camp service. Reconnect and try again.",
+    failed: "Google didn’t connect. Check your connection and try again.",
+    otherPlatform: "Connecting Google is available on Mac",
     noFill: "Couldn’t put the question in the box, so it’s ready for yours",
 };
 
@@ -118,6 +119,8 @@ function install(camp) {
     env = {
         camp,
         App: camp.ctx.GetService("App"),
+        Server: camp.ctx.GetService("Server"),
+        Process: camp.ctx.GetService("Process"),
         Popover: camp.ctx.GetService("Popover"),
         Toast: camp.ctx.GetService("Toast"),
         Composer: camp.ctx.GetService("Composer"),
@@ -128,20 +131,141 @@ function install(camp) {
     addTip(camp, "needs", () => connect(camp));
     addTip(camp, "ready", () => tryIt());
     listen(camp);
+    installGoogle(camp);
     // The first look waits until every module has started, so the page it looks for can be drawn.
     task.defer(() => dispatch({ type: "check" }));
 }
 
-// Connect Google, on the first tip and on Scout's card. One line says it is not ready; no browser
-// opens and nothing is saved, so the card stays on Connect Google and the tip stays open for Later.
-function connect(camp) {
-    camp.ctx.GetService("Toast").Info(word("notReady"));
+// The app owns the browser flow. The local service only sees the signed
+// helper's stdio command, scoped to Scout's folder for this service lifetime.
+const SERVER_NAME = "camp-scout-google";
+let attempt = null;
+let generation = 0;
+let justConnected = false;
+let mounted = "";
+
+function folder() {
+    const member = scoutOf(env.camp);
+    return member && member.dir && env.Server.IsLocal() && env.Server.IsLive() && env.Server.CanWrite() ? member.dir : "";
 }
 
-// Open again, on Scout's card while it waits. Only a forced screen draws that state, and there is no
-// sign-in to open again, so it says the same line.
-function openAgain(camp) {
-    connect(camp);
+function show(state) {
+    if (env.camp.state.google === state) return;
+    env.camp.state.google = state;
+    env.camp.changed.Fire();
+    dispatch({ type: "check" });
+}
+
+async function status(directory) {
+    const res = await env.Server.RequestAsync("GET", "local:/api/mcp", null, { directory, timeout: 10 });
+    if (!res.ok || !res.json || !Array.isArray(res.json.data)) return "failed";
+    const row = res.json.data.find((m) => m.name === SERVER_NAME);
+    return row && row.status ? row.status.status : "absent";
+}
+
+async function attach(directory, current, manual) {
+    const check = await env.Process.RunAsync({ program: "openwork-google", args: ["status"], timeout: 25 });
+    if (!check.ok || !current()) return false;
+    const local = JSON.parse(check.stdout);
+    const before = await status(directory);
+    if (!current() || (!manual && before === "disabled")) return false;
+    const path = "local:/api/experimental/mcp/" + SERVER_NAME;
+    const config = { type: "local", protocol: "legacy", command: local.command, environment: local.environment };
+    const added = await env.Server.RequestAsync("PUT", path, { config }, { directory, timeout: 20 });
+    if (!added.ok || !current()) return false;
+    for (let i = 0; i < 32 && current(); i++) {
+        const state = await status(directory);
+        if (state === "connected") return true;
+        if (state !== "pending" && state !== "absent") break;
+        await task.wait(0.25);
+    }
+    return false;
+}
+
+function restore() {
+    if (attempt) return;
+    const dir = folder();
+    if (mounted === dir) return;
+    mounted = dir;
+    const ticket = ++generation;
+    if (!dir) return show("off");
+    const current = () => ticket === generation && dir === folder();
+    task.spawn(async () => {
+        let ready = false;
+        try {
+            ready = await attach(dir, current, false);
+        } finally {
+            if (current()) show(ready ? "ready" : "off");
+        }
+    });
+}
+
+function installGoogle(camp) {
+    if (camp.forced || env.App.Platform !== "macos") return;
+    env.Server.Connected.Connect(() => {
+        mounted = null;
+        task.defer(restore);
+    });
+    if (camp.team && camp.team.changed) camp.team.changed.Connect(() => task.defer(restore));
+    env.Server.OnEvent("mcp.status.changed").Connect(() => {
+        if (attempt || camp.state.google !== "ready") return;
+        const dir = folder();
+        const ticket = generation;
+        task.spawn(async () => {
+            const connected = dir && (await status(dir)) === "connected";
+            if (ticket === generation && !connected) show("off");
+        });
+    });
+    task.defer(restore);
+}
+
+function connect(camp) {
+    if (camp.forced) return;
+    if (env.App.Platform !== "macos") return env.Toast.Info(word("otherPlatform"));
+    if (attempt) return;
+    const dir = folder();
+    if (!dir) return env.Toast.Info(word("offline"));
+    const ticket = ++generation;
+    const current = () => ticket === generation && dir === folder();
+    const handle = env.Process.Spawn({ program: "openwork-google", args: ["connect"], timeout: 190, keepStdin: true });
+    attempt = handle;
+    justConnected = false;
+    show("waiting");
+    task.spawn(async () => {
+        let problem = "failed";
+        try {
+            const exit = await handle.WaitAsync();
+            if (exit.code === 2) problem = "noClient";
+            if (exit.code === 3) problem = "denied";
+            if (exit.code === 4) problem = "busy";
+            if (exit.code === 0 && current()) {
+                const attached = await attach(dir, current, true);
+                if (attached && current()) problem = "";
+                else problem = "offline";
+            }
+        } finally {
+            attempt = null;
+            if (!current()) {
+                mounted = null;
+                show("off");
+                return task.defer(restore);
+            }
+            if (problem) {
+                show("off");
+                env.Toast.Info(word(problem));
+            } else {
+                justConnected = true;
+                stopListening();
+                guide = { phase: "idle", shown: false };
+                listen(camp);
+                show("ready");
+            }
+        }
+    });
+}
+
+function openAgain() {
+    if (attempt && attempt.Running()) attempt.Write("reopen\n");
 }
 
 // ── The guide ──────────────────────────────────────────────────────────────────────────────────
@@ -197,6 +321,11 @@ function facts() {
         return { want: menuOpen() ? "" : tip, end: "", up };
     }
     const st = camp.readOnboarding();
+    if (justConnected && tip === "ready") {
+        const route = env.App.Route();
+        const here = route && route.kind === "session" && route.sessionId === st.leaderSessionId;
+        return { want: here && !menuOpen() ? "ready" : "", end: here ? "" : "over", up };
+    }
     const mark = st.googleGuide || "";
     if ((mark && mark !== SHOWN) || tip !== "needs") return { want: "", end: "over", up };
     // A profile that finished set-up before this build has no tour, so the guide never starts there.
