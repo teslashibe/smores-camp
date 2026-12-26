@@ -16,8 +16,7 @@
 #                                 Contents/MacOS/opencode-desktop when CFBundleExecutable differs so
 #                                 live dev Rune builds such as 0.0.0-dev-1450 can stage and apply
 #                                 in-place updates; default: 1 on dev, 0 on stable/beta/other)
-#   OPENCODE_RUNE_BUNDLE_ID      (default: "ai.opencode.desktop" on stable, "ai.opencode.desktop.dev" on dev,
-#                                 "ai.opencode.desktop.local" on other)
+#   OPENCODE_RUNE_BUNDLE_ID      (default: com.makesmores.openwork on stable, with .dev, .beta or .local on other channels)
 #   OPENCODE_RUNE_ICON           (default: "$ROOT/apps/desktop/assets/icon-prod/icon.icns" on stable, plus its
 #                                 Liquid Glass icon.icon compiled to Assets.car when actool is there;
 #                                 "$ROOT/apps/desktop/assets/icon-dev/icon.icns" on dev/other)
@@ -114,6 +113,8 @@ APP_NAME=${OPENCODE_RUNE_APP_NAME:-$BUNDLE_NAME}
 DISPLAY_NAME=${OPENCODE_RUNE_APP_NAME:-$PRODUCT_NAME}
 EXE_NAME=${OPENCODE_RUNE_EXECUTABLE:-$DEFAULT_EXE_NAME}
 BUNDLE_ID=${OPENCODE_RUNE_BUNDLE_ID:-$DEFAULT_BUNDLE_ID}
+# Keep the updater's compile-time product check in sync with Info.plist.
+export OPENCODE_RUNE_BUNDLE_ID="$BUNDLE_ID"
 ICON_PATH=${OPENCODE_RUNE_ICON:-$DEFAULT_ICON}
 URL_SCHEME=${OPENCODE_RUNE_URL_SCHEME:-$DEFAULT_URL_SCHEME}
 SQUIRREL_BRIDGE=${OPENCODE_RUNE_SQUIRREL_BRIDGE:-$DEFAULT_SQUIRREL_BRIDGE}

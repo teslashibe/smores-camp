@@ -118,7 +118,7 @@ bun run perf/pre-release.ts --base "$BASE" --head "$HEAD_BUILD" --thorough
 
 ### Updating from 0.0.3
 
-Quit the app, open the new Mac disk image and drag S’more Camp into Applications. Releases before 0.0.5 were named S’more Camp, so delete that app once the new one is in place. Keep the existing profile. The upstream Mac updater expects `ai.opencode.desktop` and skips Camp’s `com.makesmores.openwork` bundle. The [download page](https://makesmores.com/camp/) lists the current public version.
+Quit the app, open the new Mac disk image and drag S’more Camp into Applications. Releases before 0.0.5 were named S’more Camp, so delete that app once the new one is in place. Keep the existing profile. The stable Mac package uses manual updates. The build passes Camp’s bundle ID to the updater so it skips the OpenCode feed. The [download page](https://makesmores.com/camp/) lists the current public version.
 
 ## Signing in to S’more
 
