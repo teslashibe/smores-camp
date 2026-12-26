@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   capture:
-    if: github.repository == 'teslashibe/openwork'
+    if: github.repository == 'teslashibe/opencamp'
     runs-on: windows-2025
     timeout-minutes: 15
     env:
