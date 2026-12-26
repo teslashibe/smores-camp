@@ -15,7 +15,7 @@ const NO_CREDITS: &str = include_str!("../../../assets/camp-screens/no-credits.j
 
 pub(super) const SCREENS: &[Screen] = &[
     Screen { name: "model-picker-credits", fixture: &[CAMP_APP, super::AUTO_EXAMPLE], stage: open },
-    // A 402 stops the current turn before the dock appears. Only other sessions keep running.
+    // The model turn stopped at the credit limit. A separate local job is still checking the PDFs.
     // pagekind: "Make the January invoices" has no changed file, so its header draws no button for one.
     Screen { name: "no-credits", fixture: &[CAMP_APP, NO_CREDITS, super::leader::NO_DIFFS], stage: at_rest },
     Screen { name: "no-credits-member", fixture: &[CAMP_APP, NO_CREDITS, super::leader::NO_DIFFS], stage: at_rest },

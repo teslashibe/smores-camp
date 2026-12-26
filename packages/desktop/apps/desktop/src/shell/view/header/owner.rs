@@ -220,7 +220,8 @@ pub(super) fn dots(s: &App, p: &Pal, info: &SessionInfo, launch: bool, beat: usi
 
 /// `.oc-spin`: the ring a working session's header shows before its buttons.
 pub(super) fn working(s: &App, p: &Pal, sid: &str) -> Option<El> {
-    if !s.session_busy(sid) {
+    // Like the sidebar, show detached work without marking a finished model turn as busy.
+    if !s.session_busy(sid) && s.working_job(sid).is_none() {
         return None;
     }
     crate::view::sidebar::camp::mark(p, crate::shell::navigation::model::Status::Working).map(|(ring, _)| ring.key("header-working"))

@@ -64,6 +64,24 @@
      }
     ]
    }
+  },
+  {
+   "t": 0.1,
+   "type": "experimental.job.updated",
+   "data": {
+    "info": {
+     "id": "job_camp_invoice_check",
+     "sessionID": "ses_camp0002aaaaaaaaaaaaaaaa",
+     "kind": "shell",
+     "status": "running",
+     "title": "Check the generated invoices",
+     "command": "python3 check_invoices.py --month january",
+     "persistent": false,
+     "time": {
+      "started": 1792705383900
+     }
+    }
+   }
   }
  ],
  "messages": {
