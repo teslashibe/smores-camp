@@ -574,10 +574,9 @@ elif mode == "clone":
         sys.exit(0)
     print(json.dumps({"ok": True, "path": target}))
 else:
-    # A profile that already works in Documents/Camp keeps that folder. A new one gets
-    # Documents/S’mores (the name is written with its escape so it survives any command line).
-    old = os.path.join(docs, "Camp")
-    target = old if os.path.isdir(old) else os.path.join(docs, "S\\u2019mores")
+    # Keep earlier work folders in place. Only fresh profiles need the singular name.
+    legacy = (os.path.join(docs, name) for name in ("Camp", "S\\u2019mores"))
+    target = next((folder for folder in legacy if os.path.isdir(folder)), os.path.join(docs, "S\\u2019more"))
     os.makedirs(target, exist_ok=True)
     print(json.dumps({"ok": True, "path": target}))
 `;

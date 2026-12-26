@@ -25,7 +25,7 @@ const squad = require("./squad");
 
 // The forced screen's values, by screen name: the board's options and what each select shows.
 const BOARD_MODELS = [
-    "S’mores Max", "S’mores Flash", "Grok 4.7 (Venice)", "DeepSeek V4 Pro 0813 (Venice)", "Kimi K3 (Venice)",
+    "S’more Max", "S’more Flash", "Grok 4.7 (Venice)", "DeepSeek V4 Pro 0813 (Venice)", "Kimi K3 (Venice)",
     "Free Models Router (OpenRouter, free)", "INTELLECT-4 (OpenRouter, free)", "GLM 5.3 (OpenRouter, free)",
     "Nemotron 3 Ultra (OpenRouter, free)", "Nemotron 3.5 Super VL (OpenRouter, free)", "Nemotron 3.5 Lightning (OpenRouter, free)",
     "ScaleDown Toolcall (OpenRouter, free)", "Flint 1.1 (OpenRouter, free)", "Gemma 4 31B (OpenRouter, free)",

@@ -2,8 +2,8 @@
   "extensions": {
     "plugins": [
       {
-        "name": "S’mores Camp",
-        "line": "The theme, the welcome screen, set-up and the S’mores cloud link",
+        "name": "S’more Camp",
+        "line": "The theme, the welcome screen, set-up and the S’more Cloud link",
         "builtIn": true
       }
     ]

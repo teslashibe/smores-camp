@@ -2,8 +2,8 @@
   "platforms": [
     {
       "id": "smore",
-      "name": "S’mores",
-      "line": "Comes with your S’mores account",
+      "name": "S’more",
+      "line": "Comes with your S’more account",
       "connected": true
     },
     {

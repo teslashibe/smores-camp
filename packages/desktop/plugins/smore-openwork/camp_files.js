@@ -1,5 +1,5 @@
 // The saved-file card (board DesktopFirstFile, `.oc-saved`): the first file the camp leader saved,
-// the folder it is in, where S’mores keeps the person's work, Show in Finder and Change folder. It
+// the folder it is in, where S’more keeps the person's work, Show in Finder and Change folder. It
 // is drawn in the `session.message.footer` slot, under the reply that saved that file.
 //
 // Live, there is one card, in the camp leader's chat only: the chat whose id the onboarding value
@@ -21,7 +21,7 @@
 // for a folder with the system's picker, moves the leader's chat there (POST
 // `/api/session/:id/move`), so the leader's new work goes there, and makes it the work folder: the
 // onboarding value's `workspaceDir`, where New session from a member's page opens (camp_owners.js).
-// Nothing that exists moves. A move the server refuses changes nothing and says so. The line "S’mores
+// Nothing that exists moves. A move the server refuses changes nothing and says so. The line "S’more
 // keeps your work in this folder" shows while the file is in the leader's folder.
 //
 // `draw` draws nothing: the card is a slot of its own, which `install(camp)` adds.
@@ -47,7 +47,7 @@ const WORDS = {
 // What each forced screen's board shows under its reply, keyed by the screen's name: the file's
 // name and the folders from the home folder down to it.
 const SAMPLES = {
-    "leader-file": { name: "party-plan.pdf", folders: ["Documents", "S’mores", "Birthday party"], path: "", keeps: true, session: "" },
+    "leader-file": { name: "party-plan.pdf", folders: ["Documents", "S’more", "Birthday party"], path: "", keeps: true, session: "" },
 };
 
 // The messages one read asks for, at most, and how long the scan waits after a read that failed.

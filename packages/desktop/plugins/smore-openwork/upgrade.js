@@ -237,15 +237,13 @@ async function teamAsync(camp) {
     return settled();
 }
 
-// addReadyTeam puts a new team under Documents/Camp when that folder is there, and under a new
-// Documents/S’mores when it isn't (migration.js). The older build kept a team in Documents/Camp/Team
-// whatever the work folder was, so Documents/Camp is made first, unless this build's Documents/S’mores
-// is already there. When it can't be made, the team goes where addReadyTeam puts it.
+// Older teams lived under Documents/Camp. Keep that upgrade fallback only when
+// neither the original nor the current branded work folder exists.
 const PY_CAMP_FOLDER = `
 import os
 home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT") or os.path.expanduser("~")
 docs = os.path.join(home, "Documents")
-if not os.path.isdir(os.path.join(docs, "S\\u2019mores")) and not os.path.isdir(os.path.join(docs, "Camp")):
+if not any(os.path.isdir(os.path.join(docs, name)) for name in ("Camp", "S\\u2019mores", "S\\u2019more")):
     os.makedirs(os.path.join(docs, "Camp"))
 `;
 

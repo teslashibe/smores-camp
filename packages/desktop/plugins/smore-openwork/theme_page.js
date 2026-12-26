@@ -60,7 +60,7 @@ const BOARD = {
 
 // The board's words.
 const WORDS = {
-    brand: "S’mores",
+    brand: "S’more",
     product: "Camp",
     title: "Desktop theme",
     lede: "Every colour in the desktop app comes from this one theme",
@@ -68,10 +68,10 @@ const WORDS = {
     code: "The theme as the app registers it",
     adds: "What the fork adds",
     addsRows: [
-        ["The theme", "Ten colours for light and ten for dark, all S’mores’ own", "ctx.AddTheme"],
+        ["The theme", "Ten S’more colors for light mode and ten for dark mode", "ctx.AddTheme"],
         ["Welcome screen", "One full-window layer with the wordmark and the camp scene as images", "ctx.AddSlot"],
         ["Set-up", "Dialogs built from the app’s own rows, buttons, fields and badges", "ctx.AddDialog"],
-        ["S’mores cloud", "One link at the end of the title bar", "ctx.AddTitlebarItem"],
+        ["S’more Cloud", "One link at the end of the title bar", "ctx.AddTitlebarItem"],
     ],
     stays: "What stays OpenCode’s",
     staysRows: [

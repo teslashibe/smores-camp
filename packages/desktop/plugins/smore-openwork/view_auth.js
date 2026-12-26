@@ -38,7 +38,7 @@ const WORDS = {
     step: { email: "Email", code: "Email code", second: "Second step", workspace: "Workspace" },
     signin: {
         title: "Sign in to S’more",
-        lede: "To use all of S’mores features in Camp locally and in the cloud",
+        lede: "Use all the features of S’more Camp on your computer and in the cloud",
         ask: "New here?",
         other: "Get started for free",
     },

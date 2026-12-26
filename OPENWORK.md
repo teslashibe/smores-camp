@@ -99,7 +99,7 @@ bash scripts/guardrails.sh
 bun check --no-script -p plugins/tsconfig.json
 
 OPENCODE_CLI_VERSION=2.6.6 \
-OPENCODE_RUNE_VERSION=0.0.5-rc.2 \
+OPENCODE_RUNE_VERSION=0.0.5-rc.3 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
@@ -114,7 +114,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/camp-mac
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.2
+bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.3
 ```
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.

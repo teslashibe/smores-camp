@@ -26,11 +26,11 @@ const parts = require("./parts");
 const CATALOG = { welcome: "welcome.page", "signed-in": "signedIn" };
 const WORDS = {
     welcome: {
-        wordmark: "S’mores",
+        wordmark: "S’more",
         title: "Welcome to Camp",
         lede: "Camp is a free to use platform that allows you to use any AI platform to get your work done",
         free: "Try for free",
-        login: "Already using S’mores? Log in",
+        login: "Already using S’more? Log in",
     },
     "signed-in": {
         wordmark: "S’more",

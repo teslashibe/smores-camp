@@ -59,8 +59,8 @@
   {
    "id": "smores-max",
    "provider": "smore",
-   "group": "S’mores",
-   "name": "S’mores Max",
+   "group": "S’more",
+   "name": "S’more Max",
    "variants": [],
    "limit": {
     "context": 1000000
@@ -69,8 +69,8 @@
   {
    "id": "smores-flash",
    "provider": "smore",
-   "group": "S’mores",
-   "name": "S’mores Flash",
+   "group": "S’more",
+   "name": "S’more Flash",
    "variants": [],
    "limit": {
     "context": 1000000
@@ -174,7 +174,7 @@
  "providers": [
   {
    "id": "smore",
-   "name": "S’mores"
+   "name": "S’more"
   },
   {
    "id": "venice",
@@ -192,7 +192,7 @@
  "integrations": [
   {
    "id": "smore",
-   "name": "S’mores",
+   "name": "S’more",
    "methods": [
     {
      "type": "oauth"
@@ -282,7 +282,7 @@
  "projects": [
   {
    "id": "736d6f7265730000",
-   "canonical": "/Users/demo/Documents/S’mores",
+   "canonical": "/Users/demo/Documents/S’more",
    "vcs": null,
    "time": {
     "created": 1790067400000,
@@ -361,7 +361,7 @@
    },
    "title": "Make the January invoices",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   },
   {
@@ -391,7 +391,7 @@
    },
    "title": "Find 40 dental clinics in Austin",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   },
   {
@@ -420,7 +420,7 @@
    },
    "title": "North Austin",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    },
    "parentID": "ses_camp0003aaaaaaaaaaaaaaaa"
   },
@@ -450,7 +450,7 @@
    },
    "title": "South Austin",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    },
    "parentID": "ses_camp0003aaaaaaaaaaaaaaaa",
    "outcome": "succeeded"
@@ -481,7 +481,7 @@
    },
    "title": "East Austin",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    },
    "parentID": "ses_camp0003aaaaaaaaaaaaaaaa"
   },
@@ -511,7 +511,7 @@
    },
    "title": "West Austin",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    },
    "parentID": "ses_camp0003aaaaaaaaaaaaaaaa"
   },
@@ -571,7 +571,7 @@
    },
    "title": "Summarise last week’s customer calls",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   },
   {
@@ -601,7 +601,7 @@
    },
    "title": "Rename the shop photos by product",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   }
  ],
@@ -854,7 +854,7 @@
       "state": {
        "status": "completed",
        "input": {
-        "filePath": "/Users/demo/Documents/S’mores/timesheet.xlsx"
+        "filePath": "/Users/demo/Documents/S’more/timesheet.xlsx"
        }
       },
       "time": {
@@ -870,7 +870,7 @@
       "state": {
        "status": "completed",
        "input": {
-        "filePath": "/Users/demo/Documents/S’mores/make_invoices.py",
+        "filePath": "/Users/demo/Documents/S’more/make_invoices.py",
         "content": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\nline 71\nline 72\nline 73\nline 74\nline 75\nline 76\nline 77\nline 78\nline 79\nline 80\nline 81\nline 82\nline 83\nline 84\nline 85\n"
        }
       },

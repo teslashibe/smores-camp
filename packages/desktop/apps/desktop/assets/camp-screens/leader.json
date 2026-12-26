@@ -38,8 +38,8 @@
   {
    "id": "smores-max",
    "provider": "smore",
-   "group": "S’mores",
-   "name": "S’mores Max",
+   "group": "S’more",
+   "name": "S’more Max",
    "variants": [],
    "limit": {
     "context": 1000000
@@ -48,8 +48,8 @@
   {
    "id": "smores-flash",
    "provider": "smore",
-   "group": "S’mores",
-   "name": "S’mores Flash",
+   "group": "S’more",
+   "name": "S’more Flash",
    "variants": [],
    "limit": {
     "context": 1000000
@@ -153,7 +153,7 @@
  "providers": [
   {
    "id": "smore",
-   "name": "S’mores"
+   "name": "S’more"
   },
   {
    "id": "venice",
@@ -171,7 +171,7 @@
  "integrations": [
   {
    "id": "smore",
-   "name": "S’mores",
+   "name": "S’more",
    "methods": [
     {
      "type": "oauth"
@@ -261,7 +261,7 @@
  "projects": [
   {
    "id": "736d6f7265730000",
-   "canonical": "/Users/demo/Documents/S’mores",
+   "canonical": "/Users/demo/Documents/S’more",
    "vcs": null,
    "time": {
     "created": 1790067400000,
@@ -298,7 +298,7 @@
    },
    "title": "Camp leader",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   },
   {
@@ -328,7 +328,7 @@
    },
    "title": "Scout",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   },
   {
@@ -358,7 +358,7 @@
    },
    "title": "Hoot",
    "location": {
-    "directory": "/Users/demo/Documents/S’mores"
+    "directory": "/Users/demo/Documents/S’more"
    }
   }
  ],
