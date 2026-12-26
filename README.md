@@ -2,7 +2,7 @@
 
 Run AI coding sessions on your Mac or Windows PC and pick them up on your phone
 
-**[Download for Mac or Windows](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/openwork/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
+**[Download for Mac or Windows](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/opencamp/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
 Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Try for free** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
 
@@ -36,11 +36,11 @@ You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Savi
 
 ## Install on Mac
 
-The [0.0.5-rc.1 preview DMG](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.1-macos-arm64.dmg) and [0.0.3](https://github.com/teslashibe/openwork/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. Check the [preview checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.5-rc.1) before installing. To update, quit the app and drag S’more Camp into Applications. Earlier previews were named S’more OpenWork, so delete that app once the new one is in place. Memory and setup tools require Python 3.
+The [0.0.5-rc.1 preview DMG](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.1-macos-arm64.dmg) and [0.0.3](https://github.com/teslashibe/opencamp/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. Check the [preview checksum](https://github.com/teslashibe/opencamp/releases/tag/v0.0.5-rc.1) before installing. To update, quit the app and drag S’more Camp into Applications. Earlier previews were named S’more OpenWork, so delete that app once the new one is in place. Memory and setup tools require Python 3.
 
 ## Install on Windows
 
-The [0.0.4-rc.10 preview installer](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.10-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. The Windows build of 0.0.5 is not out yet, so this installer still carries the S’more OpenWork name. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/openwork/releases/tag/v0.0.4-rc.10) before running it.
+The [0.0.4-rc.10 preview installer](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.10-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. The Windows build of 0.0.5 is not out yet, so this installer still carries the S’more OpenWork name. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/opencamp/releases/tag/v0.0.4-rc.10) before running it.
 
 Setup installs Camp for your Windows account and includes Python 3. Keep your projects outside the installation folder. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). OpenCode and Camp can share provider settings and memories if they use the same OpenCode configuration directory.
 
