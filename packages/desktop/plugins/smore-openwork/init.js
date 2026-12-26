@@ -202,7 +202,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         // "models-none" | "venice" the platforms steps and "connect" | "connect-free" the connect
         // steps. ("work" and "folder" are today's Squad and folder steps, reached from today's
         // platforms step only.)
-        step: "ask",
+        step: setupEntry(),
         // setup: "command" while a connect dialog opened by a command shows, else "". Closing the
         // dialog then only closes it. A connect command writes it; the dialog clears it.
         setupFrom: "",
@@ -371,8 +371,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             },
             // The set-up dialog. A step is a value of `state.step`.
             setup: {
-                // setup: opens set-up at its first step, "ask". An unfinished profile's stage
-                // becomes "setup"; a finished one stays "done".
+                // Resume unfinished setup. A finished profile can run it again without losing its state.
                 open: openSetupAt,
                 // Moves to a step and clears the last error line.
                 go: goStep,
@@ -491,6 +490,18 @@ module.exports = plugin.defineWindow((hostCtx) => {
         if (hide !== pages.sidebarHidden()) pages.hideSidebar(hide);
     }
     changed.Connect(syncSidebar);
+    // Keep only a stable page across launches. A provider form, key, scan or browser
+    // authorization belongs to the current window and must never be replayed.
+    changed.Connect(() => {
+        if (forced || disposed || uiState.setupFrom === "command") return;
+        const step = uiState.step;
+        if (step !== "ask" && step !== "bring" && step !== "models" && step !== "models-none") return;
+        const st = readOnboarding();
+        const platforms = step === "models" || step === "models-none";
+        if (st.stage === "setup" && Boolean(st.resumePlatforms) !== platforms) {
+            onboardingStore.Set({ ...st, resumePlatforms: platforms });
+        }
+    });
     task.defer(() => {
         if (!disposed) syncSidebar();
     });
@@ -505,6 +516,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         if (patch && patch.connected) {
             next.connected = Object.assign({}, cur.connected || {}, patch.connected);
         }
+        if (next.stage !== "setup") delete next.resumePlatforms;
         onboardingStore.Set(next);
         changed.Fire();
         return next;
@@ -876,14 +888,18 @@ module.exports = plugin.defineWindow((hostCtx) => {
         });
     }
 
-    // Opens set-up at its first step. Every way into set-up comes through here: Get started for
-    // free, the two sign-ins and the command run-setup.
+    function setupEntry() {
+        const st = readOnboarding();
+        return !forced && st.stage === "setup" && st.resumePlatforms === true ? "models" : "ask";
+    }
+
+    // Try for free, both sign-ins and Run setup share the same entry point.
     function openSetupAt() {
         review.reset();
         bringFlow.endLook();
         uiState.off = {};
         uiState.open = {};
-        uiState.step = "ask";
+        uiState.step = setupEntry();
         uiState.setupRoute = "ask";
         uiState.setupFrom = "";
         setupDialogEvent("ask");
