@@ -14,7 +14,7 @@ use crate::App;
 const NO_CREDITS: &str = include_str!("../../../assets/camp-screens/no-credits.json");
 
 pub(super) const SCREENS: &[Screen] = &[
-    Screen { name: "model-picker-credits", fixture: &[CAMP_APP], stage: open },
+    Screen { name: "model-picker-credits", fixture: &[CAMP_APP, super::AUTO_EXAMPLE], stage: open },
     // A 402 stops the current turn before the dock appears. Only other sessions keep running.
     // pagekind: "Make the January invoices" has no changed file, so its header draws no button for one.
     Screen { name: "no-credits", fixture: &[CAMP_APP, NO_CREDITS, super::leader::NO_DIFFS], stage: at_rest },

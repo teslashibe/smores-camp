@@ -13,7 +13,7 @@ use opencode_pickers::presets::view::groups::{Sample, Staged, stage};
 
 const SAMPLE: &str = include_str!("../../../assets/camp-screens/model-picker.json");
 
-pub(super) const SCREENS: &[Screen] = &[Screen { name: "model-picker", fixture: &[CAMP_APP], stage: open }];
+pub(super) const SCREENS: &[Screen] = &[Screen { name: "model-picker", fixture: &[CAMP_APP, super::AUTO_EXAMPLE], stage: open }];
 
 pub(super) fn open(s: &mut App, _: &mut Tx) -> bool {
     let sample = sample();

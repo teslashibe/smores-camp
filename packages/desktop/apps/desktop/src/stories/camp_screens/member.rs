@@ -15,7 +15,7 @@ const ADDED: &str = include_str!("../../../assets/camp-screens/member-added.json
 const FILE: &str = include_str!("../../../assets/camp-screens/leader-file.json");
 
 pub(super) const SCREENS: &[Screen] = &[
-    Screen { name: "member-scout", fixture: &[LEADER, SCOUT], stage: scout },
+    Screen { name: "member-scout", fixture: &[LEADER, SCOUT, super::AUTO_EXAMPLE], stage: scout },
     Screen { name: "member-added", fixture: &[LEADER, ADDED], stage: juniper },
     Screen { name: "leader-file", fixture: &[LEADER, FILE], stage: leader::leader },
 ];

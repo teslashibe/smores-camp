@@ -158,9 +158,6 @@ pub(super) fn permission(s: &App, p: &Pal, mode: PermissionMode) -> El {
         .key("permissions")
         .role("button")
         .label_static(face.label)
-        .description_static(face.line)
-        .has_popup(rune::HasPopup::Menu)
-        .expanded(open)
         .h(CHIP_H)
         .px(CHIP_PAD)
         .gap(CHIP_GAP)
@@ -168,10 +165,12 @@ pub(super) fn permission(s: &App, p: &Pal, mode: PermissionMode) -> El {
         .center_y()
         .motion(Spring::NONE)
         .focus_inset(p)
-        // A press opens the permissions menu (`shell/menus/permissions_menu.rs`).
-        .on_press(permissions::chip_pressed)
         .child(icon(face.icon, 16.0).color(p.text))
         .child(text(face.label).font(WORD).color(p.text));
+    if !permissions::supported(mode) {
+        return b.disabled(true).focusable(false).description(t!("rune.camp.menus.permissions.notReady", mode = face.label));
+    }
+    let b = b.description_static(face.line).has_popup(rune::HasPopup::Menu).expanded(open).on_press(permissions::chip_pressed);
     if open { b.fill(p.hover) } else { b.hover(p.hover).press(p.pressed) }
 }
 

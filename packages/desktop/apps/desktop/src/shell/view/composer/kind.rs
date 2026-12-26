@@ -184,7 +184,15 @@ enum Who {
 /// and the permission mode.
 fn parts(app: &App) -> (Bar, Who, &str, bool, PermissionMode) {
     let held = held(app);
-    let mode = permissions::shown_mode(app);
+    // Read-only examples may describe a mode that the installed server cannot run.
+    // Keep their appearance separate from the policy used for every real send.
+    let mode = if matches!(rune::Tracked::untracked(&app.source), crate::Source::Fixture)
+        && rune::Tracked::untracked(&app.fixture_run.fixture)["composerPreview"]["mode"] == "auto"
+    {
+        PermissionMode::Auto
+    } else {
+        permissions::shown_mode(app)
+    };
     let plain = |bar, who| (bar, who, "", held, mode);
     let id = match rune::Tracked::untracked(&app.route) {
         Route::Session { id, .. } => id,

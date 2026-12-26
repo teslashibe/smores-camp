@@ -43,6 +43,10 @@ const CAMP_APP: &str = include_str!("../../assets/camp-screens/camp-app.json");
 /// The camp leader boards' world: the leader's chat, Scout and Hoot.
 const LEADER: &str = include_str!("../../assets/camp-screens/leader.json");
 
+/// Presentation data for inert composer examples. The simulated chip cannot set
+/// a mode or affect the permission checks applied to a prompt.
+const AUTO_EXAMPLE: &str = r#"{"composerPreview":{"mode":"auto"}}"#;
+
 /// Opens what a screen shows once its first frame is up. `false` asks for another run shortly:
 /// what it opens (a plugin's panel or command) hasn't loaded yet.
 type Stage = fn(&mut App, &mut Tx) -> bool;
