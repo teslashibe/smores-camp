@@ -42,6 +42,14 @@ pub(super) fn on_live_connected(
     if !deferred() && !s.composer_ext.pickers.catalog.models.iter().any(|m| m.provider() != "opencode") {
         s.sync_catalogs(None);
     }
+    if active_srv.is_sidecar()
+        && let Some(folder) = s.launch.pending_setup_folder.take()
+        && crate::servers::runtime::is_local_sidecar(active_srv)
+        && *s.default_dir == folder
+        && matches!(&*s.source, Source::Live { allow_send: true, writes: Some(_), .. })
+    {
+        crate::projects::home::add(s, active_srv, vec![folder], tx);
+    }
     super::super::onboarding::first_launch(s, tx);
     #[cfg(not(target_arch = "wasm32"))]
     super::super::drive::connected(s, tx);

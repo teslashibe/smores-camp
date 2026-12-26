@@ -29,7 +29,15 @@ fn open_draft_with_prompt(
         crate::launch::onboarding::complete_from_plugin();
         *app.default_dir = directory.clone();
         let server = crate::servers::runtime::active(app).clone();
-        crate::projects::home::add(app, &server, vec![directory.clone()], tx);
+        // Open the draft immediately. Registering the folder before the local writer is
+        // attached would report a failed send even though nobody submitted a prompt.
+        if crate::servers::runtime::is_local_sidecar(&server)
+            && matches!(&*app.source, crate::Source::Live { writes: None, allow_send: true, .. })
+        {
+            app.launch.pending_setup_folder = Some(directory.clone());
+        } else {
+            crate::projects::home::add(app, &server, vec![directory.clone()], tx);
+        }
         app.new_session_in(&directory, tx);
     } else {
         app.new_draft_tab(tx);

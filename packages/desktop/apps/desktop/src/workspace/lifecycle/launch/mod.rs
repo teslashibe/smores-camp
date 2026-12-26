@@ -225,6 +225,8 @@ pub struct Launch {
     /// The restored session's newest page, read beside the first reads, until `connect` hands it
     /// to the session's reader.
     pub early_page: Option<crate::session_pages::Early>,
+    /// Set-up can open a draft before the local service accepts project registration.
+    pub(crate) pending_setup_folder: Option<String>,
     /// The session list the first frame drew from the saved state, until the server's lands.
     pub saved_list: Option<saved_list::SavedList>,
     /// What the saved state says of the tab the restored page was in, held until the page's
