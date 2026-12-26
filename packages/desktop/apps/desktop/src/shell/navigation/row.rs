@@ -155,7 +155,7 @@ fn render_draft_row_inner(p: &Pal, uid: &str, id: &str, title: String, selected:
                 // The pencil stands where a session's tile does, so the titles line up.
                 .child(el().size(20.0, 20.0).center().child(icon(&camp::NEW_SESSION, 16.0).color(p.muted)))
                 .child(
-                    css_cut(text(title).font(if selected { camp::ROW_ON } else { camp::ROW }).color(p.text).grow(1.0).shrink().min_w(0.0))
+                    css_cut(&title, text(title.clone()).font(if selected { camp::ROW_ON } else { camp::ROW }).color(p.text).grow(1.0).shrink().min_w(0.0))
                         .dir(rune::Direction::Auto),
                 )
         })
@@ -165,8 +165,13 @@ fn render_draft_row_inner(p: &Pal, uid: &str, id: &str, title: String, selected:
 /// A title cut with "…" where the design's `text-overflow: ellipsis` cuts it. Rune cuts a line
 /// only once it runs half a device pixel past its box and keeps a cut that runs as far past it;
 /// the design cuts and fits to the box's edge. A box half a pixel narrower lands both on the edge.
-fn css_cut(title: El) -> El {
-    title.truncate().mr(0.5 / session_view::scroller::device_scale())
+fn css_cut(title: &str, label: El) -> El {
+    // CSS keeps the last space that fits before an ellipsis. Rune trims it unless it
+    // belongs to an atomic span. Unpadded spans keep the original text and advances.
+    // Bound the work for a draft whose first line may be an entire pasted document.
+    const SPACE: rune::PillStyle = rune::PillStyle::new().bg(Color::TRANSPARENT).pad_x(0.0).margin_x(0.0);
+    let spaces = title.match_indices(' ').take(192).map(|(i, _)| (i..i + 1, SPACE));
+    label.pills(spaces).truncate().mr(0.5 / session_view::scroller::device_scale())
 }
 
 const TOGGLE_SIZE: f32 = 20.0;
@@ -414,7 +419,7 @@ fn render_session_row(
                     row().key("title").grow(1.0).shrink().min_w(0.0).h_full().center_y()
                         .clip_fade_x_linear(0.0, FADE).child(label.truncate_fade_width(0.0).mr(-end_clear))
                 } else {
-                    css_cut(label)
+                    css_cut(&title, label)
                 };
                 row().h(20.0).center_y().child(title_el)
             };
