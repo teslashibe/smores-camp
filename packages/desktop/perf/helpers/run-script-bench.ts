@@ -1,8 +1,8 @@
 // Runs one deterministic `--script` JSON file against the desktop binary in an isolated temp home
 // with `RUNE_FRAME_LOG` enabled, then emits `strobe:metric` lines when `frame-profile` populated it.
-import { existsSync, mkdtempSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 
 import { summarizeFrameLog } from "./frame-log"
 import { buildIsolatedEnv, killPidTree, resolveAppExecutable, rmWithRetry } from "./variant"
@@ -15,8 +15,29 @@ function flagValue(name: string, fallback?: string): string {
   throw new Error(`missing required flag ${name}`)
 }
 
+// Camp moved the right-pane toggle out of the session header. Use its Review
+// shortcut, preserving the original pointer timing, drags and frame counts.
+function campScript(script: string, work: string): string {
+  const data = JSON.parse(readFileSync(script, "utf8"))
+  let changed = false
+  for (const event of data.events) {
+    if (event.key !== "side-toggle") continue
+    if (event.type === "move") event.key = "session-header"
+    else if (event.type === "tap") {
+      delete event.key
+      Object.assign(event, { type: "key", name: "r", cmd: true, shift: true })
+    } else continue
+    changed = true
+  }
+  if (!changed) return script
+  const adjusted = join(work, basename(script))
+  writeFileSync(adjusted, JSON.stringify(data))
+  return adjusted
+}
+
 async function main(): Promise<void> {
-  const exe = resolveAppExecutable(flagValue("--exe")).exe
+  const { exe, appBundle } = resolveAppExecutable(flagValue("--exe"))
+  const camp = appBundle !== null && basename(appBundle) === "S'more Camp.app"
   const script = resolve(flagValue("--script"))
   const fixture = resolve(flagValue("--fixture"))
   const frames = flagValue("--frames")
@@ -46,8 +67,10 @@ async function main(): Promise<void> {
     })
     const args = [
       "--fixture", fixture,
+      // Keep the explicit busy fixture above and skip Camp’s first-run overlay.
+      ...(camp ? ["--openwork-screen", "session"] : []),
       "--scene", scene,
-      "--script", script,
+      "--script", camp ? campScript(script, work) : script,
       "--pointer",
       "--size", size,
       "--scale", scale,
