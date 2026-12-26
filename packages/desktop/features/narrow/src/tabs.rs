@@ -28,9 +28,9 @@ use crate::host::{NarrowHost, NarrowTab, NarrowTabStatus};
 use crate::machine::TabsEvent;
 
 /// The drawer's rows' 13 / 16 at 440.
-const ROW: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 /// A tab's title in the drawer (`tab-title`: 530, `text-base`).
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
+const TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
 
 pub const SHEET: &str = "narrow-tabs-sheet";
 
@@ -96,7 +96,8 @@ pub fn trigger<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
     };
     let title = match &tab {
         None if s.home_shown() => t!("home.title").to_owned(),
-        None => t!("command.session.new").to_owned(),
+        // A plugin's page is no new session: it reads as its own title.
+        None => s.page_title().unwrap_or_else(|| t!("command.session.new").to_owned()),
         Some(t) => t.title.clone(),
     };
     let busy = tab.as_ref().is_some_and(|t| !t.is_draft && t.status == Some(NarrowTabStatus::Busy));

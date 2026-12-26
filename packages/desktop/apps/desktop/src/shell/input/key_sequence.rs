@@ -86,7 +86,7 @@ fn set_machine(s: &mut App, machine: ChordMachine) {
 }
 
 /// `key-sequence.tsx`'s row text: 13px on the compact 16px line.
-const ROW: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 /// Desktop's stricter text-field guard (`typesCharacter` in `shell/commands/keymap.ts`): suppresses
 /// `rune::types_character` strokes as well as bare/Shift-only editing & navigation keys while a

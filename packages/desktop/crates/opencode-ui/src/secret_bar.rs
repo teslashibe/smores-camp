@@ -14,10 +14,10 @@ use crate::popup::{self, Menu, MenuButton as _, PopupHost};
 use crate::virtual_key::{with_prefixed_key, with_stack_key_parts};
 use crate::widgets;
 
-const NAME_INPUT: TextStyle = TextStyle::new(12.0, 530.0).mono().lh(16.0);
-const VALUE_INPUT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
+const NAME_INPUT: TextStyle = TextStyle::new(12.0, 500.0).mono().lh(16.0);
+const VALUE_INPUT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(16.0);
 const SCOPE_LABEL: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
-const ERROR_TEXT: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const ERROR_TEXT: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 /// Whether the inline bar is creating a new secret or rotating an existing one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

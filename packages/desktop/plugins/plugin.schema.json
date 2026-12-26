@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "OpenCode plugin manifest (contract 1.22)",
+  "title": "OpenCode plugin manifest (contract 1.26)",
   "description": "plugin.toml: a plugin folder's manifest. Generated from crates/opencode-plugin-spec/contract.json.",
   "type": "object",
   "required": [
@@ -112,6 +112,21 @@
     "license": {
       "type": "string",
       "description": "An SPDX license expression."
+    },
+    "window_pages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Since 1.24. The ids of this plugin's window.overlay slots that are whole pages: each covers the window, keeps presses and Tab among its own controls, and gets a band along its top edge that moves the window."
+    },
+    "landing_page": {
+      "type": "string",
+      "description": "Since 1.24. The id of one of this plugin's main.page slots. A window with no tab to show lands on it and makes no draft. While the window's server does not answer, the app's connection card shows instead."
+    },
+    "home_page": {
+      "type": "string",
+      "description": "Since 1.24. The id of one of this plugin's main.page slots. It shows wherever the app's own Home would: the Home button, the home command and closing the last tab. While the window's server does not answer, the app's own Home shows with its connection card."
     },
     "stores": {
       "type": "array",

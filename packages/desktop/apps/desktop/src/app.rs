@@ -263,6 +263,7 @@ impl App {
 
     /// Drop the opening session and let the shell resolve the next tab.
     pub(crate) fn go_home(&mut self, tx: &mut Tx) {
+        self.close_picker(false);
         start_location::cancel_pending_new_session(self);
         self.clear_header_launch();
         let arrived = self.route != Route::Home;
@@ -285,8 +286,9 @@ impl App {
         #[cfg(any(not(target_arch = "wasm32"), feature = "web-preview"))]
         match &fixture_path {
             Some(p) => app.load_fixture_parsed(opencode_kit::model::parse_fixture_reader(std::fs::File::open(p).unwrap_or_else(|e| panic!("{p}: {e}"))).unwrap_or_else(|e| panic!("fixture JSON: {e}"))),
-            None => app.load_fixture(FIXTURE),
+            None => app.load_fixture(crate::stories::camp_screens::fixture().as_deref().unwrap_or(FIXTURE)),
         }
+        crate::stories::camp_screens::loaded(&mut app);
         // The demo plays on Kit's own zoom; a fixture run never saves it.
         if demo::requested() && arg("--zoom").is_none() && !headless() && let Some(z) = tabs::load_zoom() {
             *app.zoom = clamp_zoom(z);
@@ -769,7 +771,8 @@ impl App {
             self.home_selected().or_else(|| self.last_used_project()).or_else(|| self.projects.first()).map(|p| start_location::Here::Page(p.directory.clone()))
         } else {
             match &*self.route {
-                Route::Session { id, .. } => self.session(id).map(|s| start_location::Here::Page(s.directory.clone())),
+                // pagekind: from the camp leader's or a team member's page it starts in the person's work folder.
+                Route::Session { id, .. } => crate::plugin_host::services::session::owners::new_session_folder(self, id).or_else(|| self.session(id).map(|s| s.directory.to_string())).map(start_location::Here::Page),
                 Route::Draft(_) => Some(start_location::Here::Page(self.draft_dir().to_owned())),
                 Route::Home | Route::Automations => None,
             }

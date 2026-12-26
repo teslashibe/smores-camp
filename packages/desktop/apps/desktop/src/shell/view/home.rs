@@ -107,8 +107,8 @@ pub(super) fn picked(s: &mut App, tx: &mut Tx) {
 /// Home's labels: Desktop's rows, headings and project list leave letter-spacing normal (13 px at
 /// 440 or 530), where its controls take -0.04 (`UI`), on Desktop's 24 px line: a 16 pt line centred
 /// in the row put the text half a device pixel lower at 1.875x, a pixel lower once rounded.
-const HOME: rune::TextStyle = rune::TextStyle::new(13.0, 440.0).lh(24.0);
-const HOME_MED: rune::TextStyle = rune::TextStyle::new(13.0, 530.0).lh(24.0);
+const HOME: rune::TextStyle = rune::TextStyle::new(13.0, 400.0).lh(24.0);
+const HOME_MED: rune::TextStyle = rune::TextStyle::new(13.0, 500.0).lh(24.0);
 
 const GRID_MAX: f32 = 1056.0;
 /// Consolidated navigation's single-column width (`max-w-[768px]`).

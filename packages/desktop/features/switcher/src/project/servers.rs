@@ -266,7 +266,7 @@ pub fn tag(host: &dyn ProjectSwitcherHost, p: &Pal, server: &ServerKey) -> Optio
             .center_y()
             .fill(p.layer3)
             .child(icon(glyph(l.kind), 12.0).color(p.muted))
-            .child(text(l.name.clone()).font(TextStyle::new(11.0, 530.0).lh(16.0).tracking(0.05)).color(p.muted).truncate().shrink().min_w(0.0)),
+            .child(text(l.name.clone()).font(TextStyle::new(11.0, 500.0).lh(16.0)).color(p.muted).truncate().shrink().min_w(0.0)),
     )
 }
 

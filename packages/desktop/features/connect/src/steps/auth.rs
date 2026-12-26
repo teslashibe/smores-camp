@@ -12,10 +12,10 @@ use crate::machine::{self as conn, Event as Input, State as Conn};
 use crate::ui::{self, BODY, BODY_MED, LABEL};
 use crate::{AuthHost, ConnectHost};
 
-const MONO: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(18.0);
+const MONO: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(18.0);
 /// The older field's value in code type, and its label (`text-field.css`).
-const FIELD: TextStyle = TextStyle::new(14.0, 440.0).mono().lh(21.0);
-const FIELD_LABEL: TextStyle = TextStyle::new(13.0, 530.0).lh(18.0);
+const FIELD: TextStyle = TextStyle::new(14.0, 400.0).mono().lh(21.0);
+const FIELD_LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
 
 /// The entry error under the API key or code field.
 fn entry_error(c: &Conn, code: bool) -> Option<String> {

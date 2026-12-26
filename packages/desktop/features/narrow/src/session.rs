@@ -13,9 +13,9 @@ use crate::host::{NarrowChrome, NarrowHost};
 use crate::machine::{CONVERSATION, MoreEvent};
 
 /// `tabs-v2-trigger`: 13 / 16 at 440, -0.04 tracking.
-const TAB: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+const TAB: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 /// The More menu's rows (`text-[13px] font-[440] leading-[var(--line-height-base)]`).
-const MENU: TextStyle = TextStyle::new(13.0, 440.0).lh(24.0);
+const MENU: TextStyle = TextStyle::new(13.0, 400.0).lh(24.0);
 
 pub const MORE_SHEET: &str = "narrow-more-sheet";
 

@@ -1,8 +1,9 @@
-//! Single command shortcut row, controls, and inline conflict replacement bar.
+//! A command's row in its group's card, as DesktopSettingsKeys draws one: its title, then its
+//! keys at the row's end as the board's keys. Pressing the keys records new ones; the controls
+//! beside them unbind, reset or add a key, and a clash shows its bar under the row.
 
 use opencode_i18n::t;
 use opencode_ui::focus::FocusExt;
-use opencode_ui::keycap::{self, Size as KeycapSize, Tone as KeycapTone};
 use opencode_ui::keymap::sequence;
 use opencode_ui::palette::Pal;
 use opencode_ui::virtual_key::with_prefixed_key;
@@ -10,7 +11,7 @@ use rune::{Chord, El, LiveRegion, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
 use super::cache::Entry;
-use super::render::{DESC, KEYS, KEYS_BUTTON, TITLE, UNASSIGNED, label};
+use super::render::{DESC, KEYS, KEYS_BUTTON, UNASSIGNED, kbd_chord, label};
 use super::{
     Capture, ConflictTarget, Event, cancel_conflict, confirm_replace, reset_one_shortcut,
     start_capture, unbind_shortcut,
@@ -47,44 +48,14 @@ fn reset_button_face_inner(p: &Pal, key: &str, title: &str) -> El {
         .child(icon(&ic::RESET, 14.0).color(p.icon_muted))
 }
 
+/// The row, keyed `setting-shortcut-<id>`, with a clash's bar under it.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn shortcut_row_frame(
-    p: &Pal,
-    id: &str,
-    title: &str,
-    show_dot: bool,
-    ruled: bool,
-    lit: Option<bool>,
-    ctrls: El,
-    conflict: Option<El>,
-) -> El {
-    let title_el = text(title.to_owned())
-        .font(TITLE)
-        .color(p.text)
-        .shrink()
-        .min_w(0.0)
-        .truncate()
-        .help_when_truncated(title.to_owned())
-        .help_above();
-    let heading = row()
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .gap(6.0)
-        .center_y()
-        .child(title_el)
-        .children(show_dot.then(|| modified_dot(p)));
-    let main = row().w_full().gap(16.0).center_y().child(heading).child(ctrls);
-    let container = with_prefixed_key("setting-shortcut-", id, |k| col().key(k))
-        .w_full()
-        .gap(if conflict.is_some() { 10.0 } else { 0.0 })
-        .pb(if ruled { 16.0 } else { 0.0 })
-        .mb(if ruled { 16.0 } else { 0.0 })
-        .border_sides([0.0, 0.0, if ruled { 0.5 } else { 0.0 }, 0.0], p.border)
-        .border_layout()
-        .child(main)
-        .children(conflict);
+fn shortcut_row_frame(p: &Pal, id: &str, title: &str, lit: Option<bool>, ctrls: El, conflict: Option<El>) -> El {
+    let main = with_prefixed_key("shortcut-", id, |k| crate::setting(p, k, title, "", ctrls));
+    let container = match conflict {
+        Some(bar) => col().w_full().child(main).child(bar.mb(12.0)),
+        None => main,
+    };
     pages::revealed(p, lit, 20.0, container)
 }
 
@@ -98,15 +69,9 @@ fn shortcut_button_face(p: &Pal, capture: &Capture, e: &Entry) -> (El, bool, boo
     let keys = e.first_label();
     let active = recording || conflicting;
     let (a11y_words, content, compact_pad) = if let Some(strokes) = conflict_strokes {
-        let caps = sequence::caps(strokes);
-        (sequence::sentence(strokes), keycap::chord(p, &caps, KeycapSize::Md, KeycapTone::Selected), true)
+        (sequence::sentence(strokes), kbd_chord(p, &sequence::caps(strokes)), true)
     } else if recording && !prefix.is_empty() {
-        let caps = sequence::caps(prefix);
-        let el = row()
-            .gap(5.0)
-            .center_y()
-            .child(keycap::chord(p, &caps, KeycapSize::Md, KeycapTone::Selected))
-            .child(text("…").font(KEYS_BUTTON).color(p.muted));
+        let el = row().gap(5.0).center_y().child(kbd_chord(p, &sequence::caps(prefix))).child(text("…").font(KEYS_BUTTON).color(p.muted));
         (format!("{} …", sequence::sentence(prefix)), el, true)
     } else if recording {
         let w = t!("settings.shortcuts.pressKeys").to_owned();
@@ -115,9 +80,8 @@ fn shortcut_button_face(p: &Pal, capture: &Capture, e: &Entry) -> (El, bool, boo
         let w = t!("settings.shortcuts.unassigned").to_owned();
         (w.clone(), text(w).font(UNASSIGNED).color(p.muted), false)
     } else {
-        let caps = sequence::caps(first);
         let spoken = if first.is_empty() { keys.to_owned() } else { sequence::sentence(first) };
-        (spoken, keycap::chord(p, &caps, KeycapSize::Md, KeycapTone::Row), true)
+        (spoken, kbd_chord(p, &sequence::caps(first)), true)
     };
     let mut button = with_prefixed_key("shortcut-button-", &e.id, |k| row().key(k))
         .role("button")
@@ -174,19 +138,14 @@ fn add_key_button_face(p: &Pal, id: &str, title: &str) -> El {
         .child(icon(&ic::PLUS, 16.0).color(p.muted))
 }
 
+/// The controls, the keys last: their button's 4 pt of padding hangs past the row's end, so
+/// the keys end where the board's do.
 #[inline(never)]
-fn controls_frame(button: El, unbind: Option<El>, reset: Option<El>, add: Option<El>) -> El {
-    row()
-        .gap(4.0)
-        .center_y()
-        .shrink_by(0.0)
-        .children(unbind)
-        .children(reset)
-        .child(button)
-        .children(add)
+fn controls_frame(dot: Option<El>, button: El, unbind: Option<El>, reset: Option<El>, add: Option<El>) -> El {
+    row().gap(4.0).center_y().shrink_by(0.0).mr(-4.0).children(dot.map(|d| d.mr(2.0))).children(unbind).children(reset).child(button).children(add)
 }
 
-fn controls<H: SettingsHost + 'static>(p: &Pal, capture: &Capture, e: &Entry) -> El {
+fn controls<H: SettingsHost + 'static>(p: &Pal, capture: &Capture, e: &Entry, show_dot: bool) -> El {
     let (button_face, show_unbind, show_reset, extendable) = shortcut_button_face(p, capture, e);
     let id = e.id.clone();
     let button = button_face.on_press(move |s: &mut H, tx: &mut Tx| {
@@ -210,7 +169,7 @@ fn controls<H: SettingsHost + 'static>(p: &Pal, capture: &Capture, e: &Entry) ->
             start_capture(s, Event::Extended { id: id.clone(), chord: chord.clone() }, tx);
         })
     });
-    controls_frame(button, unbind, reset, add)
+    controls_frame(show_dot.then(|| modified_dot(p)), button, unbind, reset, add)
 }
 
 #[inline(never)]
@@ -314,28 +273,10 @@ fn conflict_bar<H: SettingsHost + 'static>(
     conflict_bar_frame(p, id, message, spoken_message, cancel, replace)
 }
 
-pub(super) fn build_shortcut_row<H: SettingsHost + 'static>(
-    p: &Pal,
-    capture: &Capture,
-    revealed_in_section: Option<(&str, bool)>,
-    ruled: bool,
-    e: &Entry,
-) -> El {
+pub(super) fn build_shortcut_row<H: SettingsHost + 'static>(p: &Pal, capture: &Capture, revealed_in_section: Option<(&str, bool)>, e: &Entry) -> El {
     let lit = revealed_in_section.and_then(|(id, on)| (id == e.id).then_some(on));
     let recording = capture.recording() == Some(e.id.as_str());
-    let conflict = capture
-        .conflict()
-        .filter(|(id, _, _)| *id == e.id)
-        .map(|(_, strokes, targets)| conflict_bar::<H>(p, &e.id, &e.title, strokes, targets));
+    let conflict = capture.conflict().filter(|(id, _, _)| *id == e.id).map(|(_, strokes, targets)| conflict_bar::<H>(p, &e.id, &e.title, strokes, targets));
     let show_dot = e.modified && !recording && conflict.is_none();
-    shortcut_row_frame(
-        p,
-        &e.id,
-        &e.title,
-        show_dot,
-        ruled,
-        lit,
-        controls::<H>(p, capture, e),
-        conflict,
-    )
+    shortcut_row_frame(p, &e.id, &e.title, lit, controls::<H>(p, capture, e, show_dot), conflict)
 }

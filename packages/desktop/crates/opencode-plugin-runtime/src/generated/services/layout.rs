@@ -27,7 +27,7 @@ pub const SERVICE: &str = "Layout";
 pub const HALVES: &[spec::Half] = &[spec::Half::Window];
 pub const SIGNALS: &[&str] = &[];
 /// Methods opted out with `"rust": false` in `contract.json` (registered manually alongside [`register`]).
-pub const HANDWRITTEN: &[&str] = &["MovePanelSidebar"];
+pub const HANDWRITTEN: &[&str] = &["MovePanelSidebar", "SetPlatforms"];
 pub const KEY_OPEN_PANEL: Key = Key::new("OpenPanel");
 pub const KEY_TOGGLE_PANEL: Key = Key::new("TogglePanel");
 pub const KEY_CLOSE_PANEL: Key = Key::new("ClosePanel");
@@ -44,6 +44,11 @@ pub const KEY_NEW_DRAFT: Key = Key::new("NewDraft");
 pub const KEY_OPEN_DRAFT: Key = Key::new("OpenDraft");
 pub const KEY_OPEN_PROJECT: Key = Key::new("OpenProject");
 pub const KEY_NARROW: Key = Key::new("Narrow");
+pub const KEY_WINDOW_INSETS: Key = Key::new("WindowInsets");
+pub const KEY_OPEN_PAGE: Key = Key::new("OpenPage");
+pub const KEY_CLOSE_PAGE: Key = Key::new("ClosePage");
+pub const KEY_HIDE_SIDEBAR: Key = Key::new("HideSidebar");
+pub const KEY_RELEASE_SIDEBAR: Key = Key::new("ReleaseSidebar");
 pub const KEY_PANEL_SIDEBAR: Key = Key::new("PanelSidebar");
 pub const KEY_TOGGLE_PANEL_SIDEBAR: Key = Key::new("TogglePanelSidebar");
 pub const KEY_MOVE_PANEL_SIDEBAR: Key = Key::new("MovePanelSidebar");
@@ -51,6 +56,9 @@ pub const KEY_OPEN_DRAWER_VIEW: Key = Key::new("OpenDrawerView");
 pub const KEY_REGION_OPEN: Key = Key::new("RegionOpen");
 pub const KEY_REGION_FOCUSED: Key = Key::new("RegionFocused");
 pub const KEY_FOCUS: Key = Key::new("Focus");
+pub const KEY_SESSIONS_SIDEBAR: Key = Key::new("SessionsSidebar");
+pub const KEY_SET_SESSIONS_SIDEBAR: Key = Key::new("SetSessionsSidebar");
+pub const KEY_SET_PLATFORMS: Key = Key::new("SetPlatforms");
 
 /// Typed host implementation trait for `Layout`.
 pub trait Service: 'static {
@@ -86,6 +94,16 @@ pub trait Service: 'static {
     fn open_project(&self, ctx: &mut HostCtx<'_>, server_key: String, title: Option<String>) -> JsResult<()>;
     /// The window is narrow-screen sized.
     fn narrow(&self, ctx: &mut HostCtx<'_>) -> JsResult<bool>;
+    /// The room the window keeps for its own buttons at the left and right ends of its top edge. A render that reads it runs again when it changes: entering or leaving full screen, a zoom, a change of reading direction.
+    fn window_insets(&self, ctx: &mut HostCtx<'_>) -> JsResult<Encoded<spec::WindowInsets>>;
+    /// Shows one of this plugin's `main.page` slots in the main pane, or another plugin's via `<pluginId>:<pageId>`. The page replaces Home, the draft or the session in the pane. Opened with the keyboard driving, it takes focus on its first control. `param` reaches the render as `props.param` and `App.Route()` as `pageParam`, so one slot can show many things. Opening a session, a draft or Automations closes the page. Settings covers it and gives it back when it closes. Back and Forward step through pages like any other place. A page whose render fails closes, and stays closed until the plugin reloads.
+    fn open_page(&self, ctx: &mut HostCtx<'_>, page_id: String, param: Option<String>) -> JsResult<()>;
+    /// Closes the `main.page` that shows. The window then lands as it does with nothing open: its last tab, the `landing_page` of plugin.toml, or a new draft. Does nothing while no page shows.
+    fn close_page(&self, ctx: &mut HostCtx<'_>) -> JsResult<()>;
+    /// Closes the main sidebar and holds it closed for this plugin. The layout stays the same: the pane takes the room and the top row gains New session. The person can still open it, which ends the hold.
+    fn hide_sidebar(&self, ctx: &mut HostCtx<'_>) -> JsResult<()>;
+    /// Ends this plugin's `HideSidebar` hold and puts the sidebar back as the person had it. Does nothing without a hold.
+    fn release_sidebar(&self, ctx: &mut HostCtx<'_>) -> JsResult<()>;
     /// The file sidebar `ui.panelSidebar` draws.
     fn panel_sidebar(&self, ctx: &mut HostCtx<'_>) -> JsResult<Encoded<spec::PanelSidebarInfo>>;
     /// Shows or hides it.
@@ -98,10 +116,14 @@ pub trait Service: 'static {
     fn region_focused(&self, ctx: &mut HostCtx<'_>) -> JsResult<bool>;
     /// Moves the keyboard to the element with `key`, or to its first focusable control, and draws its focus ring: where a shortcut leaves the keyboard. Official's Toggle browser toolbar shortcut leaves it on the Options button.
     fn focus(&self, ctx: &mut HostCtx<'_>, key: String) -> JsResult<()>;
+    /// The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list shows only for a profile that already has sessions. A render that reads it runs again when the choice changes.
+    fn sessions_sidebar(&self, ctx: &mut HostCtx<'_>) -> JsResult<Option<bool>>;
+    /// Chooses Sessions in the sidebar, as the switch on Settings, General does, and saves it with the app's own settings. Turning it off hides the list, New session and the folders, and deletes nothing: an open session stays open.
+    fn set_sessions_sidebar(&self, ctx: &mut HostCtx<'_>, on: bool) -> JsResult<()>;
 }
 
 /// Registers the contract-bound `Layout` methods on `obj` using static keys after checking `half`.
-/// Handwritten opt-outs (attach separately): "MovePanelSidebar".
+/// Handwritten opt-outs (attach separately): "MovePanelSidebar", "SetPlatforms".
 pub fn register<S: Service>(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half, svc: Rc<S>) -> JsResult<()> {
     check_service_half(SERVICE, HALVES, half)?;
     let svc_0 = Rc::clone(&svc);
@@ -192,31 +214,62 @@ pub fn register<S: Service>(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half, s
         Ok(svc_15.narrow(ctx)?.encode_val(ctx))
     });
     let svc_16 = Rc::clone(&svc);
-    method(ctx, obj, KEY_PANEL_SIDEBAR.as_str(), move |ctx, _args| {
-        Ok(svc_16.panel_sidebar(ctx)?.into_val(ctx))
+    method(ctx, obj, KEY_WINDOW_INSETS.as_str(), move |ctx, _args| {
+        Ok(svc_16.window_insets(ctx)?.into_val(ctx))
     });
     let svc_17 = Rc::clone(&svc);
-    method(ctx, obj, KEY_TOGGLE_PANEL_SIDEBAR.as_str(), move |ctx, _args| {
-        Ok(svc_17.toggle_panel_sidebar(ctx)?.encode_val(ctx))
+    method(ctx, obj, KEY_OPEN_PAGE.as_str(), move |ctx, args| {
+        let p0 = arg_str(ctx, args, 0)?;
+        let p1 = arg_opt_str(ctx, args, 1)?;
+        Ok(svc_17.open_page(ctx, p0, p1)?.encode_val(ctx))
     });
     let svc_18 = Rc::clone(&svc);
+    method(ctx, obj, KEY_CLOSE_PAGE.as_str(), move |ctx, _args| {
+        Ok(svc_18.close_page(ctx)?.encode_val(ctx))
+    });
+    let svc_19 = Rc::clone(&svc);
+    method(ctx, obj, KEY_HIDE_SIDEBAR.as_str(), move |ctx, _args| {
+        Ok(svc_19.hide_sidebar(ctx)?.encode_val(ctx))
+    });
+    let svc_20 = Rc::clone(&svc);
+    method(ctx, obj, KEY_RELEASE_SIDEBAR.as_str(), move |ctx, _args| {
+        Ok(svc_20.release_sidebar(ctx)?.encode_val(ctx))
+    });
+    let svc_21 = Rc::clone(&svc);
+    method(ctx, obj, KEY_PANEL_SIDEBAR.as_str(), move |ctx, _args| {
+        Ok(svc_21.panel_sidebar(ctx)?.into_val(ctx))
+    });
+    let svc_22 = Rc::clone(&svc);
+    method(ctx, obj, KEY_TOGGLE_PANEL_SIDEBAR.as_str(), move |ctx, _args| {
+        Ok(svc_22.toggle_panel_sidebar(ctx)?.encode_val(ctx))
+    });
+    let svc_23 = Rc::clone(&svc);
     method(ctx, obj, KEY_OPEN_DRAWER_VIEW.as_str(), move |ctx, args| {
         let p0 = arg_str(ctx, args, 0)?;
         let p1 = arg_opt_val(args, 1);
-        Ok(svc_18.open_drawer_view(ctx, p0, p1)?.encode_val(ctx))
+        Ok(svc_23.open_drawer_view(ctx, p0, p1)?.encode_val(ctx))
     });
-    let svc_19 = Rc::clone(&svc);
+    let svc_24 = Rc::clone(&svc);
     method(ctx, obj, KEY_REGION_OPEN.as_str(), move |ctx, args| {
         let p0 = arg_opt_str(ctx, args, 0)?;
-        Ok(svc_19.region_open(ctx, p0)?.encode_val(ctx))
+        Ok(svc_24.region_open(ctx, p0)?.encode_val(ctx))
     });
-    let svc_20 = Rc::clone(&svc);
+    let svc_25 = Rc::clone(&svc);
     method(ctx, obj, KEY_REGION_FOCUSED.as_str(), move |ctx, _args| {
-        Ok(svc_20.region_focused(ctx)?.encode_val(ctx))
+        Ok(svc_25.region_focused(ctx)?.encode_val(ctx))
     });
+    let svc_26 = Rc::clone(&svc);
     method(ctx, obj, KEY_FOCUS.as_str(), move |ctx, args| {
         let p0 = arg_str(ctx, args, 0)?;
-        Ok(svc.focus(ctx, p0)?.encode_val(ctx))
+        Ok(svc_26.focus(ctx, p0)?.encode_val(ctx))
+    });
+    let svc_27 = Rc::clone(&svc);
+    method(ctx, obj, KEY_SESSIONS_SIDEBAR.as_str(), move |ctx, _args| {
+        Ok(svc_27.sessions_sidebar(ctx)?.encode_val(ctx))
+    });
+    method(ctx, obj, KEY_SET_SESSIONS_SIDEBAR.as_str(), move |ctx, args| {
+        let p0 = arg_bool(args, 0)?;
+        Ok(svc.set_sessions_sidebar(ctx, p0)?.encode_val(ctx))
     });
     Ok(())
 }

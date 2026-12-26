@@ -4,7 +4,7 @@
   "action.checking": "Po kontrollon…",
   "action.downloading": "Po shkarkohet…",
   "action.installRestart": "Instaloni dhe rinisni",
-  "action.download": "Shkarko OpenCode",
+  "action.download": "Shkarko Camp",
   "action.installing": "Po instalohet…",
   "toast.installed.description": "Versioni {{version}} është instaluar. Do të nisë herën tjetër që të hapësh OpenCode.",
   "toast.latest.title": "Ju jeni të përditësuar",

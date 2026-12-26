@@ -4,9 +4,9 @@
 use crate::{Half, string_enum};
 
 /// The contract version this crate describes.
-pub const CONTRACT: &str = "1.22";
+pub const CONTRACT: &str = "1.26";
 pub const CONTRACT_MAJOR: u16 = 1;
-pub const CONTRACT_MINOR: u16 = 22;
+pub const CONTRACT_MINOR: u16 = 26;
 
 string_enum! {
     /// A contribution kind, by its contract name.
@@ -296,7 +296,7 @@ impl ServiceName {
             Self::Dialog => &["Open", "Close", "IsOpen", "AnyOpen", "ConfirmAsync", "AlertAsync", "PromptAsync", "SelectAsync"],
             Self::Tabs => &["List", "Open", "Focus", "Close", "Move", "Changed"],
             Self::Menu => &["OpenAsync"],
-            Self::Layout => &["OpenPanel", "TogglePanel", "ClosePanel", "HidePanel", "PanelState", "SideWidth", "ResizeSide", "SetPanelCompact", "StoredPanels", "ScrollGet", "ScrollSet", "OpenSettings", "NewDraft", "OpenDraft", "OpenProject", "Narrow", "PanelSidebar", "TogglePanelSidebar", "MovePanelSidebar", "OpenDrawerView", "RegionOpen", "RegionFocused", "Focus"],
+            Self::Layout => &["OpenPanel", "TogglePanel", "ClosePanel", "HidePanel", "PanelState", "SideWidth", "ResizeSide", "SetPanelCompact", "StoredPanels", "ScrollGet", "ScrollSet", "OpenSettings", "NewDraft", "OpenDraft", "OpenProject", "Narrow", "WindowInsets", "OpenPage", "ClosePage", "HideSidebar", "ReleaseSidebar", "PanelSidebar", "TogglePanelSidebar", "MovePanelSidebar", "OpenDrawerView", "RegionOpen", "RegionFocused", "Focus", "SessionsSidebar", "SetSessionsSidebar", "SetPlatforms"],
             Self::Links => &["Open", "Exists"],
             Self::Commands => &["Run", "Keybind"],
             Self::Theme => &["Current", "IsDark", "Resolve", "Font", "Scheme", "SetScheme", "Changed"],

@@ -1,8 +1,10 @@
 //! The timeline as Desktop's New timeline draws it (Settings › Experimental › New timeline,
 //! `settings.general.newTimeline`, `session-ui/src/timeline-next`), which is Rune's only
 //! timeline: what each call is ([`rules`]), work that runs on as events ([`events`],
-//! [`event_row`]), and a group named by what the agent did ([`label`]).
+//! [`event_row`]), a group named by what the agent did ([`label`]), and Camp's own rows
+//! ([`call_row`]).
 
+pub mod call_row;
 pub mod event_row;
 pub mod events;
 pub mod label;
@@ -18,7 +20,7 @@ use crate::palette::Pal;
 pub const BADGE_H: f32 = 20.0;
 pub const BADGE_PX: f32 = 5.0;
 pub const BADGE_RADIUS: f32 = 4.0;
-const TAG: TextStyle = TextStyle::new(11.0, 530.0).lh(16.0).tracking(0.04);
+const TAG: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0);
 
 /// Soft borderless ~5.8% dark / ~6.5% light whisper surface tint derived from `p.text`.
 pub fn whisper_tint(p: &Pal) -> Color {

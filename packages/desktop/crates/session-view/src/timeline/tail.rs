@@ -13,7 +13,7 @@ pub use settled::settled_tail;
 pub(super) use settled::sealed_row;
 
 
-use opencode_kit::model::{CompactionStatus, Message, Transcript};
+use opencode_kit::model::{CompactionStatus, Message, Part, Transcript};
 use opencode_ui::virtual_key::with_stack_key_parts;
 use rune::{El, col, el, row, text};
 
@@ -202,7 +202,7 @@ pub(super) struct Lane {
 /// part of the active uncompleted, unhalted assistant step (a blank reasoning followed by an empty
 /// text part or hidden/stopped-empty tool is skipped by `turns::fold_turn`).
 fn separate_thought_row(messages: &[Message], detail: &crate::detail::Detail, executing: bool) -> bool {
-    use opencode_kit::model::{NoticeKind, Part};
+    use opencode_kit::model::NoticeKind;
     if crate::working::walk_trailing_thoughts(messages, detail, executing, |_, _, body, _| body.is_blank()) {
         return true;
     }
@@ -262,7 +262,10 @@ pub(super) fn lane_state<S: TimelineHost>(
         && run != crate::run_state::SessionRunState::Stopping;
     let thought_row = thought_row(s, t, detail.busy, state.status());
     let compacting = state.status() == Some(LiveActivity::Working) && live_compaction(t, s.session_revert(session));
-    let working = state.status().is_some() && !thought_row && !compacting;
+    // A working squad's line stands in for the status of the turn it is in
+    // (`CampRows::squad_working`); a later prompt's turn keeps its own.
+    let squad = s.camp_rows().and_then(|camp| camp.squad_working(session)).is_some_and(|first| starts_child(s, t, anchor, first));
+    let working = state.status().is_some() && !thought_row && !compacting && !squad;
     let heading = match state.status() {
         Some(activity @ (LiveActivity::Thinking | LiveActivity::WaitingBackground)) if working => {
             s.working_state().steady.borrow().heading(session, activity).map(str::to_owned)
@@ -285,6 +288,29 @@ pub(super) fn lane_state<S: TimelineHost>(
         f.visible_mask(tk)
     });
     Lane { state, working, thought_row, copy, mask, words, heading, retry }
+}
+
+/// Whether the turn `anchor` closes holds the call that started child session `child`.
+fn starts_child<S: TimelineHost>(s: &S, t: &Transcript, anchor: usize, child: &str) -> bool {
+    let from = t.messages[..=anchor]
+        .iter()
+        .rposition(|m| matches!(m, Message::User { .. } | Message::Note { .. }))
+        .map_or(0, |i| i + 1);
+    t.messages[from..=anchor]
+        .iter()
+        .filter_map(|m| match m {
+            Message::Assistant(a) => Some(a),
+            _ => None,
+        })
+        .flat_map(|a| a.parts.iter())
+        .filter_map(|part| match part {
+            Part::Tool(tool) => Some(tool),
+            _ => None,
+        })
+        .any(|tool| {
+            let step = crate::turns::Step::Tool { id: &tool.id, name: &tool.name, status: &tool.status, files: tool.files(), payload: &tool.payload };
+            crate::activity::label::step_event(&step).is_some_and(|e| s.resolve_subagent(&t.session, e.subagent_target()) == Some(child))
+        })
 }
 
 /// A nonblank trailing thought owns a measured Thought row, even when grouped.
@@ -354,7 +380,7 @@ pub(super) fn turn_tail<S: TimelineHost>(
     // fade; `drawn` still keeps `status_pair` mounted until the fade settles.
     let lane_h = if reply.is_none() && !interrupted && (!drawn || state.thought_row) && hint_absent { 0.0 } else { height };
     let copy_id = t.messages[reply.unwrap_or(anchor)].id();
-    let footer = settled::footer(s, p, t, reply, sources.as_ref(), interrupted, state.copy, true, tracks, state.mask, y);
+    let footer = settled::footer(s, p, t, reply, sources.as_ref(), interrupted, state.copy, false, tracks, state.mask, y);
     let lane = el().w_full().h(lane_h).frame_motion(INSTANT).opacity_motion(INSTANT)
         .hover_group_shared(settled_hover(copy_id)).hover_group_focus()
         .child(status).child(footer);

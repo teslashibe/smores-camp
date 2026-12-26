@@ -4,9 +4,11 @@
 //! the session's side tabs (`recent`, `:87-92`) and the server's file search (`searchContextFiles`,
 //! `:408-415`). fuzzysort filters the first three and the open files by their label; sessions and
 //! searched files are already matched and keep their order after them (`skipFilter`); then the rows
-//! group as skills, agents, sessions, references, resources, open files and files
-//! (`sortGroupsBy`). A query with a space lists only sessions. A frame asking for the same rows
-//! again gets the list it built.
+//! group as DesktopMentions lists them: attached, open files, files, folders, sessions, helpers
+//! (subagents) and skills, then what plugins offer. A bare `@` lists only what is attached, the
+//! open files and the folder's own files and folders, as the board does, and the helpers when the
+//! folder has nothing to list. A query with a space lists only sessions. A frame asking for the
+//! same rows again gets the list it built.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -90,13 +92,15 @@ struct Sessions {
 
 #[derive(Clone, PartialEq, Eq)]
 enum FilesKey {
-    Live { query: String, root: Option<search::FileRoot>, len: usize },
+    /// `phase`: whether the folder has answered, which decides if a bare `@` over a folder with
+    /// nothing in it lists the helpers.
+    Live { query: String, root: Option<search::FileRoot>, len: usize, phase: search::Phase },
     Fixture { version: u64, len: usize },
 }
 
 impl FilesKey {
-    fn matches_live(&self, query: &str, root: Option<&search::FileRoot>, len: usize) -> bool {
-        matches!(self, Self::Live { query: q, root: r, len: l } if q == query && r.as_ref() == root && *l == len)
+    fn matches_live(&self, query: &str, root: Option<&search::FileRoot>, len: usize, phase: search::Phase) -> bool {
+        matches!(self, Self::Live { query: q, root: r, len: l, phase: f } if q == query && r.as_ref() == root && *l == len && *f == phase)
     }
 
     fn matches_fixture(&self, version: u64, len: usize) -> bool {
@@ -126,17 +130,47 @@ struct ItemsKey {
     attachments: Vec<(String, String, String)>,
 }
 
-/// `sortGroupsBy`'s order (`interaction.ts:354`, `opencode#68157`).
-fn group(item: &Item) -> u8 {
+/// The list's sections in DesktopMentions' order: attached, files (the open ones first), folders,
+/// sessions, helpers and skills, then what plugins offer. The popover heads each with its title.
+pub(crate) fn group(item: &Item) -> u8 {
     match item.kind {
         Kind::Attachment => 0,
-        Kind::Skill => 1,
-        Kind::Agent => 2,
-        Kind::Session => 3,
-        Kind::Reference => 4,
-        Kind::File if item.recent => 6,
-        Kind::File => 7,
+        Kind::File if item.recent => 1,
+        Kind::File if !is_folder(item) => 2,
+        Kind::Reference if is_plugin(item) => 7,
+        Kind::File | Kind::Reference => 3,
+        Kind::Session => 4,
+        Kind::Agent => 5,
+        Kind::Skill => 6,
     }
+}
+
+/// A folder row: a found path ending in its separator, or a project reference.
+pub(crate) fn is_folder(item: &Item) -> bool {
+    (item.kind == Kind::Reference && !is_plugin(item)) || (item.kind == Kind::File && item.label.ends_with(['/', '\\']))
+}
+
+/// A plugin's item (`plugin:<plugin>:<provider>:<id>`): the host gives it the reference kind.
+pub(crate) fn is_plugin(item: &Item) -> bool { item.key.starts_with("plugin:") }
+
+/// A file or folder row: what a bare `@` lists from the folder.
+pub(crate) fn is_entry(item: &Item) -> bool { matches!(group(item), 1..=3) }
+
+/// The fixture's entries straight under its folder, files and folders, in its order: what a bare
+/// `@` lists. A nested path stands for the folder it starts with.
+fn top_level(paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for path in paths {
+        let path = shown_path(path);
+        let entry = match path.find(['/', '\\']) {
+            Some(cut) => path[..=cut].to_owned(),
+            None => path,
+        };
+        if !entry.is_empty() && !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
 }
 
 /// Loaded root sessions and `extra` server matches satisfying `keep`, newest metadata winning.
@@ -228,6 +262,14 @@ fn search_matches_scope(host: &dyn MentionsHost, server: &ServerKey, directory: 
         && m.search_directory.as_deref() == Some(directory)
 }
 
+/// Where the folder's own listing stands for the active server and folder (a search for another
+/// one hasn't answered for this one); the sample world's files are always there.
+pub(crate) fn folder_phase(host: &dyn MentionsHost) -> search::Phase {
+    if !host.is_live() { return search::Phase::Ready; }
+    if !search_matches_scope(host, &host.server_key(), &host.active_directory()) { return search::Phase::Loading; }
+    host.mentions().search.files_phase()
+}
+
 fn catalog_for<'a>(
     host: &'a dyn MentionsHost,
     server: &ServerKey,
@@ -270,9 +312,10 @@ fn recent_files(host: &dyn MentionsHost) -> Vec<String> {
     recent_files_from_tabs(&strip, active.as_deref())
 }
 
-/// The server's latest file search, which stays listed until the next answers; in the fixture,
-/// its files as a search would find them (fuzzysort standing in for the server's), and none
-/// for a query the live search skips (`search::next_files`).
+/// The server's latest file search, which stays listed until the next answers (for a bare `@`,
+/// the folder's own entries); in the fixture, its files as a search would find them (fuzzysort
+/// standing in for the server's), its top level for a bare `@`, and none for a query the live
+/// search skips (`search::next_files`).
 fn searched_files(host: &dyn MentionsHost, server: &ServerKey, directory: &str, query: &str) -> Vec<String> {
     if host.is_live() {
         if !search_matches_scope(host, server, directory) {
@@ -284,8 +327,11 @@ fn searched_files(host: &dyn MentionsHost, server: &ServerKey, directory: &str, 
         }
         return search.files().iter().map(|p| shown_path(p)).collect();
     }
-    if query.trim().is_empty() || query.chars().any(char::is_whitespace) {
+    if query.chars().any(char::is_whitespace) {
         return Vec::new();
+    }
+    if query.is_empty() {
+        return top_level(&host.mentions().file_index);
     }
     host.mentions().local_paths(query, FILE_LIMIT)
 }
@@ -344,9 +390,9 @@ pub fn mention_items_shared(host: &dyn MentionsHost) -> Rc<[Item]> {
     let sessions_stamp = (stamp.sessions, stamp.projects, stamp.tabs_version);
     let (live_files, fixture_files) = if host.is_live() {
         if search_matches_scope(host, &server, &directory) {
-            (Some((m.search.files_query(), m.search.files_root(), m.search.files().len())), None)
+            (Some((m.search.files_query(), m.search.files_root(), m.search.files().len(), m.search.files_phase())), None)
         } else {
-            (Some(("", None, 0)), None)
+            (Some(("", None, 0, search::Phase::Loading)), None)
         }
     } else {
         (None, Some((m.paths_version(), m.file_index.len())))
@@ -360,8 +406,8 @@ pub fn mention_items_shared(host: &dyn MentionsHost) -> Rc<[Item]> {
         let cache = m.cache.borrow();
         let cache_stamped = |k: &ItemsKey| stamped && k.context_stamp != (0, 0, 0);
         let files_match = |files: &FilesKey| {
-            if let Some((fq, root, len)) = live_files {
-                files.matches_live(fq, root, len)
+            if let Some((fq, root, len, phase)) = live_files {
+                files.matches_live(fq, root, len, phase)
             } else if let Some((ver, len)) = fixture_files {
                 files.matches_fixture(ver, len)
             } else {
@@ -417,8 +463,8 @@ pub fn mention_items_shared(host: &dyn MentionsHost) -> Rc<[Item]> {
         counts,
         stamp: sessions_stamp,
     };
-    let files = if let Some((fq, root, len)) = live_files {
-        FilesKey::Live { query: fq.to_owned(), root: root.cloned(), len }
+    let files = if let Some((fq, root, len, phase)) = live_files {
+        FilesKey::Live { query: fq.to_owned(), root: root.cloned(), len, phase }
     } else {
         let (version, len) = fixture_files.unwrap_or((0, 0));
         FilesKey::Fixture { version, len }
@@ -581,7 +627,17 @@ fn context_items(host: &dyn MentionsHost, key: &ItemsKey, sessions: Vec<Item>, p
         .filter(|p| !key.recent.contains(p))
         .map(|p| file_item(&p, false));
     let needle = lower_query(&key.query);
-    let mut items: Vec<Item> = if needle.is_empty() {
+    let mut items: Vec<Item> = if key.query.is_empty() {
+        // A bare `@` lists what the board does: what is attached and the folder's files and folders.
+        // Once the folder has answered with nothing to list (it is empty or couldn't be read), the
+        // helpers follow, so they can still be found.
+        let listed = |item: &&Item| matches!(item.kind, Kind::Attachment | Kind::File | Kind::Reference);
+        let mut bare: Vec<Item> = prepared.iter().map(|(item, _)| item).filter(listed).cloned().chain(searched).collect();
+        if !bare.iter().any(is_entry) && folder_phase(host) != search::Phase::Loading {
+            bare.extend(prepared.iter().map(|(item, _)| item).filter(|item| item.kind == Kind::Agent).cloned());
+        }
+        bare
+    } else if needle.is_empty() {
         prepared.iter().map(|(item, _)| item.clone()).chain(sessions).chain(searched).collect()
     } else {
         let objects: Vec<&[Target]> = prepared.iter().map(|(_, t)| &t[..]).collect();

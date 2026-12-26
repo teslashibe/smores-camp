@@ -1,10 +1,10 @@
 //! The grid's painted overlays: finished-command marks in the margin, the phase-locked cursor,
 //! hovered link underlines, and the input method's composition.
 
-use rune::{El, LineCap, Shape, Span, TextStyle, canvas, el, rich};
+use rune::{El, LineCap, Shape, Span, TextStyle, canvas, el, rich, text};
 use opencode_ui::palette::Pal;
 use opencode_ui::virtual_key::with_u64_key;
-use terminal::{CursorShape, TerminalSnapshot};
+use terminal::{CellFlags, CursorShape, RenderedCell, TerminalRow, TerminalSnapshot};
 
 use super::PAD_X;
 use super::hover_cache::{self, HoverSpans};
@@ -48,19 +48,45 @@ fn took(ms: u32) -> String {
     }
 }
 
+/// The cursor on its cell. A focused block is the design's (`.oc-term .cur`): solid in the
+/// cursor's colour, as wide as its cells rounded to whole points, with the character under it in
+/// the background's colour; it stays mounted, see-through, while its blink is off. A bar, an
+/// underline and an unfocused screen's hollow block are drawn as vectors. On either half of a
+/// wide character every shape covers both its cells from the first, as Ghostty draws it.
 pub(super) fn render_cursor(
     p: &Pal,
     snap: &TerminalSnapshot,
-    cell_w: f32,
-    cell_h: f32,
+    (cell_w, cell_h): (f32, f32),
+    style: TextStyle,
     focused: bool,
     lit: bool,
 ) -> El {
-    let x = f32::from(snap.cursor.col) * cell_w;
+    let row = snap.screen_rows.get(usize::from(snap.cursor.row));
+    let col = if snap.cursor.wide_tail { snap.cursor.col.saturating_sub(1) } else { snap.cursor.col };
+    let cell = row.and_then(|r| r.cells.get(usize::from(col)));
+    let cells = if snap.cursor.wide_tail { 2 } else { cell.map_or(1, |c| c.width.clamp(1, 2)) };
+    let x = f32::from(col) * cell_w;
     let y = f32::from(snap.cursor.row) * cell_h;
-    let cur_w = if snap.cursor.wide_tail { cell_w * 2.0 } else { cell_w };
+    let cur_w = f32::from(cells) * cell_w;
     let color = snap.cursor_color.to_rune();
 
+    if focused && snap.cursor.shape == CursorShape::Block {
+        let under = row.zip(cell).filter(|_| lit).and_then(|(row, cell)| under_cursor(row, cell, style));
+        return el()
+            .key("terminal-cursor")
+            // The caret a reader follows is the screen's text selection; this draws it.
+            .a11y_hidden()
+            .absolute(x, y)
+            .size(cur_w.round(), cell_h)
+            .fill(if lit { color } else { color.alpha(0.0) })
+            // The character drawn again over the block stays inside it, so a glyph that reaches
+            // past its cells never paints over its neighbour.
+            .clip_soft(0.0)
+            .children(under.map(|(ch, st)| text(ch).font(st).color(snap.bg.to_rune())))
+            .instant_changes()
+            .transition(rune::Transition::none())
+            .inert();
+    }
     let mut shape = Shape::new();
     if !focused || snap.cursor.shape == CursorShape::HollowBlock {
         if !focused || lit {
@@ -93,12 +119,8 @@ pub(super) fn render_cursor(
                     color,
                 );
             }
-            CursorShape::Block | CursorShape::HollowBlock => {
-                shape = shape.fill(
-                    vec![[0.0, 0.0], [cur_w, 0.0], [cur_w, cell_h], [0.0, cell_h]],
-                    color.alpha(0.42),
-                );
-            }
+            // A focused block is the solid box above; a hollow one took the first branch.
+            CursorShape::Block | CursorShape::HollowBlock => {}
         }
     }
 
@@ -111,6 +133,21 @@ pub(super) fn render_cursor(
         .instant_changes()
         .transition(rune::Transition::none())
         .inert()
+}
+
+/// The character in the cursor's cell (a wide one's first) and the style the grid draws it in;
+/// `None` on a blank cell.
+fn under_cursor(row: &TerminalRow, cell: &RenderedCell, style: TextStyle) -> Option<(String, TextStyle)> {
+    let ch = row.cell_string(cell);
+    if ch.trim().is_empty() || cell.flags.contains(CellFlags::INVISIBLE) {
+        return None;
+    }
+    let mut st = style;
+    if cell.flags.contains(CellFlags::BOLD) {
+        st.weight = 700.0;
+    }
+    st.italic = cell.flags.contains(CellFlags::ITALIC);
+    Some((ch, st))
 }
 
 /// The composition over the cells from the cursor on, on the terminal's background so the cells

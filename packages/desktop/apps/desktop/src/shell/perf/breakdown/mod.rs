@@ -732,7 +732,7 @@ fn deps_bytes(deps: &Vec<crate::plugin_host::cx::Dep>) -> usize {
             | Dep::Flyout(_)
             | Dep::AnyDialog
             | Dep::SideWidth
-            | Dep::Narrow
+            | Dep::Narrow | Dep::WindowInsets
             | Dep::Locale
             | Dep::ReducedMotion
             | Dep::HostWindowCount

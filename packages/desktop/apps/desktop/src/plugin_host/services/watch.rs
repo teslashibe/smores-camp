@@ -382,16 +382,7 @@ fn observe_payload(app: &App, plugin: &str, name: &str) -> Data {
         "I18n.Changed" | "App.LocaleChanged" => Data::String(opencode_i18n::locale().id().to_owned()),
         "App.ReducedMotionChanged" => Data::Bool(*app.appearance_state.reduced_motion),
         "App.VisibilityChanged" => Data::Bool(super::app_meta::window_visible(app)),
-        "App.RouteChanged" => {
-            let r = super::app::current_route_info(app);
-            map([
-                ("kind", Data::String(r.kind)),
-                ("server", r.server.map_or(Data::Nil, Data::String)),
-                ("sessionId", r.session_id.map_or(Data::Nil, Data::String)),
-                ("directory", r.directory.map_or(Data::Nil, Data::String)),
-                ("settingsPage", r.settings_page.map_or(Data::Nil, Data::String)),
-            ])
-        },
+        "App.RouteChanged" => super::app::route_data(app),
         "Server.Connected" => Data::Bool(app.live() && !crate::reconnect::down(app)),
         "ctx.FocusChanged" => Data::Bool(!app.plugins.window_blurred.get()),
         #[cfg(not(target_arch = "wasm32"))]

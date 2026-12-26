@@ -361,6 +361,10 @@ pub fn settings_section(s: &App, p: &Pal) -> El {
         "record-glitches",
         "Rewind",
         &format!("Keep the last minute of the window. {} freezes it so you can step back to what you didn't like and send it to the session.", crate::keymap::Bind::Rewind.label()),
-        crate::settings::switch(p, "record-glitches-switch", on).on_press(|s: &mut App| s.change_settings(|st| st.record_glitches = !st.record_glitches)),
+        crate::settings::switch(p, "record-glitches-switch", on).on_press(|s: &mut App| {
+            // The section stays for the rest of the visit, so the switch keeps its focus.
+            crate::settings::pages::experimental::step_developer(s, crate::settings::pages::experimental::DeveloperEvent::Switched);
+            s.change_settings(|st| st.record_glitches = !st.record_glitches);
+        }),
     )]))
 }

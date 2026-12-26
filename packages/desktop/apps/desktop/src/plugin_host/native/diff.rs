@@ -188,7 +188,8 @@ impl binding::Service for DiffServiceHost {
     }
 }
 
-fn ensure_loaded_for_summary(app: &App, sid: &str) {
+// pagekind: the session header's "N files changed" button asks through this too.
+pub(crate) fn ensure_loaded_for_summary(app: &App, sid: &str) {
     let should = match crate::files::split::ready_module(app) {
         Some(m) => !(m.diff_has_session)(app, sid),
         None => !crate::files::split::is_failed(app),

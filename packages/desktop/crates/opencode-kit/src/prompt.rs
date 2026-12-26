@@ -44,6 +44,11 @@ pub struct Prompt {
     /// Write-only environment secrets attached to this prompt (`metadata.secrets`, names + scopes only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<model::AttachedSecret>,
+    /// Permission rules the prompt's session runs on top of its agent's (a `Permission.Ruleset`):
+    /// a new session starts with them (`permissions` on `POST /api/session`) and an existing one
+    /// gets each it lacks before immediate or queued admission (`Server::add_session_rules`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_permissions: Option<Value>,
 }
 
 /// MIME type used by OpenCode for directory mentions and path-referenced folders

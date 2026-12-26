@@ -78,7 +78,7 @@ pub fn providers(app: &App) -> Vec<PanelRegistration> {
             // A transient panel's tabs leave the strip once its `list` no longer names them;
             // a dormant plugin cannot answer `list`, so never mark it transient until it runs.
             let transient = p.running() && c.panels.iter().any(|c| c.spec.transient == Some(true));
-            Some(PanelRegistration::new(intern(&p.manifest.id), order, pane(c.panels.first().and_then(|f| f.spec.pane)), transient))
+            Some(PanelRegistration { default_width: c.panels.iter().find_map(|c| c.spec.width).map(|w| w as f32), ..PanelRegistration::new(intern(&p.manifest.id), order, pane(c.panels.first().and_then(|f| f.spec.pane)), transient) })
         })
         .collect()
 }

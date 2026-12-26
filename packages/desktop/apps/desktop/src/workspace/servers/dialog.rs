@@ -517,12 +517,12 @@ pub fn view(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
     let v = machine::view(state);
     let k = &kit(p);
     let token = |name: &str, fallback| session_view::palette::token(p.dark, name).unwrap_or(fallback);
-    let label = |words: &str| text(words.to_owned()).font(rune::TextStyle::new(13.0, 530.0).lh(16.0)).color(p.text);
-    let hint = |words: &str| text(words.to_owned()).font(rune::TextStyle::new(13.0, 440.0).lh(20.0)).color(p.muted).wrap();
+    let label = |words: &str| text(words.to_owned()).font(rune::TextStyle::new(13.0, 500.0).lh(16.0)).color(p.text);
+    let hint = |words: &str| text(words.to_owned()).font(rune::TextStyle::new(13.0, 400.0).lh(20.0)).color(p.muted).wrap();
     let error_text = v.error.as_ref().map(error_words);
     let error = error_text.as_deref().map(|words| {
         text(words.to_owned())
-            .font(rune::TextStyle::new(11.0, 440.0).lh(16.0))
+            .font(rune::TextStyle::new(11.0, 400.0).lh(16.0))
             .color(token("state-fg-danger", p.danger))
             .wrap()
             .role("alert")
@@ -565,7 +565,7 @@ pub fn view(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
         body = body.child(
             row().key("dialog-server-notice").role("status").w_full().gap(8.0).items_start().px(12.0).py(10.0).radius(6.0).border(1.0, p.border).border_layout().fill(p.layer1)
                 .child(el().my(2.0).child(icon(crate::plugin_host::icons::resolve("", "lock"), 12.0).color(p.icon_muted)))
-                .child(text(t!("dialog.server.signedOut")).font(rune::TextStyle::new(13.0, 440.0).lh(20.0)).color(p.text).wrap().grow(1.0).shrink().min_w(0.0)),
+                .child(text(t!("dialog.server.signedOut")).font(rune::TextStyle::new(13.0, 400.0).lh(20.0)).color(p.text).wrap().grow(1.0).shrink().min_w(0.0)),
         );
     }
     let invalid = v.error.is_some();
@@ -605,7 +605,7 @@ pub fn view(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
     };
     let switch = crate::widgets::button(other, ButtonVariant::GhostMuted).disabled(v.disabled).on_press(move |s: &mut App, tx: &mut Tx| dispatch(s, Event::MethodChanged(next), tx)).build(k).key("dialog-server-method");
     // `ConnectMethodSwitch class="-mt-4"` (`servers/connect/dialog.tsx:205-209`): 8 under the fields, not 24.
-    body = body.child(row().key("server-connect-method").w_full().min_h(28.0).mt(-16.0).gap(4.0).center_y().wrap().child(text(prompt).font(rune::TextStyle::new(13.0, 440.0).lh(20.0)).color(p.faint)).child(switch));
+    body = body.child(row().key("server-connect-method").w_full().min_h(28.0).mt(-16.0).gap(4.0).center_y().wrap().child(text(prompt).font(rune::TextStyle::new(13.0, 400.0).lh(20.0)).color(p.faint)).child(switch));
     let title = match state.target {
         Target::Add => t!("dialog.server.add.title"),
         Target::Edit(_) => t!("dialog.server.edit.title"),
@@ -621,7 +621,7 @@ pub fn view(s: &App, p: &Pal, cx: &rune::Cx<App>) -> Vec<El> {
     let submit = crate::widgets::button(submit_label, ButtonVariant::Contrast).disabled(v.disabled).on_press(|s: &mut App, tx: &mut Tx| submit_form(s, tx)).build(k).key("dialog-server-submit");
     // The clip goes on a child: on the card it would clip the card's own shadow too.
     let card = col().w_full().clip_rounded(12.0)
-        .child(row().key("dialog-server-header").w_full().padding(16.0).center_y().child(text(title).role("heading").level(2).font(rune::TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04)).color(p.text)))
+        .child(row().key("dialog-server-header").w_full().padding(16.0).center_y().child(text(title).role("heading").level(2).font(rune::TextStyle::new(13.0, 500.0).lh(16.0)).color(p.text)))
         // `divider-v2`: a 1 point rule drawn at half its height (`scaleY(0.5)`).
         .child(rune::hairline(p.q.border_strong).w_full())
         .child(col().key("dialog-server-body").w_full().min_w(0.0).px(16.0).pt(16.0).pb(8.0).child(body))

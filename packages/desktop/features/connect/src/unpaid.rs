@@ -20,7 +20,7 @@ use crate::ui::{self, BODY, BODY_MED, DIALOG_CLOSE, Fit};
 use crate::{ConnectHost, Modal, ModalEvent};
 
 /// Header title (`dialog.tsx` / `unpaid.tsx:87`): `15px`, `530`, `-0.13px`.
-const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(16.0).tracking(-0.13);
+const TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(16.0);
 
 /// Featured provider order (`unpaid.tsx:19`): OpenCode, then top providers. Go connects through
 /// the OpenCode connection, so it is not featured (`#65466`).

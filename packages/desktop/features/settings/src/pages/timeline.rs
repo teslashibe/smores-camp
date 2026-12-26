@@ -1,7 +1,8 @@
-//! Settings › Preferences › Timeline (`settings/general/general.tsx`'s Timeline section,
+//! Settings › Advanced › Timeline (`settings/general/general.tsx`'s Timeline section,
 //! `settings/timeline-detail.tsx` and `.css`): Timeline detail, a five-stop scale over the
 //! presets with what the chosen one does, and Advanced, each activity's visibility, Group and
-//! Collapse; Timeline width; Background activity; and Changed files.
+//! Collapse; Timeline width; Background activity; and Changed files. setprefsfix: on Advanced
+//! (`more.rs`) since DesktopSettingsPrefs leaves the section out of Preferences.
 
 use opencode_i18n::{key, t};
 use opencode_ui::focus::FocusExt;
@@ -16,9 +17,9 @@ use crate::host::SettingsHost;
 use crate::preferences::{self, PreferenceKey, PreferencePage, PreferenceRow, RowDescription};
 use crate::{BackgroundActivity, Choice as _, TimelineWidth, change_settings, list, neutral_lift, switch};
 
-const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const LINE: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-const LINE_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
+const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const LINE: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+const LINE_MED: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
 const STOPS: usize = PRESETS.len();
 
 /// What the section keeps while Settings is open.
@@ -62,13 +63,13 @@ const fn timeline_switch(
     get: fn(&crate::Settings) -> bool,
     write: fn(&mut crate::Settings, bool),
 ) -> PreferenceRow {
-    PreferenceRow::switch(PreferencePage::General, PreferenceKey::new(target, control), title, description, get, write).section(TIMELINE)
+    PreferenceRow::switch(PreferencePage::More, PreferenceKey::new(target, control), title, description, get, write).section(TIMELINE)
 }
 
 /// Static descriptors for the Timeline section's choice and switch rows (shared with `search::index`).
 pub(crate) const PREFERENCES: &[PreferenceRow] = &[
     PreferenceRow::choice::<TimelineWidth>(
-        PreferencePage::General,
+        PreferencePage::More,
         PreferenceKey::new("settings-timeline-width", "settings-timeline-width-select"),
         key!("settings.timeline.row.width.title"),
         RowDescription::Static(key!("settings.timeline.row.width.description")),
@@ -78,7 +79,7 @@ pub(crate) const PREFERENCES: &[PreferenceRow] = &[
     .section(TIMELINE)
     .keywords("column line length measure narrow focused comfortable wide readability"),
     PreferenceRow::choice::<BackgroundActivity>(
-        PreferencePage::General,
+        PreferencePage::More,
         PreferenceKey::new("settings-background-activity", "settings-background-activity-select"),
         key!("settings.timeline.row.backgroundActivity.title"),
         RowDescription::Static(key!("settings.timeline.row.backgroundActivity.description")),
@@ -90,7 +91,7 @@ pub(crate) const PREFERENCES: &[PreferenceRow] = &[
     timeline_switch("settings-fold-user-messages", "fold-user-switch", key!("settings.timeline.row.foldUserMessages.title"), key!("settings.timeline.row.foldUserMessages.description"), |s| s.fold_user, |x, on| x.fold_user = on)
         .keywords("fold collapse long messages prompts read more")
         .label_static(),
-    timeline_switch("settings-show-turn-diffs", "turn-diffs-switch", key!("settings.timeline.row.turnDiffs.title"), key!("settings.timeline.row.turnDiffs.description"), |s| s.turn_diffs, |x, on| x.turn_diffs = on),
+    timeline_switch("settings-show-turn-diffs", "turn-diffs-switch", key!("settings.timeline.row.turnDiffs.title"), key!("settings.timeline.row.turnDiffs.description"), |s| s.turn_diffs, |x, on| x.turn_diffs = on).label_static(),
     timeline_switch("settings-wrap-code-blocks", "wrap-code-blocks-switch", key!("settings.timeline.row.wrapCodeBlocks.title"), key!("settings.timeline.row.wrapCodeBlocks.description"), |s| s.wrap_code_blocks, |x, on| x.wrap_code_blocks = on)
         .keywords("code wrap lines horizontal scroll")
         .label_static(),
@@ -100,7 +101,7 @@ pub(crate) const PREFERENCES: &[PreferenceRow] = &[
     // A reveal needs this machine's file manager: the browser build has none.
     #[cfg(not(target_arch = "wasm32"))]
     PreferenceRow::choice::<crate::FileLinks>(
-        PreferencePage::General,
+        PreferencePage::More,
         PreferenceKey::new("settings-file-links", "settings-file-links-select"),
         key!("rune.settings.timeline.row.fileLinks.title"),
         RowDescription::Static(key!("rune.settings.timeline.row.fileLinks.description")),
@@ -211,7 +212,8 @@ fn scale<H: SettingsHost + 'static>(p: &Pal, at: Option<usize>, value_text: &str
     let marker = opencode_ui::palette::token(p.dark, if p.dark { "grey-700" } else { "grey-500" }).unwrap_or(p.icon_faint);
     let grey300 = opencode_ui::palette::token(p.dark, "grey-300").unwrap_or(p.switch_thumb);
     let accent = p.bg_accent.mix(Color::WHITE, 0.1);
-    let dots = (0..STOPS).fold(row().key("stops").pin(Some(-4.0), Some(-3.0), Some(-4.0), None).h(8.0).justify_between(), |r, i| {
+    // The stops reach 4 past each end of the track, so they are pinned beside it, not inside it.
+    let dots = (0..STOPS).fold(row().key("stops").pin(Some(4.0), Some(10.0), Some(4.0), None).h(8.0).justify_between(), |r, i| {
         r.child(el().size(8.0, 8.0).radius(4.0).fill(if at.is_some_and(|at| i <= at) { accent } else { marker }))
     });
     let track = el()
@@ -220,8 +222,7 @@ fn scale<H: SettingsHost + 'static>(p: &Pal, at: Option<usize>, value_text: &str
         .h(2.0)
         .radius(1.0)
         .fill(track_bg)
-        .child(el().key("progress").pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(frac).radius(1.0).fill(accent))
-        .child(dots);
+        .child(el().key("progress").pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(frac).radius(1.0).fill(accent));
     let thumb = at.map(|_| {
         row()
             .key("thumb-lane")
@@ -252,7 +253,7 @@ fn scale<H: SettingsHost + 'static>(p: &Pal, at: Option<usize>, value_text: &str
         .h(28.0)
         .on_drag(|s: &mut H, g: &mut Drag, tx: &mut Tx| drag_scale(s, g, tx))
         .on_key(|s: &mut H, ev: &KeyEvent, tx: &mut Tx| key_scale(s, ev, tx))
-        .child(row().key("timeline-detail-scale").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(track).children(thumb))
+        .child(row().key("timeline-detail-scale").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).child(track).child(dots).children(thumb))
 }
 
 fn set_stop(s: &mut dyn SettingsHost, at: usize) {

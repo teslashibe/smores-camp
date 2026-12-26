@@ -4,10 +4,10 @@ use opencode_i18n::t;
 use opencode_kit::model::{GoActionKind, GoProduct, GoWindow};
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
-use opencode_ui::style::{UI, UI_MED, dock_w};
+use opencode_ui::style::{UI, UI_MED};
 use rune::{El, LocalTime, Span, Tx, col, icon, row, text};
 use rune_theme_opencode::icons as ic;
-use session_view::composer::submit_surface;
+use session_view::composer::{composer_w, submit_surface};
 use session_view::turn_errors::{date_time, month_day, short_time};
 
 use crate::pickers::PickerHost as _;
@@ -200,7 +200,7 @@ pub(crate) fn tray(s: &App, p: &Pal, session_id: &str) -> Option<El> {
         .key("session-go-limit-tray")
         .role("status")
         .w_full()
-        .max_w(dock_w())
+        .max_w(composer_w())
         .mb(-TUCK)
         .pl(12.0)
         .pr(6.0)
@@ -256,7 +256,7 @@ pub(crate) fn tray(s: &App, p: &Pal, session_id: &str) -> Option<El> {
                 .key("session-go-limit-message")
                 .font(UI.features("\"tnum\""))
                 .color(p.muted)
-                .spans(vec![Span::new(0, title.len()).weight(530.0).color(p.text)])
+                .spans(vec![Span::new(0, title.len()).weight(500.0).color(p.text)])
                 .truncate_fade()
                 .grow(1.0)
                 .shrink()

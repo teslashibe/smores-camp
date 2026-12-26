@@ -1,11 +1,13 @@
 //! Virtualized diff viewer, state, and in-diff search backed by [`rune_kit::diff`].
 
+pub mod board;
 pub mod find;
 pub(crate) mod highlight;
 pub mod overview;
 pub mod state;
 pub mod view;
 
+pub use board::BoardDiff;
 pub use find::DiffFind;
 pub use overview::{BandKind, DiffOverview, OverviewBand, OverviewTick, RAIL_W, RailEvent, RailMode};
 pub use state::{ACTIVE_FULL_TEXT_BYTES, DiffDocState, ExpandMode, PreparedDiffDoc, SharedFileDiffs};

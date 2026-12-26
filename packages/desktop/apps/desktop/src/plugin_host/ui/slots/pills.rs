@@ -193,16 +193,6 @@ fn titlebar_pills(app: &App, p: &Pal, vertical: bool, always_only: bool) -> Vec<
     out
 }
 
-/// True when any running plugin contributes `titlebar.end` or a `TitlebarItem` with `alwaysInTitlebar`.
-pub fn has_persistent_titlebar_items(app: &App) -> bool {
-    let plugins = rune::Tracked::untracked(&app.plugins);
-    plugins.running().any(|(_, p)| {
-        let c = p.half.contribs.borrow();
-        c.slots.iter().any(|s| s.spec.at == opencode_plugin_spec::SlotName::TitlebarEnd)
-            || c.titlebar_items.iter().any(|t| t.spec.always_in_titlebar == Some(true))
-    })
-}
-
 /// Titlebar items at the trailing end of the horizontal titlebar row (`WindowTitlebar::trailing`),
 /// including narrow windows regardless of tab layout (`shell.tsx:61`, `titlebar.tsx:1049-1053`).
 /// In wide side tabs and the inbox, they belong in the sidebar's footer ([`sidebar_items`]).

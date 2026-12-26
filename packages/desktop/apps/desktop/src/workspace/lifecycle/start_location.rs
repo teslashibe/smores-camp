@@ -167,7 +167,9 @@ pub(crate) fn forget_server(app: &mut App, server: &ServerKey) {
 /// Whether connecting or resyncing a stream should request `GET /api/location` for the server's
 /// default directory. Skips while explicitly resting on Home with no open tabs (restored
 /// `tabs: []` or closed/deleted to empty, with no explicit launch target or pending deep link)
-/// so the managed sidecar's home folder is not resolved and unarchived in the sidebar.
+/// so the managed sidecar's home folder is not resolved and unarchived in the sidebar. A plugin's
+/// page that takes the empty window (open, or the `landing_page` the landing opens) rests the
+/// same way: New session asks for the folder when it is pressed.
 pub(crate) fn should_ask_on_connect(s: &App) -> bool {
     if *s.route != crate::Route::Home
         || s.window.is_settings()
@@ -183,7 +185,7 @@ pub(crate) fn should_ask_on_connect(s: &App) -> bool {
     {
         return true;
     }
-    !*s.gestures.home_open
+    !*s.gestures.home_open && !crate::plugin_host::ui::pages::rests(s)
 }
 
 /// Drops any queued `new_session` retry for the current server, then asks the server the turn

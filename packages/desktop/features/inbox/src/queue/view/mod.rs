@@ -23,7 +23,7 @@ use super::machine::Queue;
 pub use reveal::RowReveals;
 use row::{queue_row, row_state};
 
-const LABEL: rune::TextStyle = rune::TextStyle::new(11.0, 530.0).lh(14.0).tracking(0.05);
+const LABEL: rune::TextStyle = rune::TextStyle::new(11.0, 500.0).lh(14.0);
 /// Four rows show; more scroll, with half a row peeking.
 const ROW_H: f32 = 33.0;
 const MAX_LIST_H: f32 = 148.0;

@@ -395,6 +395,8 @@ pub fn provider_display_name(group: &str, integration_id: Option<&str>) -> Strin
 pub fn account_name(provider_id: &str, group: &str, integration_id: Option<&str>, free: bool) -> String {
     match account_of_str(provider_id, integration_id, free) {
         "console" => opencode_i18n::t!("model.presets.account.console").to_owned(),
+        // popover: the S’more picker heads the free models as its board does.
+        "free" if view::groups::on() => opencode_i18n::t!("rune.camp.popover.free").to_owned(),
         "free" => opencode_i18n::t!("model.presets.account.free").to_owned(),
         _ => provider_display_name(group, integration_id),
     }

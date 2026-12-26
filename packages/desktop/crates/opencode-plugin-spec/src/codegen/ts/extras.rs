@@ -99,10 +99,13 @@ pub(super) fn emit_slot_props_map(o: &mut Out, c: &Contract) {
         ("HomeSlotProps", "server?: string; directory?: string;"),
         ("DraftSlotProps", "server?: string; directory?: string;"),
         ("MessageFooterSlotProps", "sessionId: string; messageId: string; model?: string; provider?: string; inputTokens: number; outputTokens: number; reasoningTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number; steps: number; completed: boolean;"),
+        ("SessionEmptySlotProps", "sessionId: string; kind?: \"leader\" | \"member\"; width: number; height: number;"),
         ("MessageMenuSlotProps", "sessionId: string; messageId: string; role: string; text: string;"),
         ("SidebarSlotProps", "server?: string; directory?: string;"),
         ("ComposerBeforeSlotProps", "server?: string; directory?: string; sessionId?: string; draft: boolean;"),
+        ("ComposerReplaceSlotProps", "server?: string; directory?: string; sessionId?: string; draft: boolean;"),
         ("ComposerToolbarSlotProps", "server?: string; directory?: string; sessionId?: string; compact: boolean;"),
+        ("MainPageSlotProps", "server?: string; directory?: string; width: number; height: number; param?: string;"),
     ];
     for (name, body) in DEFS {
         o.line(&format!("interface {name} {{ {body} }}"));
@@ -122,11 +125,14 @@ pub(super) fn emit_slot_props_map(o: &mut Out, c: &Contract) {
                 "home.main" => "HomeSlotProps",
                 "new-session.composer.after" => "DraftSlotProps",
                 "session.message.footer" => "MessageFooterSlotProps",
+                "session.empty" => "SessionEmptySlotProps",
                 "session.message.menu" => "MessageMenuSlotProps",
                 "sidebar.section" | "sidebar.header" | "sidebar.footer" => "SidebarSlotProps",
                 "composer.before" => "ComposerBeforeSlotProps",
+                "composer.replace" => "ComposerReplaceSlotProps",
                 "composer.toolbar" => "ComposerToolbarSlotProps",
                 "titlebar.end" => "WindowEdgeSlotProps",
+                "main.page" => "MainPageSlotProps",
                 _ => "SlotProps",
             };
             o.line(&format!("    \"{}\": {mapped};", v.value));

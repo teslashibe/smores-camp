@@ -29,12 +29,12 @@ const REPL_INPUT_KEY: &str = "plugin-inspector-repl-input";
 const CLOSE_BTN_KEY: &str = "plugin-inspector-close";
 
 const VERSION: TextStyle = UI_SMALL.mono();
-const BADGE_TXT: TextStyle = TextStyle::new(11.0, 530.0).lh(14.0);
-const METRIC_LABEL: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
-const METRIC_VAL: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0).mono().features("'tnum' 1");
+const BADGE_TXT: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
+const METRIC_LABEL: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
+const METRIC_VAL: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).mono().features("'tnum' 1");
 const MONO: TextStyle = UI_SMALL.mono().lh(18.0);
-const MONO_SMALL: TextStyle = TextStyle::new(11.0, 530.0).lh(16.0).mono().features("'tnum' 1");
-const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
+const MONO_SMALL: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0).mono().features("'tnum' 1");
+const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
 pub(crate) static PLUGIN_INSPECTOR: opencode_kernel::Slot<InspectorSlot> = opencode_kernel::Slot::new();
 

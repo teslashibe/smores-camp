@@ -37,6 +37,9 @@ pub(crate) mod layer {
 
     use super::key_band;
 
+    /// Plugin guide tips, under every other layer: a composer list, picker or menu that opens over
+    /// a tip covers it, so the overlay drawn on top is the one a press reaches (tourfix).
+    pub const TIPS: OverlayLayer = OverlayLayer::new("layer.tips", key_band::LOW);
     /// Narrow bottom sheets, composer pickers/popovers/menus, activity/todo panels, and home/worktree popovers.
     pub const SURFACE_POPOVER: OverlayLayer = OverlayLayer::new("layer.surface_popover", key_band::LOW);
     /// Command/file/session and project/worktree switchers.
@@ -60,6 +63,7 @@ pub(crate) mod layer {
 
     /// Every visual overlay layer inside the zoomed shell in exact bottom-to-top drawing order.
     pub const ALL: &[OverlayLayer] = &[
+        TIPS,
         SURFACE_POPOVER,
         SWITCHER,
         MEDIA_LIGHTBOX,

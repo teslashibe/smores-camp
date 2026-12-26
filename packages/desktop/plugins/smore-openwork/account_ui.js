@@ -1,7 +1,8 @@
 // The S’more account in the app: it runs the account machine (`account.js`) and the checkout
 // machine (`checkout.js`), carries out their effects, and registers what they show: Settings ›
-// S’more account, the Switch workspace dialog, the credits and plans dialog, and the
-// out-of-credits notice above the composer. `account_view.js` draws all of it.
+// S’more account, the Switch workspace dialog and the credits and plans dialog. `account_view.js`
+// draws the page and `account_dialogs.js` the dialogs. The out-of-credits notice above the
+// composer is registered by `account_dock.js`, from what `dockState()` here answers.
 //
 // What is kept on disk is the plugin's `account` store: the chosen workspace's id and the name
 // of the keychain item the model runtime reads. Neither is a secret. The device token stays in
@@ -12,74 +13,31 @@ const account = require("./account");
 const checkout = require("./checkout");
 const gateway = require("./gateway");
 const views = require("./account_view");
+const dialogs = require("./account_dialogs");
+const samples = require("./samples");
 
 const DEFAULT_ACCOUNT = { workspaceId: "", shared: "" };
+// How old the plan and credits may be when the account page is drawn before they are read again.
+const STALE_SECONDS = 10;
 
-// What the `--openwork-screen` screens show in place of a real account (headless pictures).
-const SAMPLE_WORKSPACES = [
-    { id: "larkfield", name: "Larkfield", personal: false, admin: true, people: 4 },
-    { id: "dana", name: "Dana Kim", personal: true, admin: true, people: 1 },
-];
-const SAMPLE_MODELS = [
-    { id: "grok-4-7", name: "Grok 4.7", creditsIn: 2270, creditsOut: 6800 },
-    { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", creditsIn: 1650, creditsOut: 4950 },
-    { id: "kimi-k3", name: "Kimi K3", creditsIn: 3750, creditsOut: 18750 },
-];
-const SCREENS = {
-    "settings-account": "page",
-    "settings-account-member": "page",
-    "settings-account-out": "page",
-    workspaces: "dialog",
-    credits: "dialog",
-    plans: "dialog",
-    "credits-waiting": "dialog",
-    "credits-unknown": "dialog",
-    "credits-done": "dialog",
-    "plan-done": "dialog",
-    "credits-ended": "dialog",
-    "no-credits": "dock",
-    "no-credits-member": "dock",
-    "signin-workspace": "auth",
+// Lines that name the computer, by catalog key. The key itself holds the Mac wording, as the boards
+// do ("This Mac no longer has your sign-in"); the key named here holds the same line for Windows
+// and Linux. Both are catalog lines, so both can be translated, and a later pass can give each
+// platform its own words in this one table.
+const PLATFORM_PHRASES = {
+    "account.signedOut.line": "account.signedOut.line.other",
 };
 
-function sampleBilling(admin, credits) {
-    return {
-        available: true,
-        admin,
-        canBuy: admin,
-        manageUrl: "",
-        plan: null,
-        credits,
-        used: admin ? 0 : 20000,
-        limit: admin ? null : 20000,
-        plans: [
-            { id: "pro", name: "Pro", priceCents: 1800, monthlyCredits: 20000, keepMonths: 1 },
-            { id: "pro_plus", name: "Pro Plus", priceCents: 6800, monthlyCredits: 75000, keepMonths: 2 },
-            { id: "max", name: "Max", priceCents: 20000, monthlyCredits: 225000, keepMonths: 3 },
-        ],
-        packs: [
-            { pack: 0, credits: 10000, amountCents: 1000 },
-            { pack: 1, credits: 50000, amountCents: 5000 },
-            { pack: 2, credits: 200000, amountCents: 20000 },
-        ],
-    };
-}
+// The out-of-credits notice of this window, set by `install`: see `dockState`.
+let dock = null;
 
-function sampleAccount(admin, credits) {
-    const workspaces = SAMPLE_WORKSPACES.map((w, i) => (i === 0 ? Object.assign({}, w, { admin }) : w));
-    return {
-        phase: "ready",
-        attempt: 1,
-        workspaces,
-        workspace: workspaces[0],
-        billing: { phase: "ready", data: sampleBilling(admin, credits) },
-        models: SAMPLE_MODELS,
-        refused: "",
-        turns: [],
-    };
-}
-
-// `deps`: { session, screen, changed, readOnboarding, updateOnboarding, signIn }.
+// `deps`: { session, screen, draw, changed, readOnboarding, updateOnboarding, signIn }. `screen` is
+// the forced screen's name, "" on a live run; `draw` is init.js's, which hands each page, dialog
+// and notice to the module the screen table names for it.
+//
+// It returns the account as the screen modules use it: `camp.account`, and `screen.props.account`
+// on the "settings", "account" and "dock" hooks. Its members are listed where it is built, at the
+// end of `install`.
 function install(ctx, deps) {
     const Store = ctx.GetService("Store");
     const Dialog = ctx.GetService("Dialog");
@@ -88,13 +46,15 @@ function install(ctx, deps) {
     const Process = ctx.GetService("Process");
     const Models = ctx.GetService("Models");
     const Sessions = ctx.GetService("Sessions");
-    const Commands = ctx.GetService("Commands");
     const Toast = ctx.GetService("Toast");
     const I18n = ctx.GetService("I18n");
+    const App = ctx.GetService("App");
 
     const session = deps.session;
     const changed = deps.changed;
     const screen = deps.screen || "";
+    // On a forced screen, the account part of its sample (samples.js): which screen and what opens.
+    let shown = null;
     const store = Store.Value("account", DEFAULT_ACCOUNT);
     const api = cloud.create(session);
     const env = {
@@ -106,6 +66,9 @@ function install(ctx, deps) {
     let buying = checkout.start();
     // The row picked in Switch workspace, until Switch or Cancel.
     let choice = "";
+    // Credits by workspace id for the Switch workspace list, read as the dialog opens. The chosen
+    // workspace's own come from its billing figures.
+    let creditsById = {};
     let waitHandle = null;
     let disposed = false;
 
@@ -127,6 +90,11 @@ function install(ctx, deps) {
 
     function billingData() {
         return state.phase === "ready" && state.billing.phase === "ready" ? state.billing.data : null;
+    }
+
+    // A catalog line that names the computer, in this platform's words.
+    function platformText(key) {
+        return env.t(App.Platform !== "macos" && PLATFORM_PHRASES[key] ? PLATFORM_PHRASES[key] : key);
     }
 
     function openLink(url) {
@@ -154,6 +122,7 @@ function install(ctx, deps) {
             if (buying.phase !== "closed" && (next.phase !== "ready" || next.attempt !== state.attempt)) {
                 buy({ type: "close" });
             }
+            if (next.phase === "out") creditsById = {};
             state = next;
             changed.Fire();
         }
@@ -162,7 +131,9 @@ function install(ctx, deps) {
         }
     }
 
+    let billingAt = 0;
     async function readBilling(effect) {
+        billingAt = Date.now();
         const res = await api.billing(effect.workspaceId);
         if (disposed) return;
         await send(
@@ -268,7 +239,7 @@ function install(ctx, deps) {
         await session.signOut();
         if (disposed) return;
         deps.updateOnboarding({ account: "none", email: "", name: "", userId: "" });
-        Toast.Success(env.t("account.signedOut.title"), env.t("account.signedOut.line"));
+        Toast.Success(env.t("account.signedOut.title"), platformText("account.signedOut.line"));
         await signedOut();
     }
 
@@ -293,7 +264,7 @@ function install(ctx, deps) {
 
     function runBuy(effect) {
         if (effect.type === "close") {
-            if (Dialog.IsOpen("buy")) {
+            if (Dialog.IsOpen("buy") || Dialog.IsOpen("plans")) {
                 Dialog.Close();
             }
             return;
@@ -336,7 +307,7 @@ function install(ctx, deps) {
                 const res = await api.checkout(workspaceId, effect.checkoutId);
                 if (disposed) return;
                 buy(res.ok
-                    ? { type: "status", attempt: effect.attempt, status: res.status, credits: res.credits }
+                    ? { type: "status", attempt: effect.attempt, status: res.status, credits: res.credits, receipt: res.receipt }
                     : { type: "status", attempt: effect.attempt, reason: res.reason });
             });
         } else if (effect.type === "refresh") {
@@ -360,7 +331,13 @@ function install(ctx, deps) {
         // `DesktopCredits` opens on the middle pack; the plan list opens on the current plan.
         const first = kind === "plan" ? (data.plan ? data.plan.id : "") : (data.packs[1] || data.packs[0]).pack;
         buy({ type: "open", kind, choice: first });
-        Dialog.Open("buy");
+        Dialog.Open(buyDialogId());
+    }
+
+    // The plans list and the credits list are one dialog under two names, so each is announced by
+    // its own title.
+    function buyDialogId() {
+        return buying.kind === "plan" ? "plans" : "buy";
     }
 
     function openWorkspaces() {
@@ -368,6 +345,74 @@ function install(ctx, deps) {
         choice = state.phase === "ready" ? state.workspace.id : "";
         changed.Fire();
         Dialog.Open("workspaces");
+        task.spawn(readCredits);
+    }
+
+    function closeWorkspaces() {
+        if (Dialog.IsOpen("workspaces")) Dialog.Close();
+    }
+
+    // A workspace's credits for the Switch workspace list, or null while S’more has not said.
+    function creditsOf(workspaceId) {
+        if (state.phase === "ready" && state.workspace.id === workspaceId) {
+            const data = billingData();
+            if (data) return data.available ? data.credits : null;
+        }
+        return Object.prototype.hasOwnProperty.call(creditsById, workspaceId) ? creditsById[workspaceId] : null;
+    }
+
+    // Reads the credits of the workspaces in the list, one at a time, while the dialog is open.
+    async function readCredits() {
+        if (screen || (state.phase !== "ready" && state.phase !== "choosing")) return;
+        const attempt = state.attempt;
+        for (const workspace of state.workspaces) {
+            if (state.phase === "ready" && state.workspace.id === workspace.id) continue;
+            const res = await api.billing(workspace.id);
+            if (disposed || state.attempt !== attempt || !Dialog.IsOpen("workspaces")) return;
+            // A workspace that cannot be read shows no figure. A lost sign-in is the account
+            // machine's to find, on its own next read.
+            if (!res.ok && res.reason === "signed_out") return;
+            creditsById = Object.assign({}, creditsById, { [workspace.id]: res.ok && res.billing.available ? res.billing.credits : null });
+            changed.Fire();
+        }
+    }
+
+    // Switch workspace: a row picked, and Switch pressed.
+    function chooseWorkspace(id) {
+        choice = id;
+        changed.Fire();
+    }
+
+    function confirmWorkspace() {
+        const id = choice;
+        closeWorkspaces();
+        if (id) {
+            task.spawn(() => pick(id));
+        }
+    }
+
+    function openBilling() {
+        const data = billingData();
+        openLink((data && data.manageUrl) || `${session.origin}/app/settings/billing`);
+    }
+
+    // The cloud's People and roles, and its Security page.
+    function openPeople() {
+        openLink(`${session.origin}/app/settings`);
+    }
+
+    function openSecurity() {
+        openLink(`${session.origin}/app/settings/security`);
+    }
+
+    // The out-of-credits notice's Buy credits: the account page, then the credits dialog over it.
+    function buyFromNotice() {
+        Layout.OpenSettings("account");
+        task.defer(() => {
+            if (!disposed) {
+                openBuy("credits");
+            }
+        });
     }
 
     // ── What it registers ────────────────────────────────────────────────────────────────────
@@ -382,6 +427,28 @@ function install(ctx, deps) {
         description: env.t("account.page.line"),
         icon: "workspace",
         render(view) {
+            return deps.draw("settings", "settings-account", view, { account: handle }, () => pageToday.render(view));
+        },
+    });
+    // The host has no word for a settings page opening, so the page asks as it is drawn, and again
+    // as the window gets the person's attention back (`ctx.FocusChanged`, below): figures older than
+    // STALE_SECONDS are read again, and a payment made in the browser or by someone else shows
+    // without a restart. One case is left to the host: a page chosen again inside open Settings is
+    // drawn from the host's cache and fires no `App.RouteChanged`, so nothing here hears of it.
+    function freshen() {
+        if (screen || disposed || state.phase !== "ready") return;
+        if (Date.now() - billingAt < STALE_SECONDS * 1000) return;
+        billingAt = Date.now();
+        task.defer(() => task.spawn(() => send({ type: "refresh" })));
+    }
+    // Settings is open on this page. The host names a plugin's page `<plugin id>.<page id>`.
+    function onAccountPage() {
+        const route = App.Route();
+        return route.kind === "settings" && route.settingsPage === `${ctx.id}.account`;
+    }
+    const pageToday = {
+        render(view) {
+            freshen();
             const st = deps.readOnboarding();
             const person = st.account === "in" ? { name: st.name || "", email: st.email || "" } : null;
             return view.Memo("smore-account-page", `${version()}:${st.account}:${st.email}:${st.name}`, () =>
@@ -393,69 +460,41 @@ function install(ctx, deps) {
                     switchWorkspace: view.Handler(openWorkspaces),
                     changePlan: view.Handler(() => openBuy("plan")),
                     buyCredits: view.Handler(() => openBuy("credits")),
-                    openPeople: view.Handler(() => openLink(`${session.origin}/app/settings`)),
-                    openBilling: view.Handler(() => {
-                        const data = billingData();
-                        openLink((data && data.manageUrl) || `${session.origin}/app/settings/billing`);
-                    }),
-                    openSecurity: view.Handler(() => openLink(`${session.origin}/app/settings/security`)),
+                    openPeople: view.Handler(openPeople),
+                    openBilling: view.Handler(openBilling),
+                    openSecurity: view.Handler(openSecurity),
                 }),
             );
         },
-    });
+    };
 
+    // The dialogs. `account_dialogs.js` draws what is inside each, through the screen table.
     ctx.AddDialog({
         id: "workspaces",
         title: env.t("workspaces.title"),
         size: "normal",
         render(view) {
-            if (state.phase !== "ready" && state.phase !== "choosing") return null;
-            const workspaces = state.workspaces;
-            return view.Memo("smore-workspaces-dialog", `${version()}:${choice}`, () =>
-                views.workspacesDialog(env, { workspaces, choice }, {
-                    select: (id) =>
-                        view.Handler(() => {
-                            choice = id;
-                            changed.Fire();
-                        }),
-                    cancel: view.Handler(() => Dialog.Close()),
-                    confirm: view.Handler(() => {
-                        const id = choice;
-                        Dialog.Close();
-                        if (id) {
-                            task.spawn(() => pick(id));
-                        }
-                    }),
-                }),
-            );
+            return deps.draw("account", "workspaces", view, { dialog: "workspaces", account: handle }, null);
         },
     });
 
-    ctx.AddDialog({
-        id: "buy",
-        title: env.t("buy.credits.title"),
-        size: "normal",
-        onDismiss() {
-            buy({ type: "dismissed" });
-        },
-        render(view) {
-            const data = billingData();
-            if (buying.phase === "closed" || !data || state.phase !== "ready") return null;
-            const workspace = state.workspace.name;
-            const email = deps.readOnboarding().email || "";
-            return view.Memo("smore-buy-dialog", version(), () =>
-                views.buyDialog(env, { state: buying, data, workspace, email }, {
-                    select: (id) => view.Handler(() => buy({ type: "select", choice: id })),
-                    proceed: view.Handler(() => buy({ type: "continue", current: data.plan ? data.plan.id : "" })),
-                    reopen: view.Handler(() => buy({ type: "reopen" })),
-                    check: view.Handler(() => buy({ type: "check" })),
-                    billing: view.Handler(() => openCloud("billing")),
-                    again: view.Handler(() => buy({ type: "again" })),
-                    close: view.Handler(() => buy({ type: "close" })),
-                }),
-            );
-        },
-    });
+    // The plans list and the credits list: one dialog under two ids, each named as its forced
+    // screens are (`plans`, `credits`).
+    function addBuyDialog(id, title, name) {
+        ctx.AddDialog({
+            id,
+            title: env.t(title),
+            size: "normal",
+            onDismiss() {
+                buy({ type: "dismissed" });
+            },
+            render(view) {
+                return deps.draw("account", name, view, { dialog: "buy", account: handle }, null);
+            },
+        });
+    }
+    addBuyDialog("buy", "buy.credits.title", "credits");
+    addBuyDialog("plans", "buy.plan.title", "plans");
 
     // A model call S’more turned down for credits: 402 (no credits, or the person's limit) or
     // 403 (the model needs a plan), on a session that runs on the S’more provider.
@@ -464,33 +503,30 @@ function install(ctx, deps) {
         return found.lastErrorStatus === 402 || found.lastErrorStatus === 403 ? found.lastErrorStatus : 0;
     }
 
-    ctx.AddSlot({
-        id: "no-credits",
-        at: "composer.before",
-        order: 1,
-        render(view, props) {
-            if (state.phase !== "ready") return null;
-            if (SCREENS[screen] !== "dock") {
-                const found = props.sessionId ? Sessions.Get(props.sessionId) : null;
-                const status = refusal(found);
-                if (!status || !account.blocked(state, status)) return null;
-            }
-            const data = billingData();
-            const model = { workspace: state.workspace.name, canBuy: data ? data.canBuy : state.workspace.admin };
-            return view.Memo("smore-no-credits-dock", `${version()}:${model.workspace}:${model.canBuy}`, () =>
-                views.noCredits(env, model, {
-                    otherModel: view.Handler(() => Commands.Run("model")),
-                    buyCredits: view.Handler(() => {
-                        Layout.OpenSettings("account");
-                        task.defer(() => {
-                            if (!disposed) {
-                                openBuy("credits");
-                            }
-                        });
-                    }),
-                }),
-            );
-        },
+    // The out-of-credits notice shows above this session's composer: S’more turned its last call
+    // down for credits, or a forced screen shows the notice.
+    function noticeFor(sessionId) {
+        if (state.phase !== "ready") return false;
+        if (shown && shown.kind === "dock") return true;
+        const status = refusal(sessionId ? Sessions.Get(sessionId) : null);
+        return Boolean(status && account.blocked(state, status));
+    }
+
+    // What `dockState()` answers for this window, read as it is asked.
+    dock = () => {
+        const data = billingData();
+        return {
+            version: version(),
+            workspace: state.phase === "ready" ? state.workspace.name : "",
+            canBuy: data ? data.canBuy : state.phase === "ready" && state.workspace.admin,
+            shows: noticeFor,
+            // The whole notice as the slot draws it: through the screen table to `account_dock.js`.
+            render: (view, props) => deps.draw("dock", "no-credits", view, Object.assign({}, props, { account: handle }), null),
+        };
+    };
+    const ownDock = dock;
+    ctx.Disposing.Connect(() => {
+        if (dock === ownDock) dock = null;
     });
 
     // A session on a S’more model changed. A turn that ended has spent credits, so they are
@@ -517,6 +553,23 @@ function install(ctx, deps) {
         }
     });
 
+    // The window has the person's attention again, most often on the way back from the browser,
+    // where the paying and the Billing page are. A checkout that is waiting is asked about at once,
+    // not at the end of its three seconds: its answer reads the figures again when it was paid. With
+    // no checkout open, the account page reads its figures again.
+    ctx.FocusChanged.Connect((focused) => {
+        if (!focused || screen || disposed) return;
+        if (buying.phase === "waiting") {
+            // No timer means the question is on its way already.
+            if (waitHandle == null) return;
+            task.cancel(waitHandle);
+            waitHandle = null;
+            buy({ type: "tick", attempt: buying.attempt });
+        } else if (onAccountPage()) {
+            freshen();
+        }
+    });
+
     ctx.AddCommand({
         id: "account",
         title: env.t("command.account"),
@@ -536,51 +589,95 @@ function install(ctx, deps) {
         },
     });
 
-    // Sets up a sample account for a `--openwork-screen` picture. Answers what kind of screen
-    // it is ("page", "dialog", "dock", "auth"), or "" for a screen that is not the account's.
-    function showScreen(name, signedInScreen) {
-        const kind = SCREENS[name] || "";
-        if (!kind && !signedInScreen) return "";
-        const member = name.endsWith("-member");
-        if (name === "settings-account-out") {
+    // Sets up the sample account of a forced screen: `spec` is the `account` part of its sample
+    // (samples.js), null for a screen with no account behind it. All of it stays in this window.
+    function showSample(spec) {
+        shown = spec;
+        if (!spec) return;
+        if (spec.state === "out") {
             state = account.start();
-        } else if (name === "signin-workspace") {
-            state = { phase: "choosing", attempt: 1, workspaces: SAMPLE_WORKSPACES };
+        } else if (spec.state === "choosing") {
+            state = { phase: "choosing", attempt: 1, workspaces: samples.WORKSPACES };
         } else {
-            state = sampleAccount(!member, kind === "dock" ? 0 : 2000);
+            state = samples.readyAccount(spec.admin, spec.credits);
         }
-        if (kind === "page") {
+        if (spec.buying) buying = spec.check ? checkout.step(spec.buying, { type: "check" })[0] : spec.buying;
+        // What this screen's board prints that the sample account does not hold (account_dialogs.js).
+        const board = dialogs.sampleFor(screen) || {};
+        if (board.names && state.workspaces) {
+            state = Object.assign({}, state, { workspaces: state.workspaces.map((w) => (board.names[w.id] ? Object.assign({}, w, { name: board.names[w.id] }) : w)) });
+        }
+        if (board.balance != null && state.phase === "ready") {
+            state = Object.assign({}, state, { billing: { phase: "ready", data: Object.assign({}, state.billing.data, { credits: board.balance }) } });
+        }
+        if (board.credits) creditsById = board.credits;
+        if (spec.buying && board.choice !== undefined) buying = Object.assign({}, buying, { choice: board.choice });
+        if (spec.buying && board.receipt) buying = Object.assign({}, buying, { receipt: board.receipt });
+        if (spec.open === "page") {
             task.defer(() => !disposed && Layout.OpenSettings("account"));
-        } else if (name === "workspaces") {
+        } else if (spec.open === "workspaces") {
             task.defer(() => !disposed && openWorkspaces());
-        } else if (kind === "dialog") {
-            const plan = name.startsWith("plan");
-            buying = { phase: "pick", attempt: 1, kind: plan ? "plan" : "credits", choice: plan ? "" : 1, error: "" };
-            if (name === "credits-waiting" || name === "credits-unknown") {
-                buying = { phase: "unknown", attempt: 1, kind: "credits", choice: 1, checkoutId: "sample", url: "" };
-                if (name === "credits-waiting") buying = checkout.step(buying, { type: "check" })[0];
-            } else if (name === "credits-done") {
-                buying = { phase: "done", attempt: 1, kind: "credits", choice: 1, credits: 50000, total: 52000 };
-            } else if (name === "plan-done") {
-                buying = { phase: "done", attempt: 1, kind: "plan", choice: "pro_plus", credits: 75000, total: 77000 };
-            } else if (name === "credits-ended") {
-                buying = { phase: "ended", attempt: 1, kind: "credits", choice: 1 };
-            }
-            task.defer(() => !disposed && Dialog.Open("buy"));
+        } else if (spec.open === "buy") {
+            task.defer(() => !disposed && Dialog.Open(buyDialogId()));
         }
-        return kind;
     }
 
-    return {
+    // The account, for the modules that draw it.
+    const handle = {
+        // The account machine's state (account.js): phase "out", "loading", "choosing", "ready" or
+        // "failed", and when ready: workspaces, workspace, billing, models.
         state: () => state,
+        // The billing data when it is read (plan, credits, plans, packs, canBuy ...), else null.
+        billing: billingData,
         // The models S’more offers this workspace, for lists that name models.
         models: () => (state.phase === "ready" && state.models ? state.models : []),
+        // The checkout machine's state (checkout.js): phase "closed", "pick", "waiting", "unknown",
+        // "done", "ended" ..., kind "credits" or "plan", choice.
+        buying: () => buying,
+        // The row picked in Switch workspace.
+        choice: () => choice,
+        // A workspace's credits for the Switch workspace list, or null while S’more has not said.
+        creditsOf,
+        // On a forced screen, the `account` part of its sample (samples.js); null on a live run.
+        sample: () => shown,
+        // True when the out-of-credits notice belongs above this session's composer.
+        noticeFor,
+        // Changes when anything here or the language does: a memo's version.
+        version,
+        // The plugin's own words and numbers: text(key, args) and num(value).
+        text: env.t,
+        num: env.num,
         signedIn,
         signedOut,
         signOut,
         pick,
+        // Asks the account machine again: after a failed read, and for fresh credits.
+        retry: () => send({ type: "retry" }),
+        refresh: () => send({ type: "refresh" }),
+        // Opens the Sign in dialog.
+        signIn: () => deps.signIn(),
+        // The S’mores cloud in the browser: openCloud(page) with "home", "people", "billing" or
+        // "security", and openLink(url) for one of S’more's own links.
         openCloud,
-        showScreen,
+        openLink,
+        openBilling,
+        openPeople,
+        openSecurity,
+        // The account page asks as it is drawn: figures older than a few seconds are read again.
+        freshen,
+        // Switch workspace: opens the dialog, picks a row, switches to the picked row, and closes
+        // the dialog with nothing changed.
+        openWorkspaces,
+        chooseWorkspace,
+        confirmWorkspace,
+        closeWorkspaces,
+        // The plans and credits dialog: openBuy("plan" or "credits") opens it, and buy(event) sends
+        // the checkout machine one of its events ({ type: "select", choice }, "continue", "reopen",
+        // "check", "again", "close").
+        openBuy,
+        buy,
+        buyFromNotice,
+        showSample,
         workspacePicker: (view, onPicked) =>
             state.phase === "choosing"
                 ? views.workspacePicker(env, state.workspaces, (id) =>
@@ -590,8 +687,18 @@ function install(ctx, deps) {
                     }),
                 )
                 : null,
-        text: env.t,
     };
+    return handle;
 }
 
-module.exports = { install };
+// The out-of-credits notice above the composer, for `account_dock.js`, which registers its slot:
+// `{ version, workspace, canBuy, shows(sessionId), render(view, props) }`, read as it is asked.
+// `version` is a memo's version, `workspace` the chosen workspace's name ("" while there is none),
+// `canBuy` whether this person may buy credits for it, `shows` whether the notice belongs above a
+// session's composer, and `render` what the slot drew before the move. Null before the account
+// starts.
+function dockState() {
+    return dock ? dock() : null;
+}
+
+module.exports = { install, dockState };

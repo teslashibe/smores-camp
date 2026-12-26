@@ -20,8 +20,21 @@ pub fn parse_providers(v: &Value) -> Vec<ProviderInfo> {
             id: p["id"].as_str().unwrap_or_default().to_owned(),
             name: p["name"].as_str().unwrap_or_default().to_owned(),
             integration: p["integrationID"].as_str().map(str::to_owned),
+            wants_key: p["settings"].as_object().is_some_and(|s| wants_key(s.contains_key("apiKey") || s.contains_key("headers"), s.get("baseURL").and_then(Value::as_str))),
         })
         .collect()
+}
+
+/// Whether settings with no key of their own (`keyed` false) leave a provider waiting for one:
+/// true unless `base_url` is on this computer, where a local model server asks for none.
+fn wants_key(keyed: bool, base_url: Option<&str>) -> bool {
+    if keyed {
+        return false;
+    }
+    let host = base_url.and_then(|url| url.split_once("://")).map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
+    !(host.eq_ignore_ascii_case("localhost") || host.ends_with(".localhost") || host.starts_with("127.") || host == "[::1]" || host == "0.0.0.0")
 }
 
 /// Zero-DOM streaming parser for `/api/provider` arrays (slim JSON + `Vec<ProviderInfo>` in one pass).
@@ -31,11 +44,25 @@ pub(crate) fn read_providers_array(sc: &mut JsonScanner<'_>, depth: usize) -> Re
     let mut arr = ArrWriter::start(&mut out);
     sc.read_array(depth, |sc, d| {
         let (mut id, mut name, mut integration) = (None, None, None);
+        // The provider's settings, when it has any: whether they hold a key, and its address.
+        let mut settings: Option<(bool, Option<String>)> = None;
         sc.read_opt_object(d, |sc, k, fd| {
             match k {
                 "id" => id = sc.read_opt_string(fd)?,
                 "name" => name = sc.read_opt_string(fd)?,
                 "integrationID" => integration = sc.read_opt_string(fd)?,
+                "settings" => {
+                    let (mut keyed, mut base_url) = (false, None);
+                    let object = sc.read_opt_object(fd, |sc, k, sd| {
+                        match k {
+                            "baseURL" => base_url = sc.read_opt_string(sd)?.map(Cow::into_owned),
+                            "apiKey" | "headers" => { keyed = true; sc.skip_value(sd)? }
+                            _ => sc.skip_value(sd)?,
+                        }
+                        Ok(())
+                    })?;
+                    settings = object.then_some((keyed, base_url));
+                }
                 _ => sc.skip_value(fd)?,
             }
             Ok(())
@@ -48,6 +75,7 @@ pub(crate) fn read_providers_array(sc: &mut JsonScanner<'_>, depth: usize) -> Re
             id: id.map(Cow::into_owned).unwrap_or_default(),
             name: name.map(Cow::into_owned).unwrap_or_default(),
             integration: integration.map(Cow::into_owned),
+            wants_key: settings.is_some_and(|(keyed, base_url)| wants_key(keyed, base_url.as_deref())),
         });
         Ok(())
     })?;

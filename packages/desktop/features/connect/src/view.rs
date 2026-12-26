@@ -19,8 +19,8 @@ use crate::ui::{self, BODY, BODY_MED, Fit};
 use crate::{AuthHost, ConnectHost, Open};
 
 /// The search dialog's title and description (`#64882`): 13 on a 20 line.
-const TITLE: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const DESCRIPTION: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+const TITLE: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const DESCRIPTION: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 /// The integrations the list offers, in the TUI's groups: connected first (popular order, then
 /// alphabetical), then the remaining popular ones in their order, then the rest by name. MCP

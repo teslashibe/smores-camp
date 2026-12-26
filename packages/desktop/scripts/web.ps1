@@ -574,11 +574,12 @@ fs.writeFileSync(path.join(nextDir, 'split-manifest.json'), JSON.stringify(manif
     if ($LASTEXITCODE) { throw "web-warm failed ($LASTEXITCODE)" }
   }
   # The fonts the page fetches before Frame 0 (EAGER_FONT_URLS), after Frame 1 (LATE_FONTS),
-  # and when a terminal attaches (TERMINAL_FONTS): OpenMono/Inter faces ship as WOFF2 from
-  # apps/web/fonts/, while optional on-demand CommitMono OTF cuts and licenses come from desktop.
+  # and when a terminal attaches (TERMINAL_FONTS): OpenMono, Inter, Geist, Geist Mono and Funnel
+  # Display faces ship as WOFF2 from apps/web/fonts/, while the IBM Plex Mono TTF cuts, optional
+  # on-demand CommitMono OTF cuts and licenses come from desktop.
   New-Item -ItemType Directory -Force (Join-Path $next 'fonts') | Out-Null
   Copy-Item (Join-Path $root 'apps/web/fonts/*') (Join-Path $next 'fonts') -Include '*.woff2'
-  Copy-Item (Join-Path $root 'apps/desktop/assets/fonts/*') (Join-Path $next 'fonts') -Include 'CommitMono-*.otf', '*-LICENSE.txt', 'OpenMono-OFL.txt'
+  Copy-Item (Join-Path $root 'apps/desktop/assets/fonts/*') (Join-Path $next 'fonts') -Include 'CommitMono-*.otf', 'IBMPlexMono-*.ttf', '*-LICENSE.txt', 'OpenMono-OFL.txt'
   # The spell checker's Hunspell dictionaries (SCOWL's en_US, wooorm/dictionaries `dictionary-en`), fetched when a field first checks.
   New-Item -ItemType Directory -Force (Join-Path $next 'spell') | Out-Null
   Copy-Item (Join-Path $root 'apps/web/spell/*') (Join-Path $next 'spell') -Include '*.aff', '*.dic', '*.LICENSE.txt'
@@ -1049,10 +1050,10 @@ console.log(`web brotli: ${count} files, ${raw} -> ${packed} bytes`);
     $spellBrBytes = & $sizeOf (Join-Path $next 'spell.wasm.br')
     $terminalRawBytes = & $sizeOf (Join-Path $next 'terminal.wasm')
     $terminalBrBytes = & $sizeOf (Join-Path $next 'terminal.wasm.br')
-    $eagerFontFiles = @('InterVariable.woff2', 'OpenMono-Regular.woff2', 'OpenMono-Bold.woff2')
+    $eagerFontFiles = @('InterVariable.woff2', 'OpenMono-Regular.woff2', 'OpenMono-Bold.woff2', 'GeistVariable.woff2', 'FunnelDisplayVariable.woff2')
     [int64]$eagerWoff2Bytes = 0
     foreach ($f in $eagerFontFiles) { $eagerWoff2Bytes += & $sizeOf (Join-Path $next "fonts/$f") }
-    $lazyFontFiles = @('OpenMono-Italic.woff2', 'OpenMono-Icons.woff2')
+    $lazyFontFiles = @('OpenMono-Italic.woff2', 'GeistMonoVariable.woff2', 'OpenMono-Icons.woff2')
     [int64]$lazyWoff2Bytes = 0
     foreach ($f in $lazyFontFiles) { $lazyWoff2Bytes += & $sizeOf (Join-Path $next "fonts/$f") }
     $iconItems = @(Get-ChildItem -LiteralPath (Join-Path $next 'icons') -Filter $(if ($emitBrotli) { '*.json.br' } else { '*.json' }) -File -ErrorAction SilentlyContinue)

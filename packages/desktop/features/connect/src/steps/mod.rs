@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use opencode_ui::focus::FocusExt;
 use rune::{El, TextStyle, Tx, col, icon, row, spacer, text};
 #[allow(deprecated)]
-use rune_kit::{ButtonSize, ButtonVariant};
+use rune_kit::{ButtonVariant};
 use rune_theme_opencode::icons as ic;
 use opencode_kit::integration::MethodKind;
 use opencode_kit::model::Model;
@@ -27,9 +27,9 @@ use crate::ui::{self, BODY, BODY_MED};
 use crate::ConnectHost;
 
 /// Console device code digit (`console.tsx:34`, `#63829`): `font-mono text-[28px] font-[530]`.
-const CODE_DIGIT: TextStyle = TextStyle::new(28.0, 530.0).mono().lh(32.0);
+const CODE_DIGIT: TextStyle = TextStyle::new(28.0, 500.0).mono().lh(32.0);
 /// `ConsoleStart` heading (`providers/connect/dialog.tsx:1000`, `opencode#66850`): `text-[15px] font-[530] leading-5 tracking-[-0.13px]`.
-const START_TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+const START_TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 pub(super) const CONSOLE_URL: &str = "https://opencode.ai/console";
 
 /// Which step the inputs belong to: a new one starts them empty.
@@ -75,7 +75,7 @@ pub(crate) fn connection_groups_ref<'a>(host: &'a dyn ConnectHost, id: &str) -> 
         .map(Cow::Borrowed)
         .collect();
     if infos.is_empty() && models.iter().any(|m| m.provider() == id) {
-        infos.push(Cow::Owned(ProviderInfo { id: id.to_owned(), name: crate::provider_name(host, id), integration: None }));
+        infos.push(Cow::Owned(ProviderInfo { id: id.to_owned(), name: crate::provider_name(host, id), integration: None, wants_key: false }));
     }
     infos
         .into_iter()
@@ -260,7 +260,6 @@ fn build_console_start_layout(p: &Pal, sign_in_btn: El, api_key_btn: Option<El>)
 #[allow(deprecated)]
 fn console_start<H: ConnectHost + 'static>(p: &Pal, sign_in: usize, api_key: Option<usize>) -> El {
     let sign_in_btn = ui::button(opencode_i18n::t!("provider.connect.console.start.signIn"), ButtonVariant::Contrast)
-        .size(ButtonSize::Large)
         .on_press(move |s: &mut H, tx: &mut Tx| input(s, Input::MethodSelected(sign_in), tx))
         .build(&kit(p))
         .key("console-sign-in")

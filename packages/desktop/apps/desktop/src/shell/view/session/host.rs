@@ -549,6 +549,10 @@ impl session_view::TimelineHost for App {
         let _paused = rune::tracked::Paused::new();
         tool_open::action(self, p, session, call)
     }
+    // timeline: Camp's rows (the plan's card, faces, calls allowed once) are `session::timeline::camp_rows`.
+    fn camp_rows(&self) -> Option<&dyn session_view::activity::call_row::CampRows> {
+        Some(self)
+    }
     fn changed_file_actions(&self, p: &palette::Pal, session: &str, file: session_view::ChangedFile, row: &str) -> Option<rune::El> {
         tool_open::file_actions(self, p, session, file, row)
     }

@@ -133,14 +133,18 @@ fn with_header_plugins<R>(s: &App, f: impl FnOnce(&HeaderPluginsEntry) -> R) -> 
     })
 }
 
+/// Camp's header draws neither the context ring nor the Session details trigger: no board has
+/// them. Both stay reachable from their commands, and plugins' `session.header` slots still draw.
+const CAMP_DRAWS: bool = false;
+
 /// Whether the native header trigger should render for bundled (or `--plugin-dir` dev) plugin `id`:
 /// returns `false` when the plugin is disabled, unavailable (`--no-plugins` or unbooted storybook
 /// stage), overridden by a non-dev user/override plugin (`Tier::Override | Tier::User`), errored
 /// or untrusted, or when the plugin itself registered a live/recorded `session.header` JS slot.
 fn native_enabled(s: &App, id: &str) -> bool {
     match id {
-        "context" => with_header_plugins(s, |e| e.context_on),
-        "details" => with_header_plugins(s, |e| e.details_on),
+        "context" => CAMP_DRAWS && with_header_plugins(s, |e| e.context_on),
+        "details" => CAMP_DRAWS && with_header_plugins(s, |e| e.details_on),
         _ => compute_native_enabled(rune::Tracked::untracked(&s.plugins).as_ref(), id),
     }
 }

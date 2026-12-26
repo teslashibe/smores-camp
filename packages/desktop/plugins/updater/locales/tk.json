@@ -4,7 +4,7 @@
   "action.checking": "Barlamak …",
   "action.downloading": "Ingüklemek …",
   "action.installRestart": "Guruň we täzeden açyň",
-  "action.download": "OpenCode-y ýükläp al",
+  "action.download": "Camp-i ýükläp al",
   "action.installing": "Gurmak …",
   "toast.installed.description": "{{version}} wersiýasy gurnaldy. OpenCode programmasyny indiki gezek açanyňyzda şu wersiýa işlär.",
   "toast.latest.title": "Döwrebap",

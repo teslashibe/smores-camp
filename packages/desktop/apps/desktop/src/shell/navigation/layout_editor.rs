@@ -20,7 +20,7 @@ use crate::view::{UI, UI_MED, UI_SMALL};
 pub const OVERLAY_ID: &str = "dialog.navigation_layout";
 const TITLE_FONT: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 const LANE_HEAD: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
-const SUB_META: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const SUB_META: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 pub fn open(s: &mut App, tx: &mut Tx) {
     let initial = s.settings.new_navigation.row_layout.clone().unwrap_or_else(RowLayout::default_custom);

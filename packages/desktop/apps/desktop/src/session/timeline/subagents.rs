@@ -278,6 +278,10 @@ impl SubagentsHost for App {
         self.kernel.slots.get(&SUBAGENT_FAILURES).contains(self.server_scope(), id)
     }
 
+    fn in_activity(&self, id: &str) -> bool {
+        !super::squad::is_helper(self, id)
+    }
+
     fn subagent_failures_untracked(&self) -> Option<&SubagentFailures> {
         Some(self.kernel.slots.untracked(&SUBAGENT_FAILURES))
     }
@@ -530,6 +534,7 @@ impl Feature<App> for SubagentsFeature {
     }
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
+        super::squad::register(builder);
         // Neither has a `/name` in Desktop (`use-session-commands.tsx:476-482`, `session-identity-header.tsx`).
         builder.add_command(
             CommandEntry::<App>::from_key(

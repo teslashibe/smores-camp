@@ -12,7 +12,8 @@ use opencode_i18n::t;
 use opencode_kernel::{Feature, KernelBuilder, Slot};
 use opencode_kit::servers::ServerKey;
 use opencode_ui::palette::{Elevate as _, Pal};
-use opencode_ui::style::{UI, UI_MED, dock_w};
+use opencode_ui::style::{UI, UI_MED};
+use session_view::composer::composer_w;
 use rune::{El, Tx, col, row, text};
 use serde_json::Value;
 use session_view::composer::{RADIUS, composer_fill, submit_surface};
@@ -132,7 +133,7 @@ pub(crate) fn panel(p: &Pal) -> El {
         .key("session-free-limit")
         .role("status")
         .w_full()
-        .max_w(dock_w())
+        .max_w(composer_w())
         .corners([RADIUS; 4])
         .box_shadow(Pal::ring_out(p.bg_base))
         .fill(composer_fill(p))

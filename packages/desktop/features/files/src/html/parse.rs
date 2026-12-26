@@ -19,11 +19,11 @@ const MAX_TABLE_COLS: usize = 32;
 const MAX_LIST_DEPTH: usize = 8;
 const MAX_QUOTE_DEPTH: usize = 6;
 
-const BODY: TextStyle = TextStyle::new(14.0, 440.0).lh(22.0);
-const CODE_BLOCK: TextStyle = TextStyle::new(12.5, 440.0).mono().lh(19.0);
+const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
+const CODE_BLOCK: TextStyle = TextStyle::new(12.5, 400.0).mono().lh(19.0);
 const TABLE_HEAD: TextStyle = TextStyle::new(13.0, 600.0).lh(19.0);
-const TABLE_CELL: TextStyle = TextStyle::new(13.0, 440.0).lh(19.0);
-const CAPTION: TextStyle = TextStyle::new(13.0, 530.0).lh(18.0);
+const TABLE_CELL: TextStyle = TextStyle::new(13.0, 400.0).lh(19.0);
+const CAPTION: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
 
 #[derive(Clone, Copy)]
 enum ListKind {

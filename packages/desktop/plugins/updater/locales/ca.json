@@ -4,7 +4,7 @@
   "action.checking": "S'està comprovant…",
   "action.downloading": "S'està baixant…",
   "action.installRestart": "Instal·leu i reinicieu",
-  "action.download": "Baixa l’OpenCode",
+  "action.download": "Baixa el Camp",
   "action.installing": "S'està instal·lant…",
   "toast.installed.description": "S’ha instal·lat la versió {{version}}. S’executarà la propera vegada que obriu l’OpenCode.",
   "toast.latest.title": "Estàs al dia",

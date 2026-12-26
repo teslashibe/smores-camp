@@ -4,7 +4,7 @@
   "action.checking": "Athugar…",
   "action.downloading": "Sækir…",
   "action.installRestart": "Settu upp og endurræstu",
-  "action.download": "Sækja OpenCode",
+  "action.download": "Sækja Camp",
   "action.installing": "Setur upp…",
   "toast.installed.description": "Útgáfa {{version}} er uppsett. Hún keyrir næst þegar þú opnar OpenCode.",
   "toast.latest.title": "Þú ert uppfærður",

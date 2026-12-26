@@ -3,36 +3,17 @@
 // A team member is an OpenCode agent (`camp-team-<id>` in the global config), a folder of its own, one
 // session it reports in, and one server automation per job that prompts that session on a cron.
 // This file holds the presets, the shape of the saved team and what gets written to the server.
+// `addReadyTeam(camp)` gives a profile with no team the two members every new profile starts with.
 
 const config = require("./config");
+const migration = require("./migration");
+const owners = require("./camp_owners");
 
 const AGENT_PREFIX = "camp-team-";
 const DEFAULT_TEAM = Object.freeze({ stage: "new", members: [] });
 
-// Every schedule the set-up offers is a plain cron, which the server's automations run as written.
-const SCHEDULES = Object.freeze({
-    "d-0600": { label: "Every day at 6:00 am", cron: "0 6 * * *" },
-    "wd-0600": { label: "Weekdays at 6:00 am", cron: "0 6 * * 1-5" },
-    "d-0730": { label: "Every day at 7:30 am", cron: "30 7 * * *" },
-    "wd-0730": { label: "Weekdays at 7:30 am", cron: "30 7 * * 1-5" },
-    "d-0800": { label: "Every day at 8:00 am", cron: "0 8 * * *" },
-    "wd-0800": { label: "Weekdays at 8:00 am", cron: "0 8 * * 1-5" },
-    "d-0900": { label: "Every day at 9:00 am", cron: "0 9 * * *" },
-    "wd-0900": { label: "Weekdays at 9:00 am", cron: "0 9 * * 1-5" },
-    "d-1800": { label: "Every day at 6:00 pm", cron: "0 18 * * *" },
-    "d-2000": { label: "Every day at 8:00 pm", cron: "0 20 * * *" },
-    "twice": { label: "Every day at 9:00 am and 3:00 pm", cron: "0 9,15 * * *" },
-    "hourly": { label: "Every hour", cron: "0 * * * *" },
-    "mon-0600": { label: "Mondays at 6:00 am", cron: "0 6 * * 1" },
-    "mon-0800": { label: "Mondays at 8:00 am", cron: "0 8 * * 1" },
-    "mon-0900": { label: "Mondays at 9:00 am", cron: "0 9 * * 1" },
-    "fri-0900": { label: "Fridays at 9:00 am", cron: "0 9 * * 5" },
-    "fri-1600": { label: "Fridays at 4:00 pm", cron: "0 16 * * 5" },
-    "sun-1800": { label: "Sundays at 6:00 pm", cron: "0 18 * * 0" },
-    "first-0900": { label: "The 1st of each month at 9:00 am", cron: "0 9 1 * *" },
-});
-
-const ANY_SCHEDULE = Object.freeze(["d-0900", "wd-0900", "d-1800", "twice", "hourly", "mon-0900", "fri-1600", "first-0900"]);
+// When jobs run: the schedules the set-up offers, and reading one from someone's words.
+const when = require("./camp_when");
 
 const RULES = [
     "You run scheduled jobs in this session and report here, in this folder.",
@@ -41,26 +22,47 @@ const RULES = [
     "Keep each report short, with what needs the user first.",
 ].join(" ");
 
-function job(id, title, line, on, choices, prompt) {
-    return { id, title, line, on, choices, schedule: choices[0], prompt };
+// A ready-made member's job. Every one starts off and stays off until the person turns it on, so
+// nothing that calls a model starts by itself.
+function job(id, title, line, choices, prompt) {
+    return { id, title, line, on: false, choices, schedule: choices[0], prompt };
 }
 
+// The ready-made members, in the order the board draws their cards (`DesktopAddMember`). The board
+// says Hoot books flights; a member only writes drafts, and its instructions say so.
 const PRESETS = Object.freeze([
     {
         id: "scout",
         name: "Scout",
         face: "fox",
         role: "Assistant",
-        line: "Reads your inbox and calendar and tells you what needs you",
+        line: "Handles your email, calendar and Gmail work",
         says: "Your brief will be ready at 7:30",
-        does: "You are the user’s assistant. You read their inbox and calendar and tell them what needs them.",
+        does: "You are the user’s assistant. You read their email and calendar and draft replies for them to send.",
         jobs: [
-            job("brief", "Morning brief", "What needs you today, from your inbox and calendar", true, ["wd-0730", "d-0730", "wd-0900"],
+            job("brief", "Morning brief", "What needs you today, from your inbox and calendar", ["wd-0730", "d-0730", "wd-0900"],
                 "Morning brief. From my inbox and calendar, list what needs me today: meetings with their times, messages waiting on a reply, and deadlines. Put the most urgent first and keep it to one screen."),
-            job("replies", "Reply drafts", "Answers written for you to read and send", true, ["twice", "hourly", "wd-0900"],
+            job("replies", "Reply drafts", "Answers written for you to read and send", ["twice", "hourly", "wd-0900"],
                 "Reply drafts. Find the emails that are waiting on an answer from me. Write a short draft reply to each for me to read. Do not send anything."),
-            job("meetings", "Meeting notes", "Who you’re meeting and what was said last time", false, ["wd-0800", "d-1800", "d-0730"],
+            job("meetings", "Meeting notes", "Who you’re meeting and what was said last time", ["wd-0800", "d-1800", "d-0730"],
                 "Meeting notes. For each meeting on my calendar in the next day, say who I am meeting and what was said or agreed last time, from my email and notes."),
+        ],
+    },
+    {
+        id: "hoot",
+        name: "Hoot",
+        face: "owl",
+        role: "Planner",
+        line: "Searches online, plans trips and books flights",
+        says: "Tell me where and when, I’ll plan the rest",
+        does: "You are the user’s planner. You search online and plan trips, with flights, places to stay and what to do, and write each plan in this folder for the user to read. You never book or pay for anything.",
+        jobs: [
+            job("trip", "Trip plan", "Flights, a place to stay and what to do, for each trip you list", ["mon-0800", "fri-1600", "d-0800"],
+                "Trip plan. For each trip in trips.md in this folder, search online and write a plan with flight options, places to stay and what to do each day, with links and prices. Do not book or pay for anything. If trips.md is missing, ask me where I am going and when."),
+            job("fares", "Fare watch", "Tells you when a flight you are watching changes price", ["d-0900", "hourly"],
+                "Fare watch. Check the flights listed in watch.md in this folder and tell me which prices changed since the last check, with links. Do not book anything."),
+            job("week", "Week ahead", "The travel and plans coming up this week", ["sun-1800", "mon-0800"],
+                "Week ahead. From trips.md in this folder, and my calendar if you can read it, list the travel and plans coming up this week and what is still open."),
         ],
     },
     {
@@ -72,11 +74,11 @@ const PRESETS = Object.freeze([
         says: "Lay out your shoes, I’ll plan the miles",
         does: "You are the user’s trainer. You plan their training in training-plan.md in this folder and change it when they check in.",
         jobs: [
-            job("today", "Today’s session", "The day’s run or workout, changed to fit how the last one went", true, ["d-0600", "wd-0600", "d-2000"],
+            job("today", "Today’s session", "The day’s run or workout, changed to fit how the last one went", ["d-0600", "wd-0600", "d-2000"],
                 "Today’s session. Give me today’s run or workout from training-plan.md in this folder, changed to fit how my last check-in went. If there is no plan yet, ask me for my goal race, its date and my weekly distance now."),
-            job("week", "Week plan", "Next week’s training, planned around your calendar", true, ["sun-1800", "mon-0600"],
+            job("week", "Week plan", "Next week’s training, planned around your calendar", ["sun-1800", "mon-0600"],
                 "Week plan. Plan next week’s training around my calendar and write it to training-plan.md in this folder."),
-            job("race", "Race countdown", "How many weeks are left and what to change", false, ["mon-0600", "first-0900"],
+            job("race", "Race countdown", "How many weeks are left and what to change", ["mon-0600", "first-0900"],
                 "Race countdown. Say how many weeks are left until my goal race and what to change in training-plan.md."),
         ],
     },
@@ -89,50 +91,23 @@ const PRESETS = Object.freeze([
         says: "Send me the receipts, I’ll keep the books tidy",
         does: "You keep the user’s books. You file receipts from the receipts folder here into receipts.csv and draft reminders for late invoices.",
         jobs: [
-            job("receipts", "File receipts", "Names each receipt and gives it a category", true, ["d-1800", "fri-0900", "hourly"],
+            job("receipts", "File receipts", "Names each receipt and gives it a category", ["d-1800", "fri-0900", "hourly"],
                 "File receipts. Look in the receipts folder here, and in my inbox if you can read it, for new receipts. Give each a clear name with the date, the seller and the amount, and add a line with a category to receipts.csv."),
-            job("invoices", "Late invoices", "A polite nudge drafted for each overdue invoice", true, ["fri-0900", "mon-0900", "d-0900"],
+            job("invoices", "Late invoices", "A polite nudge drafted for each overdue invoice", ["fri-0900", "mon-0900", "d-0900"],
                 "Late invoices. List the invoices that are overdue and write a polite reminder for each, for me to read and send."),
-            job("month", "Month summary", "Money in and money out for the month", false, ["first-0900", "fri-1600"],
+            job("month", "Month summary", "Money in and money out for the month", ["first-0900", "fri-1600"],
                 "Month summary. Add up money in and money out for last month from receipts.csv and my invoices, by category."),
         ],
     },
-    {
-        id: "hoot",
-        name: "Hoot",
-        face: "owl",
-        role: "Research",
-        line: "Reads what’s new on your topics and sends a digest",
-        says: "I read it all so you can skip most of it",
-        does: "You do the user’s research. You follow the topics in topics.md in this folder and write digests with links.",
-        jobs: [
-            job("digest", "Weekly digest", "What’s new on the topics you follow", true, ["mon-0800", "fri-1600", "d-0800"],
-                "Weekly digest. Read what is new on the topics in topics.md in this folder and write a digest with links. If topics.md is missing, ask me what to follow."),
-            job("watch", "Watch a page", "Tells you when a web page changes", false, ["d-0900", "hourly"],
-                "Watch a page. Check the pages listed in watch.md in this folder and tell me what changed since the last check."),
-            job("reading", "Reading list", "Short summaries of the links you save", false, ["fri-1600", "d-1800"],
-                "Reading list. Write a short summary of each new link in reading-list.md in this folder."),
-        ],
-    },
 ]);
 
-const OWN_FACES = Object.freeze([
-    { face: "deer", label: "Deer" },
-    { face: "bird", label: "Chickadee" },
-]);
+// Who a new profile's team starts with: Scout the Assistant and Hoot the Planner.
+const READY_TEAM = Object.freeze(["scout", "hoot"]);
+
+// The face of a member of the person's own making. The deer is the camp leader's.
+const OWN_FACES = Object.freeze([{ face: "bird", label: "Chickadee" }]);
 
 const OWN_EXAMPLES = Object.freeze(["Write a weekly update", "Watch competitor prices", "Remember birthdays"]);
-
-// Open-source MCP servers that run with `npx` and need no account. Each was started against the
-// server this app ships with before it was listed here.
-const TOOL_CATALOG = Object.freeze([
-    { id: "playwright", name: "Playwright", line: "Opens web pages, clicks and reads them", command: ["npx", "-y", "@playwright/mcp@latest"] },
-    { id: "chrome-devtools", name: "Chrome DevTools", line: "Drives Chrome and reads its console and network", command: ["npx", "-y", "chrome-devtools-mcp@latest"] },
-    { id: "filesystem", name: "Filesystem", line: "Reads and writes files in the camp team folder", command: ["npx", "-y", "@modelcontextprotocol/server-filesystem"], folder: true },
-    { id: "memory", name: "Memory", line: "Keeps notes between jobs", command: ["npx", "-y", "@modelcontextprotocol/server-memory"] },
-    { id: "context7", name: "Context7", line: "Looks up current docs for code libraries", command: ["npx", "-y", "@upstash/context7-mcp"] },
-    { id: "sequential-thinking", name: "Sequential Thinking", line: "Works through a problem one step at a time", command: ["npx", "-y", "@modelcontextprotocol/server-sequential-thinking"] },
-]);
 
 function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -166,15 +141,18 @@ function titleFrom(text) {
     return `${(at > 20 ? cut.slice(0, at) : cut).replace(/[,;:]+$/, "")}…`;
 }
 
+// A job someone described. Its time is the schedule given, else the one its words say. A job
+// whose words say no time has none: it stays off until the person picks one.
 function customJob(id, text, schedule) {
     const said = String(text || "").trim();
+    const time = when.scheduleOf(schedule) ? schedule : when.parseWhen(said);
     return {
         id,
         title: titleFrom(said) || "Job",
         line: said,
-        on: true,
-        choices: ANY_SCHEDULE.slice(),
-        schedule: SCHEDULES[schedule] ? schedule : ANY_SCHEDULE[0],
+        on: Boolean(time),
+        choices: (time && when.ANY_SCHEDULE.indexOf(time) < 0 ? [time] : []).concat(when.ANY_SCHEDULE),
+        schedule: time,
         prompt: said,
         automationId: "",
     };
@@ -186,21 +164,45 @@ function nextId(prefix, taken) {
     return `${prefix}${n}`;
 }
 
+// The id the next member of the person's own making takes. `team.ownMade` counts the ones saved,
+// so a member taken off never gives its id (and so its session, see fixedSessionId) to a new one,
+// while a save the app quit in the middle of gives the same id to the next try, which then takes
+// over what that save had made instead of making it twice.
+function ownId(team) {
+    const had = (team.members || []).map((m) => /^own-(\d+)$/.exec(m.id)).filter(Boolean).map((m) => Number(m[1]));
+    return `own-${Math.max(Number(team.ownMade) || 0, ...had) + 1}`;
+}
+
+// A member of the person's own making. `spec`: { name, face, role, does, schedule, jobs, tools }.
+// `jobs` (made with customJob) wins over `schedule`, which gives the one job `does` describes.
+// `tools`, the plugins and MCP servers switched on for this member alone, goes into its
+// instructions (see systemPrompt) and nowhere else.
+// A job as it reads at its own time: a time its words name that is no longer its own is taken out
+// of its title, line and prompt, so a job made from "Every evening at 7, sum up the day" and moved
+// to Mondays at 9 reads "Sum up the day" and never runs with two times. A copy.
+function timedJob(theJob) {
+    const line = when.wordsFor(theJob.line, theJob.schedule);
+    const title = theJob.title === titleFrom(theJob.line) ? titleFrom(line) : when.wordsFor(theJob.title, theJob.schedule);
+    return Object.assign({}, theJob, { title, line, prompt: when.wordsFor(theJob.prompt, theJob.schedule) });
+}
+
 function customMember(team, spec) {
-    const id = nextId("own-", (team.members || []).map((m) => m.id));
+    const id = ownId(team);
     const said = String(spec.does || "").trim();
-    return {
+    const member = {
         id,
         preset: "",
-        name: String(spec.name || "").trim() || "Juniper",
+        name: String(spec.name || "").trim(),
         face: spec.face || OWN_FACES[0].face,
-        role: "Your own",
+        role: String(spec.role || "").trim() || "Your own",
         line: said,
         does: said,
         dir: "",
         sessionId: "",
-        jobs: [customJob("job-1", said, spec.schedule)],
+        jobs: Array.isArray(spec.jobs) && spec.jobs.length ? clone(spec.jobs) : [customJob("job-1", said, spec.schedule)],
     };
+    if (Array.isArray(spec.tools)) member.tools = spec.tools.map((t) => ({ kind: t.kind === "plugin" ? "plugin" : "mcp", name: String(t.name) }));
+    return member;
 }
 
 function normalize(raw) {
@@ -209,22 +211,21 @@ function normalize(raw) {
     return team;
 }
 
-function scheduleLabel(id) {
-    return SCHEDULES[id] ? SCHEDULES[id].label : "";
-}
-
-function scheduleOptions(theJob) {
-    const ids = (theJob.choices && theJob.choices.length ? theJob.choices : ANY_SCHEDULE).filter((id) => SCHEDULES[id]);
-    if (SCHEDULES[theJob.schedule] && ids.indexOf(theJob.schedule) < 0) ids.push(theJob.schedule);
-    return ids.map((id) => ({ value: id, label: SCHEDULES[id].label }));
-}
-
 function agentId(member) {
     return `${AGENT_PREFIX}${member.id}`;
 }
 
+// A member made with tools switched on for it alone is told to use those and no other: the app
+// cannot hold one session to some of the plugins and MCP servers, so its instructions say so.
 function systemPrompt(member) {
-    return `You are ${member.name}, a team member in S’more Camp. ${member.does} ${RULES}`;
+    // What a person typed may end without a full stop; the rules after it start a new sentence.
+    const does = String(member.does || "").trim().replace(/([^.!?])$/, "$1.");
+    const said = `You are ${member.name}, a team member in S’more Camp. ${does} ${RULES}`;
+    if (!Array.isArray(member.tools)) return said;
+    const names = member.tools.map((t) => t.name).filter(Boolean);
+    return names.length
+        ? `${said} Of the plugins and MCP servers, use only these: ${names.join(", ")}. Do not use any other plugin or MCP server.`
+        : `${said} Do not use any plugin or MCP server.`;
 }
 
 function activeJobs(member) {
@@ -236,66 +237,13 @@ function firstUp(team, now, count) {
     const rows = [];
     for (const member of team.members) {
         for (const theJob of activeJobs(member)) {
-            const at = nextRun(SCHEDULES[theJob.schedule] && SCHEDULES[theJob.schedule].cron, now);
+            const schedule = when.scheduleOf(theJob.schedule);
+            const at = when.nextRun(schedule && schedule.cron, now);
             if (at) rows.push({ member, job: theJob, at });
         }
     }
     rows.sort((a, b) => a.at - b.at);
     return rows.slice(0, count);
-}
-
-function cronField(field, min, max) {
-    if (field === "*") return null;
-    const out = [];
-    for (const part of field.split(",")) {
-        const range = part.split("-").map((n) => parseInt(n, 10));
-        const stop = range.length > 1 ? range[1] : range[0];
-        for (let n = range[0]; n <= stop; n += 1) if (n >= min && n <= max) out.push(n);
-    }
-    return out;
-}
-
-// The next local time a five-field cron of the kinds in SCHEDULES matches, or null.
-function nextRun(cron, now) {
-    if (!cron) return null;
-    const f = cron.split(" ");
-    if (f.length !== 5) return null;
-    const mins = cronField(f[0], 0, 59);
-    const hours = cronField(f[1], 0, 23);
-    const days = cronField(f[2], 1, 31);
-    const weekdays = cronField(f[4], 0, 6);
-    const at = new Date(now);
-    at.setSeconds(0, 0);
-    at.setMinutes(at.getMinutes() + 1);
-    for (let i = 0; i < 60 * 24 * 62; i += 1) {
-        if (
-            (!mins || mins.indexOf(at.getMinutes()) >= 0)
-            && (!hours || hours.indexOf(at.getHours()) >= 0)
-            && (!days || days.indexOf(at.getDate()) >= 0)
-            && (!weekdays || weekdays.indexOf(at.getDay()) >= 0)
-        ) {
-            return at.getTime();
-        }
-        at.setMinutes(at.getMinutes() + 1);
-    }
-    return null;
-}
-
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function whenLabel(at, now) {
-    const d = new Date(at);
-    const today = new Date(now);
-    const hour = d.getHours() % 12 || 12;
-    const mins = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
-    const time = `${hour}:${mins} ${d.getHours() < 12 ? "am" : "pm"}`;
-    const dayStart = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-    const gap = Math.round((dayStart(d) - dayStart(today)) / 86400000);
-    if (gap === 0) return `Today at ${time}`;
-    if (gap === 1) return `Tomorrow at ${time}`;
-    if (gap < 7) return `${DAY_NAMES[d.getDay()]} at ${time}`;
-    return `${MONTH_NAMES[d.getMonth()]} ${d.getDate()} at ${time}`;
 }
 
 const PY_SYNC_AGENTS = `
@@ -314,7 +262,13 @@ import json, os, re, sys
 
 req = json.loads(sys.stdin.read())
 home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT") or os.path.expanduser("~")
-root = os.path.join(home, "Documents", "Camp", "Team")
+# One root a profile. A team that has a folder keeps that folder's root. A team with none goes under
+# the folder set-up makes for the person ("made"), and under Documents/Camp when that could not be read.
+had = [os.path.dirname(m["dir"]) for m in req["members"] if m.get("dir")]
+made = req.get("made") or ""
+if had: root = had[0]
+elif os.path.isabs(made): root = os.path.join(made, "Team")
+else: root = os.path.join(home, "Documents", "Camp", "Team")
 dirs = {}
 used = set(m["dir"] for m in req["members"] if m.get("dir"))
 for m in req["members"]:
@@ -332,53 +286,19 @@ os.makedirs(root, exist_ok=True)
 print(json.dumps({"ok": True, "root": root, "dirs": dirs}))
 `;
 
-// A server the user already has is never replaced: the same one is switched on, and a different one
-// under the same name is added beside it. Servers written in OpenCode's older shape sit directly
-// under "mcp" and take "enabled" where the newer ones take "disabled".
-const PY_SYNC_TOOL = `
-config = payload.get("config")
-mcp = data.get("mcp")
-if mcp is None:
-    mcp = {}
-    if config: data["mcp"] = mcp
-if not isinstance(mcp, dict): raise ValueError("Unexpected mcp settings")
-native = mcp.get("servers")
-if not isinstance(native, dict) or "type" in native: native = None
-name = payload["name"]
-
-def find(key):
-    if native is not None and isinstance(native.get(key), dict): return native[key], False
-    if key not in ("servers", "timeout") and isinstance(mcp.get(key), dict): return mcp[key], True
-    return None, False
-
-def same(entry):
-    return entry.get("url") == config.get("url") and entry.get("command") == config.get("command")
-
-entry, old = find(name)
-if config and entry is not None and not same(entry):
-    n = 2
-    while find(name + "-" + str(n))[0] is not None and not same(find(name + "-" + str(n))[0]): n += 1
-    name = name + "-" + str(n)
-    entry, old = find(name)
-if entry is not None:
-    if old: entry["enabled"] = bool(payload["on"])
-    elif payload["on"]: entry.pop("disabled", None)
-    else: entry["disabled"] = True
-elif config:
-    if native is None:
-        if "servers" in mcp: raise ValueError("Unexpected mcp.servers")
-        native = mcp.setdefault("servers", {})
-    native[name] = config
-`;
-
+// Makes the team's root and a folder for each member that has none, and answers { ok, root, dirs }.
+// A team with no folder yet goes under the folder set-up makes for the person, which migration.js
+// names. The stored work folder is not used: it can be a project the person picked or cloned, and
+// a team does not belong inside one.
 async function foldersAsync(Process, members) {
-    const failure = { ok: false, error: "Couldn’t make the camp team folder in Documents" };
+    const failure = { ok: false };
     if (!Process || typeof Process.RunAsync !== "function") return failure;
     try {
+        const prep = members.some((m) => m.dir) ? null : await migration.prepareWorkspaceFolderAsync(Process, { mode: "new" });
         const out = await Process.RunAsync({
             program: "openwork-python",
             args: ["-I", "-c", PY_FOLDERS],
-            stdin: JSON.stringify({ members: members.map((m) => ({ id: m.id, name: m.name, dir: m.dir || "" })) }),
+            stdin: JSON.stringify({ made: prep && prep.ok && prep.path ? String(prep.path) : "", members: members.map((m) => ({ id: m.id, name: m.name, dir: m.dir || "" })) }),
             timeout: 30,
         });
         if (!out || !out.stdout) return failure;
@@ -393,29 +313,37 @@ function good(res) {
     return Boolean(res && res.ok);
 }
 
+// What PY_SYNC_AGENTS is given: one agent a member, and every other team agent taken out.
+function agentsPayload(team) {
+    return {
+        prefix: AGENT_PREFIX,
+        members: team.members.map((m) => ({ id: m.id, description: `${m.name}, ${m.role}: ${m.line}`.slice(0, 240), system: systemPrompt(m) })),
+    };
+}
+
 const AUTOMATIONS = "/api/experimental/automation";
 
-// Makes the saved team true on the server: agents, folders, one session a member, one automation a job.
-// Returns { ok, team, error } with the ids it was given filled into `team`.
+// Makes the saved team true on the server: agents, folders, one session a member, one automation a job
+// that is on. Returns { ok, team, error } with the ids it was given filled into `team`.
+// `env`: { Server, Process, I18n, previous (the team saved before), model, cannotRun }. `error` is
+// in the person's language, from the catalog's `add.error.*` (I18n is the window's service).
+// Call it inside `withTurn`, so two saves never run at once.
 async function applyAsync(env, input) {
     const team = clone(normalize(input));
     const Server = env.Server;
     if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) {
-        return { ok: false, team, error: "The app’s server isn’t running yet, so try again in a moment" };
+        return { ok: false, team, error: sayError(env, "server") };
     }
 
     const folders = await foldersAsync(env.Process, team.members);
-    if (!folders.ok) return { ok: false, team, error: folders.error };
+    if (!folders.ok) return { ok: false, team, error: sayError(env, "folder") };
     for (const member of team.members) member.dir = folders.dirs[member.id] || member.dir;
 
-    const saved = await config.write(env.Process, PY_SYNC_AGENTS, {
-        prefix: AGENT_PREFIX,
-        members: team.members.map((m) => ({ id: m.id, description: `${m.name}, ${m.role}: ${m.line}`.slice(0, 240), system: systemPrompt(m) })),
-    });
+    const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team));
     if (!saved.ok) return { ok: false, team, error: saved.error };
 
     // Each member has a folder of its own, which the server opens cold, so they are set up side by side.
-    const errors = await Promise.all(team.members.map((member) => syncMemberAsync(Server, member, env.model, env.cannotRun)));
+    const errors = await Promise.all(team.members.map((member) => syncMemberAsync(env, member)));
 
     // Whatever the previous team had that this one doesn't: stop its jobs and put its session away.
     // This runs even when a member couldn't be set up, so a job that was dropped never keeps running.
@@ -436,27 +364,48 @@ async function applyAsync(env, input) {
     return { ok: true, team, root: folders.root };
 }
 
+// A save's error from the catalog (`add.error.<name>` in locales/en.json).
+function sayError(env, name, args) {
+    return env.I18n ? env.I18n.T(`add.error.${name}`, args) : `add.error.${name}`;
+}
+
 // One member's session and jobs. Returns what went wrong in words, or "".
-async function syncMemberAsync(Server, member, model, cannotRun) {
+async function syncMemberAsync(env, member) {
+    const Server = env.Server;
+    const model = env.model;
+    // A new member's session id is known before the session exists, so whoever saves it first (the
+    // flow or addReadyTeam, in any window) makes the session and the rest find it, and a save the
+    // app quit in the middle of is taken over by the next one.
+    const fixed = fixedSessionId(member);
+    const assumed = Boolean(fixed) && !member.sessionId;
+    if (assumed) member.sessionId = fixed;
+    const named = member.sessionId === fixed ? fixed : "";
     if (member.sessionId) {
-        const have = await Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`);
+        // A plain request answers every refusal as status 0. A timed one keeps the 404 of a session that isn't there.
+        const have = await Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`, null, { timeout: 15 });
         if (have && have.status === 404) member.sessionId = "";
-        else if (!good(have)) return `Couldn’t reach ${member.name}’s session, so try again in a moment`;
-        else {
+        else if (!good(have)) {
+            // An id nobody confirmed is not kept.
+            if (assumed) member.sessionId = "";
+            // No answer at all is the server being away, which is no fault of this member's.
+            if (!have || !have.status) return sayError(env, "unreachable");
+            return sayError(env, "session", { name: member.name });
+        } else {
             const path = `/api/session/${Server.EncodeUri(member.sessionId)}`;
-            await Server.RequestAsync("PATCH", path, { title: member.name, archived: false });
+            await Server.RequestAsync("PATCH", path, { title: member.name, archived: false }, { timeout: 15 });
             const current = have.json && have.json.data ? have.json.data.model : null;
-            if (model && (!current || cannotRun(current.providerID, current.id))) await Server.RequestAsync("POST", `${path}/model`, { model });
+            if (model && (!current || env.cannotRun(current.providerID, current.id))) await Server.RequestAsync("POST", `${path}/model`, { model });
+            await adoptJobsAsync(Server, member);
         }
     }
     if (!member.sessionId) {
-        const made = await createSessionAsync(Server, member, model);
-        if (!made) return `Couldn’t start ${member.name}’s session, so try again in a moment`;
+        const made = await createSessionAsync(Server, member, model, named);
+        if (!made) return sayError(env, "start", { name: member.name });
         member.sessionId = made;
         for (const theJob of member.jobs) theJob.automationId = "";
     }
     for (const theJob of member.jobs) {
-        const error = await syncJobAsync(Server, member, theJob);
+        const error = await syncJobAsync(env, member, theJob);
         if (error) return error;
     }
     return "";
@@ -465,44 +414,56 @@ async function syncMemberAsync(Server, member, model, cannotRun) {
 // Moves one session off a model that is known not to run.
 async function repairModelAsync(Server, sessionId, model, cannotRun) {
     const path = `/api/session/${Server.EncodeUri(sessionId)}`;
-    const have = await Server.RequestAsync("GET", path);
+    const have = await Server.RequestAsync("GET", path, null, { timeout: 15 });
     const current = good(have) && have.json && have.json.data ? have.json.data.model : null;
     if (current && cannotRun(current.providerID, current.id)) await Server.RequestAsync("POST", `${path}/model`, { model });
 }
 
 // The agent was written to the config file a moment ago and a new folder loads it late. The session only
 // keeps the agent's name, so a short wait is enough: the agent is there long before a job first runs.
-async function createSessionAsync(Server, member, model) {
+// With `id` the server makes the session under that id, or answers the one that already has it, so
+// asking twice never makes two.
+async function createSessionAsync(Server, member, model, id) {
     for (let i = 0; i < 6; i += 1) {
         const agent = await Server.RequestAsync("GET", `/api/agent/${Server.EncodeUri(agentId(member))}`, null, { directory: member.dir, timeout: 5 });
         if (good(agent)) break;
         await task.wait(0.3);
     }
-    const made = await Server.RequestAsync("POST", "/api/session", {
+    const made = await Server.RequestAsync("POST", "/api/session", Object.assign(id ? { id } : {}, {
         title: member.name,
         agent: agentId(member),
         location: { directory: member.dir },
         metadata: { campTeam: member.id },
-    });
-    const id = good(made) && made.json && made.json.data ? made.json.data.id : "";
+    }));
+    const madeId = good(made) && made.json && made.json.data ? made.json.data.id : "";
     // A session with no model of its own runs on the server's first model, which may be one that isn't
     // connected. The member takes the model the user's own sessions run on.
-    if (id && model) await Server.RequestAsync("POST", `/api/session/${Server.EncodeUri(id)}/model`, { model });
-    return id;
+    if (madeId && model) await Server.RequestAsync("POST", `/api/session/${Server.EncodeUri(madeId)}/model`, { model });
+    return madeId;
 }
 
-async function syncJobAsync(Server, member, theJob) {
-    const schedule = SCHEDULES[theJob.schedule];
-    if (!schedule) return `${member.name}’s job ${theJob.title} has no time set`;
+async function syncJobAsync(env, member, theJob) {
+    const Server = env.Server;
+    const schedule = when.scheduleOf(theJob.schedule);
+    const failed = sayError(env, "job", { name: member.name, title: theJob.title });
+    // A job with no time yet is off and has nothing on the server to keep; one that had an
+    // automation pauses it.
+    if (!schedule) {
+        if (theJob.on) return sayError(env, "noTime", { name: member.name, title: theJob.title });
+        if (!theJob.automationId) return "";
+        const paused = await Server.RequestAsync("POST", `${AUTOMATIONS}/${Server.EncodeUri(theJob.automationId)}/pause`, null, { timeout: 15 });
+        if (paused && paused.status === 404) theJob.automationId = "";
+        return good(paused) || !theJob.automationId ? "" : failed;
+    }
     const body = {
-        name: `${member.name}: ${theJob.title}`,
+        name: jobName(member, theJob),
         trigger: { type: "cron", cron: schedule.cron },
         action: { type: "prompt", prompt: theJob.prompt, to: { session: member.sessionId } },
     };
-    const failed = `Couldn’t save ${member.name}’s job ${theJob.title}`;
     if (theJob.automationId) {
         const path = `${AUTOMATIONS}/${Server.EncodeUri(theJob.automationId)}`;
-        const patched = await Server.RequestAsync("PATCH", path, body);
+        // Timed, so the 404 of an automation that is gone is not read as status 0.
+        const patched = await Server.RequestAsync("PATCH", path, body, { timeout: 15 });
         if (patched && patched.status === 404) theJob.automationId = "";
         else if (!good(patched)) return failed;
         else {
@@ -515,6 +476,215 @@ async function syncJobAsync(Server, member, theJob) {
     if (!good(made) || !made.json || !made.json.data) return failed;
     theJob.automationId = made.json.data.id;
     return "";
+}
+
+function jobName(member, theJob) {
+    return `${member.name}: ${theJob.title}`;
+}
+
+// The automations on a session, or null when the server did not answer.
+async function sessionJobsAsync(Server, sessionId) {
+    const list = await Server.RequestAsync("GET", AUTOMATIONS, null, { timeout: 15 });
+    if (!good(list) || !list.json || !Array.isArray(list.json.data)) return null;
+    return list.json.data.filter((a) => a && a.sessionID === sessionId);
+}
+
+// A job with no automation yet takes back the one a save the app quit in the middle of made for it
+// on this session, by its name, so the job never runs twice.
+async function adoptJobsAsync(Server, member) {
+    if (member.jobs.every((j) => j.automationId || !j.on)) return;
+    const there = (await sessionJobsAsync(Server, member.sessionId)) || [];
+    const taken = new Set(member.jobs.map((j) => j.automationId).filter(Boolean));
+    for (const theJob of member.jobs) {
+        const found = theJob.automationId ? null : there.find((a) => !taken.has(a.id) && a.name === jobName(member, theJob));
+        if (!found) continue;
+        theJob.automationId = found.id;
+        taken.add(found.id);
+    }
+}
+
+// The id a new member's session takes: the same every time for the same member, so a second
+// window, a second call or a start after a crash finds the session the first try made. A ready-made
+// member is its preset's id; one of the person's own never shares its id (see ownId). Members saved
+// before this kept the id they were given.
+function fixedSessionId(member) {
+    return member.preset === member.id || /^own-\d+$/.test(member.id) ? readySessionId(member.id) : "";
+}
+
+function readySessionId(memberId) {
+    return `ses_camp_team_${memberId}`;
+}
+
+// Scout or Hoot as the preset makes them, whoever adds them: addReadyTeam or the flow.
+function readyMember(member) {
+    return member.preset === member.id && READY_TEAM.indexOf(member.id) >= 0;
+}
+
+// Puts away the session of a ready-made member that `keep` (a team) does not have: one made by an
+// add that failed, or by an add that lost to a team saved meanwhile. A later add takes it out again.
+async function putAwayReadyAsync(Server, keep) {
+    if (!Server || !Server.IsLive()) return;
+    for (const id of READY_TEAM) {
+        const sessionId = readySessionId(id);
+        if (keep.members.some((m) => m.sessionId === sessionId)) continue;
+        await Server.RequestAsync("PATCH", `/api/session/${Server.EncodeUri(sessionId)}`, { archived: true });
+    }
+}
+
+// --- the team's turn ---------------------------------------------------------------------------
+//
+// One save of the team at a time, in every window: the flow's save and addReadyTeam both take the
+// turn. It lives in the Store's memory, which every window shares, as one state:
+//   { phase: "free" }
+//   { phase: "held", since }    `since` is when it was taken; a turn held longer than TURN_MS was
+//                               left by a window that closed, and the next taker has it
+const TURN_MS = 120000;
+const TURN_FREE = Object.freeze({ phase: "free" });
+
+// Events: { type: "take", at } and { type: "give", since }. An event that does not apply answers
+// the same state, which is how a taker sees it has to wait.
+function turnStep(state, event) {
+    if (event.type === "take" && (state.phase === "free" || event.at - state.since >= TURN_MS)) return { phase: "held", since: event.at };
+    if (event.type === "give" && state.phase === "held" && state.since === event.since) return TURN_FREE;
+    return state;
+}
+
+// Waits for the team's turn, runs `work` with it held and answers what `work` answers.
+// `Store` is the window's Store service.
+async function withTurn(Store, work) {
+    const turn = Store.Memory("camp-team-turn", TURN_FREE);
+    let held = null;
+    // 400 half seconds outlast a turn left behind, so the wait ends with the turn.
+    for (let i = 0; i < 400 && !held; i += 1) {
+        const now = turn.Get() || TURN_FREE;
+        const next = turnStep(now, { type: "take", at: Date.now() });
+        if (next === now) await task.wait(0.5);
+        else {
+            turn.Set(next);
+            held = next;
+        }
+    }
+    try {
+        return await work();
+    } finally {
+        // A turn that ran out and was taken by another window is that window's to give back.
+        if (held) turn.Set(turnStep(turn.Get() || TURN_FREE, { type: "give", since: held.since }));
+    }
+}
+
+// --- the ready-made team -------------------------------------------------------------------------
+//
+// This window's add, as one state and one step function:
+//   { phase: "idle" }
+//   { phase: "waiting", joined, away }   for the app's server to answer, then for the team's turn;
+//                                        `away` once it gave no answer, so the log says so once
+//   { phase: "adding", joined, failed }  making the team, with `failed` tries behind it
+//   { phase: "resting", joined }         the tries failed and what they made is put away; the next
+//                                        round starts after REST_S seconds
+//   { phase: "closing", joined }         the team is stored
+// `joined` is the promise a second call in this window is given.
+// Just after the window opens the settings file can be busy for a moment, so a failed try gets two more.
+const READY_TRIES = 3;
+const REST_S = 30;
+let ready = { phase: "idle" };
+
+// Events: "start" (with `joined`), "away", "turn", "made", "failed", "rested" and "end".
+function readyStep(state, event) {
+    if (state.phase === "idle") return event.type === "start" ? { phase: "waiting", joined: event.joined, away: false } : state;
+    if (event.type === "end") return { phase: "idle" };
+    if (state.phase === "waiting" && event.type === "away") return { phase: "waiting", joined: state.joined, away: true };
+    if (state.phase === "waiting" && event.type === "turn") return { phase: "adding", joined: state.joined, failed: 0 };
+    if (state.phase === "adding" && event.type === "failed" && state.failed + 1 < READY_TRIES) {
+        return { phase: "adding", joined: state.joined, failed: state.failed + 1 };
+    }
+    if (state.phase === "adding" && event.type === "failed") return { phase: "resting", joined: state.joined };
+    if (state.phase === "adding" && event.type === "made") return { phase: "closing", joined: state.joined };
+    if (state.phase === "resting" && event.type === "rested") return { phase: "waiting", joined: state.joined, away: false };
+    return state;
+}
+
+// Adds Scout and Hoot to a team that has no members, with their folders and sessions, and sets the
+// team's stage to done. `camp` is what every screen module's `draw` and `install` are given.
+// It resolves to the stored team once the team is stored or one of these holds, which it leaves as
+// they are: a team that has members, a team the person saved with nobody on it (stage done: they
+// took everyone off), a profile whose set-up is not done yet (call it again once it is), and a
+// forced screen. Until then it keeps trying, also while the app's server is slow to start or away
+// for a while. Set-up's last steps wait for it, so a start after a window closed part-way asks
+// again (view_models.js).
+// It is safe to call twice, in two windows at once, while the flow saves and again after a
+// failure: every step makes what is missing and nothing a second time. Every job starts off, so
+// no automation is made and no model is called.
+function addReadyTeam(camp) {
+    if (ready.phase !== "idle") return ready.joined;
+    const Store = camp.ctx.GetService("Store");
+    const store = Store.Value("camp", DEFAULT_TEAM);
+    let settle = null;
+    const joined = new Promise((resolve) => {
+        settle = resolve;
+    });
+    ready = readyStep(ready, { type: "start", joined });
+    const end = () => {
+        ready = readyStep(ready, { type: "end" });
+        settle(normalize(store.Get()));
+    };
+    addReadyTeamAsync(camp, Store, store).then(end, (err) => {
+        console.warn(`camp team: the ready-made team was not added: ${err && err.message ? err.message : err}`);
+        end();
+    });
+    return joined;
+}
+
+async function addReadyTeamAsync(camp, Store, store) {
+    const stored = () => normalize(store.Get());
+    const settled = () => stored().members.length > 0 || stored().stage === "done";
+    if (camp.forced || camp.readOnboarding().stage !== "done") return;
+    const Server = camp.ctx.GetService("Server");
+    while (!settled() && ready.phase !== "closing") {
+        if (ready.phase === "resting") {
+            await task.wait(REST_S);
+            ready = readyStep(ready, { type: "rested" });
+            continue;
+        }
+        // IsLive() only says the window works with a server rather than a fixture: the app's server
+        // can still be starting, or be away for a while. The turn is taken once it answers.
+        const answer = Server && Server.IsLive() ? await Server.RequestAsync("GET", "/api/session?limit=1", null, { timeout: 15 }) : null;
+        if (!answer || !answer.ok) {
+            if (!ready.away) console.warn("camp team: the ready-made team was not added yet: the app’s server isn’t answering, so it is tried again until it does");
+            ready = readyStep(ready, { type: "away" });
+            await task.wait(3);
+            continue;
+        }
+        await withTurn(Store, async () => {
+            // A team saved while this waited is the person's own choice and stays.
+            if (settled()) return;
+            ready = readyStep(ready, { type: "turn" });
+            const team = { stage: "done", members: READY_TEAM.map((id) => memberFromPreset(presetById(id))) };
+            const usable = camp.models.usable();
+            const env = {
+                Server,
+                Process: camp.ctx.GetService("Process"),
+                I18n: camp.ctx.GetService("I18n"),
+                previous: stored(),
+                model: usable ? Object.assign({ id: usable.modelId, providerID: usable.providerId }, usable.variant ? { variant: usable.variant } : {}) : null,
+                cannotRun: camp.models.cannotRun,
+            };
+            let result = null;
+            while (ready.phase === "adding") {
+                result = await applyAsync(env, team);
+                ready = readyStep(ready, { type: result.ok ? "made" : "failed" });
+                if (ready.phase === "adding") await task.wait(2);
+            }
+            owners.install(camp.ctx);
+            owners.mark(result.team);
+            if (result.ok && !settled()) {
+                store.Set(Object.assign({}, result.team, { stage: "done" }));
+                return;
+            }
+            if (!result.ok) console.warn(`camp team: the ready-made team was not added yet, so it is tried again in ${REST_S} s: ${result.error}`);
+            // Nothing of a team that was not stored stays in the sessions list, now or after a restart.
+            await putAwayReadyAsync(Server, stored());
+        });
+    }
 }
 
 async function runJobNowAsync(Server, theJob) {
@@ -535,75 +705,95 @@ async function listToolsAsync(Server, directory) {
     }));
 }
 
-// A pasted address or command for an MCP server that isn't on the list: { name, config } or null.
-function parseToolLink(text) {
-    const said = String(text || "").trim();
-    if (/^https:\/\/\S+$/i.test(said)) {
-        const host = said.replace(/^https:\/\//i, "").split(/[/?#]/)[0].split(":")[0].toLowerCase();
-        // The name is the part of the address that says whose it is: mcp.linear.app is linear, and
-        // mcp.example.co.uk is example.
-        const labels = host.split(".").filter(Boolean);
-        if (labels.length > 1) labels.pop();
-        if (labels.length > 1 && /^(co|com|org|net|gov|ac|edu)$/.test(labels[labels.length - 1])) labels.pop();
-        const owner = labels.filter((l) => l !== "www" && l !== "mcp" && l !== "api").pop() || labels.pop() || "";
-        const name = owner.replace(/[^a-z0-9-]/g, "");
-        return name ? { name, config: { type: "remote", url: said } } : null;
-    }
-    const words = said.split(/\s+/).filter(Boolean);
-    if (words.length > 1 && /^(npx|uvx|bunx|node|docker)$/.test(words[0])) {
-        // For docker the server is the image, which comes after "run" and its options.
-        const rest = words.slice(1).filter((w) => !w.startsWith("-"));
-        const images = rest.filter((w) => w !== "run" && !/^[/.~]/.test(w) && !/^[A-Z0-9_]+(=.*)?$/.test(w));
-        const pkg = words[0] === "docker" ? images.find((w) => w.indexOf("/") >= 0) || images[0] || "" : rest[0] || "";
-        const base = (pkg.replace(/@[^/@]*$/, "").split("/").pop() || "").replace(/:[^:]*$/, "");
-        const name = base.toLowerCase().replace(/^(mcp-server-|server-)/, "").replace(/(-mcp-server|-mcp)$/, "").replace(/[^a-z0-9-]/g, "");
-        return name ? { name, config: { type: "local", command: words } } : null;
-    }
-    return null;
+// The plugins the app's server loaded, other than its own built-in ones:
+// [{ name, title, version, local, failed }], or null when the server did not answer.
+async function listPluginsAsync(Server, directory) {
+    if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) return null;
+    const res = await Server.RequestAsync("GET", "/api/plugin", null, Object.assign({ timeout: 15 }, directory ? { directory } : {}));
+    if (!good(res) || !res.json || !Array.isArray(res.json.data)) return null;
+    // Only a plugin's server part can give a session a tool, so a plugin with none (one for the
+    // terminal or the app's window only) is left out. One that failed to load stays, to say so.
+    return res.json.data
+        .filter((p) => p && p.source && (p.source.type === "package" || p.source.type === "local"))
+        .filter((p) => (p.features && p.features.server) || (p.state && p.state.status === "failed"))
+        .map((p) => {
+            const spec = p.source.type === "package" ? String(p.source.target || "") : String(p.source.path || "");
+            const name = String(p.id || spec);
+            return {
+                name,
+                title: pluginTitle(p.source.type === "package" ? spec.replace(/(.)@[^@/]*$/, "$1") : spec.split(/[\\/]/).filter(Boolean).pop() || name),
+                version: p.source.type === "package" ? String(p.source.version || "") : "",
+                local: p.source.type === "local",
+                failed: p.state && p.state.status === "failed" ? String(p.state.error || "") : "",
+            };
+        });
 }
 
-function catalogConfig(entry, teamRoot) {
-    return { type: "local", command: entry.folder && teamRoot ? entry.command.concat([teamRoot]) : entry.command.slice() };
+// "@scope/opencode-web-search" reads as "Web search".
+function pluginTitle(spec) {
+    const base = String(spec).split("/").pop().replace(/\.(m?js|ts)$/, "").replace(/^(opencode|smore|plugin)[-_]/i, "").replace(/[-_]plugin$/i, "");
+    const words = base.replace(/[-_]+/g, " ").trim();
+    return words ? words.charAt(0).toUpperCase() + words.slice(1) : String(spec);
 }
 
-// Turns an MCP server on or off in the global config, adding it first when `spec.config` is given.
-async function setToolAsync(env, spec) {
-    const saved = await config.write(env.Process, PY_SYNC_TOOL, spec);
-    if (saved.ok && env.Server) env.Server.Invalidate("/api/mcp");
-    // A switch always changes the file. When nothing changed, the server is set somewhere else, such as a project's own settings.
-    if (saved.ok && !saved.changed && !spec.config) return { ok: false, error: "That server isn’t in the global OpenCode settings, so change it where it was added" };
-    return saved;
+// Takes away what a save that never finished made for members the stored team does not have:
+// their jobs' automations are deleted, their sessions put away and their agents taken out of the
+// settings. Their folders stay. `pending`: [{ id, sessionId }]. Answers true when it is all done.
+// Call it inside `withTurn`.
+async function forgetAsync(env, pending, team) {
+    const Server = env.Server;
+    if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) return false;
+    const gone = (pending || []).filter((p) => p && p.id && !team.members.some((m) => m.id === p.id));
+    for (const p of gone.filter((g) => g.sessionId)) {
+        const jobs = await sessionJobsAsync(Server, p.sessionId);
+        if (!jobs) return false;
+        for (const a of jobs) await Server.RequestAsync("DELETE", `${AUTOMATIONS}/${Server.EncodeUri(a.id)}`);
+        await Server.RequestAsync("PATCH", `/api/session/${Server.EncodeUri(p.sessionId)}`, { archived: true }, { timeout: 15 });
+    }
+    if (!gone.length) return true;
+    const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team));
+    Server.Invalidate("/api/agent");
+    Server.Invalidate(AUTOMATIONS);
+    return Boolean(saved.ok);
 }
 
 module.exports = {
     AGENT_PREFIX,
     DEFAULT_TEAM,
     PRESETS,
+    READY_TEAM,
     OWN_FACES,
     OWN_EXAMPLES,
-    ANY_SCHEDULE,
-    TOOL_CATALOG,
+    ANY_SCHEDULE: when.ANY_SCHEDULE,
     normalize,
     clone,
     presetById,
     memberFromPreset,
     customMember,
     customJob,
+    titleFrom,
     nextId,
-    scheduleLabel,
-    scheduleOptions,
+    ownId,
+    scheduleOf: when.scheduleOf,
+    parseWhen: when.parseWhen,
+    scheduleLabel: when.scheduleLabel,
+    scheduleOptions: when.scheduleOptions,
+    wordsFor: when.wordsFor,
+    timedJob,
     activeJobs,
     firstUp,
-    nextRun,
-    whenLabel,
+    nextRun: when.nextRun,
+    whenLabel: when.whenLabel,
     agentId,
     systemPrompt,
     applyAsync,
+    withTurn,
+    addReadyTeam,
     foldersAsync,
     runJobNowAsync,
     repairModelAsync,
     listToolsAsync,
-    parseToolLink,
-    catalogConfig,
-    setToolAsync,
+    listPluginsAsync,
+    fixedSessionId,
+    forgetAsync,
 };

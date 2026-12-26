@@ -511,7 +511,10 @@ impl SwitcherHost for App {
 impl App {
     pub fn open_switcher(&mut self) { open(self); }
 
-    pub fn open_session_search(&mut self, tx: &mut Tx) { open_session_search(self, tx); }
+    /// Search sessions. Follows Sessions in the sidebar: with the list hidden it opens nothing.
+    pub fn open_session_search(&mut self, tx: &mut Tx) {
+        if crate::view::sidebar::camp::sessions_in_reach(self) { open_session_search(self, tx); }
+    }
 
     pub fn open_command_search(&mut self, tx: &mut Tx) { open_command_search(self, tx); }
 
@@ -527,7 +530,26 @@ impl App {
     pub fn open_file_search(&mut self, tx: &mut Tx) { open_file_search(self, tx); }
     pub fn open_archived_search(&mut self, tx: &mut Tx) { open_archived_search(self, tx); }
     pub fn close_switcher(&mut self, restore: bool) { close(self, restore); }
-    pub fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool { key(self, ev, tx) }
+    pub fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        // Every dialog layer draws above the palette's and the project switcher's
+        // (`overlays::layer::SWITCHER`), and the one drawn on top has the keys, so neither opens
+        // while a dialog is up: it would sit behind it, out of reach, and Escape would close the
+        // dialog instead. Their chords do nothing then. `any_dialog_open` is the check that keeps
+        // typing, dictation and dropped files out of the composer behind a dialog; an open project
+        // switcher or wide model picker counts there, but the palette closes those and takes their
+        // place (`before_switcher_open`), as before.
+        if !self.switcher().is_open()
+            && [Bind::Palette, Bind::SessionSearch, Bind::CommandSearch, Bind::FileOpen, Bind::QuickOpen, Bind::SelectProject].iter().any(|b| b.matches_tx(ev, tx))
+            && !self.kernel.slots.get(&crate::project_switcher::PROJECT_SWITCHER).is_open()
+            && self.pickers().open().is_none()
+            && crate::plugin_host::services::ui::any_dialog_open(self)
+        {
+            return true;
+        }
+        // The session search chord follows Sessions in the sidebar, as the command above does.
+        let hidden = Bind::SessionSearch.matches_tx(ev, tx) && !self.switcher().is_open() && !crate::view::sidebar::camp::sessions_in_reach(self);
+        !hidden && key(self, ev, tx)
+    }
     pub(crate) fn switcher_restore_replied(&mut self, id: String, ok: bool, why: &str, tx: &mut Tx) { restore_replied(self, id, ok, why, tx); }
     pub fn poll_switcher(&mut self, tx: &mut Tx, local_answers: bool) -> bool { poll(self, tx, local_answers) }
     pub(crate) fn poll_session_search(&mut self, now: f64, tx: &mut Tx) -> bool { poll_session_search(self, now, tx) }
@@ -564,7 +586,8 @@ impl Feature<App> for SwitcherFeature {
                 crate::commands::order::SESSIONS,
                 |s, tx| s.open_session_search(tx),
             )
-            .bind_id(Bind::SessionSearch.id()),
+            .bind_id(Bind::SessionSearch.id())
+            .when(crate::view::sidebar::camp::sessions_in_reach),
         );
         // Beyond Desktop, which shows archived sessions only typed into a session search or in
         // the Inbox's Archived section: the archived ones alone, newest first, each restored as

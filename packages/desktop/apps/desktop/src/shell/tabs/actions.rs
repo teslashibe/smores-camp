@@ -354,12 +354,12 @@ impl App {
 /// Home: every server's projects and their sessions by day.
     pub(crate) fn open_home(&mut self, tx: &mut Tx) {
         self.go_home(tx);
-        *self.gestures.home_open = true;
+        *self.gestures.home_open = !crate::plugin_host::ui::pages::open_home(self, tx);
     }
 
-    /// Whether Home is what the window shows.
+    /// Whether Home is what the window shows: the app's own, or a plugin's `home_page`.
     pub(crate) fn home_shown(&self) -> bool {
-        *self.route == Route::Home && *self.gestures.home_open && !self.settings_open()
+        *self.route == Route::Home && !self.settings_open() && (*self.gestures.home_open || crate::plugin_host::ui::pages::home_page_shown(self))
     }
 
     /// Home's button and its key: Home, or back to the tab that opened Home if it's still here.
@@ -372,6 +372,7 @@ impl App {
             } else {
                 // Nothing to go back to: let the landing pick the last tab or a new draft.
                 crate::start_location::cancel_pending_new_session(self);
+                crate::plugin_host::ui::pages::close(self, tx);
                 *self.gestures.home_open = false; tx.settle();
             }
             return false;
@@ -760,6 +761,8 @@ impl App {
     /// The exact top-to-bottom (or left-to-right for top tabs) visible session/draft order shown by
     /// the active sidebar or titlebar layout, read from the same helpers each view renders.
     pub(crate) fn nav_order(&self) -> Vec<String> {
+        // With sessions out of the sidebar nothing is listed there to step through; tabs along the top stay.
+        if !crate::view::sidebar::camp::sessions_in_reach(self) { return Vec::new(); }
         let order = match self.nav_surface() {
             NavSurface::Sessions => crate::shell::navigation::list::visible_uids(self),
             NavSurface::Tabs => crate::shell::navigation::tabs::visible_uids(self),

@@ -7,8 +7,6 @@ use crate::popup::MenuButton as _;
 use opencode_ui::focus::FocusExt;
 use rune::{El, Key, KeyEvent, Mods, Tx, icon};
 
-use rune_theme_opencode::icons as ic;
-
 use crate::App;
 use crate::keymap::Bind;
 use crate::palette::Pal;
@@ -149,10 +147,11 @@ const MENUS: [(&str, opencode_i18n::Key, &[Row]); 6] = [
     ]),
 ];
 
-/// The button at the titlebar row's start (`IconButton` ghost-muted, large) in its 36pt slot
-/// (`h-7 w-9 px-1`): lit as pressed while its menu is open.
+/// The button at the titlebar row's start (`Desktop.dc.html` `.oc-ib`, 32pt): lit as pressed
+/// while its menu is open.
 pub fn button(s: &App, p: &Pal) -> El {
-    rune::row().key("app-menu-slot").size(36.0, 28.0).center().child(glyph_button(s, p))
+    let side = crate::view::ROW_BUTTON;
+    rune::row().key("app-menu-slot").size(side, side).center().child(glyph_button(s, p))
 }
 
 fn glyph_button(s: &App, p: &Pal) -> El {
@@ -162,7 +161,7 @@ fn glyph_button(s: &App, p: &Pal) -> El {
         .role("button")
         .label_static(opencode_i18n::t!("desktop.menu.ariaLabel"))
         .expanded(open)
-        .size(28.0, 28.0)
+        .size(crate::view::ROW_BUTTON, crate::view::ROW_BUTTON)
         .radius(6.0)
         .focus_inset(p)
         .center()
@@ -172,7 +171,7 @@ fn glyph_button(s: &App, p: &Pal) -> El {
         // Desktop remembers the focused field and puts it back for the Edit items.
         .keeps_text_selection()
         .menu_button(KEY, open_menu)
-        .child(icon(&ic::MENU, 16.0).color(if open { p.icon } else { p.icon_muted }))
+        .child(icon(&crate::view::ROW_MENU, 16.0).color(if open { p.icon } else { p.icon_muted }))
 }
 
 /// Opens the menu under its button.
@@ -375,7 +374,7 @@ pub(crate) fn run(s: &mut App, act: Act, tx: &mut Tx) {
     // An item that acts in the window brings back the last window Close Window hid.
     let revealed = !matches!(act, Act::CloseWindow | Act::CloseAll | Act::Quit | Act::Open(_) | Act::ExportLogs) && s.reveal();
     match act {
-        Act::NewSession => s.new_session(tx),
+        Act::NewSession => crate::view::sidebar::camp::new_session(s, tx),
         Act::Settings => {
             tx.instant();
             s.open_settings();

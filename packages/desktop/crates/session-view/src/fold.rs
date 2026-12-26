@@ -347,13 +347,13 @@ pub fn key(id: &str) -> String {
 }
 
 /// The width a prompt's words wrap at in a timeline viewport `viewport` points wide: the row is
-/// the content column inside the timeline's 24 pt sides, the bubble `min(82%, 64ch)` of it
-/// with 12 pt sides. `quotes`: the bubble holds quote cards and is 342 wide.
+/// the content column inside the timeline's 24 pt sides, the bubble 86% of it
+/// with 14 pt sides. `quotes`: the bubble holds quote cards and is 342 wide.
 pub fn text_width(viewport: f32, quotes: bool) -> f32 {
     if quotes {
-        return 342.0 - 24.0;
+        return 342.0 - 28.0;
     }
-    (row_width(viewport) * 0.82).min(crate::style::bubble_max()) - 24.0
+    (row_width(viewport) * crate::style::BUBBLE_FRAC).min(crate::style::bubble_max()) - 28.0
 }
 
 pub(crate) fn row_width(viewport: f32) -> f32 {

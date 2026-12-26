@@ -30,7 +30,7 @@ fn open(s: &mut App, _: &mut Play<App>) {
         input: Vec::new(),
         save: Box::new(["bun run test".into()]),
         automation: None,
-        required: false,
+        required: false, call: Box::default(),
     });
     s.settings.auto_accept = s.fixture_run.variant == 1;
     if s.settings.auto_accept {

@@ -15,7 +15,7 @@ pub use opencode_kit::model::AttachmentInput;
 
 /// `backdrop-blur-[1.5px]`.
 const BLUR: f32 = 1.5;
-const LABEL: TextStyle = TextStyle::new(15.0, 530.0).lh(24.0);
+const LABEL: TextStyle = TextStyle::new(15.0, 500.0).lh(24.0);
 
 /// `duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)]`.
 pub fn fade() -> Curve {

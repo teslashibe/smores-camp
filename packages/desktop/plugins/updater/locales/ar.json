@@ -4,7 +4,7 @@
   "action.checking": "جارٍ التحقق…",
   "action.downloading": "جارٍ التنزيل…",
   "action.installRestart": "تثبيت وإعادة تشغيل",
-  "action.download": "تنزيل OpenCode",
+  "action.download": "تنزيل Camp",
   "action.installing": "جارٍ التثبيت…",
   "toast.installed.description": "تم تثبيت الإصدار ⁨{{version}}⁩. سيعمل في المرة القادمة التي تفتح فيها OpenCode.",
   "toast.latest.title": "لديك أحدث إصدار",

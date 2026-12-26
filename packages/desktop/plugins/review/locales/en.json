@@ -1,7 +1,7 @@
 {
   "tab.title": "Review",
-  "tab.count.one": "Files Changed {{count}}",
-  "tab.count.other": "Files Changed {{count}}",
+  "tab.count.one": "Files changed {{count}}",
+  "tab.count.other": "Files changed {{count}}",
   "menu.count.one": "{{count}} file changed",
   "menu.count.other": "{{count}} files changed",
   "folder.more": "{{count}} · more not shown",

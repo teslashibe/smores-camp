@@ -26,6 +26,9 @@ pub enum Page {
     Servers,
     Experimental,
     About,
+    /// setprefsfix: Advanced (`more`), the rows the boards leave out of Preferences, Appearance and
+    /// Notifications. The rail has no row for it: the palette, settings search and its id open it.
+    More,
     /// A plugin's own page (`SettingsPage` without a host page), by its contribution key.
     Plugin(String),
     /// A project's own pages (`SettingsProjectView`), by its folder.
@@ -50,6 +53,7 @@ impl Page {
             Page::Servers => "servers",
             Page::Experimental => "experimental",
             Page::About => "about",
+            Page::More => "more",
             Page::Plugin(id) => id,
             Page::Project(_, tab) => tab.id(),
         }
@@ -73,6 +77,7 @@ impl Page {
             "servers" | "server" => Page::Servers,
             "experimental" => Page::Experimental,
             "about" => Page::About,
+            "more" | "advanced" => Page::More,
             // A project's page names no project; its list stands in.
             "project-general" | "project-workspaces" | "project-extensions" => Page::Projects,
             other => Page::Plugin(other.to_owned()),
@@ -96,6 +101,7 @@ impl Page {
             Page::Servers => t!("settings.section.server"),
             Page::Experimental => t!("settings.tab.experimental"),
             Page::About => t!("settings.tab.about"),
+            Page::More => t!("settings.timeline.advanced"),
             Page::Plugin(_) => "",
             Page::Project(_, tab) => tab.label(),
         }
@@ -128,7 +134,7 @@ impl Page {
             Page::Extensions | Page::Plugin(_) => &ic::EXTENSIONS,
             Page::Projects => &ic::FOLDER,
             Page::Worktrees => &ic::OUTLINE_WORKTREE,
-            Page::General => &ic::SLIDERS,
+            Page::General | Page::More => &ic::SLIDERS,
             Page::Appearance => &ic::APPEARANCE,
             Page::Notifications => &ic::NOTIFICATIONS,
             Page::Shortcuts => &ic::KEYBOARD,
@@ -142,8 +148,10 @@ impl Page {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ExtensionsTab {
-    #[default]
     Mcps,
+    /// setextfix: Extensions first opens on Plugins, as its board (`DesktopSettingsExt`) shows it,
+    /// then on the tab it was left on.
+    #[default]
     Plugins,
     Skills,
 }

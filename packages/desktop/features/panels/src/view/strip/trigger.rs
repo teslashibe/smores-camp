@@ -18,7 +18,7 @@ use crate::state::{
 use crate::{CloseButtonMode, SessionPane};
 
 use super::super::pane::hash_icon_source;
-use super::widths::{FILE_TAB_UI, TAB_SMALL, TAB_UI};
+use super::widths::{FILE_TAB_UI, TAB_SMALL, TAB_UI, tab_start};
 use super::{on_open_tab_menu, safe_id};
 
 /// Copyable mouse-close width-hold parameters; `MouseClose` (and its owned `session_id`) is
@@ -101,17 +101,19 @@ fn tab_pill_shell(
     } else {
         pill
     };
+    // review: the Camp boards' selected tab sits on `surface-selected`, 8 between its parts.
+    let lit = if p.look.is_some() { p.layer3 } else { p.layer2 };
     pill.h(28.0)
         .w(width)
         .pl(pl)
         .pr(pr)
-        .gap(6.0)
+        .gap(8.0)
         .center_y()
         .radius(6.0)
         .focus_inset(p)
         .hover_group()
-        .fill(if active { p.layer2 } else { Color::TRANSPARENT })
-        .hover(if active { p.layer2 } else { p.hover })
+        .fill(if active { lit } else { Color::TRANSPARENT })
+        .hover(if active { lit } else { p.hover })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -133,7 +135,7 @@ pub(super) fn new_tab_trigger<H: PanelsHost + 'static>(
     let close_sid = sid.clone();
     let middle_sid = sid.clone();
     let shown = active && focused;
-    tab_pill_shell(p, pane, format!("side-new-{nid}"), width, 10.0, 4.0, active)
+    tab_pill_shell(p, pane, format!("side-new-{nid}"), width, 10.0, 10.0, active)
         .label_static(opencode_i18n::t!("session.tab.new"))
         // Selected as the mouse button goes down, as the pane's other tabs are (Kobalte's
         // `Tabs.Trigger`); a key or a tap selects it on the press.
@@ -144,7 +146,7 @@ pub(super) fn new_tab_trigger<H: PanelsHost + 'static>(
         .child(
             text(opencode_i18n::t!("session.tab.new"))
                 .font(TAB_UI)
-                .color(if active && focused { p.text } else { p.muted })
+                .color(if active { p.text } else { p.muted })
                 .truncate_fade()
                 .shrink(),
         )
@@ -265,22 +267,22 @@ fn build_tab_trigger<H: PanelsHost + 'static>(
     let drag_key = key.clone();
     let drag_title = entry.tab.title.clone();
 
+    // review: the selected tab's words are in the strong ink whether or not its pane has the keys.
     let label_color = if entry.tab.missing {
         p.faint
-    } else if active && focused {
+    } else if active {
         p.text
     } else {
         p.muted
     };
 
-    let is_file = lead.is_none() && entry.tab.file.is_some();
     let mut pill = tab_pill_shell(
         p,
         pane,
         pill_key.to_owned(),
         width,
-        if is_file { 8.0 } else { 10.0 },
-        if entry.tab.can_close() { 4.0 } else { 10.0 },
+        tab_start(lead.is_some(), entry),
+        10.0,
         active,
     )
     .label(entry.tab.title.clone())
@@ -393,9 +395,8 @@ fn build_tab_trigger<H: PanelsHost + 'static>(
     pill
 }
 
-/// A tab's close button (`tabs-trigger-close-button`): 20 pt, the 16 pt small cross, shown on
-/// the selected tab and on hover, 8 after the label (the tab's 6 pt gap and 2 more), as the
-/// trigger wrapper's gap puts it.
+/// A tab's close button (`.oc-x`): 20 pt, its 14 pt cross at its end, shown on the selected tab
+/// and on hover, 12 after the label (the tab's 8 pt gap and 4 more).
 fn close_button<H: PanelsHost + 'static>(
     p: &Pal,
     key: String,
@@ -404,7 +405,7 @@ fn close_button<H: PanelsHost + 'static>(
     close: impl Fn(&mut H, &mut Tx) + 'static,
 ) -> El {
     let close_word = opencode_i18n::t!("common.closeTab");
-    let btn = el().key(key).ml(2.0).role("button");
+    let btn = el().key(key).ml(4.0).role("button");
     let btn = if title.is_empty() {
         btn.label_static(close_word)
     } else {
@@ -412,11 +413,12 @@ fn close_button<H: PanelsHost + 'static>(
     };
     btn.size(20.0, 20.0)
         .radius(4.0)
-        .center()
+        .center_y()
+        .justify_end()
         .hover(p.hover)
         .on_press(close)
         .child(
-            icon(&ic::CLOSE, 16.0)
+            icon(&ic::CLOSE, 14.0)
                 .color(if shown { p.icon_muted } else { Color::TRANSPARENT })
                 .group_color(p.icon_muted),
         )

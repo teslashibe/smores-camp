@@ -83,14 +83,14 @@ fn scanner_section(p: &Pal, k: &rune_kit::Kit, scan: ScanState, video_view: &run
         .w_full()
         .items_center()
         .gap(16.0)
-        .child(text(t!("server.connect.scan.description")).font(TextStyle::new(13.0, 440.0).lh(20.0)).color(p.muted).align(Align::Center).wrap())
+        .child(text(t!("server.connect.scan.description")).font(TextStyle::new(13.0, 400.0).lh(20.0)).color(p.muted).align(Align::Center).wrap())
         .child(frame);
     if scan == ScanState::Starting {
         sec = sec.child(
             text(t!("server.connect.camera.starting"))
                 .key("server-connect-scan-status")
                 .role("status")
-                .font(TextStyle::new(13.0, 440.0).lh(20.0))
+                .font(TextStyle::new(13.0, 400.0).lh(20.0))
                 .color(p.muted)
                 .align(Align::Center),
         );
@@ -100,7 +100,7 @@ fn scanner_section(p: &Pal, k: &rune_kit::Kit, scan: ScanState, video_view: &run
             text(scan_error_words(err))
                 .key("server-connect-scan-error")
                 .role("alert")
-                .font(TextStyle::new(13.0, 440.0).lh(20.0))
+                .font(TextStyle::new(13.0, 400.0).lh(20.0))
                 .color(danger)
                 .align(Align::Center)
                 .wrap(),
@@ -109,7 +109,6 @@ fn scanner_section(p: &Pal, k: &rune_kit::Kit, scan: ScanState, video_view: &run
     if let ScanState::Active { error: Some(ScanError::Decode { stale }) } = scan {
         let primary = if stale {
             crate::widgets::button(t!("rune.plugins.reload"), ButtonVariant::Contrast)
-                .size(rune_kit::ButtonSize::Large)
                 .on_press(|s: &mut App, tx: &mut Tx| {
                     tx.instant();
                     if !crate::connect::split::reload_browser_page() {
@@ -122,7 +121,6 @@ fn scanner_section(p: &Pal, k: &rune_kit::Kit, scan: ScanState, video_view: &run
                 .key("server-connect-scan-reload")
         } else {
             crate::widgets::button(t!("common.retry"), ButtonVariant::Contrast)
-                .size(rune_kit::ButtonSize::Large)
                 .on_press(|s: &mut App, tx: &mut Tx| dispatch_screen(s, ScreenEvent::ScanRetried, tx))
                 .build(k)
                 .w_full()
@@ -132,7 +130,6 @@ fn scanner_section(p: &Pal, k: &rune_kit::Kit, scan: ScanState, video_view: &run
         sec = sec.child(primary);
     }
     let cancel = crate::widgets::button(t!("common.cancel"), ButtonVariant::Neutral)
-        .size(rune_kit::ButtonSize::Large)
         .on_press(|s: &mut App, tx: &mut Tx| dispatch_screen(s, ScreenEvent::ScanCancelled, tx))
         .build(k)
         .w_full()
@@ -162,8 +159,8 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
         .items_center()
         .gap(8.0)
         .mb(16.0)
-        .child(text(t!("server.connect.title")).role("heading").level(1).font(TextStyle::new(20.0, 530.0).lh(28.0)).color(p.text).align(Align::Center).wrap())
-        .child(text(desc).font(TextStyle::new(13.0, 440.0).lh(20.0)).color(p.muted).align(Align::Center).wrap());
+        .child(text(t!("server.connect.title")).role("heading").level(1).font(TextStyle::new(20.0, 500.0).lh(28.0)).color(p.text).align(Align::Center).wrap())
+        .child(text(desc).font(TextStyle::new(13.0, 400.0).lh(20.0)).color(p.muted).align(Align::Center).wrap());
 
     let mut content = col()
         .key("server-connect-content")
@@ -177,7 +174,7 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
         content = content.child(scanner_section(p, k, scan, &open.scanner_view, danger));
     } else {
         let error_text = v.error.as_ref().map(error_words);
-        let label = |words: &str| text(words.to_owned()).font(TextStyle::new(13.0, 530.0).lh(16.0)).color(p.text);
+        let label = |words: &str| text(words.to_owned()).font(TextStyle::new(13.0, 500.0).lh(16.0)).color(p.text);
         let field = |key: &str, edit: &TextEdit, name: &str, placeholder: &str, invalid: bool, pick: fn(&mut App) -> &mut TextEdit, which: Field| {
             let mut input = TextInput::new(edit)
                 .large()
@@ -231,7 +228,7 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
                             )
                             .min_h(44.0),
                         )
-                        .child(text(t!("server.connect.password.hint")).font(TextStyle::new(12.0, 440.0).lh(16.0)).color(p.muted).wrap()),
+                        .child(text(t!("server.connect.password.hint")).font(TextStyle::new(12.0, 400.0).lh(16.0)).color(p.muted).wrap()),
                 );
         } else {
             form = form.child(
@@ -245,7 +242,7 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
                 text(error_words(err))
                     .key("server-connect-error")
                     .role("alert")
-                    .font(TextStyle::new(13.0, 440.0).lh(20.0))
+                    .font(TextStyle::new(13.0, 400.0).lh(20.0))
                     .color(danger)
                     .wrap(),
             );
@@ -253,7 +250,6 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
         let has_input = if state.method == Method::Link { !state.draft.link.trim().is_empty() } else { !state.draft.url.trim().is_empty() };
         let submit_label = if v.busy { t!("dialog.server.add.checking") } else { t!("server.connect.button") };
         let submit = crate::widgets::button(submit_label, ButtonVariant::Contrast)
-            .size(rune_kit::ButtonSize::Large)
             .disabled(v.disabled || !has_input)
             .on_press(|s: &mut App, tx: &mut Tx| submit_form(s, tx))
             .build(k)
@@ -267,7 +263,6 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
             if show_scan {
                 let can_scan = !v.disabled && open.camera == CameraState::Available;
                 let scan_btn = crate::widgets::button(t!("server.connect.scan"), ButtonVariant::Neutral)
-                    .size(rune_kit::ButtonSize::Large)
                     .disabled(!can_scan)
                     .on_press(|s: &mut App, tx: &mut Tx| dispatch_screen(s, ScreenEvent::ScanStarted, tx))
                     .build(k)
@@ -285,7 +280,7 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
                 content = content.child(
                     text(hint)
                         .key("server-connect-camera-hint")
-                        .font(TextStyle::new(13.0, 440.0).lh(20.0))
+                        .font(TextStyle::new(13.0, 400.0).lh(20.0))
                         .color(p.muted)
                         .align(Align::Center)
                         .wrap(),
@@ -310,7 +305,7 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
             .center_y()
             .justify_center()
             .wrap()
-            .child(text(prompt).font(TextStyle::new(13.0, 440.0).lh(20.0)).color(p.faint))
+            .child(text(prompt).font(TextStyle::new(13.0, 400.0).lh(20.0)).color(p.faint))
             .child(switch);
         content = content.child(method_row);
 
@@ -324,14 +319,14 @@ pub fn view(s: &App, p: &Pal, _cx: &Cx<App>) -> El {
                 .border(1.0, p.border)
                 .border_layout()
                 .fill(p.layer1)
-                .child(text("opencode pair").font(TextStyle::new(13.0, 440.0).mono().lh(20.0)).color(p.text).selectable(true));
+                .child(text("opencode pair").font(TextStyle::new(13.0, 400.0).mono().lh(20.0)).color(p.text).selectable(true));
             let footer = col()
                 .key("server-connect-footer")
                 .w_full()
                 .mt(16.0)
                 .items_center()
                 .gap(12.0)
-                .child(text(t!("server.connect.pair.link")).font(TextStyle::new(13.0, 440.0).lh(20.0)).color(p.muted).align(Align::Center).wrap())
+                .child(text(t!("server.connect.pair.link")).font(TextStyle::new(13.0, 400.0).lh(20.0)).color(p.muted).align(Align::Center).wrap())
                 .child(code_pill);
             content = content.child(footer);
         }

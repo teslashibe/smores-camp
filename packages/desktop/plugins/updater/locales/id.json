@@ -4,7 +4,7 @@
   "action.checking": "Memeriksa…",
   "action.downloading": "Mengunduh…",
   "action.installRestart": "Instal dan mulai ulang",
-  "action.download": "Unduh OpenCode",
+  "action.download": "Unduh Camp",
   "action.installing": "Menginstal…",
   "toast.installed.description": "Versi {{version}} sudah terpasang. Versi ini akan berjalan saat Anda membuka OpenCode lagi.",
   "toast.latest.title": "Versi Anda sudah terbaru",

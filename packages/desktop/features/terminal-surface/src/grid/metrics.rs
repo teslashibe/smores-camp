@@ -1,5 +1,6 @@
-//! The terminal's cell: the Settings › Appearance face as a text style, ghostty-web's
-//! whole-device-pixel cell measurement, and the tracking that sets glyphs one cell apart.
+//! The terminal's cell: the Settings › Appearance face as a text style, the design's cell (the
+//! face's own advance by the design's line), the tracking that sets glyphs one cell apart, and
+//! where a single underline goes.
 
 use std::cell::{Cell, RefCell};
 
@@ -9,7 +10,7 @@ use rustc_hash::FxHashMap;
 
 use crate::{TERM_FONT, TERM_SIZE};
 
-type MetricCache = FxHashMap<(u8, u32, u64), (f32, f32, f32)>;
+type MetricCache = FxHashMap<(u8, u32, u64), (f32, f32, f32, f32)>;
 
 thread_local! {
     static METRIC_CACHE: RefCell<MetricCache> = RefCell::new(FxHashMap::default());
@@ -38,8 +39,9 @@ pub fn terminal_font_style(knobs: &Knobs) -> (u8, TextStyle) {
     // A typed family measures apart from the knob's faces.
     let choice = if custom.is_some() { 200 } else { knobs.get(&TERM_FONT).round() as u8 };
     let size = knobs.get(&TERM_SIZE).clamp(10.0, 22.0);
-    // ghostty-web's cell: the face's ascent and descent, 18 px at Desktop's 14 px.
-    let lh = (size * 1.3).round();
+    // The design's terminal line (`.oc-term`, `mono-terminal`): 22 at 13, in proportion at other
+    // sizes.
+    let lh = (size * 22.0 / 13.0).round();
     let family = match choice {
         _ if custom.is_some() => Family::Named(custom.unwrap_or_default()),
         // By name, so the code font (the mono slot) doesn't change the terminal's.
@@ -59,22 +61,35 @@ pub fn cell_metrics(choice: u8, style: TextStyle) -> (f32, f32) {
     cell_metrics_at(choice, style, 1.0)
 }
 
-/// The cell at `scale` device pixels a point, as ghostty-web measures it (`renderer.ts`
-/// `measureFont`): the advance of "M" and the face's ascent plus descent, each rounded to whole
-/// device pixels, so the grid stays integral. At 14 pt on a 1x screen JetBrains Mono's 8.4 pt
-/// advance makes an 8 pt cell, 8.67 at 1.5x.
+/// The cell at `scale` device pixels a point: the advance of "M", unrounded so the columns fall
+/// where the design's `white-space: pre` text puts them (IBM Plex Mono at 13 makes a 7.8 point
+/// cell at every scale), by the style's line rounded to whole device pixels (22 at 1x and 2x, 48
+/// pixels at 2.2), so every row is as many pixels tall as the next and lines drawn down a column
+/// meet. The box-drawing art snaps each cell's sides to the device grid on its own
+/// (`draw::draw_cell_art`). OpenMono keeps its font box, each side rounded to whole device pixels
+/// as the canvas reports it.
 pub fn cell_metrics_at(choice: u8, style: TextStyle, scale: f32) -> (f32, f32) {
-    let (cw, ch, _) = measure(choice, style, scale);
+    let (cw, ch, _, _) = measure(choice, style, scale);
     (cw, ch)
 }
 
 /// The spacing that sets the face's glyphs one cell apart: the cell less the face's advance.
 pub fn cell_tracking(choice: u8, style: TextStyle, scale: f32) -> f32 {
-    let (cw, _, advance) = measure(choice, style, scale);
+    let (cw, _, advance, _) = measure(choice, style, scale);
     cw - advance
 }
 
-fn measure(choice: u8, style: TextStyle, scale: f32) -> (f32, f32, f32) {
+/// A single underline as the design draws its link's (`.oc-term .u`): its top a point under the
+/// baseline the text sits on in the cell, a point thick (in proportion at other sizes), both whole
+/// device pixels. `(top, thickness)` in points from the cell's top.
+pub fn cell_underline(choice: u8, style: TextStyle, scale: f32) -> (f32, f32) {
+    let (_, _, _, baseline) = measure(choice, style, scale);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let pt = (style.size / 13.0 * scale).round().max(1.0) / scale;
+    (baseline + pt, pt)
+}
+
+fn measure(choice: u8, style: TextStyle, scale: f32) -> (f32, f32, f32, f32) {
     // A font switch (Settings › Appearance) can change what a style's family resolves to.
     // A typed family measures apart from the knob's faces and from another typed family.
     let family = match style.family {
@@ -90,16 +105,21 @@ fn measure(choice: u8, style: TextStyle, scale: f32) -> (f32, f32, f32) {
         let style = style.tracking(0.0);
         let advance = rune::text::advance("MMMMMMMMMM", style) / 10.0;
         let advance = if advance > 1.0 { advance } else { (style.size * 0.6).max(6.0) };
-        let cw = (advance * scale).round().max(1.0) / scale;
+        let cw = advance;
         // OpenMono's font box (hhea 965 up, 220 down at 1000 UPM, `opencode#64797`), each side
-        // rounded as the canvas reports it; another face keeps its line height.
+        // rounded as the canvas reports it; another face keeps its line height, to whole pixels.
         let ch = if choice == 3 {
             let px = style.size * scale;
             ((px * 0.965).round() + (px * 0.22).round()).max(1.0) / scale
         } else {
-            style.line_px().max(style.size.ceil() + 2.0)
+            (style.line_px().max(style.size.ceil() + 2.0) * scale).round().max(1.0) / scale
         };
-        let m = (cw, ch, advance);
+        // Where the text sits in the cell, as Rune lays a line out (Chromium's rule): the face's
+        // ascent and descent rounded to whole device pixels, the leading over them floored.
+        let (a, d) = rune::text::primary_extents(style).unwrap_or((0.8, 0.2));
+        let (asc, desc) = ((a * style.size * scale).round(), (d.abs() * style.size * scale).round());
+        let baseline = (asc + ((ch * scale - asc - desc) * 0.5).floor()) / scale;
+        let m = (cw, ch, advance, baseline);
         let mut cache = c.borrow_mut();
         if cache.len() >= 64 {
             cache.clear();

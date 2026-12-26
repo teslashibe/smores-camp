@@ -18,7 +18,7 @@ use crate::App;
 pub const OVERLAY_ID: &str = "dialog.background_notice";
 
 /// dialog-title: 15 on 20 at 530, -0.13 tracking.
-const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+const TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 
 /// Explicit state machine matching packages/desktop/src/main/lifecycle/background-notice-machine.ts:
 /// Pending until shown, Showing while its dialog is open, Done once answered or skipped

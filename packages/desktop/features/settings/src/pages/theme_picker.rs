@@ -28,8 +28,8 @@ pub const TRIGGER_KEY: &str = "settings-theme-select";
 /// Element key of the popover's search input.
 pub const INPUT_KEY: &str = "settings-theme-picker-input";
 
-const TRIGGER_TEXT: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
-const OPTION_TEXT: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+const TRIGGER_TEXT: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+const OPTION_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 fn theme_matches(theme: &themes::Info, query_lower: &str) -> bool {
     query_lower.is_empty()
@@ -184,7 +184,7 @@ fn trigger_shell(p: &Pal, open: bool, committed_id: &str, committed_name: &str) 
         .a11y_value(committed_name)
         .has_popup(rune::HasPopup::Listbox)
         .expanded(open)
-        .h(28.0)
+        .h(32.0)
         .pl(8.0)
         .pr(4.0)
         .gap(8.0)

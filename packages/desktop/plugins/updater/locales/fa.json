@@ -4,7 +4,7 @@
   "action.checking": "در حال بررسی…",
   "action.downloading": "در حال دانلود…",
   "action.installRestart": "نصب و راه اندازی مجدد",
-  "action.download": "دانلود OpenCode",
+  "action.download": "دانلود Camp",
   "action.installing": "در حال نصب…",
   "toast.installed.description": "نسخهٔ ⁨{{version}}⁩ نصب شده است. دفعهٔ بعد که OpenCode را باز کنید، این نسخه اجرا می‌شود.",
   "toast.latest.title": "شما به روز هستید",

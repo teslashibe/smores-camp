@@ -1,0 +1,11 @@
+{
+  "extensions": {
+    "plugins": [
+      {
+        "name": "S’mores Camp",
+        "line": "The theme, the welcome screen, set-up and the S’mores cloud link",
+        "builtIn": true
+      }
+    ]
+  }
+}

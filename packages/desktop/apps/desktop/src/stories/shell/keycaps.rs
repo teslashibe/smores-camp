@@ -15,8 +15,8 @@ use crate::stories::{Story, Trigger, replay, stage};
 use crate::view::UI;
 
 const GROUP_LABEL: TextStyle = TextStyle::new(11.5, 500.0).lh(16.0);
-const CAPTION: TextStyle = TextStyle::new(10.5, 530.0).lh(14.0).tracking(0.04);
-const PILL_TEXT: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
+const CAPTION: TextStyle = TextStyle::new(10.5, 500.0).lh(14.0);
+const PILL_TEXT: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 
 const VARIANTS: &[(&str, usize)] = &[("Dark & light", 0), ("Dark", 1), ("Light", 2)];
 

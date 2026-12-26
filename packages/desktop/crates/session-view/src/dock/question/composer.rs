@@ -1,32 +1,27 @@
-//! Composer-integrated question dock (`session-question-dock-classic.tsx` with `composer=true`,
-//! `question-answer-composer.css`, `opencode#66825`): preset answers in a raised card above,
-//! and a composer-styled custom answer field with the single Next/Send button 8 pt below.
+//! The question dock in the composer's white card, as DesktopQuestion draws it: the header with
+//! how far along the questions are, a progress bar, the question over its answers, a field for
+//! the person's own answer, and Back, Next or Submit at the bottom.
 
 mod inner;
 
-use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col};
+use rune::{El, Key, KeyEvent, TextStyle, Tx, col};
 
 use super::shared::{
     CustomInputSpec, build_custom_input, dock_fade, hover_option, max_dock_h, options_scroll,
-    press_option, wrap_body_card,
+    press_option, progress_bar,
 };
 use super::composer_fold;
 use super::*;
+use crate::dock::camp::{self, Kind};
 use crate::palette::Pal;
 use crate::style::readable;
 use inner::{
-    OptionKeyAction, OptionsListParams, advance_button_face, body_card_layout, build_details,
-    build_options_list, classify_option_key, composer_footer_frame, custom_mark_face,
-    input_wrap_el, prompt_has_markdown,
+    OptionKeyAction, OptionsListParams, build_details, build_options_list, classify_option_key,
+    field_box, footer_row, prompt_has_markdown,
 };
 
-/// Composer custom-answer input (`question-answer-composer.css:164`).
-const COMPOSER_INPUT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
-const FOOTER_H: f32 = 52.0;
-
-fn answer_label() -> &'static str {
-    opencode_i18n::t!("ui.question.custom.placeholder")
-}
+/// The answer field's words (`question-answer-composer.css:164`).
+const COMPOSER_INPUT: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 #[inline(never)]
 fn active_option_ops(
@@ -41,7 +36,12 @@ fn active_option_ops(
     }
     let d = s.dock();
     match d.state.for_form(&f.id) {
-        Some(a) => a.active_option.filter(|&i| i < n),
+        // Before the keys reach an answer they stand on the chosen one, so the first arrow
+        // moves the choice on instead of landing on the answer already chosen.
+        Some(a) => a.active_option.filter(|&i| i < n).or_else(|| {
+            let chosen = d.picks.get(&f.key(tab)).is_some_and(|p| !p.is_empty());
+            (chosen && !f.multi(tab)).then(|| resting_option_dock(d, f, tab).min(n - 1))
+        }),
         None => Some(resting_option_dock(d, f, tab).min(n - 1)),
     }
 }
@@ -58,7 +58,7 @@ pub fn face<S: DockHost>(s: &S, p: &Pal, f: &Form, bound: std::rc::Rc<BoundReque
         !busy(s, f),
     );
     let active = active_option_ops(s, f, tab, n, editing_here);
-    let header_tint = composer_fold::header_tint(s, &f.id, live);
+    let keyboard = s.dock().state.for_form(&f.id).is_some_and(|a| a.modality == InputModality::Keyboard);
 
     let text_of = field_prompt(field);
     let markdown_el = prompt_has_markdown(minimized, text_of).then(|| {
@@ -76,26 +76,28 @@ pub fn face<S: DockHost>(s: &S, p: &Pal, f: &Form, bound: std::rc::Rc<BoundReque
         .then(|| s.dock().state.for_form(&f.id).and_then(|a| a.checked))
         .flatten();
     let prob = (checked == Some(tab)).then(|| problem(s, f, tab)).flatten();
-    let details = build_details(p, tab, max, text_of, minimized, markdown_el, prob);
-    let header = composer_fold::header(s, p, f, &bound, tab, details, minimized, live);
+    let legend = build_details(p, tab, max, text_of, minimized, markdown_el, prob);
+    let card = col()
+        .key("question")
+        .role("region")
+        .label_static(opencode_i18n::t!("session.question.title"))
+        .w_full()
+        .padding(16.0)
+        .gap(10.0)
+        .transition(dock_fade(s))
+        .child(composer_fold::header::<S>(p, f, &bound, tab, minimized, live));
+    if minimized {
+        return vec![card.child(legend)];
+    }
+    let total = f.fields.len();
+    let progress = (total > 1).then(|| progress_bar(p, tab, total));
 
-    let (first_has_desc, options) = if !minimized && n > 0 {
+    let options = (n > 0).then(|| {
         let list = rows(field);
         let picks: &[String] = s.dock().picks.get(&k).map_or(&[], Vec::as_slice);
-        let first_has_desc = list.first().is_some_and(|(_, _, desc)| !desc.is_empty());
         let answers = build_options_list(
             p,
-            OptionsListParams {
-                tab,
-                text_of,
-                list: &list,
-                picks,
-                multi,
-                reduced,
-                live,
-                active,
-                header_tint,
-            },
+            OptionsListParams { tab, text_of, list: &list, picks, multi, reduced, live, active, keyboard },
             &|answers| {
                 let b = std::rc::Rc::clone(&bound);
                 answers.on_key(move |s: &mut S, ev, tx| key_for_ops(s, &b, ev, tx))
@@ -112,141 +114,100 @@ pub fn face<S: DockHost>(s: &S, p: &Pal, f: &Form, bound: std::rc::Rc<BoundReque
                     .on_press(move |s: &mut S, tx: &mut Tx| press_option(s, &b_press, i, tx))
             },
         );
-        // Negative inline margins reach 6 pt from card edges (`question-answer-composer.css:93-105`).
-        let scroll = options_scroll(
-            s,
-            &f.id,
-            tab,
-            col().shrink().min_h(0.0).ml(-10.0).mr(-6.0),
-            answers,
-        );
-        (first_has_desc, Some(scroll))
-    } else {
-        (false, None)
-    };
-
-    let allow_custom = has_custom(field);
-    let (body_pad, body_gap, body_max) =
-        body_card_layout(minimized, allow_custom, first_has_desc, max);
-    // `question-body` (`question-answer-composer.css:21`, `packages/session-ui/src/components/question-prompt.css:23`).
-    let body = wrap_body_card(s, p, header, options, None, body_pad, body_gap, body_max);
-    if minimized {
-        return vec![body];
-    }
-
-    // Bottom composer card & kept faint draft + custom mark (`question-answer-composer.css:70-75,139-171,216-262`,
-    // `session-question-dock-classic.tsx:195-200,689-700,1031-1047,1096-1120`, `opencode#67990`, `opencode#67999`, `opencode#68047`).
-    let on = s.dock().custom_on(&k);
-    let empty_edit = TextEdit::new("");
-    let shown_edit = s.dock().typed.get(&k).unwrap_or(&empty_edit);
-    let has_text = !shown_edit.text.trim().is_empty();
-    let (unchosen, custom_chosen, mark_shown) = (
-        !on && has_text,
-        on && has_text,
-        shown_edit.focused || has_text,
-    );
-    let input = build_custom_input::<S>(
-        s,
-        p,
-        f,
-        &bound,
-        tab,
-        live,
-        CustomInputSpec {
-            font: COMPOSER_INPUT,
-            label: answer_label(),
-            ink: if unchosen { p.faint } else { p.text },
-            placeholder_ink: p.faint,
-            on_focus: activate_kept_draft::<S>,
-            on_change: |s, f, tab| {
-                let (k, empty, multi) =
-                    (f.key(tab), !has_typed_text(s, f, tab, false), f.multi(tab));
-                let d = dock(s, f);
-                if empty {
-                    d.custom.remove(&k);
-                } else {
-                    mark_custom_active(d, &k, multi);
-                }
-            },
-            on_key: typed_key_with::<S>,
-        },
-    );
-    let custom_mark = (n > 0).then(|| {
-        let btn = custom_mark_face(p, multi, custom_chosen, mark_shown, reduced);
-        if live && mark_shown && has_text {
-            let b_key = std::rc::Rc::clone(&bound);
-            let b_press = std::rc::Rc::clone(&bound);
-            btn.on_key(move |s: &mut S, ev, tx| {
-                if enter(ev) != Some(Enter::Submit) {
-                    return false;
-                }
-                if let Some(f) = asking_for(s, &b_key) {
-                    if !busy(s, &f) {
-                        try_submit_key(s, &f, tx, next);
-                    }
-                    return true;
-                }
-                false
-            })
-            .on_press(move |s: &mut S, _tx: &mut Tx| {
-                let Some(f) = asking_for(s, &b_press) else { return };
-                s.dock().note_interacted(&f.id);
-                let (tab, _) = place(s, &f);
-                if !has_typed_text(s, &f, tab, true) {
-                    return;
-                }
-                let (k, multi) = (f.key(tab), f.multi(tab));
-                let d = dock(s, &f);
-                if d.custom_on(&k) {
-                    d.custom.remove(&k);
-                } else {
-                    mark_custom_active(d, &k, multi);
-                }
-            })
-        } else {
-            btn.disabled(true).focusable(false)
-        }
+        options_scroll(s, &f.id, tab, answers)
     });
-    let input_wrap = input_wrap_el(input, n, mark_shown, reduced);
+    let fieldset = col().key("q-fieldset").w_full().child(legend).children(options);
 
-    let advance_btn = advance_button_face(p, f.last(tab), live);
-    let advance_btn = if live {
-        let b_adv = std::rc::Rc::clone(&bound);
-        advance_btn.on_press(move |s: &mut S, tx: &mut Tx| {
+    // The person's own answer; a draft they set aside stays in the faint colour
+    // (`session-question-dock-classic.tsx:195-200,689-700`, `opencode#67990`).
+    let own = has_custom(field).then(|| {
+        let on = s.dock().custom_on(&k);
+        let typed = s.dock().typed.get(&k);
+        let has_text = typed.is_some_and(|t| !t.text.trim().is_empty());
+        let empty = typed.is_none_or(|t| t.text.is_empty() && !t.is_composing());
+        let words = opencode_i18n::t!("rune.camp.docks.question.placeholder");
+        let input = build_custom_input::<S>(
+            s,
+            p,
+            f,
+            &bound,
+            tab,
+            live,
+            CustomInputSpec {
+                font: COMPOSER_INPUT,
+                label: opencode_i18n::t!("rune.camp.docks.question.answerLabel"),
+                placeholder: words,
+                ink: if !on && has_text { p.faint } else { p.text },
+                placeholder_ink: p.faint.alpha(0.0),
+                on_focus: activate_kept_draft::<S>,
+                on_change: |s, f, tab| {
+                    let (k, empty, multi) =
+                        (f.key(tab), !has_typed_text(s, f, tab, false), f.multi(tab));
+                    let d = dock(s, f);
+                    if empty {
+                        d.custom.remove(&k);
+                    } else {
+                        mark_custom_active(d, &k, multi);
+                    }
+                },
+                on_key: typed_key_with::<S>,
+            },
+        );
+        let boxed = field_box(p, input, empty.then_some(words));
+        if !live {
+            return boxed;
+        }
+        let b_field = std::rc::Rc::clone(&bound);
+        boxed.preserve_focus_on_press(true).press_on_down().on_press(move |s: &mut S, tx: &mut Tx| {
+            let Some(f) = asking_for(s, &b_field) else { return };
+            s.dock().note_interacted(&f.id);
+            let (tab, _) = place(s, &f);
+            s.composer_edit_mut().focused = false;
+            activate_kept_draft(s, &f, tab);
+            if !editing(s, &f, tab) {
+                focus_field_end_ops(s, &f, tab);
+            }
+            tx.focus("q-input", false);
+        })
+    });
+
+    let advance_label = if f.last(tab) { opencode_i18n::t!("ui.common.submit") } else { opencode_i18n::t!("ui.common.next") };
+    let b_adv = std::rc::Rc::clone(&bound);
+    let advance = camp::button::<S>(
+        p,
+        "q-next",
+        advance_label,
+        Kind::Primary,
+        live.then(|| move |s: &mut S, tx: &mut Tx| {
             if let Some(f) = asking_for(s, &b_adv) {
                 next(s, &f, tx)
             }
-        })
-    } else {
-        advance_btn
-    };
-
-    let mut footer = composer_footer_frame(
-        p,
-        dock_fade(s),
-        allow_custom,
-        custom_mark,
-        input_wrap,
-        advance_btn,
+        }),
     );
-    if live && allow_custom {
-        let b_foot = std::rc::Rc::clone(&bound);
-        footer = footer
-            .preserve_focus_on_press(true)
-            .press_on_down()
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                let Some(f) = asking_for(s, &b_foot) else { return };
-                s.dock().note_interacted(&f.id);
-                let (tab, _) = place(s, &f);
-                s.composer_edit_mut().focused = false;
-                activate_kept_draft(s, &f, tab);
-                if !editing(s, &f, tab) {
-                    focus_field_end_ops(s, &f, tab);
+    let advance = if live { advance.help(advance_label).help_keys(submit_keys()).help_above() } else { advance };
+    let back = (tab > 0).then(|| {
+        let label = opencode_i18n::t!("ui.common.back");
+        let b_back = std::rc::Rc::clone(&bound);
+        let b = camp::button::<S>(
+            p,
+            "q-back",
+            label,
+            Kind::Ghost,
+            live.then(|| move |s: &mut S, tx: &mut Tx| {
+                if let Some(f) = asking_for(s, &b_back) {
+                    s.dock().note_interacted(&f.id);
+                    jump(s, &f, tab - 1, tx);
                 }
-                tx.focus("q-input", false);
-            });
-    }
-    vec![body, footer]
+            }),
+        );
+        if live { b.help(label).help_keys(crate::keymap::Bind::QuestionBack.keycaps()).help_above() } else { b }
+    });
+    vec![
+        card.children(progress)
+            .child(fieldset)
+            .children(own)
+            .child(footer_row(dock_fade(s), back, advance)),
+    ]
 }
 
 /// Composer question dock keys (`listKeys` + `nav`, `packages/app/src/session/requests/session-question-dock-classic.tsx:346-465,524-530`, `opencode#67989`, `opencode#68047`).
@@ -326,6 +287,10 @@ fn key_with_ops(s: &mut dyn ops::DockOps, f: Form, ev: &KeyEvent, tx: &mut Tx) -
         }
         OptionKeyAction::Highlight(to) => {
             s.dock().note_interacted(&f.id);
+            // A radio group moves its choice with the arrows.
+            if !f.multi(tab) {
+                ops::question_select(s, &f, tab, to);
+            }
             highlight_option_ops(s, &f, tab, to, true, tx);
             true
         }
@@ -346,10 +311,7 @@ fn key_with_ops(s: &mut dyn ops::DockOps, f: Form, ev: &KeyEvent, tx: &mut Tx) -
             tx.focus("q-input", false);
             true
         }
-        OptionKeyAction::Pick { index: i, is_digit } => {
-            if is_digit && !f.multi(tab) && !s.dock().allow_submit_key(&f.id, s.clock()) {
-                return true;
-            }
+        OptionKeyAction::Pick(i) => {
             s.dock().note_interacted(&f.id);
             ops::question_select(s, &f, tab, i);
             let d = ensure_dock_mut(s.dock_mut(), &f);
@@ -361,11 +323,8 @@ fn key_with_ops(s: &mut dyn ops::DockOps, f: Form, ev: &KeyEvent, tx: &mut Tx) -
                     modality: InputModality::Keyboard,
                 },
             );
-            if is_digit && !f.multi(tab) {
-                ops::question_next(s, &f, tx)
-            } else {
-                reveal_option(&f.id, tab, i, tx)
-            }
+            // Picking never sends: Next does, as the board's button says.
+            reveal_option(&f.id, tab, i, tx);
             true
         }
     }
@@ -412,14 +371,15 @@ fn jump_to_field_ops(s: &mut dyn ops::DockOps, f: &Form, tab: usize, tx: &mut Tx
     tx.focus("q-input", false);
 }
 
-/// Escapes `q-input` back to listbox/Dismiss while keeping draft (`packages/app/src/session/requests/session-question-dock-classic.tsx:891-900`).
+/// Escapes `q-input` back to the answers, or to Next when there are none, while keeping the draft
+/// (`packages/app/src/session/requests/session-question-dock-classic.tsx:891-900`).
 #[inline(never)]
 fn leave_composer_field_ops(s: &mut dyn ops::DockOps, f: &Form, tab: usize, tx: &mut Tx) {
     blur_typing_in(s.dock_mut(), f, tab);
     let n = row_count(&f.fields[tab]);
     if n == 0 {
         s.set_question_modality(f, InputModality::Keyboard);
-        tx.focus("q-dismiss", true);
+        tx.focus("q-next", true);
     } else {
         let rest = ops::question_land_composer_resting(s, f, tab, n);
         s.set_question_modality(f, InputModality::Keyboard);

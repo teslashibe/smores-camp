@@ -2,7 +2,8 @@
 
 use opencode_ui::palette::{Pal, kit};
 use opencode_ui::virtual_key::with_prefixed_key;
-use rune::{Color, El, Spring, TextStyle, el, icon as rune_icon, row, text};
+use opencode_ui::kit_look::SMALL_MEDIUM;
+use rune::{Color, El, Shadow, Spring, TextStyle, el, icon as rune_icon, row, text};
 use rune_kit::{Collapsible, ControlSize, Slider};
 use rune_psychoscript::{Data, NodeArgs};
 
@@ -26,12 +27,14 @@ pub(super) fn segmented(a: &mut NodeArgs) -> Result<El, String> {
     let Some(Data::List(items)) = a.data("items") else {
         return Err("ui.segmented needs items".into());
     };
-    let mut track = row()
-        .h(28.0)
-        .center_y()
-        .radius(6.0)
-        .fill(pal.layer1)
-        .box_shadow(Pal::ring_out(pal.border));
+    // The sheet's segmented control: a 28 pt track on the ink tint with 2 around 24 pt segments,
+    // the chosen one on `layer-01` inside a 1 pt ring. Other themes keep `layer-01` and hairlines.
+    let flat = pal.look;
+    let mut track = row().h(28.0).padding(2.0).center_y().radius(6.0);
+    track = match flat {
+        Some(look) => track.fill(look.tint),
+        None => track.fill(pal.layer1).box_shadow(Pal::ring_out(pal.border)),
+    };
     for item in items.into_iter().take(MAX_TAB_ITEMS) {
         let id = item.get("id").as_str().unwrap_or_default().to_owned();
         let help = item.get("label").as_str().unwrap_or_default().to_owned();
@@ -40,15 +43,20 @@ pub(super) fn segmented(a: &mut NodeArgs) -> Result<El, String> {
         let on = id == value;
         let show_text = show_labels || icon_name.is_none();
         let mut b = if show_text {
-            row().key(key).h(28.0).px(10.0).gap(6.0).center_y().center()
+            row().key(key).h(24.0).px(8.0).gap(6.0).center_y().center()
         } else {
-            el().key(key).size(40.0, 28.0).center()
+            el().key(key).size(30.0, 24.0).center()
+        };
+        let (fill, ring) = match (on, flat) {
+            (true, Some(_)) => (pal.layer1, Shadow { spread: 1.0, color: pal.border_muted, ..Shadow::default() }),
+            (true, None) => (pal.bg_base, Pal::ring_out(pal.q.border_strong)),
+            (false, _) => (Color::TRANSPARENT, Pal::ring_out(Color::TRANSPARENT)),
         };
         b = b
-            .radius(6.0)
+            .radius(4.0)
             .motion(Spring::NONE)
-            .fill(if on { pal.bg_base } else { Color::TRANSPARENT })
-            .box_shadow(Pal::ring_out(if on { pal.q.border_strong } else { Color::TRANSPARENT }))
+            .fill(fill)
+            .box_shadow(ring)
             .role("button")
             .checked(on)
             .label(help.clone())
@@ -56,7 +64,7 @@ pub(super) fn segmented(a: &mut NodeArgs) -> Result<El, String> {
             .hover_group();
         if let Some(name) = icon_name {
             b = b.child(
-                rune_icon(named_icon(name), 16.0)
+                rune_icon(named_icon(name), 14.0)
                     .color(if on { pal.icon } else { pal.icon_muted })
                     .group_color(pal.icon),
             );
@@ -64,7 +72,7 @@ pub(super) fn segmented(a: &mut NodeArgs) -> Result<El, String> {
         if show_text && !help.is_empty() {
             b = b.child(
                 text(help)
-                    .font(TextStyle::new(12.0, if on { 530.0 } else { 440.0 }).lh(16.0))
+                    .font(SMALL_MEDIUM)
                     .color(if on { pal.text } else { pal.muted }),
             );
         }
@@ -83,7 +91,8 @@ pub(super) fn tabs(a: &mut NodeArgs) -> Result<El, String> {
     let value = a.string("value").unwrap_or_default().to_owned();
     let underline = a.string("variant") == Some("underline");
     let small = a.string("size") == Some("small");
-    let h = if small { 26.0 } else { 32.0 };
+    // The sheet's tab: 28 tall, 10 in, 6 pt corners, 13/20 at 500, the chosen one on `layer-03`.
+    let h = if small { 26.0 } else { 28.0 };
     let px = if small { 8.0 } else { 10.0 };
     let font_size = if small { 12.0 } else { 13.0 };
     let Some(Data::List(items)) = a.data("items") else {
@@ -93,7 +102,7 @@ pub(super) fn tabs(a: &mut NodeArgs) -> Result<El, String> {
     if underline {
         bar = bar.border_sides([0.0, 0.0, 1.0, 0.0], pal.border_muted).border_layout();
     } else {
-        bar = bar.p_all_or_pad(2.0, pal.layer1, pal.border);
+        bar = if pal.look.is_some() { bar.gap(4.0) } else { bar.p_all_or_pad(2.0, pal.layer1, pal.border) };
     }
     for item in items.into_iter().take(MAX_TAB_ITEMS) {
         let id = item.get("id").as_str().unwrap_or_default().to_owned();
@@ -119,10 +128,13 @@ pub(super) fn tabs(a: &mut NodeArgs) -> Result<El, String> {
                 tab = tab.hover(pal.hover);
             }
         } else {
-            tab = tab
-                .radius(5.0)
-                .fill(if active { pal.bg_base } else { Color::TRANSPARENT })
-                .box_shadow(Pal::ring_out(if active { pal.q.border_strong } else { Color::TRANSPARENT }));
+            tab = match pal.look {
+                Some(_) => tab.radius(6.0).fill(if active { pal.layer3 } else { Color::TRANSPARENT }),
+                None => tab
+                    .radius(5.0)
+                    .fill(if active { pal.bg_base } else { Color::TRANSPARENT })
+                    .box_shadow(Pal::ring_out(if active { pal.q.border_strong } else { Color::TRANSPARENT })),
+            };
             if !disabled && !active {
                 tab = tab.hover(pal.hover);
             }
@@ -135,7 +147,7 @@ pub(super) fn tabs(a: &mut NodeArgs) -> Result<El, String> {
         }
         tab = tab.child(
             text(label)
-                .font(TextStyle::new(font_size, if active { 530.0 } else { 440.0 }).lh(16.0))
+                .font(TextStyle::new(font_size, 500.0).lh(if small { 16.0 } else { 20.0 }))
                 .color(if disabled {
                     pal.faint
                 } else if active {
@@ -261,7 +273,7 @@ pub(super) fn slider<S: 'static>(a: &mut NodeArgs) -> Result<El, String> {
         .child(built.grow(1.0).shrink().min_w(0.0))
         .child(
             text(formatted)
-                .font(TextStyle::new(12.0, 440.0).lh(16.0).features("\"tnum\""))
+                .font(TextStyle::new(12.0, 400.0).lh(16.0).features("\"tnum\""))
                 .color(pal.muted),
         ))
 }

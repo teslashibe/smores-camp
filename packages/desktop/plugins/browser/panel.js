@@ -53,7 +53,6 @@ function large(view, key, icon, tip, enabled, press, extra) {
         key,
         icon,
         variant: "ghost-muted",
-        size: "large",
         label: tip,
         help: tip,
         helpSide: "top",

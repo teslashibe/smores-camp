@@ -28,8 +28,8 @@ pub(super) const SECTION_GAP: f32 = 8.0;
 
 /// `dialog-title` and `dialog-description` as `.search-dialog` sets them (`shell/search-list.css`,
 /// `#64882`): 13 on 20 at 440 in `text-base`, the description muted.
-const TITLE: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const DESCRIPTION: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+const TITLE: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const DESCRIPTION: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 pub(super) fn more_key(provider: &str) -> String {
     format!("manage-more-{provider}")

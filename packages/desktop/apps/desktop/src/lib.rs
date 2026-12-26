@@ -306,22 +306,22 @@ pub(crate) fn init_features() {
 }
 
 /// The app's fonts (`packages/app/src/index.css`, `opencode#64797`): Inter (variable) for UI,
-/// and OpenMono Regular (weights below 600), Bold (600 and up), and Italic eagerly at launch;
+/// OpenMono Regular (weights below 600), Bold (600 and up), and Italic, and the design's faces
+/// (Geist, Funnel Display and Geist Mono variable, IBM Plex Mono Regular and Medium) at launch;
 /// Nerd Fonts icons (`OpenMono-Icons.ttf`, 2.03 MiB) defer via `App::lazy_pua_fonts` until a PUA
 /// glyph is shaped; optional raw OTF `CommitMono` cuts (1.05 MiB) register on demand via
 /// zero-copy `Tx::add_static_font` only when selected. Packaged macOS builds (`bundle_assets`)
-/// `mmap` eager and lazy PUA files from the bundle at launch (with PUA pages unfaulted and
-/// unparsed until first PUA glyph) and open/`mmap` `CommitMono` files only when selected;
-/// browsers embed zero font bytes (`FONTS = &[]`), fetch WOFF2 `EAGER_FONT_URLS` before Frame 0
-/// (preloaded in `apps/web/index.html` in parallel with `app_bg.wasm`), and fetch WOFF2
-/// `LATE_FONTS` / `TERMINAL_FONTS` (plus on-demand CommitMono OTF cuts) after Frame 1 or on
-/// demand (`scripts/web.ps1`).
+/// `mmap` launch and lazy PUA files from the bundle (PUA pages unfaulted and unparsed until the
+/// first PUA glyph) and open/`mmap` `CommitMono` files only when selected; browsers embed zero
+/// font bytes (`FONTS = &[]`), fetch `EAGER_FONT_URLS` before Frame 0 (preloaded in
+/// `apps/web/index.html` in parallel with `app_bg.wasm`), and fetch `LATE_FONTS` /
+/// `TERMINAL_FONTS` (plus on-demand CommitMono OTF cuts) after Frame 1 or on demand (`scripts/web.ps1`).
 macro_rules! define_fonts {
     (
         eager: [$($e:literal),+],
         eager_web: [$($w:literal),+],
-        italic: [$($i:literal),+],
-        italic_web: [$($iw:literal),+],
+        late: [$($i:literal),+],
+        late_web: [$($iw:literal),+],
         terminal: [$($t:literal),+],
         terminal_web: [$($tw:literal),+],
         commit: [$($c:literal),+]
@@ -352,10 +352,10 @@ macro_rules! define_fonts {
     };
 }
 define_fonts!(
-    eager: ["InterVariable.ttf", "OpenMono-Regular.ttf", "OpenMono-Bold.ttf"],
-    eager_web: ["InterVariable.woff2", "OpenMono-Regular.woff2", "OpenMono-Bold.woff2"],
-    italic: ["OpenMono-Italic.ttf"],
-    italic_web: ["OpenMono-Italic.woff2"],
+    eager: ["InterVariable.ttf", "OpenMono-Regular.ttf", "OpenMono-Bold.ttf", "GeistVariable.ttf", "FunnelDisplayVariable.ttf"],
+    eager_web: ["InterVariable.woff2", "OpenMono-Regular.woff2", "OpenMono-Bold.woff2", "GeistVariable.woff2", "FunnelDisplayVariable.woff2"],
+    late: ["OpenMono-Italic.ttf", "GeistMonoVariable.ttf", "IBMPlexMono-Regular.ttf", "IBMPlexMono-Medium.ttf"],
+    late_web: ["OpenMono-Italic.woff2", "GeistMonoVariable.woff2", "IBMPlexMono-Regular.ttf", "IBMPlexMono-Medium.ttf"],
     terminal: ["OpenMono-Icons.ttf"],
     terminal_web: ["OpenMono-Icons.woff2"],
     commit: ["CommitMono-400-Regular.otf", "CommitMono-700-Regular.otf", "CommitMono-400-Italic.otf", "CommitMono-700-Italic.otf"]
@@ -488,10 +488,10 @@ pub(crate) fn rune_app(spec: AppSpec<App>) -> rune::App<App> {
             // `RestEffect::TrimUnused`.
             .trim_c_heap_at_rest(true)
             .prewarm_effects(appearance::launch_prewarm_effects())
-            .titlebar(rune::Titlebar::new(view::TITLEBAR_H))
+            .titlebar(view::launch_titlebar())
             .chrome(rune::Chrome {
                 full_size_content: true,
-                traffic_lights: Some((20.0, 25.0)),
+                traffic_lights: Some(view::ROW_LIGHTS),
                 drag_regions: true,
             }),
     );

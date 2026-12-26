@@ -22,6 +22,19 @@ fn data_truthy(d: &rune_psychoscript::Data) -> bool {
     }
 }
 
+/// Whether DesktopCommands' forced screen shows, whose `/` list is the nine commands its board
+/// draws. The web app has no forced screens.
+fn commands_board() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::stories::camp_screens::slash::commands_board()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
 /// Whether `t` contains at least one `Message::User` visible before `boundary`, matching the only
 /// transcript-dependent built-in `/` command predicates (`/undo` via `can_undo_session` and
 /// `/fork` via `can_fork_session`).
@@ -226,8 +239,16 @@ impl SlashHost for App {
     }
 
     fn builtin_slash_commands(&self) -> Vec<BuiltinSlashCommand> {
-        let mut own: Vec<BuiltinSlashCommand> = self
-            .commands()
+        // DesktopCommands' forced screen lists the nine app commands its board draws, offered here
+        // or not, and nothing else; the list then builds its rows from them as it does live.
+        let board = commands_board();
+        let listed = if board {
+            let ids: Vec<&str> = board_ids().collect();
+            self.catalog().into_iter().filter(|c| ids.contains(&c.id)).collect()
+        } else {
+            self.commands()
+        };
+        let mut own: Vec<BuiltinSlashCommand> = listed
             .into_iter()
             .filter(|c| !matches!(c.run, crate::commands::Run::Plugin(_)))
             .filter_map(|c| {
@@ -246,6 +267,9 @@ impl SlashHost for App {
                 })
             })
             .collect();
+        if board {
+            return own;
+        }
         // Plugin commands, hidden ones too (`/btw`), as Desktop's `slashCommands` lists them.
         own.extend(crate::plugin_host::slash_commands(self).into_iter().map(|c| BuiltinSlashCommand {
             id: c.id,

@@ -12,6 +12,7 @@ use crate::composer::ComposerHost;
 use crate::focus::FocusExt;
 use crate::palette::{Elevate as _, Pal};
 
+mod camp;
 pub mod knobs;
 mod ops;
 pub mod permission;
@@ -21,7 +22,7 @@ pub mod secret;
 pub use question::Dock;
 
 // `button.css:21` sets `font-variant-numeric: tabular-nums` on `button-v2` labels.
-pub(crate) const BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04).features("\"tnum\"");
+pub(crate) const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0).features("\"tnum\"");
 
 /// O(1) pending-queue fingerprint returned by [`DockHost::dock_pending_stamp`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,8 +71,16 @@ pub trait DockHost: ComposerHost {
     fn dock_auto_accept(&self, _session: &str) -> bool {
         false
     }
-    /// Anchor the host's approval menu to the split button for this request.
-    fn dock_permission_menu(&self, id: &str, trigger: El) -> El;
+    /// The session's permission mode as the composer draws it, at the right of the permission
+    /// dock's header. `None` leaves it out.
+    fn dock_permission_chip(&self, _p: &Pal) -> Option<El> {
+        None
+    }
+    /// Who a permission raised in session `session` comes from and the folder it works in, for
+    /// the permission dock's first line. `None` leaves the line out.
+    fn dock_asker(&self, _session: &str) -> Option<Asker> {
+        None
+    }
     fn dock_automation_schedule(&self, trigger: &opencode_kit::model::AutomationTrigger) -> String;
     /// Answers permission `id` with `decision` (`once`, `always`, `reject`).
     fn dock_reply_permission(&mut self, id: &str, decision: &str);
@@ -107,6 +116,15 @@ pub trait DockHost: ComposerHost {
     fn dock_pane_h(&self) -> Option<f32> {
         ["story-session", "panel"].into_iter().find_map(|k| rune::memo::layout_with(k, |r| r[3]))
     }
+}
+
+/// Who a permission comes from and where it works, as the permission dock's first line says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asker {
+    /// A team member's name; `None` is the assistant.
+    pub name: Option<String>,
+    /// The name of the folder the session works in, when it has one.
+    pub folder: Option<String>,
 }
 
 /// Which dock face variant owns a [`RenderedDock`].
@@ -155,8 +173,9 @@ pub fn face<S: DockHost>(s: &S, p: &Pal) -> Option<Vec<El>> {
     shown
 }
 
-/// Whether the face draws its own surfaces instead of the composer's card: the composer-integrated
-/// question dock (`opencode#66825`) and the permission dock draw their own cards.
+/// Whether the face draws its own surfaces instead of the composer's card: only the secret dock
+/// does. The question and permission docks sit in the composer's own white card, as the boards
+/// draw them.
 #[inline]
 pub fn bare<S: DockHost>(s: &S) -> bool {
     ops::bare(s)

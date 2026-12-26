@@ -252,7 +252,7 @@ fn script_entry<'a>(c: Call<'a>, msg: &'a str, f: &'a opencode_kit::model::ToolF
 }
 
 /// Raw `(path, additions, deletions, chainable)` entries for conservative card height estimation.
-pub(super) fn raw_entries<'a>(c: &Call<'a>) -> impl Iterator<Item = (&'a str, u64, u64, bool)> {
+pub(crate) fn raw_entries<'a>(c: &Call<'a>) -> impl Iterator<Item = (&'a str, u64, u64, bool)> {
     entries(c).into_iter().map(|e| (e.path, e.additions, e.deletions, e.source.can_chain()))
 }
 
@@ -726,7 +726,7 @@ fn diagnostics(p: &Pal, diags: &[opencode_kit::model::ToolDiagnosticSummary], fi
     let mut iter = diags.iter().filter(|d| d.file.as_ref() == file).take(3).peekable();
     iter.peek()?;
     let font = rune::TextStyle::new(13.0, 400.0).mono().lh(19.5);
-    let label = rune::TextStyle::new(13.0, 530.0).mono().lh(19.5).tracking(-0.5);
+    let label = rune::TextStyle::new(13.0, 500.0).mono().lh(19.5);
     let mut box_ = with_replaced_key("diagnostics-", file, b"/\\", b':', |k| col().key(k))
         .w_full()
         .gap(4.0)

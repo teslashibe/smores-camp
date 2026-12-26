@@ -121,7 +121,7 @@ const TABLE: &[Entry] = &[
     cmd(Bind::TabReopen, Phase::AfterPlugins, true),
     cmd(Bind::TabClosedSearch, Phase::AfterPlugins, true),
     direct(Bind::TabNew, Phase::AfterPlugins, true, |s, tx| {
-        s.new_session(tx);
+        crate::view::sidebar::camp::new_session(s, tx);
         true
     }),
     cmd(Bind::QuickOpen, Phase::AfterPlugins, true),

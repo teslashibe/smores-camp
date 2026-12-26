@@ -71,6 +71,15 @@ pub(super) fn finish(
                     hidden_mark = Some(HiddenMark::Working);
                 }
             }
+            // A helper's number under its parent, as its tile shows it.
+            let mut counts: Vec<usize> = Vec::new();
+            for r in &mut rows {
+                if let Row::Session(sr) = r {
+                    counts.resize(sr.depth + 1, 0);
+                    counts[sr.depth] += 1;
+                    sr.ordinal = counts[sr.depth];
+                }
+            }
             (rows, hidden_mark, Rc::from(hidden_sessions), Rc::from(unread), Rc::from(read), running)
         }
     };

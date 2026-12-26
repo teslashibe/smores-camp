@@ -1,0 +1,12 @@
+{
+  "terminal": {
+    "lines": [
+      "\u001b[2 q{muted}~/Documents/Larkfield site{/} {accent}›{/} npm run preview",
+      "",
+      "  {success}Ready{/} in 412 ms",
+      "  Local    {underline}http://localhost:4321/{/}",
+      "",
+      "{muted}~/Documents/Larkfield site{/} {accent}›{/} "
+    ]
+  }
+}

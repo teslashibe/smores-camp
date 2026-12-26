@@ -112,10 +112,14 @@ pub(super) fn entries<'a>(
             out.push(Entry::Row { row, number: None, host: host.clone() });
         }
     };
-    section(opencode_i18n::t!("model.presets.view.presets"), favorites, favorite_hosts);
-    section(opencode_i18n::t!("dialog.model.recent"), recent, recent_hosts);
+    // The S’more boards list the accounts only: no Favorites, no Recent, no note about speeds.
+    let board = super::view::groups::on();
+    if !board {
+        section(opencode_i18n::t!("model.presets.view.presets"), favorites, favorite_hosts);
+        section(opencode_i18n::t!("dialog.model.recent"), recent, recent_hosts);
+    }
 
-    if catalog_offers_speeds(pk) && !pk.presets_store.speeds_noted() {
+    if !board && catalog_offers_speeds(pk) && !pk.presets_store.speeds_noted() {
         out.push(Entry::Moved);
     }
     // Keep account groups stable when starring a model. Offers appear on their own rows.

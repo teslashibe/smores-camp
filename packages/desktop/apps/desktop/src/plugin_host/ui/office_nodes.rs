@@ -78,7 +78,7 @@ fn render_failed(p: &Pal, reason: &str) -> El {
         .gap(8.0)
         .center()
         .fill(p.layer1)
-        .child(text(title).font(TextStyle::new(13.0, 440.0).lh(24.0)).color(p.muted))
+        .child(text(title).font(TextStyle::new(13.0, 400.0).lh(24.0)).color(p.muted))
         .child(text(reason.to_owned()).font(TextStyle::new(12.0, 400.0).lh(18.0)).color(p.muted).wrap().wrap_anywhere().selectable(true).max_w(520.0))
 }
 

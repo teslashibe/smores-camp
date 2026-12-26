@@ -4,7 +4,7 @@
   "action.checking": "जाँच गर्दै…",
   "action.downloading": "डाउनलोड गर्दै…",
   "action.installRestart": "स्थापना र पुन: सुरु गर्नुहोस्",
-  "action.download": "OpenCode डाउनलोड गर्नुहोस्",
+  "action.download": "Camp डाउनलोड गर्नुहोस्",
   "action.installing": "स्थापना गर्दै…",
   "toast.installed.description": "संस्करण {{version}} स्थापना भएको छ। अर्को पटक OpenCode खोल्दा यो संस्करण चल्नेछ।",
   "toast.latest.title": "तपाईं अद्यावधिक हुनुहुन्छ",

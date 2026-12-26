@@ -98,7 +98,11 @@ impl Motion {
 /// 600 and OpenMono Bold answers 600 and up. Without them inline code, which Desktop sets at the
 /// medium weight 530 (`session-ui/src/components/markdown.css:431-441`), matched the Bold cut.
 /// Commit Mono, which Desktop doesn't bundle, splits its Regular and Bold cuts the same way.
+/// IBM Plex Mono ships as two static cuts, Regular and Medium. Regular answers every weight
+/// below 470, so the app's regular weight (440) draws it where CSS matching alone hands 401 to
+/// 500 to Medium; Medium keeps its own weight (500) and answers 470 and up.
 pub const FACE_WEIGHTS: &[rune::text::FaceWeights] = &[
+    rune::text::FaceWeights { family: "IBM Plex Mono", weight: 400.0, range: (100.0, 469.0) },
     rune::text::FaceWeights { family: "OpenMono", weight: 400.0, range: (100.0, 599.0) },
     rune::text::FaceWeights { family: "OpenMono", weight: 700.0, range: (600.0, 900.0) },
     rune::text::FaceWeights { family: "CommitMono", weight: 400.0, range: (100.0, 599.0) },

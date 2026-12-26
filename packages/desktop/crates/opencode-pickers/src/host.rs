@@ -177,6 +177,12 @@ pub trait PickerHost: Sized + 'static {
     fn model_budget(&self, _key: &str) -> Option<(String, bool)> { None }
     /// Remaining budget in US dollars for `key` (`provider:id`), for the composer model trigger badge (`opencode#66845`).
     fn model_budget_left(&self, _key: &str) -> Option<f64> { None }
+    /// Whether `integration` is connected with the person's own key, which the S’more picker
+    /// says beside the account's name.
+    fn picker_own_key(&self, _integration: &str) -> bool { false }
+    /// Whether `provider` waits to be connected: the config names it with nothing to sign it in.
+    /// The S’more picker leaves its models out, as Settings, Platforms lists it with the ones to add.
+    fn picker_waiting(&self, _provider: &str) -> bool { false }
     /// OpenCode workspace header data (active sign-in accounts, Go badge, Go usage meter) for the
     /// model picker (`opencode#66848`, `opencode#66849`).
     fn picker_workspace_header(&self) -> Option<super::WorkspaceHeaderInfo> { None }

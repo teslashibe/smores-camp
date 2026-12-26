@@ -15,8 +15,8 @@ use super::super::tab_strip;
 /// explicit inputs (palette, chrome, locale, zoom, and tear-out / tab-hint / plugin surface state).
 ///
 /// Skips `open_tabs_sessions_stamp` (and top-tabs-only stamps) whenever
-/// `!top && !chrome_now.narrow && *s.sidebar_open`, where the titlebar renders only the app menu
-/// and the open-sidebar toggle.
+/// `!top && !chrome_now.narrow && *s.sidebar_open`, where the titlebar renders only the app menu,
+/// the open-sidebar toggle and the plugins' titlebar items.
 pub(in crate::shell::view) fn titlebar_band(
     s: &App,
     p: &Pal,
@@ -28,11 +28,10 @@ pub(in crate::shell::view) fn titlebar_band(
     if chrome_now.row_h <= 0.0 {
         return None;
     }
-    let insets = cx.chrome_insets();
+    let insets = super::super::chrome::window_insets(cx);
     let top = chrome_now.layout == TabLayout::Horizontal;
     let sidebar_open = *s.sidebar_open;
     let show_tabs_stamp = top || chrome_now.narrow || !sidebar_open;
-    let show_titlebar_items = top || chrome_now.narrow;
     let include_pins = top && !chrome_now.narrow;
     let bar_inputs = (
         (p.theme, p.generation, p.dark),
@@ -54,9 +53,10 @@ pub(in crate::shell::view) fn titlebar_band(
             show_tabs_stamp.then(|| tab_strip::open_tabs_sessions_stamp(s, include_pins)),
             show_tabs_stamp.then(|| s.browser_heard_stamp()),
             top.then(|| super::super::sidebar::pins::draft_stamp(s)),
-            show_titlebar_items.then(|| crate::plugin_host::titlebar_surfaces_version(s, top)),
-            show_titlebar_items.then(|| crate::plugin_host::ui::tooltip::slot_version_any(s, &["titlebar:"])),
-            (!show_titlebar_items).then(crate::keymap::overrides::version),
+            // Every layout's row ends with the plugins' titlebar items and holds the sidebar toggle.
+            crate::plugin_host::titlebar_surfaces_version(s, top),
+            crate::plugin_host::ui::tooltip::slot_version_any(s, &["titlebar:"]),
+            crate::keymap::overrides::version(),
         ),
     );
     let bar = rune::region_with("titlebar", bar_inputs, || {

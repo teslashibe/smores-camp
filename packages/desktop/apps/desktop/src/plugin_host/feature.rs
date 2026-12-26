@@ -173,6 +173,8 @@ impl opencode_kernel::Feature<App> for PluginHostFeature {
         builder.schedule(crate::tick::stage::INGEST_LOCAL, "plugin_host.engine", |s, _, tx| runtime::engine::poll(s, tx));
         builder.register_slot(&services::notifications::PLUGIN_NOTIFICATIONS);
         builder.register_slot(&ui::tooltip::TOOLTIP);
+        ui::tips::register(builder);
+        builder.register_slot(&ui::pages::PAGES);
         builder.register_slot(&ui::titlebar_pill::PILL_ATTENTION);
         builder.schedule(crate::tick::stage::REACT_SHELL, "plugin_host.pill_attention", |s, _, tx| {
             ui::titlebar_pill::poll(s, tx)
@@ -180,6 +182,8 @@ impl opencode_kernel::Feature<App> for PluginHostFeature {
         builder.register_slot(&ui::dnd::DRAG);
         builder.register_slot(&ui::split_pane::SPLIT_PANE);
         builder.register_slot(&services::ui::LAYOUT_SCROLL);
+        // setshell: the platforms plugins list on Settings, Platforms.
+        builder.register_slot(&services::platforms::PLATFORMS);
         builder.register_slot(&crate::popup::context::MESSAGE_MENU_SNAPSHOT);
         builder.register_slot(&ui::prompt_dialog::PROMPT_DIALOG);
         builder.register_slot(&ui::inspector::PLUGIN_INSPECTOR);
@@ -314,9 +318,10 @@ impl opencode_kernel::Feature<App> for PluginHostFeature {
         builder.register_overlay(
             opencode_kernel::OverlayRegistration::<App>::new("plugin.trust")
                 .with_render(crate::overlays::layer::PLUGIN_TOP, |s, cx| {
-                    let dialog_open = s.plugins.dialog.as_ref().is_some_and(|d| {
-                        d.plugin.as_ref() == "smore-openwork" && (d.id == "setup" || d.id == "signin")
-                    });
+                    // Set-up is either of its two dialogs, as the composer counts it. The tracked
+                    // read of `s.plugins` comes first, so the prompt draws again when one closes.
+                    let signin = s.plugins.dialog.as_ref().is_some_and(|d| d.plugin.as_ref() == "smore-openwork" && d.id == "signin");
+                    let dialog_open = signin || crate::view::setup_open(s);
                     let store_not_done = crate::storage::json("plugin.smore-openwork", "onboarding")
                         .and_then(|v| v.get("stage")?.as_str().map(|st| st != "done"))
                         .unwrap_or(false);

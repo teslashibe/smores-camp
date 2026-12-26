@@ -207,7 +207,7 @@ fn latest_plan_tool(messages: &[Message], from: usize) -> Option<(usize, &ToolPa
     None
 }
 
-fn parse(input: &Value) -> Vec<Todo> {
+pub(crate) fn parse(input: &Value) -> Vec<Todo> {
     let Some(items) = input["todos"].as_array() else { return Vec::new() };
     items
         .iter()
@@ -776,5 +776,5 @@ const PAD: f32 = session_view::popover::LIST.inset;
 const MAX_H: f32 = 232.0;
 const WIDEST: f32 = 400.0;
 const TALLEST: f32 = 2000.0;
-const ROW: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const BADGE: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0).tracking(0.05).features("\"tnum\"");
+const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const BADGE: TextStyle = TextStyle::new(11.0, 500.0).lh(11.0).features("\"tnum\"");

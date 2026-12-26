@@ -3,10 +3,13 @@
 // 2. Full-window Welcome screen (`ctx.AddSlot` on `window.overlay`, `Desktop.dc.html`)
 // 3. 4-step Set-up modal (`ctx.AddDialog`, `DesktopBring` .. `DesktopFolder`)
 // 4. S’more account Sign-in / Sign-up dialog (`DesktopSignUp`, `DesktopSignIn`, `DesktopSignedIn`)
-// 5. Title-bar `S’more cloud` / `Sign in` item (`ctx.AddTitlebarItem`)
+// 5. Title-bar `S’mores cloud` / `Log in` link (`ctx.AddTitlebarItem`, `titlebar.end`)
 // 6. Settings › Squad (`ctx.AddSettingsPage`) and timeline `Squad` card (`ctx.AddCodeBlock`)
 // 7. The S’more account: workspace, credits and the S’more model provider (`account_ui.js`)
 // 8. The camp team: its full-window set-up and its section at the top of the sidebar (`camp_setup.js`)
+//
+// Every screen is drawn through the module the screen table names for it (`screens.js`). The hooks
+// below are wired once: a module that takes over a screen changes its own file, not this one.
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
@@ -21,8 +24,48 @@ const memories = require("./memories");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
 const browserAuth = require("./browser_auth");
+// auth: the in-app S’more sign-in's state machine.
+const authFlow = require("./auth_flow");
 const squad = require("./squad");
 const accountUi = require("./account_ui");
+const screens = require("./screens");
+const samples = require("./samples");
+const readonly = require("./readonly");
+const hostPages = require("./host_pages");
+
+// The modules that draw the screens, by the name the screen table uses. Each exports
+// `draw(view, screen, camp)` and may export `install(camp)`; `install` runs in this order.
+const MODULES = {
+    view_welcome: require("./view_welcome"),
+    view_auth: require("./view_auth"),
+    view_setup: require("./view_setup"),
+    view_models: require("./view_models"),
+    view_connect: require("./view_connect"),
+    view_connect_keys: require("./view_connect_keys"),
+    view_add: require("./view_add"),
+    view_member: require("./view_member"),
+    view_settings_models: require("./view_settings_models"),
+    camp_leader: require("./camp_leader"),
+    camp_home: require("./camp_home"),
+    camp_google: require("./camp_google"),
+    camp_tour: require("./camp_tour"),
+    camp_files: require("./camp_files"),
+    camp_sidebar: require("./camp_sidebar"),
+    titlebar_link: require("./titlebar_link"),
+    theme_page: require("./theme_page"),
+    kit_story: require("./kit_story"),
+    account_dialogs: require("./account_dialogs"),
+    account_page: require("./account_page"),
+    account_dock: require("./account_dock"),
+};
+const upgrade = require("./upgrade");
+
+// The main-pane pages and the module that draws each.
+const PAGES = [
+    { id: "leader", module: "camp_leader", name: "leader" },
+    { id: "home", module: "camp_home", name: "home" },
+    { id: "member", module: "view_member", name: "member-scout" },
+];
 
 const DEFAULT_ONBOARDING = {
     stage: "welcome",
@@ -56,10 +99,54 @@ function parentHintOf(p) {
     return parent ? `In ${parent}` : "On this computer";
 }
 
-module.exports = plugin.defineWindow((ctx) => {
+// A page with one line on it, for a screen that has nothing to draw. A long line wraps and stays
+// clear of the page's edges. Text breaks only at a space or a hyphen, so a longer run of letters
+// is given a place to break every 24.
+function plainPage(text) {
+    const line = String(text).replace(/[^\s-]{24}(?=[^\s-])/g, "$&\u200b");
+    return ui.col({ key: "camp-plain-page", w: "full", h: "full", pad: 24, fill: "bg-base", align: "center", justify: "center" }, [
+        ui.text(line, { size: 14, lineHeight: 20, color: "text-strong", wrap: true, textAlign: "center", maxW: 560 }),
+    ]);
+}
+
+// A screen module's own start. One module that throws is named in the log and the rest still start.
+function installModule(name, mod, camp) {
+    if (typeof mod.install !== "function") return;
+    try {
+        mod.install(camp);
+    } catch (err) {
+        console.error(`plugin error: ${name} could not start: ${err && err.message ? err.message : err}`);
+    }
+}
+
+// `--openwork-screen` with a name the screen table does not have, or with no name: one line in
+// the log and a page that says so. Nothing else of the plugin starts.
+function unknownScreen(ctx, name) {
+    const label = name ? `Unknown screen ${name}` : "Unknown screen";
+    console.error(name ? `plugin error: unknown screen ${name}` : "plugin error: unknown screen");
+    ctx.AddTheme(theme.THEME_SPEC);
+    ctx.AddSlot({
+        id: "unknown-screen",
+        at: "window.overlay",
+        order: 1,
+        render: () => plainPage(label),
+    });
+}
+
+module.exports = plugin.defineWindow((hostCtx) => {
+    // Optional `--openwork-screen NAME` launch override for headless pictures (`--snap` / `--tree`):
+    // `forced` is the screen table's row for it, `sample` its made-up state. A forced screen is
+    // read-only: from here on `ctx` cannot write to a store, the keychain, a process or a server.
+    const asked = screens.forced(hostCtx.GetService("App").Arg("openwork-screen"));
+    if (asked && !asked.row) return unknownScreen(hostCtx, asked.unknown);
+    const forced = asked ? asked.row : null;
+    const forcedScreen = forced ? forced.name : null;
+    const sample = forced ? samples.get(forced.sample) : null;
+    const ctx = readonly.guard(hostCtx, Boolean(forced));
     const Store = ctx.GetService("Store");
     const Dialog = ctx.GetService("Dialog");
     const Layout = ctx.GetService("Layout");
+    const I18n = ctx.GetService("I18n");
     const System = ctx.GetService("System");
     const Browser = ctx.GetService("Browser");
     const Workspace = ctx.GetService("Workspace");
@@ -80,9 +167,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // The moving camp scene (camp_scene.js): `campScene(view, { placement })` is the node, and its status goes in a Memo version.
     const campScene = createCampScene(ctx);
-    function getCampImageState(view) {
-        return campScene.state(view);
-    }
 
     const onboardingStore = Store.Value("onboarding", DEFAULT_ONBOARDING);
     const squadStore = Store.Value("squad", DEFAULT_SQUAD);
@@ -105,29 +189,45 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // Ephemeral UI state for the Welcome & Set-up wizard.
     const uiState = {
-        welcomeAuth: null, // null | "signup" | "signin"
-        // The sign-in form: which page shows, and whether a request is out.
-        authStep: "email", // "email" | "code" | "second" | "setup" | "workspace"
+        // auth: the S’more sign-in's fields, each a mirror of the one sign-in state `auth` below
+        // (auth_flow.js `project`), for the samples that write them and the modules that read them.
+        welcomeAuth: null, // null | "signup" | "signin": the form shows, for this
+        authStep: "email", // "email" | "browser" | "code" | "second" | "setup" | "workspace" | "retry" | "done"
         authBusy: false,
         authError: "",
         authEmail: "",
         authCool: 0, // seconds until the code can be sent again
         authBackup: false, // the second step takes a backup code
-        step: "bring", // "bring" | "memories" | "bringing" | "brought" | "models" | "venice" | "connect" | "work" | "folder"
+        // setup: the dialog's step. "ask" | "looking" | "bring" are view_setup.js's, "models" |
+        // "models-none" | "venice" the platforms steps and "connect" | "connect-free" the connect
+        // steps. ("work" and "folder" are today's Squad and folder steps, reached from today's
+        // platforms step only.)
+        step: "ask",
+        // setup: "command" while a connect dialog opened by a command shows, else "". Closing the
+        // dialog then only closes it. A connect command writes it; the dialog clears it.
+        setupFrom: "",
+        // setup: the dialog's one lifecycle value, changed only by `setupDialogEvent` below.
+        //   "auto"     an unfinished set-up shows by itself in this window: it is open, or opens
+        //              with the next draw
+        //   "opening"  it has been asked for and opens once the asking code has returned
+        //   "held"     the person closed it: it stays closed until set-up is asked for again
+        //   "command"  a connect dialog a command asked for has drawn
+        setupDialog: "auto",
+        // setup: where set-up came to the platforms step from, which is where that step's Back
+        // returns: "ask" by Open Camp, "bring" through the look.
+        setupRoute: "ask",
+        // setup: the window's size as the copy's toast last saw it, for where the count is drawn
+        // (view_setup.js `toastPlace`).
+        windowSize: { w: 0, h: 0 },
         prov: "anti",
         moreOpen: false,
-        // Step 1: everything found starts ticked. `off` holds the keys of what stays behind and
-        // `open` the tools and parts opened to look inside.
+        // setup: what the look found and what is ticked. bring.js adds `look`, `copy` and `days`
+        // and says what each holds; `off` is the keys of what stays behind, `open` the kinds
+        // opened to see their apps, and `tools` what each app keeps.
         off: {},
         open: {},
-        scanned: false,
         tools: [],
-        scan: "pending",
         claudeAuth: { found: false, email: "" },
-        archive: null,
-        // The copy in progress: how many of each kind were picked, and how many have landed.
-        bringTotals: { ins: 0, skills: 0, tools: 0, sess: 0 },
-        bringAt: { ins: 0, skills: 0, tools: 0, sess: 0 },
         region: "intl",
         localStatus: {
             ollama: { running: false, models: 0, list: [], checked: false },
@@ -141,15 +241,19 @@ module.exports = plugin.defineWindow((ctx) => {
         dirMode: "new", // "new" | "folder" | "clone"
         pickedFolder: "",
         openingApp: false,
-        forcedScreenApplied: false,
+        sampleOpened: false,
     };
 
     let disposed = false;
     let oauthPollHandle = null;
     let oauth = { phase: "idle" };
-    let browser = { phase: "idle" };
-    let autoDialogScheduled = false;
-    let authCoolHandle = null;
+    // auth: the S’more sign-in (auth_flow.js), changed only by `sendAuth`; the browser's listener
+    // while one runs (its stop function); the code's countdown; and who a sign-in found, kept
+    // until a workspace is chosen.
+    let auth = authFlow.CLOSED;
+    let listening = null;
+    let coolHandle = null;
+    let identity = null;
 
     function stopTimers() {
         if (oauthPollHandle != null) {
@@ -167,12 +271,228 @@ module.exports = plugin.defineWindow((ctx) => {
 
     ctx.Disposing.Connect(() => {
         disposed = true;
-        cancelBrowser();
+        // auth: the browser's listener and the code's countdown stop with the window.
+        stopListening();
         stopTimers();
-        if (authCoolHandle != null) {
-            task.cancel(authCoolHandle);
-            authCoolHandle = null;
+        // setup: the look and the copy stop with the window. A copy cut short starts again with the next one.
+        bringFlow.dispose();
+        if (coolHandle != null) {
+            task.cancel(coolHandle);
+            coolHandle = null;
         }
+    });
+
+    // The main-pane pages, through the one adapter that knows what the host can do.
+    const pages = hostPages.create(ctx);
+
+    // What every screen module is given as `camp`. A module draws from this and its own file, and
+    // never needs a change here.
+    //   ctx              the window's context. Take services from `camp.ctx.GetService(name)`: on a
+    //                    forced screen they are the read-only ones (readonly.js)
+    //   forced           the screen table's row for `--openwork-screen`, null on a live run
+    //   sample()         the forced screen's sample state (samples.js), null on a live run
+    //   screens, pages   the screen table (screens.js) and the main-pane page calls (host_pages.js)
+    //   changed          fires whenever something a screen shows has changed: put `changed.Version()`
+    //                    in a memo's version, and call `actions.bump()` after changing state
+    //   state            this file's set-up and sign-in state (`uiState` above lists its fields)
+    //   editors          this file's text fields, by name. A sample's `fields` are typed into them by
+    //                    the same names; a module that makes an editor of its own fills it from
+    //                    `camp.sample().fields` in its `install`
+    //   actions          what the screens' buttons do, by flow (listed where it is built, below)
+    //   flow             oauth() is the platform sign-in's state and canPaste() says it takes a pasted
+    //                    code; auth() is the S’more sign-in's one state (auth_flow.js lists its phases)
+    //   scan             the look for other tools: ensure() and nothingFound()
+    //   models           usable(), cannotRun(providerId, modelId), refresh(), refreshLocal()
+    //   squad            read() and update(patch) of the Squad choices
+    //   text             here(text), thisComputer and fileManager: this platform's words
+    //   readOnboarding, updateOnboarding   the onboarding value (stage, account, email, connected ...)
+    //   link()           what the end of the top row shows: "none", "login" or "cloud"
+    //   setupShown()     which set-up dialog is open: "setup", "setup-fit" or ""
+    //   campScene, review   the moving camp scene (camp_scene.js) and the memory review (memories.js)
+    //   session, account, team   the S’more sign-in (auth.js), the S’more account (account_ui.js) and
+    //                    the camp team (camp_setup.js). Set further down as each is made, so
+    //                    `upgrade.run` sees them undefined; every `draw` and `install` has them
+    //   notBuilt(view, name), plainPage(view, text)   a page with one line on it
+    const shared = {
+        ctx,
+        forced,
+        screens,
+        sample: () => sample,
+        pages,
+        changed,
+        state: uiState,
+        editors: {
+            authName: authNameEditor,
+            authEmail: authEmailEditor,
+            authCode: authCodeEditor,
+            authSecond: authSecondEditor,
+            veniceKey: veniceKeyEditor,
+            connectKey: connectKeyEditor,
+            localAddr: localAddrEditor,
+            ownName: ownNameEditor,
+            ownUrl: ownUrlEditor,
+            ownKey: ownKeyEditor,
+            ownModel: ownModelEditor,
+            repoUrl: repoUrlEditor,
+        },
+        // Plain functions: wrap one in `view.Handler` to use it as a press handler.
+        actions: {
+            // Draw again after changing `state`.
+            bump,
+            // The top row's link: the S’mores cloud page signed in, the Sign in dialog signed out.
+            link: { press: runTitlebarCloudOrSignIn },
+            // The welcome page's buttons: on to set-up with no account, and the two sign-ins.
+            welcome: {
+                startFree,
+                signUp: () => startAuth("signup", false, "welcome"),
+                signIn: () => startAuth("signin", false, "welcome"),
+            },
+            // auth: signing up and in, each an event of the sign-in's state machine (auth_flow.js).
+            // A sign-in from the welcome page ends on the signed-in page (`flow.auth().phase` "done");
+            // one from the Sign in dialog closes it and says so.
+            auth: {
+                // The form again, in the place it shows: in the browser, or with `native` true by
+                // emailed code. `mode` is "signup" or "signin".
+                start: (mode, native) => startAuth(mode, native),
+                // The Sign in dialog, on its first page.
+                openDialog: openSignIn,
+                // Back to the page the sign-in was opened from.
+                back: () => sendAuth({ type: "back" }),
+                // Continue, and Send it again: the code to the typed address.
+                sendCode: () => sendAuth({ type: "send", email: authEmailEditor.Text() }),
+                verify: () => sendAuth({ type: "verify", code: authCodeEditor.Text(), name: authNameEditor.Text().trim() }),
+                second: () => sendAuth({ type: "second", typed: authSecondEditor.Text() }),
+                toggleBackup: () => sendAuth({ type: "toggle_backup" }),
+                retry: () => sendAuth({ type: "retry" }),
+                otherAccount: () => sendAuth({ type: "other_account" }),
+                // A workspace row on the workspace page.
+                pick: (workspaceId) => sendAuth({ type: "pick", workspaceId }),
+                openWeb: () => sendAuth({ type: "open_web" }),
+            },
+            // The set-up dialog. A step is a value of `state.step`.
+            setup: {
+                // setup: opens set-up at its first step, "ask". An unfinished profile's stage
+                // becomes "setup"; a finished one stays "done".
+                open: openSetupAt,
+                // Moves to a step and clears the last error line.
+                go: goStep,
+                // What X and Escape do: the dialog closes and set-up is left as it was. It is
+                // never marked done here; the platforms step finishes set-up.
+                dismiss: closeSetup,
+                // Back on ask, looking and bring.
+                back: backInSetup,
+                // Start fresh: on to the platforms step with nothing brought over.
+                fresh: startFresh,
+                // Shows the dialog for the step `camp.state.step` names, when a step was set by hand.
+                show: showSetup,
+            },
+            // setup: the look and the bring-over (bring.js).
+            bring: {
+                // Search: starts the look and shows the Looking step.
+                look: lookForSetups,
+                // Stop: ends the look and goes on with what the finished apps keep.
+                stopLook: stopLooking,
+                // Bring it over: starts the copy in its toast and moves to the platforms step.
+                start: () => bringFlow.startCopy(),
+            },
+            // Step 2: connect a platform. `key` is an account's key in providers.js.
+            connect: {
+                // A platform's Connect button: opens its page of the step and starts its flow.
+                pick: pickProvider,
+                toggleMore: toggleMoreWays,
+                refresh: refreshModelsNow,
+                back: connectBack,
+                openVenice,
+                saveVenice: connectVenice,
+                // The page's main button for a key, a local server, Claude Code or your own provider.
+                save: connectProvider,
+                // After a platform took its key or sign-in: waits for its models, marks it connected
+                // and goes back to the list, or says that no models came.
+                confirm: confirmProvider,
+                // The browser sign-in: start it again, copy its link, send the pasted code.
+                browser: beginBrowserFlow,
+                copyLink: copyOAuthLink,
+                submitCode: submitOAuthCode,
+                setRegion,
+                probeLocal,
+            },
+            // Step 3: `resolved` is squad.resolveSquadValues' answer.
+            squad: { save: saveSquadStep },
+            // Step 4: where to work. `mode` is "new", "folder" or "clone".
+            folder: { setMode: setDirMode, choose: pickFolder, open: openTheApp },
+        },
+        flow: { oauth: () => oauth, auth: () => auth, canPaste: canPasteOAuth },
+        scan: { ensure: () => bringFlow.ensureLook(), nothingFound },
+        models: { usable: usableModel, cannotRun, refresh: refreshModels, refreshLocal },
+        squad: { read: readSquad, update: updateSquad },
+        text: { here, thisComputer, fileManager },
+        readOnboarding,
+        updateOnboarding,
+        link: linkKind,
+        setupShown,
+        campScene,
+        review,
+        session: undefined,
+        account: undefined,
+        team: undefined,
+        notBuilt: (_view, name) => plainPage(`Not built yet: ${name}`),
+        plainPage: (_view, text) => plainPage(text),
+    };
+
+    // The top row's link. A forced screen shows what its board shows. A live window shows nothing
+    // while set-up is open, `Log in` signed out and `S’mores cloud` signed in.
+    function linkKind() {
+        if (forced) return forced.link;
+        const st = readOnboarding();
+        if (st.stage === "welcome" || setupShowsItself(st) || setupOpen()) return "none";
+        return st.account === "in" ? "cloud" : "login";
+    }
+
+    // Draws one hook through the module the screen table names. `liveName` is the screen the
+    // hook's own state is on; on a forced run the forced row stands in for it, so its module is
+    // told the name that was asked for. `today` draws what this file drew before the modules:
+    // it is null for a forced screen the app never drew.
+    function draw(hook, liveName, view, props, today) {
+        const live = screens.find(liveName);
+        const mine = Boolean(forced && screens.hookOf(forced) === hook && (hook === "overlay" || (live && live.module === forced.module)));
+        const row = mine ? forced : live;
+        const mod = row ? MODULES[row.module] : null;
+        if (!mod) return today ? today() : null;
+        return mod.draw(view, {
+            name: row.name,
+            row,
+            hook,
+            props: props || null,
+            forced: mine,
+            today: mine && !row.today ? null : today || null,
+        }, shared);
+    }
+
+    // The same for a hook that one module always draws (the sidebar's block, the top row's link, a guide).
+    function drawWith(moduleName, hook, view, props, today) {
+        const mine = Boolean(forced && (forced.module === moduleName || hook === "sidebar" || hook === "link"));
+        return MODULES[moduleName].draw(view, {
+            name: mine ? forced.name : "",
+            row: mine ? forced : null,
+            hook,
+            props: props || null,
+            forced: mine,
+            today: today || null,
+        }, shared);
+    }
+
+    if (!forced) upgrade.run(shared);
+
+    // The sidebar is hidden while set-up is open, as the set-up boards draw it, and comes back
+    // when set-up closes. A forced screen follows its board: `behind` is "empty" on those rows.
+    function syncSidebar() {
+        // setup: a set-up the person closed unfinished gives the sidebar back.
+        const hide = forced ? forced.behind === "empty" : setupShowsItself(readOnboarding());
+        if (hide !== pages.sidebarHidden()) pages.hideSidebar(hide);
+    }
+    changed.Connect(syncSidebar);
+    task.defer(() => {
+        if (!disposed) syncSidebar();
     });
 
     function readOnboarding() {
@@ -205,42 +525,26 @@ module.exports = plugin.defineWindow((ctx) => {
         changed.Fire();
     }
 
-    // Scan local Mac tools (`~/.claude`, `~/.codex`, `~/.config/opencode`) and existing server integrations.
-    function ensureScanned() {
-        if (uiState.scanned) return;
-        uiState.scanned = true;
-        task.spawn(async () => {
-            const scanRes = await migration.scanMacToolsAsync(Process);
-            if (disposed) return;
-            uiState.tools = scanRes.tools;
-            uiState.off = {};
-            uiState.open = {};
-            uiState.scan = scanRes.error ? "failed" : "done";
-            uiState.claudeAuth = scanRes.claudeAuth;
-            // Nothing to bring over: set-up leaves out the first step and opens on the models.
-            if (nothingFound() && uiState.step === "bring") uiState.step = "models";
-            bump();
-        });
-    }
-
     // The scan finished and no other tool keeps anything on this computer (`DesktopModelsNoneFound`).
     function nothingFound() {
-        return uiState.scan === "done" && uiState.tools.length === 0;
+        return uiState.look.phase === "done" && uiState.tools.length === 0;
     }
 
     // A catalog entry alone does not mean its provider has a working connection.
     // Only publish the most recent response when plugins load in quick succession.
     let discovery = null;
     const localModels = {};
-    // The integrations the server last reported a working connection for. Null until it answers.
+    // The providers the server last reported able to run: an integration with a working connection,
+    // or a provider whose own settings need none (a key in the config). Null until it answers both.
     let linkedIds = null;
     let campTeam = null;
     async function refreshModels() {
         const request = {};
         discovery = request;
         const linked = await providers.readConnectedIntegrationsAsync(Server);
+        const keyed = linked && await providers.readKeyedProvidersAsync(Server);
         if (disposed || discovery !== request) return;
-        if (linked) linkedIds = linked;
+        if (keyed) linkedIds = linked.concat(keyed);
         const catalog = Models.List();
         const connected = {};
         const discovered = {};
@@ -256,12 +560,12 @@ module.exports = plugin.defineWindow((ctx) => {
             updateOnboarding({ connected, discovered });
         }
         startOnUsableModel();
-        if (linked && campTeam) task.spawn(campTeam.repairModels);
+        if (keyed && campTeam) task.spawn(campTeam.repairModels);
         return connected;
     }
 
     // True only when a model is known not to run: the catalogue lists it, the server has said which
-    // integrations are connected, and it is neither free nor from a connected provider.
+    // providers can run, and it is neither free nor from one of them or a connected account.
     function cannotRun(providerId, modelId) {
         if (!linkedIds) return false;
         const entry = Models.List().find((m) => m.providerId === providerId && m.modelId === modelId);
@@ -316,29 +620,83 @@ module.exports = plugin.defineWindow((ctx) => {
         await refreshModels();
     }
 
+    // Whether a platform's models came: in the host's catalog (`refreshModels`), or on the server
+    // itself, as the host can miss the server's word that they came (an event sent while its event
+    // stream reopens is lost). The server's list counts as the catalog does: a platform that takes a
+    // key or a sign-in needs a working connection too, and a local server's models must be its own.
+    async function modelsCame(key) {
+        await refreshModels();
+        if (disposed) return false;
+        if (readOnboarding().connected[key]) return true;
+        const account = providers.ALL_ACCOUNTS.find((a) => a.key === key);
+        const local = key === "lm" || key === "ollama";
+        if (!account || (!local && !(linkedIds || []).includes(account.serverId))) return false;
+        const res = await Server.RequestAsync("GET", "/api/model", null, { timeout: 3 });
+        const listed = res && res.status >= 200 && res.status < 300 && res.json && Array.isArray(res.json.data) ? res.json.data : [];
+        const ids = listed
+            .filter((m) => m && m.providerID === account.serverId && m.id && (!local || (localModels[key] || []).includes(m.id)))
+            .map((m) => m.id);
+        if (disposed || !ids.length) return false;
+        updateOnboarding({ connected: { [key]: true }, discovered: Object.assign({}, readOnboarding().discovered, { [key]: ids }) });
+        return true;
+    }
+
+    // After a save, Connect waits for the platform's models until they come or the dialog moves on.
+    // A busy computer can take a long while to read a new platform. The value is one of:
+    //   { at: "asking", until }  just saved: asked every second until `until`, the button busy
+    //   { at: "late" }           none came in time: the line says so, the button is back, and it
+    //                            is asked every 3 seconds
+    //   { at: "found" }          they came: the list shows
+    //   { at: "left" }           the dialog moved on first: Back, Connect again, another sign-in,
+    //                            the window closed, or the line went
+    // Events: { type: "answer", found, now } as each ask comes back, and { type: "left" }.
+    function modelsWaitNext(now, event) {
+        if (now.at === "found" || now.at === "left") return now;
+        if (event.type === "left") return { at: "left" };
+        if (event.found) return { at: "found" };
+        return now.at === "asking" && event.now >= now.until ? { at: "late" } : now;
+    }
+
+    // The newest connect's wait. `modelsWaitNext` alone moves its value.
+    let modelsWait = null;
     async function confirmProvider(key) {
         const current = uiState.step;
         const connection = oauth;
         connectKeyEditor.SetText("");
         ownKeyEditor.SetText("");
         veniceKeyEditor.SetText("");
-        await refreshModels();
-        for (let i = 0; i < 12 && !readOnboarding().connected[key]; i++) {
-            if (disposed || uiState.step !== current || connection !== oauth) return;
-            await task.wait(0.25);
-        }
-        if (disposed || uiState.step !== current || connection !== oauth) return;
-        if (!readOnboarding().connected[key]) {
-            uiState.connectError = "No models available yet. Go back and refresh models, or check your connection";
-        } else {
+        const late = I18n.T("connect.late");
+        const mine = { value: { at: "asking", until: Date.now() + 15000 } };
+        modelsWait = mine;
+        const away = () => disposed || modelsWait !== mine || uiState.step !== current || connection !== oauth ||
+            (mine.value.at === "late" && uiState.connectError !== late);
+        const ask = async () => {
+            const found = !away() && (await modelsCame(key));
+            mine.value = modelsWaitNext(mine.value, away() ? { type: "left" } : { type: "answer", found, now: Date.now() });
+        };
+        const list = () => {
             uiState.connectError = "";
             uiState.step = "models";
+            bump();
+        };
+        await ask();
+        while (mine.value.at === "asking") {
+            await task.wait(1);
+            await ask();
         }
+        if (mine.value.at === "found") return list();
+        if (mine.value.at !== "late") return;
+        uiState.connectError = late;
         bump();
+        task.spawn(async () => {
+            while (mine.value.at === "late") {
+                await task.wait(3);
+                await ask();
+            }
+            if (mine.value.at === "found") list();
+        });
     }
 
-    // Optional `--openwork-screen=<name>` launch override for headless visual verification (`--snap` / `--tree`).
-    const forcedScreen = App && typeof App.Arg === "function" ? App.Arg("openwork-screen") : null;
     if (!forcedScreen) {
         Models.Changed.Connect(refreshModels);
         Server.OnEvent("integration.updated").Connect(refreshModels);
@@ -362,14 +720,14 @@ module.exports = plugin.defineWindow((ctx) => {
     const smoreAccount = accountUi.install(ctx, {
         session,
         screen: forcedScreen,
+        draw,
         changed,
         readOnboarding,
         updateOnboarding,
-        signIn() {
-            startAuth("signin");
-            Dialog.Open("signin");
-        },
+        signIn: openSignIn,
     });
+    shared.session = session;
+    shared.account = smoreAccount;
     if (!forcedScreen) {
         task.spawn(async () => {
             const who = await session.account();
@@ -379,15 +737,18 @@ module.exports = plugin.defineWindow((ctx) => {
             // the workspace. A sign-in that ended while the app was closed is cleared up.
             if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
                 await smoreAccount.signedIn(false);
+                if (disposed) return;
                 if (who.ok && smoreAccount.state().phase === "ready") {
                     updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
+                    // auth: signed in on the welcome page and quit before Open Camp: the signed-in page shows again.
+                    if (readOnboarding().stage === "welcome") sendAuth({ type: "found" });
                 } else if (smoreAccount.state().phase === "choosing") {
-                    uiState.identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
+                    // auth: no workspace was chosen yet, so the form opens on its workspace page.
+                    identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
                     updateOnboarding({ account: "none", email: "" });
-                    uiState.welcomeAuth = "signin";
-                    uiState.authStep = smoreAccount.state().workspaces.length ? "workspace" : "retry";
-                    if (st.stage !== "welcome") Dialog.Open("signin");
-                    bump();
+                    const from = st.stage === "welcome" ? "welcome" : "dialog";
+                    sendAuth({ type: "resume", from, workspaces: smoreAccount.state().workspaces.length });
+                    if (from === "dialog") Dialog.Open("signin");
                 }
             } else if (who.reason === "signed_out" && st.account === "in") {
                 updateOnboarding({ account: "none", email: "", name: "", userId: "" });
@@ -395,148 +756,215 @@ module.exports = plugin.defineWindow((ctx) => {
             }
         });
     }
-    // What kind of account screen `--openwork-screen` asked for, "" for any other screen.
-    let accountScreen = "";
-    if (forcedScreen && !uiState.forcedScreenApplied) {
-        uiState.forcedScreenApplied = true;
-        uiState.scanned = true;
-        uiState.scan = "done";
-        uiState.tools = migration.FALLBACK_TOOLS;
-        uiState.claudeAuth = { found: true, email: "dana@larkfield.example" };
-        // The account's own screens, and a sample account behind every signed-in screen.
-        accountScreen = smoreAccount.showScreen(
-            forcedScreen,
-            !/^(welcome|signup|signin)/.test(forcedScreen) && !forcedScreen.endsWith("-no-account"),
-        );
-        if (accountScreen === "page" || accountScreen === "dialog" || accountScreen === "dock") {
-            const signedOutScreen = forcedScreen === "settings-account-out";
-            updateOnboarding({
-                stage: "done",
-                account: signedOutScreen ? "none" : "in",
-                email: signedOutScreen ? "" : "dana@larkfield.example",
-                name: signedOutScreen ? "" : "Dana Kim",
-                connected: { venice: true },
-            });
-            if (accountScreen === "dock") {
-                task.defer(() => {
-                    if (!disposed) {
-                        Layout.NewDraft("/tmp/Camp");
-                    }
-                });
-            }
-        } else if (forcedScreen === "welcome") {
-            updateOnboarding({ stage: "welcome", account: "none" });
-        } else if (forcedScreen.startsWith("signup") || forcedScreen.startsWith("signin")) {
-            updateOnboarding({ stage: "welcome", account: "none" });
-            uiState.welcomeAuth = forcedScreen.startsWith("signup") ? "signup" : "signin";
-            uiState.authEmail = "dana@larkfield.example";
-            authEmailEditor.SetText("dana@larkfield.example");
-            if (uiState.welcomeAuth === "signup") {
-                authNameEditor.SetText("Dana Kim");
-            }
-            if (forcedScreen.endsWith("-code")) {
-                uiState.authStep = "code";
-                uiState.authCool = 30;
-                authCodeEditor.SetText("482");
-            } else if (forcedScreen === "signin-second" || forcedScreen === "signin-wrong") {
-                uiState.authStep = "second";
-                if (forcedScreen === "signin-wrong") {
-                    uiState.authError = smoreAuth.messageFor({ reason: "code_wrong", attemptsLeft: 4 });
-                }
-            } else if (forcedScreen === "signin-backup") {
-                uiState.authStep = "second";
-                uiState.authBackup = true;
-            } else if (forcedScreen === "signin-setup") {
-                uiState.authStep = "setup";
-            } else if (forcedScreen === "signin-workspace") {
-                uiState.authStep = "workspace";
-            }
-        } else if (forcedScreen.startsWith("camp-")) {
-            // The camp team's set-up at a step (`camp-team`, `camp-own`, `camp-jobs`, `camp-tools`), over the app.
-            updateOnboarding({ stage: "done", account: "none", email: "", connected: { venice: true } });
-        } else if (forcedScreen === "done" || forcedScreen === "done-no-account") {
-            const noAcct = forcedScreen === "done-no-account";
-            updateOnboarding({
-                stage: "done",
-                account: noAcct ? "none" : "in",
-                email: noAcct ? "" : "dana@larkfield.example",
-                connected: { venice: true },
-            });
-        } else if (forcedScreen.startsWith("settings-")) {
-            const page = forcedScreen.slice(9);
-            updateOnboarding({
-                stage: "done",
-                account: "in",
-                email: "dana@larkfield.example",
-                connected: { venice: true },
-            });
+    // A forced screen's sample state, from samples.js by the screen table's key. It lives in this
+    // window's memory only (`ctx` is the read-only one) and is never applied on a live run.
+    function openSample() {
+        const open = (sample && sample.open) || {};
+        if (disposed) return;
+        if (open.draft) Layout.NewDraft(open.draft);
+        if (open.settings !== undefined) Layout.OpenSettings(open.settings || forced.page);
+        if (open.page) pages.openPage(open.page);
+    }
+    if (forced && sample) {
+        // setup: a forced screen never looks (`bringFlow` gets no Process). view_setup.js gives its
+        // own screens what was "found".
+        uiState.claudeAuth = { found: true, email: samples.PERSON.email };
+        // What shows behind a dialog, as its board draws it (the row's `behind`). Settings on the
+        // account page is this plugin's and opens before the dialog does. The camp leader's page, a
+        // team member's page and a session are the app's own: its forced-screen table opens them.
+        if (forced.behind === "settings-account") {
             task.defer(() => {
-                if (!disposed) {
-                    Layout.OpenSettings(page);
-                }
+                if (!disposed) Layout.OpenSettings("account");
             });
-        } else {
-            const noAcct = forcedScreen.endsWith("-no-account");
-            const clean = noAcct ? forcedScreen.replace(/-no-account$/, "") : forcedScreen;
-            const withVenice = ["work", "folder"].includes(clean);
-            updateOnboarding({
-                stage: "setup",
-                account: noAcct ? "none" : "in",
-                email: noAcct ? "" : "dana@larkfield.example",
-                connected: withVenice ? { venice: true } : {},
-            });
-            if (clean === "models-more") {
-                uiState.step = "models";
-                uiState.moreOpen = true;
-            } else if (clean === "connect-ollama-up") {
-                uiState.step = "connect";
-                uiState.prov = "ollama";
-                localAddrEditor.SetText("http://localhost:11434");
-                uiState.localStatus.ollama = {
-                    running: true,
-                    models: 3,
-                    list: ["qwen3:8b", "llama3.3", "deepseek-r1"],
-                    checked: true,
-                };
-            } else if (clean.startsWith("connect-")) {
-                uiState.step = "connect";
-                uiState.prov = clean === "connect-claudeweb" ? "claude" : clean.slice(8);
-                if (uiState.prov === "lm") {
-                    localAddrEditor.SetText("http://localhost:1234");
-                } else if (uiState.prov === "ollama") {
-                    localAddrEditor.SetText("http://localhost:11434");
-                }
-            } else {
-                uiState.step = clean;
-            }
-            if (clean === "bring") {
-                uiState.open = { cc: true, "cc/sess": true };
-            } else if (clean === "bringing") {
-                // The board stops the copy part of the way through the past sessions.
-                uiState.bringTotals = migration.kindTotals(uiState.tools, {});
-                uiState.bringAt = Object.assign({}, uiState.bringTotals, { sess: Math.floor(uiState.bringTotals.sess / 2) });
-            } else if (clean === "brought") {
-                const kinds = migration.kindTotals(uiState.tools, {});
-                const tools = {};
-                for (const tool of uiState.tools) tools[tool.id] = migration.toolPick(tool, {}).n;
-                uiState.archive = { ok: true, copied: migration.totalPicked(uiState.tools, {}), skipped: 0, failed: 0, dest: "", kinds, tools };
-            }
+        }
+        // The account's own screens, and a sample account behind every signed-in screen.
+        smoreAccount.showSample(sample.account || null);
+        if (sample.onboarding) updateOnboarding(sample.onboarding);
+        Object.assign(uiState, sample.ui || {});
+        // The sample's typed text, by the editor's name in `camp.editors`. A module with an editor
+        // of its own reads its text from `camp.sample().fields` in its `install`.
+        const fields = sample.fields || {};
+        for (const name of Object.keys(fields)) {
+            if (shared.editors[name]) shared.editors[name].SetText(String(fields[name]));
+        }
+        if (sample.authError) uiState.authError = smoreAuth.messageFor(sample.authError);
+        // auth: the sign-in's state machine starts on the page the sample's fields name.
+        auth = authFlow.fromSample(uiState);
+        authFlow.project(auth, uiState);
+        Object.assign(uiState.localStatus, sample.local || {});
+        // A Settings page, a page of the plugin's, and the draft under a notice open as the window starts.
+        const open = sample.open || {};
+        if (open.settings !== undefined || open.page || (open.draft && sample.account && sample.account.kind === "dock")) {
+            uiState.sampleOpened = Boolean(open.page || open.draft);
+            task.defer(openSample);
         }
     }
 
-    function openSetupAt(stepName) {
+    // ── setup: the set-up dialog. ───────────────────────────────────────────────────────────────
+    // One host dialog cannot be both as tall as its content (ask and the platforms list) and a
+    // fixed 704 points with a list that scrolls inside (every other step), so set-up is two
+    // dialogs with one render: "setup" is the fixed one and "setup-fit" the one that fits.
+    const FIT_STEPS = { ask: true, models: true, "models-none": true };
+    const bringFlow = bring.create({
+        Process: forced ? null : Process,
+        state: uiState,
+        changed: bump,
+        alive: () => !disposed,
+        readOnboarding,
+        updateOnboarding,
+        onCopied: (result) => MODULES.view_setup.copied(shared, result),
+    });
+    if (!forced) {
+        task.defer(() => {
+            if (!disposed) bringFlow.resumeCopy();
+        });
+    }
+
+    function setupDialogFor(step) {
+        return FIT_STEPS[step] ? "setup-fit" : "setup";
+    }
+
+    // Which of the two is open: "setup", "setup-fit" or "".
+    function setupShown() {
+        return Dialog.IsOpen("setup") ? "setup" : Dialog.IsOpen("setup-fit") ? "setup-fit" : "";
+    }
+
+    function setupOpen() {
+        return setupShown() !== "";
+    }
+
+    // The dialog's lifecycle: `uiState.setupDialog` and the one function that changes it.
+    //   ask      set-up was asked for: Get started for free, a sign-in, run-setup, or the window
+    //            finding an unfinished set-up that shows by itself
+    //   shown    the open that was asked for has run
+    //   close    X, Escape or a press outside closed it, or a command's dialog was found closed
+    //   command  the dialog drew while `setupFrom` was "command"
+    const SETUP_DIALOG = {
+        auto: { ask: "opening", close: "held", command: "command" },
+        opening: { ask: "opening", shown: "auto", close: "held", command: "command" },
+        held: { ask: "opening", close: "held", command: "command" },
+        command: { ask: "opening", close: "held", command: "command" },
+    };
+    function setupDialogEvent(event) {
+        uiState.setupDialog = SETUP_DIALOG[uiState.setupDialog][event] || uiState.setupDialog;
+    }
+
+    // An unfinished set-up that opens by itself: the sidebar and the top row's link stay away.
+    function setupShowsItself(st) {
+        return st.stage === "setup" && (uiState.setupDialog === "auto" || uiState.setupDialog === "opening");
+    }
+
+    // The step the dialog draws, named as its forced screen is: `connect-gpt` for the ChatGPT page
+    // of `connect`.
+    function setupStepName() {
+        return uiState.step === "connect" ? `connect-${uiState.prov}` : uiState.step;
+    }
+
+    // Opens the dialog that fits the step in `uiState.step`, in place of the other one.
+    function showSetup() {
+        const id = setupDialogFor(uiState.step);
+        if (!Dialog.IsOpen(id)) Dialog.Open(id);
+    }
+
+    // The open an "ask" promised, once the asking code has returned. `always` is false for the
+    // window's own open, which gives way to a stage that changed meanwhile and to the Sign in dialog.
+    function openAsked(always) {
+        task.defer(() => {
+            if (disposed || uiState.setupDialog !== "opening") return;
+            setupDialogEvent("shown");
+            if (always || (readOnboarding().stage === "setup" && !setupOpen() && !Dialog.IsOpen("signin"))) showSetup();
+        });
+    }
+
+    // Opens set-up at its first step. Every way into set-up comes through here: Get started for
+    // free, the two sign-ins and the command run-setup.
+    function openSetupAt() {
         review.reset();
-        ensureScanned();
+        bringFlow.endLook();
         uiState.off = {};
         uiState.open = {};
-        uiState.step = nothingFound() && (stepName || "bring") === "bring" ? "models" : stepName || "bring";
+        uiState.step = "ask";
+        uiState.setupRoute = "ask";
+        uiState.setupFrom = "";
+        setupDialogEvent("ask");
         uiState.connectError = "";
-        updateOnboarding({ stage: "setup" });
+        // A profile that finished set-up stays finished when it runs set-up again.
+        if (readOnboarding().stage !== "done") updateOnboarding({ stage: "setup" });
+        else bump();
+        openAsked(true);
+    }
+
+    // X, Escape and a press outside. Set-up is never marked done here. A connect dialog opened
+    // by a command (`setupFrom` "command") only closes and the stage and step stay as they were.
+    // Either way an unfinished set-up stays unfinished and closed until it is asked for again.
+    function closeSetup() {
+        stopTimers();
+        review.reset();
+        ownKeyEditor.SetText("");
+        veniceKeyEditor.SetText("");
+        if (setupOpen()) Dialog.Close();
+        if (uiState.setupFrom === "command") {
+            uiState.setupFrom = "";
+        } else {
+            // A look stops with the dialog, so its step is no longer one to come back to.
+            bringFlow.endLook();
+            if (uiState.step === "looking") uiState.step = "ask";
+        }
+        setupDialogEvent("close");
+        bump();
+    }
+
+    // After a sign-in from the Sign in dialog: set-up comes back when it was open behind that
+    // dialog. One the person had closed stays closed.
+    function showSetupAgain() {
+        if (!setupShowsItself(readOnboarding())) return;
         task.defer(() => {
-            if (!disposed && !Dialog.IsOpen("setup")) {
-                Dialog.Open("setup");
-            }
+            if (!disposed && setupShowsItself(readOnboarding())) showSetup();
         });
+    }
+
+    // Back: Looking and Bring return to how to start, and from there an unfinished set-up
+    // returns to the welcome screen, as the boards link it.
+    function backInSetup() {
+        if (uiState.step !== "ask") {
+            bringFlow.endLook();
+            return goStep("ask");
+        }
+        Dialog.Close();
+        if (readOnboarding().stage === "setup") updateOnboarding({ stage: "welcome" });
+        else bump();
+    }
+
+    // Start fresh: on to the platforms step with nothing brought over. From how to start that
+    // step's Back returns there; from Bring it returns to Bring.
+    function startFresh() {
+        bringFlow.endLook();
+        if (uiState.step === "ask") uiState.setupRoute = "ask";
+        goStep("models");
+    }
+
+    function lookForSetups() {
+        uiState.step = "looking";
+        uiState.setupRoute = "bring";
+        bringFlow.startLook();
+    }
+
+    // Stop keeps what the apps already looked in hold and goes on to Bring with it. With nothing
+    // found yet there is nothing to go on with, so it returns to how to start.
+    function stopLooking() {
+        bringFlow.endLook();
+        goStep(uiState.tools.length ? "bring" : "ask");
+    }
+
+    // The step that "bring" means now. The platforms step's Back asks for it, and what it
+    // returns to depends on how set-up came there: by Open Camp it is how to start; through the
+    // look it is the look while that still runs or could not finish, the Bring list once
+    // something was found, and how to start when nothing was.
+    function bringOrBefore() {
+        if (uiState.setupRoute !== "bring") return "ask";
+        const phase = uiState.look.phase;
+        if (phase === "looking" || phase === "failed") return "looking";
+        return uiState.tools.length ? "bring" : "ask";
     }
 
     // Probe local Ollama (`localhost:11434`) or LM Studio (`localhost:1234`).
@@ -569,8 +997,9 @@ module.exports = plugin.defineWindow((ctx) => {
         bump();
 
         task.spawn(async () => {
-            const started = await providers.startBrowserOAuthAsync({ Server, System }, flowKey);
-            if (disposed || oauth !== request || uiState.step !== "connect" || uiState.prov !== flowKey) {
+            const wanted = () => !disposed && oauth === request && uiState.step === "connect" && uiState.prov === flowKey;
+            const started = await providers.startBrowserOAuthAsync({ Server, System, Process, wanted }, flowKey);
+            if (!wanted()) {
                 if (started.ok) await providers.cancelBrowserOAuthAsync(Server, started.serverId, started.attemptId);
                 return;
             }
@@ -615,54 +1044,310 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
-    // The tools whose memory files can be reviewed: any with something still ticked, or with nothing else to bring.
-    function memoryTools() {
-        return uiState.tools.filter((tool) => tool.memories && (!tool.groups.length || migration.toolPick(tool, uiState.off).n > 0));
+    // ── What the set-up's buttons do. Each is on `camp.actions` for the screen modules. ─────────
+
+    function goStep(step) {
+        // setup: see `bringOrBefore`.
+        uiState.step = step === "bring" ? bringOrBefore() : step;
+        uiState.connectError = "";
+        bump();
     }
 
-    // Snapshot what is ticked before starting the copy, then follow it kind by kind.
-    function runBringOver() {
-        const total = migration.totalPicked(uiState.tools, uiState.off);
-        if (!total || uiState.step !== "bring" || uiState.scan !== "done") return;
+    function pickProvider(key) {
+        uiState.connectError = "";
+        if (key === "venice") {
+            veniceKeyEditor.SetText("");
+            uiState.step = "venice";
+            bump();
+            return;
+        }
+        if (key === "claude") {
+            uiState.step = "connect";
+            uiState.prov = "claude";
+            bump();
+            return;
+        }
+        const flow = providers.FLOWS[key];
+        if (flow && flow.kind === "browser") {
+            beginBrowserFlow(key);
+            return;
+        }
+        if (flow && flow.kind === "local") {
+            // The platform's own address: the one it was connected at, or where it listens by default.
+            localAddrEditor.SetText((readOnboarding().localAddresses || {})[key] || flow.defaultAddr);
+            uiState.step = "connect";
+            uiState.prov = key;
+            bump();
+            probeLocal(key);
+            return;
+        }
+        connectKeyEditor.SetText("");
+        ownNameEditor.SetText("");
+        ownUrlEditor.SetText("");
+        ownKeyEditor.SetText("");
+        ownModelEditor.SetText("");
+        uiState.step = "connect";
+        uiState.prov = key;
+        bump();
+    }
+
+    function toggleMoreWays() {
+        uiState.moreOpen = !uiState.moreOpen;
+        bump();
+    }
+
+    async function refreshModelsNow() {
+        await refreshLocal();
+        // S’more's models are there once a workspace is chosen, not at sign-in alone.
+        if (readOnboarding().account === "in" && smoreAccount.models().length === 0) await smoreAccount.signedIn(false);
+    }
+
+    function connectBack() {
         stopTimers();
-        uiState.step = "bringing";
-        uiState.bringTotals = migration.kindTotals(uiState.tools, uiState.off);
-        uiState.bringAt = { ins: 0, skills: 0, tools: 0, sess: 0 };
+        goStep("models");
+    }
+
+    async function openVenice() {
+        const url = "https://venice.ai/settings/api";
+        if (Browser && typeof Browser.Available === "function" && Browser.Available()) {
+            const tab = await Browser.OpenAsync({ url });
+            if (tab) return;
+        }
+        System.OpenExternal(url);
+    }
+
+    async function connectVenice() {
+        const key = veniceKeyEditor.Text().trim();
+        if (!key) {
+            uiState.connectError = "Paste your Venice API key first";
+            bump();
+            return;
+        }
+        uiState.connectBusy = true;
+        uiState.connectError = "";
+        bump();
+        const res = await providers.saveProviderKeyAsync(
+            { Server, Process, Secrets },
+            "venice",
+            key,
+            {
+                id: "venice",
+                name: "Venice",
+                package: "@opencode/ai/providers/openai-compatible",
+                baseURL: "https://api.venice.ai/api/v1",
+                models: [
+                    ["grok-4.7", "Grok 4.7"],
+                    ["deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813"],
+                    ["kimi-k3", "Kimi K3"],
+                ],
+            },
+        );
+        uiState.connectBusy = false;
+        if (res.ok) {
+            await confirmProvider("venice");
+        } else {
+            uiState.connectError = res.error || "Could not connect Venice";
+            bump();
+        }
+    }
+
+    function copyOAuthLink() {
+        const link = uiState.oauthUrl;
+        if (link) {
+            System.CopyText(link);
+            Toast.Info("Link copied");
+        }
+    }
+
+    // The platform's sign-in is waiting and takes a code pasted from its page.
+    function canPasteOAuth() {
+        return oauth.phase === "waiting" && Boolean(oauth.attempt.mode === "code" || oauth.attempt.paste);
+    }
+
+    async function submitOAuthCode() {
+        if (!canPasteOAuth()) return beginBrowserFlow(uiState.prov);
+        const pending = oauth;
+        const ok = await providers.finishBrowserOAuthAsync(Server, uiState.oauthServerId, uiState.oauthAttemptId, connectKeyEditor.Text().trim());
+        if (oauth !== pending) return;
+        connectKeyEditor.SetText("");
+        uiState.connectError = ok ? "" : "Couldn’t verify that code. Start again";
+        bump();
+    }
+
+    function setRegion(value) {
+        if (!value) return;
+        uiState.region = value;
+        bump();
+    }
+
+    // The connect page's main button, for every platform that does not sign in through a browser.
+    async function connectProvider() {
+        const pv = providers.FLOWS[uiState.prov] || providers.FLOWS.anti;
+        uiState.connectBusy = true;
+        uiState.connectError = "";
         bump();
 
-        migration.importMacTools(Process, migration.leftBehind(uiState.tools, uiState.off), (event) => {
-            if (disposed || uiState.step !== "bringing") return;
-            if (event.phase === "progress") {
-                uiState.bringAt = event.at;
-                bump();
-                return;
+        let ok = false;
+        let err = "";
+        if (pv.kind === "found") {
+            const r = await providers.connectLocalClaudeAsync({ Server });
+            ok = r.ok;
+            err = r.error || "";
+        } else if (pv.kind === "local") {
+            const addr = localAddrEditor.Text().trim() || pv.defaultAddr;
+            const probe = await providers.probeLocalServerAsync(Http, pv.key, addr);
+            const r = await providers.saveLocalProviderAsync(
+                { Process, Server },
+                pv.key,
+                addr,
+                probe.list,
+            );
+            if (r.ok) {
+                localModels[pv.key] = probe.list;
+                updateOnboarding({ localAddresses: Object.assign({}, readOnboarding().localAddresses, { [pv.key]: addr }) });
             }
-            uiState.archive = event.result;
-            uiState.step = "brought";
-            if (event.result.dest) updateOnboarding({ archive: event.result.dest });
+            ok = r.ok;
+            err = r.error || "";
+        } else if (pv.kind === "key") {
+            const key = connectKeyEditor.Text().trim();
+            let extraCfg = null;
+            if (pv.key === "ali") {
+                const reg = providers.REGIONS.find((x) => x.value === uiState.region) || providers.REGIONS[0];
+                extraCfg = {
+                    id: "bailian-token-plan",
+                    name: "Alibaba Cloud Model Studio",
+                    package: "@opencode/ai/providers/anthropic",
+                    baseURL: reg.baseURL,
+                    models: providers.BAILIAN_MODELS,
+                };
+            }
+            const r = await providers.saveProviderKeyAsync(
+                { Server, Process, Secrets },
+                pv.serverId,
+                key,
+                extraCfg,
+            );
+            ok = r.ok;
+            err = r.error || "";
+        } else if (pv.kind === "own") {
+            const customName = ownNameEditor.Text().trim() || "Custom provider";
+            const baseURL = ownUrlEditor.Text().trim();
+            const key = ownKeyEditor.Text().trim();
+            if (!/^(https:\/\/[a-z0-9.-]+|http:\/\/(127\.0\.0\.1|localhost))(:\d+)?(\/[^\s?#]*)?$/i.test(baseURL) || !key) {
+                ok = false;
+                err = I18n.T("connect.own.error.address");
+            } else {
+                // The board asks for no model ID: the address lists its models, as an OpenAI-compatible
+                // platform does at /models, and every one it lists is saved.
+                const listed = await Http.FetchAsync({ url: `${baseURL.replace(/\/+$/, "")}/models`, headers: { Authorization: `Bearer ${key}` }, timeout: 10 });
+                const models = (listed.ok && listed.json && Array.isArray(listed.json.data) ? listed.json.data : [])
+                    .map((m) => String((m && m.id) || "").trim())
+                    .filter(Boolean);
+                const r = models.length
+                    ? await providers.saveProviderKeyAsync(
+                        { Server, Process, Secrets },
+                        "custom",
+                        key,
+                        {
+                            id: "custom",
+                            name: customName,
+                            package: "@opencode/ai/providers/openai-compatible",
+                            baseURL,
+                            models: models.map((m) => [m, m]),
+                        },
+                    )
+                    : {
+                        ok: false,
+                        error: I18n.T(!listed.status ? "connect.own.error.answer" : listed.status === 401 || listed.status === 403 ? "connect.own.error.key" : "connect.own.error.models", {
+                            host: baseURL.replace(/^https?:\/\//, "").replace(/\/+$/, ""),
+                        }),
+                    };
+                ok = r.ok;
+                err = r.error || "";
+                if (ok) {
+                    updateOnboarding({ customProviderName: customName });
+                }
+            }
+        }
+
+        uiState.connectBusy = false;
+        if (ok) {
+            await confirmProvider(pv.key);
+        } else {
+            uiState.connectError = err || "Could not connect provider";
             bump();
+        }
+    }
+
+    async function saveSquadStep(resolved) {
+        const saved = await squad.syncSquadToServerAsync(Process, Composer, resolved);
+        if (!saved.ok) return Toast.Error("Couldn’t save Squad", saved.error);
+        updateSquad(resolved);
+        goStep("folder");
+    }
+
+    function setDirMode(mode) {
+        uiState.dirMode = mode;
+        bump();
+    }
+
+    async function pickFolder() {
+        if (Workspace && typeof Workspace.PickDirectoryAsync === "function") {
+            const picked = await Workspace.PickDirectoryAsync();
+            if (picked) {
+                uiState.pickedFolder = picked;
+                bump();
+            }
+        }
+    }
+
+    // "Open the app": make or take the folder, finish set-up and open a new chat there.
+    async function openTheApp() {
+        uiState.openingApp = true;
+        uiState.connectError = "";
+        bump();
+
+        const prep = await migration.prepareWorkspaceFolderAsync(Process, {
+            mode: uiState.dirMode,
+            folder: uiState.pickedFolder,
+            repo: repoUrlEditor.Text().trim(),
         });
+        uiState.openingApp = false;
+        if (!prep.ok) {
+            uiState.connectError = prep.error || "Could not prepare folder";
+            bump();
+            return;
+        }
+
+        const targetPath = prep.path || "";
+        updateOnboarding({ stage: "done", workspaceDir: targetPath });
+        Dialog.Close();
+        if (targetPath) {
+            Layout.NewDraft(targetPath);
+        }
+    }
+
+    // Get started for free starts set-up without a S’more account.
+    function startFree() {
+        updateOnboarding({ account: "none", email: "" });
+        openSetupAt();
     }
 
     // 1. Register S’more theme (`DesktopTheme.dc.html`).
     ctx.AddTheme(theme.THEME_SPEC);
 
-    // 2. Title-bar `S’more cloud` / `Sign in` link (`DesktopFirst.dc.html` & `DesktopFirstNoAccount.dc.html`).
+    // 2. Title-bar `S’mores cloud` / `Log in` link (`DesktopFirst.dc.html` & `DesktopFirstAsk.dc.html`).
     function runTitlebarCloudOrSignIn() {
         const st = readOnboarding();
-        if (st.account === "in") {
-            smoreAccount.openCloud();
-        } else {
-            startAuth("signin");
-            Dialog.Open("signin");
-        }
+        if (st.account === "in") smoreAccount.openCloud();
+        else openSignIn();
     }
 
     const titlebarItem = ctx.AddTitlebarItem({
         id: "cloud",
         alwaysInTitlebar: true,
         show() {
-            // Rendered visibly with text at `titlebar.end` below so `S’more cloud` / `Sign in`
+            // Rendered visibly with text at `titlebar.end` below so `S’mores cloud` / `Log in`
             // is always readable without hovering an icon pill.
             return null;
         },
@@ -675,460 +1360,200 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "cloud-link",
         at: "titlebar.end",
         order: 99,
-        render(view) {
-            const st = readOnboarding();
-            if (st.stage === "welcome") {
-                return null;
-            }
-            const ver = `${onboardingStore.Version()}:${changed.Version()}`;
-            return view.Memo("smore-titlebar-link", ver, () =>
-                st.account === "in"
-                    ? ui.button({
-                        key: "smore-titlebar-cloud",
-                        text: "S’more cloud",
-                        icon: "arrow-up-right",
-                        size: "small",
-                        variant: "ghost",
-                        onPress: view.Handler(() => runTitlebarCloudOrSignIn()),
-                    })
-                    : ui.button({
-                        key: "smore-titlebar-signin",
-                        text: "Sign in",
-                        size: "small",
-                        variant: "ghost",
-                        onPress: view.Handler(() => runTitlebarCloudOrSignIn()),
-                    }),
-            );
+        render(view, props) {
+            return drawWith("titlebar_link", "link", view, props, () => linkToday.render(view));
         },
     });
+    const linkToday = {
+        render(view) {
+            const kind = linkKind();
+            if (kind === "none") {
+                return null;
+            }
+            const ver = `${onboardingStore.Version()}:${changed.Version()}:${kind}:${I18n.Locale().id}`;
+            // `.oc-btn.ghost` at the row's end (`Desktop.dc.html`): 32 pt high, 12 pt and its 1 pt
+            // border at each side, 13 pt medium words in the weak ink and, signed in, an arrow 8 pt
+            // after them. Signed out it is `Log in`, with no arrow. The words are the catalog's
+            // (`locales/en.json`: `titlebar.cloud`, `titlebar.signIn`).
+            const signedIn = kind === "cloud";
+            const label = I18n.T(signedIn ? "titlebar.cloud" : "titlebar.signIn");
+            return view.Memo("smore-titlebar-link", ver, () =>
+                ui.row(
+                    {
+                        key: signedIn ? "smore-titlebar-cloud" : "smore-titlebar-signin",
+                        role: "button",
+                        label,
+                        h: 32,
+                        px: 13,
+                        gap: 8,
+                        radius: 6,
+                        align: "center",
+                        shrink: false,
+                        cursor: "pointer",
+                        focusable: true,
+                        hover: "surface-hover",
+                        press: "surface-press",
+                        onPress: view.Handler(() => runTitlebarCloudOrSignIn()),
+                    },
+                    [
+                        ui.text(label, { size: 13, weight: 500, lineHeight: 20, color: "text-muted", noWrap: true }),
+                        signedIn ? ui.icon("smore-openwork:arrow-out", { size: 16, color: "text-muted" }) : null,
+                    ],
+                ),
+            );
+        },
+    };
 
     changed.Connect(() => {
         titlebarItem.Refresh();
     });
 
-    // S’more sign-in, in the app (`DesktopSignUp.dc.html`, `DesktopSignIn.dc.html`): the email,
-    // the emailed code, then the account's second step when it has one. `auth.js` talks to
-    // S’more; this only moves between pages and shows what came back.
-    function cancelBrowser() {
-        if (browser.stop) browser.stop();
-        browser = { phase: "idle" };
-    }
-
-    function startAuth(mode, native) {
-        cancelBrowser();
-        uiState.browserWorkspace = "";
-        uiState.welcomeAuth = mode;
-        uiState.authStep = native || forcedScreen ? "email" : "browser";
-        uiState.authBusy = false;
-        uiState.authError = "";
-        uiState.authBackup = false;
-        authCodeEditor.SetText("");
-        authSecondEditor.SetText("");
-        session.forgetSignIn();
+    // auth: the in-app S’more sign-in (`DesktopSignIn`, `DesktopSignUp`, `DesktopSignInWorkspace`,
+    // drawn by view_auth.js). Its one state is `auth`, changed only here through auth_flow.js's
+    // `step`; `uiState`'s welcomeAuth and auth* fields mirror it. The effects run below: auth.js
+    // talks to S’more and browser_auth.js waits for the browser to come back.
+    function sendAuth(event) {
+        const answer = authFlow.step(auth, event);
+        auth = answer.state;
+        authFlow.project(auth, uiState);
         bump();
-        if (uiState.authStep !== "browser") return;
-        const attempt = { phase: "starting" };
-        browser = attempt;
-        attempt.stop = browserAuth.listen(Process, (event) => {
-            if (disposed || browser !== attempt) return;
-            attempt.phase = event.phase;
-            if (event.phase === "waiting") {
-                const { state, challenge, port } = event.result;
-                attempt.match = state.slice(0, 8);
-                const route = `/app/desktop/openwork?state=${state}&challenge=${challenge}&port=${port}`;
-                const path = mode === "signup" ? `/app/sign-up?return_to=${encodeURIComponent(route)}` : route;
-                System.OpenExternal(session.origin + path);
-            } else if (event.phase === "exchanging") {
-                uiState.authBusy = true;
-                task.spawn(async () => {
-                    const current = () => !disposed && browser === attempt;
-                    const answer = await session.exchange(event.result, current);
-                    if (!current()) return;
-                    if (!answer.ok) {
-                        attempt.phase = "failed";
-                        uiState.authBusy = false;
-                        uiState.authError = "Couldn’t confirm sign-in. Start again or use an email code";
-                        bump();
-                        return;
-                    }
-                    uiState.browserWorkspace = answer.workspaceId;
-                    await authFinish(() => {
-                        if (readOnboarding().stage === "welcome") openSetupAt("bring");
-                        else {
-                            Dialog.Close();
-                            if (readOnboarding().stage === "setup") task.defer(() => Dialog.Open("setup"));
-                        }
-                    });
-                });
-            } else {
-                uiState.authError = "Browser sign-in ended. Try again or use an email code";
-            }
-            bump();
-        });
+        answer.effects.forEach(runAuth);
     }
 
-    function tickAuthCool() {
-        if (authCoolHandle != null) {
-            task.cancel(authCoolHandle);
-            authCoolHandle = null;
+    // The form, on `mode`'s first page. It stays where it shows unless `from` is given ("welcome" or
+    // "dialog"). A forced screen never opens a browser.
+    function startAuth(mode, native, from) {
+        sendAuth({ type: "start", mode, from: from || auth.from || "welcome", native: Boolean(native || forced) });
+    }
+
+    function openSignIn() {
+        startAuth("signin", false, "dialog");
+        Dialog.Open("signin");
+    }
+
+    function runAuth(effect) {
+        if (effect.type === "stop") {
+            stopListening();
+        } else if (effect.type === "forget") {
+            session.forgetSignIn();
+        } else if (effect.type === "clear") {
+            if (effect.fields.includes("code")) authCodeEditor.SetText("");
+            if (effect.fields.includes("second")) authSecondEditor.SetText("");
+        } else if (effect.type === "listen") {
+            listenForBrowser(effect);
+        } else if (effect.type === "open") {
+            System.OpenExternal(effect.url);
+        } else if (effect.type === "open_web") {
+            System.OpenExternal(`${session.origin}/app/sign-in`);
+        } else if (effect.type === "timer") {
+            tickLater();
+        } else if (effect.type === "save") {
+            if (identity) updateOnboarding(identity);
+        } else if (effect.type === "end") {
+            if (effect.from === "dialog") afterDialogSignIn();
+        } else {
+            task.spawn(() => askAuth(effect));
         }
-        if (disposed || uiState.authCool <= 0) return;
-        authCoolHandle = task.delay(1, () => {
-            authCoolHandle = null;
-            uiState.authCool = Math.max(0, uiState.authCool - 1);
-            bump();
-            tickAuthCool();
-        });
     }
 
-    function authFailed(result) {
-        uiState.authBusy = false;
-        uiState.authError = smoreAuth.messageFor(result);
-        if (result.reason === "start_again") {
-            uiState.authStep = "email";
-            uiState.authBackup = false;
+    // The effects that wait on S’more. Each answer goes back as an event for the attempt that asked.
+    async function askAuth(effect) {
+        const attempt = effect.attempt;
+        if (effect.type === "exchange") {
+            const result = await session.exchange(effect.proof, () => !disposed && auth.attempt === attempt && auth.phase === "browser");
+            if (!disposed) sendAuth({ type: "exchanged", attempt, ok: result.ok, workspaceId: result.workspaceId || "" });
+        } else if (effect.type === "send") {
+            const result = await session.sendCode(effect.email, effect.mode);
+            if (!disposed) sendAuth(result.ok ? { type: "sent", attempt, email: effect.email, cool: result.resendAfter } : refused(attempt, result));
+        } else if (effect.type === "verify") {
+            const zone = typeof Intl === "object" && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
+            const result = await session.verifyCode(effect.email, effect.code, { mode: effect.mode, name: effect.name, timeZone: zone || "" });
+            if (!disposed) sendAuth(result.ok ? { type: "verified", attempt, next: result.next } : refused(attempt, result));
+        } else if (effect.type === "second") {
+            const result = await session.secondStep(effect.typed, effect.backup);
+            if (!disposed) sendAuth(result.ok ? { type: "passed", attempt } : refused(attempt, result));
+        } else if (effect.type === "finish") {
+            await finishAuth(effect);
+        } else if (effect.type === "pick") {
+            await smoreAccount.pick(effect.workspaceId);
+            const found = smoreAccount.state();
+            if (!disposed) sendAuth({ type: "picked", attempt, ok: found.phase === "ready" && found.workspace.id === effect.workspaceId });
+        } else if (effect.type === "sign_out") {
+            await session.signOut();
+            await smoreAccount.signedOut();
+            // Unless Back was pressed meanwhile.
+            if (!disposed && auth.attempt === attempt) startAuth("signin", false, effect.from);
         }
-        bump();
     }
 
-    function authSendCode(mode) {
-        if (uiState.authBusy) return;
-        const email = authEmailEditor.Text().trim();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-            uiState.authError = smoreAuth.messageFor({ reason: "email" });
-            bump();
-            return;
-        }
-        uiState.authBusy = true;
-        uiState.authError = "";
-        bump();
-        task.spawn(async () => {
-            const result = await session.sendCode(email, mode);
-            if (disposed) return;
-            if (!result.ok) {
-                authFailed(result);
-                return;
-            }
-            uiState.authBusy = false;
-            uiState.authEmail = email;
-            uiState.authStep = "code";
-            uiState.authCool = result.resendAfter;
-            authCodeEditor.SetText("");
-            bump();
-            tickAuthCool();
-        });
+    function refused(attempt, result) {
+        return { type: "failed", attempt, reason: result.reason, message: smoreAuth.messageFor(result) };
     }
 
-    // The sign-in is done: the form goes back to its first page and the caller carries on.
-    function authDone(onSignedIn) {
-        cancelBrowser();
-        uiState.welcomeAuth = null;
-        uiState.authStep = "email";
-        uiState.authBusy = false;
-        uiState.authError = "";
-        uiState.authCool = 0;
-        authCodeEditor.SetText("");
-        authSecondEditor.SetText("");
-        bump();
-        onSignedIn();
-    }
-
-    // This Mac has its device token. The person's workspaces are read next: with more than one,
-    // the form's last page asks where to (`DesktopSignInWorkspace`); with one, it is used.
-    async function authFinish(onSignedIn) {
+    // This computer has its device token: who it is, then their workspaces. With more than one and
+    // none chosen the workspace page asks where to; with one it is used.
+    async function finishAuth(effect) {
+        const attempt = effect.attempt;
         const who = await session.account();
         if (disposed) return;
         if (!who.ok) {
             if (who.reason === "signed_out") {
                 await smoreAccount.signedOut();
                 updateOnboarding({ account: "none", email: "", name: "" });
-                startAuth("signin");
-            } else {
-                uiState.authStep = "retry";
             }
-            authFailed(who);
+            sendAuth({ type: "finished", attempt, outcome: who.reason === "signed_out" ? "signed_out" : "unreached", message: smoreAuth.messageFor(who) });
             return;
         }
-        uiState.identity = { account: "in", userId: who.id || "", email: who.email, name: who.name || "" };
-        await smoreAccount.signedIn(true, uiState.browserWorkspace);
+        identity = { account: "in", userId: who.id || "", email: who.email, name: who.name || "" };
+        await smoreAccount.signedIn(true, effect.workspaceId);
         if (disposed) return;
         const found = smoreAccount.state();
-        if (found.phase === "choosing" && found.workspaces.length) {
-            uiState.authStep = "workspace";
-            uiState.authBusy = false;
-            uiState.authError = "";
-            bump();
-            return;
-        }
-        if (found.phase !== "ready") {
-            uiState.authBusy = false;
-            if (found.phase === "out") {
-                startAuth("signin");
-                uiState.authError = "Your sign-in expired. Sign in again";
+        const outcome = found.phase === "ready" ? "ready"
+            : found.phase === "choosing" ? (found.workspaces.length ? "choosing" : "empty")
+            : found.phase === "out" ? "signed_out" : "unreached";
+        sendAuth({ type: "finished", attempt, outcome, message: authFlow.MESSAGES.unloaded });
+    }
+
+    // A fresh loopback listener for each browser sign-in; its answers come back for its attempt.
+    function listenForBrowser(effect) {
+        stopListening();
+        const attempt = effect.attempt;
+        listening = browserAuth.listen(Process, (event) => {
+            if (disposed) return;
+            if (event.phase === "waiting") {
+                const result = event.result;
+                const route = `/app/desktop/openwork?state=${result.state}&challenge=${result.challenge}&port=${result.port}`;
+                const path = effect.mode === "signup" ? `/app/sign-up?return_to=${encodeURIComponent(route)}` : route;
+                sendAuth({ type: "listening", attempt, match: result.state.slice(0, 8), url: session.origin + path });
+            } else if (event.phase === "exchanging") {
+                sendAuth({ type: "returned", attempt, proof: event.result });
             } else {
-                uiState.authStep = "retry";
-                uiState.authError = found.phase === "choosing"
-                    ? "This account has no workspace. Check your invitation or use another account"
-                    : "Couldn’t load workspaces. Check your connection and try again";
+                sendAuth({ type: "listen_ended", attempt });
             }
-            bump();
-            return;
-        }
-        updateOnboarding(uiState.identity);
-        authDone(onSignedIn);
-    }
-
-    function authVerify(mode, onSignedIn) {
-        if (uiState.authBusy) return;
-        const code = authCodeEditor.Text().replace(/\D/g, "");
-        if (code.length !== 6) {
-            uiState.authError = "Enter the six-digit code from the email";
-            bump();
-            return;
-        }
-        uiState.authBusy = true;
-        uiState.authError = "";
-        bump();
-        task.spawn(async () => {
-            const zone = typeof Intl === "object" && Intl.DateTimeFormat ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
-            const result = await session.verifyCode(uiState.authEmail, code, {
-                mode,
-                name: mode === "signup" ? authNameEditor.Text().trim() : "",
-                timeZone: zone || "",
-            });
-            if (disposed) return;
-            authCodeEditor.SetText("");
-            if (!result.ok) {
-                authFailed(result);
-                return;
-            }
-            if (result.next === "done") {
-                await authFinish(onSignedIn);
-                return;
-            }
-            uiState.authBusy = false;
-            uiState.authStep = result.next === "two_step" ? "second" : "setup";
-            uiState.authBackup = false;
-            authSecondEditor.SetText("");
-            bump();
         });
     }
 
-    function authSecond(onSignedIn) {
-        if (uiState.authBusy) return;
-        const typed = authSecondEditor.Text().trim();
-        const complete = uiState.authBackup
-            ? typed.replace(/[\s-]/g, "").length >= 8
-            : typed.replace(/\D/g, "").length === 6;
-        if (!complete) {
-            uiState.authError = uiState.authBackup
-                ? "Enter one of your backup codes"
-                : "Enter the six-digit code from your authenticator app";
-            bump();
-            return;
-        }
-        uiState.authBusy = true;
-        uiState.authError = "";
-        bump();
-        task.spawn(async () => {
-            const result = await session.secondStep(typed, uiState.authBackup);
-            if (disposed) return;
-            authSecondEditor.SetText("");
-            if (!result.ok) {
-                authFailed(result);
-                return;
-            }
-            await authFinish(onSignedIn);
+    function stopListening() {
+        if (listening) listening();
+        listening = null;
+    }
+
+    // One "tick" a second while the code cannot be sent again, never two at once.
+    function tickLater() {
+        if (coolHandle != null) task.cancel(coolHandle);
+        coolHandle = task.delay(1, () => {
+            coolHandle = null;
+            if (!disposed) sendAuth({ type: "tick" });
         });
     }
 
-    // "Email" and "Step 1 of 3" over one bar per step, the bars filled up to the current step.
-    function renderAuthProgress(mode) {
-        if (uiState.authStep === "browser" || uiState.authStep === "retry") return null;
-        // The workspace page is the last step of a sign-in that has one.
-        const names =
-            uiState.authStep === "workspace"
-                ? ["Email", "Email code", smoreAccount.text("whereTo.step")]
-                : mode === "signup"
-                    ? ["Email", "Email code"]
-                    : ["Email", "Email code", "Second step"];
-        const at = uiState.authStep === "email" ? 0 : uiState.authStep === "code" ? 1 : 2;
-        return ui.col({ key: "smore-auth-progress", w: "full", gap: 8, role: "group", label: "Sign-in steps" }, [
-            ui.row({ w: "full", align: "center" }, [
-                ui.text(names[at], { size: 13, weight: "medium", lineHeight: 20, color: "text-strong" }),
-                ui.spacer({ grow: 1 }),
-                ui.text(`Step ${at + 1} of ${names.length}`, { size: 13, lineHeight: 20, color: "text-weak", tabular: true }),
-            ]),
-            ui.row(
-                { w: "full", h: 24, gap: 8, align: "center" },
-                names.map((_name, i) =>
-                    ui.box({ key: `smore-auth-bar-${i}`, grow: 1, h: 4, radius: 2, fill: i <= at ? "text-strong" : "border-weak" }),
-                ),
-            ),
-        ]);
-    }
-
-    function authField(key, label, editor, hint, extra) {
-        return ui.col({ w: "full", gap: 6 }, [
-            ui.text(label, { size: 13, weight: "medium", lineHeight: 16, color: "text-strong" }),
-            ui.field(Object.assign({ key, editor, size: "large", w: "full", h: 40, label }, extra || {})),
-            hint ? ui.text(hint, { size: 12, lineHeight: 16, color: "text-weak", mt: -2 }) : null,
-        ]);
-    }
-
-    function authLink(key, text, onPress) {
-        return ui.button({ key, text, variant: "ghost", size: "small", onPress });
-    }
-
-    // One page of the form. `compact` is the dialog: the same fields under a smaller heading.
-    function renderAuthForm(view, mode, compact, onSignedIn) {
-        const step = uiState.authStep;
-        const busy = uiState.authBusy;
-        const isSignup = mode === "signup";
-        const sendCode = view.Handler(() => authSendCode(mode));
-        const verify = view.Handler(() => authVerify(mode, onSignedIn));
-        const second = view.Handler(() => authSecond(onSignedIn));
-        const heading =
-            step === "workspace"
-                ? smoreAccount.text("whereTo.title")
-                : step === "code"
-                ? "Check your email"
-                : step === "second"
-                    ? "Second step"
-                    : step === "setup"
-                        ? "Set up two-step sign-in first"
-                        : isSignup
-                            ? "Get started for free"
-                            : "Sign in to S’more";
-        const lede =
-            step === "workspace"
-                ? smoreAccount.text("whereTo.line")
-                : step === "code"
-                ? `We sent a code to ${uiState.authEmail || "your email"}`
-                : step === "second"
-                    ? uiState.authBackup
-                        ? "Enter one of your backup codes"
-                        : "Enter the code from your authenticator app"
-                    : step === "setup"
-                        ? "Your workspace asks for it, and you set it up in the web app"
-                        : "To use S’more Camp on this computer";
-        const cool = uiState.authCool;
-
-        let fields = null;
-        let action = null;
-        let links = null;
-        if (step === "browser") {
-            fields = ui.text(browser.match ? `Confirm ${browser.match} in your browser to connect this computer` : "Opening your browser…",
-                { size: 15, lineHeight: 22, wrap: true, color: "text-strong" });
-            action = ui.button({ key: "auth-browser-restart", text: "Start again", variant: "primary", loading: busy,
-                onPress: view.Handler(() => startAuth(mode)) });
-            links = !busy ? authLink("auth-native", "Use an email code instead", view.Handler(() => startAuth(mode, true))) : null;
-        } else if (step === "retry") {
-            action = ui.button({ key: "smore-auth-retry", text: "Retry", variant: "primary", loading: busy,
-                onPress: view.Handler(async () => {
-                    uiState.authBusy = true;
-                    bump();
-                    await authFinish(onSignedIn);
-                }) });
-            links = authLink("smore-retry-other", "Use another account", view.Handler(async () => {
-                await session.signOut();
-                await smoreAccount.signedOut();
-                startAuth("signin");
-            }));
-        } else if (step === "email") {
-            fields = ui.col({ w: "full", gap: 20 }, [
-                isSignup ? authField("smore-auth-name", "Your name", authNameEditor, "", { placeholder: "Dana Kim" }) : null,
-                authField("smore-auth-email", "Work email", authEmailEditor, "We’ll email you a six-digit code", {
-                    placeholder: "dana@larkfield.example",
-                    disabled: busy,
-                    onSubmit: sendCode,
-                }),
-            ]);
-            action = ui.button({ key: "smore-auth-continue", text: "Continue", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: sendCode });
-            links = ui.row({ gap: 2, align: "center" }, [
-                ui.text(isSignup ? "Have an account?" : "New here?", { size: 13, lineHeight: 20, color: "text-weak" }),
-                authLink(
-                    "smore-auth-switch",
-                    isSignup ? "Sign in" : "Get started for free",
-                    view.Handler(() => startAuth(isSignup ? "signin" : "signup")),
-                ),
-            ]);
-        } else if (step === "code") {
-            fields = authField("smore-auth-code", "Six-digit code", authCodeEditor, "Enter the code here within 10 minutes", {
-                mono: true,
-                disabled: busy,
-                onSubmit: verify,
-            });
-            action = ui.button({ key: "smore-auth-verify", text: "Verify", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: verify });
-            links = ui.row({ gap: 12, align: "center" }, [
-                cool > 0
-                    ? ui.text(`Send again in 0:${String(cool).padStart(2, "0")}`, { size: 13, lineHeight: 20, color: "text-weak", tabular: true })
-                    : authLink("smore-auth-resend", "Send it again", sendCode),
-                authLink(
-                    "smore-auth-other-email",
-                    "Use a different email",
-                    view.Handler(() => startAuth(mode)),
-                ),
-            ]);
-        } else if (step === "workspace") {
-            fields = smoreAccount.workspacePicker(view, () => {
-                if (smoreAccount.state().phase !== "ready") return;
-                updateOnboarding(uiState.identity);
-                authDone(onSignedIn);
-            });
-        } else if (step === "second") {
-            fields = authField(
-                "smore-auth-second",
-                uiState.authBackup ? "Backup code" : "Six-digit code",
-                authSecondEditor,
-                "",
-                { mono: true, disabled: busy, onSubmit: second },
-            );
-            action = ui.button({ key: "smore-auth-second-verify", text: "Verify", variant: "primary", size: "large", w: "full", h: 36, loading: busy, onPress: second });
-            links = ui.row({ gap: 12, align: "center" }, [
-                authLink(
-                    "smore-auth-backup",
-                    uiState.authBackup ? "Use your authenticator app" : "Use a backup code",
-                    view.Handler(() => {
-                        uiState.authBackup = !uiState.authBackup;
-                        uiState.authError = "";
-                        authSecondEditor.SetText("");
-                        bump();
-                    }),
-                ),
-            ]);
-        } else {
-            action = ui.button({
-                key: "smore-auth-open-web",
-                text: "Open S’more in your browser",
-                variant: "primary",
-                size: "large",
-                w: "full",
-                onPress: view.Handler(() => System.OpenExternal(`${smoreAuth.PRODUCTION_ORIGIN}/app/sign-in`)),
-            });
-            links = ui.row({ gap: 12, align: "center" }, [
-                authLink("smore-auth-restart", "Start again", view.Handler(() => startAuth(mode))),
-            ]);
-        }
-
-        return ui.col({ key: `smore-auth-form-${step}`, w: "full", gap: compact ? 16 : 22 }, [
-            ui.col({ gap: 4 }, [
-                ui.text(heading, {
-                    size: compact ? 18 : 30,
-                    weight: "medium",
-                    lineHeight: compact ? 26 : 36,
-                    tracking: compact ? -0.2 : -0.6,
-                    color: "text-strong",
-                }),
-                ui.text(lede, { size: 14, lineHeight: 20, color: "text-weak", wrap: true }),
-            ]),
-            fields,
-            uiState.authError
-                ? ui.text(uiState.authError, { size: 13, lineHeight: 18, color: "status-danger", role: "alert", wrap: true })
-                : null,
-            action,
-            links,
-        ]);
+    // A sign-in from the Sign in dialog: the dialog closes, one line says so, and set-up comes back
+    // when it was open behind the dialog.
+    function afterDialogSignIn() {
+        Dialog.Close();
+        Toast.Success("Signed in to S’more", "Workspace selected");
+        // setup: only a set-up that was open behind the sign-in comes back.
+        showSetupAgain();
     }
 
     // 3. Full-window Welcome overlay (`Desktop.dc.html` on `window.overlay`).
@@ -1136,213 +1561,46 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "welcome",
         at: "window.overlay",
         order: 1,
-        render(view) {
+        render(view, props) {
             const st = readOnboarding();
-            if (forcedScreen && !uiState.forcedRouteDispatched) {
-                if (forcedScreen === "done" || forcedScreen === "done-no-account") {
-                    uiState.forcedRouteDispatched = true;
-                    task.defer(() => {
-                        if (!disposed) {
-                            Layout.NewDraft("/tmp/Camp");
-                        }
-                    });
-                } else if (forcedScreen.startsWith("settings-") && !accountScreen) {
-                    const page = forcedScreen.slice(9);
-                    uiState.forcedRouteDispatched = true;
-                    task.defer(() => {
-                        if (!disposed) {
-                            Layout.OpenSettings(page);
-                        }
-                    });
-                }
+            // The app's own chat and the Settings pages of a forced screen open once the window draws.
+            if (forced && sample && sample.open && !uiState.sampleOpened) {
+                uiState.sampleOpened = true;
+                task.defer(openSample);
             }
-            if (st.stage === "setup" && !autoDialogScheduled && !Dialog.IsOpen("setup")) {
-                autoDialogScheduled = true;
-                task.defer(() => {
-                    autoDialogScheduled = false;
-                    if (!disposed && readOnboarding().stage === "setup" && !Dialog.IsOpen("setup")) {
-                        ensureScanned();
-                        Dialog.Open("setup");
-                    }
-                });
+            // setup: a connect dialog a command opened has closed, however it was closed.
+            if (uiState.setupDialog === "command" && !setupOpen()) {
+                uiState.setupFrom = "";
+                setupDialogEvent("close");
+            }
+            // setup: an unfinished set-up opens with the window, at its first step, and stays
+            // closed once the person closes it. A forced screen opens at its sample's step. The
+            // Sign in dialog opened from set-up stands in its place until it closes.
+            if (st.stage === "setup" && uiState.setupDialog === "auto" && uiState.setupFrom !== "command" && !setupOpen() && !Dialog.IsOpen("signin")) {
+                setupDialogEvent("ask");
+                openAsked(false);
             }
             if (st.stage !== "welcome") {
                 return null;
             }
-            const camp = getCampImageState(view);
-            const ver = `${onboardingStore.Version()}:${changed.Version()}:${view.dark ? "d" : "l"}:${camp.status}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
-            return view.Memo("welcome-overlay", ver, () =>
-                ui.box(
-                    {
-                        key: "smore-welcome-splash",
-                        w: "full",
-                        h: "full",
-                        fill: uiState.welcomeAuth && !view.dark ? "#F5F4EE" : "bg-base",
-                        clip: true,
-                    },
-                    [
-                        // Winter camp illustration pinned across the bottom of the window (`Desktop.dc.html` `.oc-art` 1440x760).
-                        // The sign-in page has no scene (`SignIn.dc.html`: `.si-art` shows on sign-up only).
-                        camp.id && uiState.welcomeAuth !== "signin"
-                            ? campScene(view, { placement: uiState.welcomeAuth === "signup" ? "signup" : "welcome" })
-                            : null,
-                        // Top wordmark bar + centered welcome card.
-                        ui.col({ w: "full", h: "full", align: "center", raise: true, scrollY: Boolean(uiState.welcomeAuth) }, [
-                            ui.row({ w: "full", h: 64, pl: parts.wordmarkInset(App && App.Platform), pr: 24, align: "center", shrink: false }, [
-                                parts.flameWordmark(),
-                                ui.spacer({ grow: 1 }),
-                                uiState.welcomeAuth && uiState.authStep !== "workspace"
-                                    ? ui.button({
-                                        key: "smore-auth-back",
-                                        text: "Back",
-                                        variant: "ghost-muted",
-                                        onPress: view.Handler(() => {
-                                            cancelBrowser();
-                                            uiState.welcomeAuth = null;
-                                            uiState.authError = "";
-                                            session.forgetSignIn();
-                                            bump();
-                                        }),
-                                    })
-                                    : null,
-                            ]),
-                            uiState.welcomeAuth
-                                ? ui.col({ key: "smore-auth-page", w: 480, maxW: 480, mt: 40, gap: 24, shrink: false }, [
-                                    renderAuthProgress(uiState.welcomeAuth),
-                                    ui.frame(
-                                        {
-                                            key: "smore-auth-plate",
-                                            w: "full",
-                                            pad: 8,
-                                            radius: 12,
-                                            direction: "col",
-                                            fill: view.dark ? "surface-2" : "#DCE4DA",
-                                        },
-                                        [
-                                            ui.frame(
-                                                {
-                                                    w: "full",
-                                                    pad: 32,
-                                                    radius: 6,
-                                                    direction: "col",
-                                                    border: "border-base",
-                                                    borderWidth: 1,
-                                                },
-                                                [renderAuthForm(view, uiState.welcomeAuth, false, () => openSetupAt("bring"))],
-                                            ),
-                                        ],
-                                    ),
-                                ])
-                                : ui.frame(
-                                {
-                                    key: "smore-welcome-card",
-                                    w: 440,
-                                    maxW: 440,
-                                    mt: 64,
-                                    pad: 24,
-                                    gap: 20,
-                                    direction: "col",
-                                    radius: 10,
-                                    fill: "surface-2",
-                                    border: "border-base",
-                                    borderWidth: 1,
-                                    role: "group",
-                                    label: "Welcome to S’more Camp",
-                                },
-                                [
-                                        ui.col({ gap: 6 }, [
-                                            ui.text("Welcome to S’more Camp", {
-                                                size: 20,
-                                                weight: "medium",
-                                                lineHeight: 28,
-                                                tracking: -0.3,
-                                                color: "text-strong",
-                                            }),
-                                            ui.text("The desktop app is free, no card needed", {
-                                                size: 13,
-                                                lineHeight: 20,
-                                                color: "text-weak",
-                                            }),
-                                        ]),
-                                        ui.col({ w: "full", gap: 8 }, [
-                                            // Get started for free starts set-up without a S’more account;
-                                            // signing up or in stays one click away.
-                                            ui.button({
-                                                key: "welcome-start-free",
-                                                text: "Get started for free",
-                                                variant: "primary",
-                                                w: "full",
-                                                autofocus: true,
-                                                onPress: view.Handler(() => {
-                                                    updateOnboarding({ account: "none", email: "" });
-                                                    openSetupAt("bring");
-                                                }),
-                                            }),
-                                            ui.button({
-                                                key: "welcome-sign-up",
-                                                text: "Sign up to S’more",
-                                                variant: "outline",
-                                                w: "full",
-                                                onPress: view.Handler(() => startAuth("signup")),
-                                            }),
-                                            ui.button({
-                                                key: "welcome-sign-in",
-                                                text: "Sign in",
-                                                variant: "ghost",
-                                                w: "full",
-                                                onPress: view.Handler(() => startAuth("signin")),
-                                            }),
-                                        ]),
-                                    ],
-                            ),
-                            uiState.welcomeAuth === "signin" ? ui.spacer({ grow: 1 }) : null,
-                            uiState.welcomeAuth === "signin"
-                                ? ui.row({ h: 60, gap: 20, align: "center", shrink: false }, [
-                                    ui.text("© 2026 Zero Human Robot Corporation", { size: 12, lineHeight: 16, color: "text-weak" }),
-                                    ui.button({
-                                        text: "Terms",
-                                        variant: "ghost-muted",
-                                        size: "small",
-                                        onPress: view.Handler(() => System.OpenExternal("https://makesmores.com/terms")),
-                                    }),
-                                    ui.button({
-                                        text: "Privacy",
-                                        variant: "ghost-muted",
-                                        size: "small",
-                                        onPress: view.Handler(() => System.OpenExternal("https://makesmores.com/privacy")),
-                                    }),
-                                ])
-                                : null,
-                        ]),
-                    ],
-                ),
-            );
+            // auth: the signed-in page (view_welcome.js) once a sign-in from this page has ended.
+            const name = !uiState.welcomeAuth ? (uiState.authStep === "done" && st.account === "in" ? "signed-in" : "welcome") : uiState.authStep === "workspace" ? "signin-workspace" : uiState.welcomeAuth;
+            return draw("overlay", name, view, props, null);
         },
     });
 
-    // 4. Standalone Sign-in dialog opened from the title bar or Step 2 (`DesktopSignIn.dc.html`).
+    // 4. The Sign in dialog, opened from the top row's Log in, Settings and set-up (view_auth.js
+    // draws its inside).
     ctx.AddDialog({
         id: "signin",
         title: "Sign in to S’more",
         size: "normal",
         onDismiss() {
-            cancelBrowser();
-            session.forgetSignIn();
+            // auth: closing the dialog ends the sign-in it shows.
+            sendAuth({ type: "back" });
         },
         render(view) {
-            const ver = `${changed.Version()}:${authNameEditor.Version()}:${authEmailEditor.Version()}:${authCodeEditor.Version()}:${authSecondEditor.Version()}`;
-            return view.Memo("signin-dialog", ver, () =>
-                ui.col({ w: "full", h: "full", scrollY: true, pad: 20, gap: 16 }, [
-                    renderAuthProgress(uiState.welcomeAuth || "signin"),
-                    renderAuthForm(view, uiState.welcomeAuth || "signin", true, () => {
-                        Dialog.Close();
-                        Toast.Success("Signed in to S’more", "Workspace selected");
-                        if (readOnboarding().stage === "setup") {
-                            task.defer(() => Dialog.Open("setup"));
-                        }
-                    }),
-                ]),
-            );
+            return draw("signin", "signin", view, null, null);
         },
     });
 
@@ -1359,73 +1617,47 @@ module.exports = plugin.defineWindow((ctx) => {
                     key: `prov-connect-${acct.key}`,
                     text: "Connect",
                     variant: "outline",
-                    onPress: view.Handler(() => {
-                        uiState.connectError = "";
-                        if (acct.key === "venice") {
-                            veniceKeyEditor.SetText("");
-                            uiState.step = "venice";
-                            bump();
-                            return;
-                        }
-                        if (acct.key === "claude") {
-                            uiState.step = "connect";
-                            uiState.prov = "claude";
-                            bump();
-                            return;
-                        }
-                        const flow = providers.FLOWS[acct.key];
-                        if (flow && flow.kind === "browser") {
-                            beginBrowserFlow(acct.key);
-                            return;
-                        }
-                        if (flow && flow.kind === "local") {
-                            localAddrEditor.SetText(flow.defaultAddr);
-                            uiState.step = "connect";
-                            uiState.prov = acct.key;
-                            bump();
-                            probeLocal(acct.key);
-                            return;
-                        }
-                        connectKeyEditor.SetText("");
-                        ownNameEditor.SetText("");
-                        ownUrlEditor.SetText("");
-                        ownKeyEditor.SetText("");
-                        ownModelEditor.SetText("");
-                        uiState.step = "connect";
-                        uiState.prov = acct.key;
-                        bump();
-                    }),
+                    onPress: view.Handler(() => pickProvider(acct.key)),
                 }),
         });
     }
 
-    // 5. The 4-step Set-up modal (`DesktopBring` .. `DesktopFolder`).
-    ctx.AddDialog({
-        id: "setup",
-        title: "S’more Camp set-up",
-        size: "large",
-        radius: 12,
-        onDismiss() {
-            stopTimers();
-            review.reset();
-            ownKeyEditor.SetText("");
-            veniceKeyEditor.SetText("");
-            if (readOnboarding().stage === "setup") {
-                updateOnboarding({ stage: "done" });
-                task.spawn(async () => {
-                    const prep = await migration.prepareWorkspaceFolderAsync(Process, { mode: "new" });
-                    if (!disposed && prep && prep.path) {
-                        updateOnboarding({ stage: "done", workspaceDir: prep.path });
-                        Layout.NewDraft(prep.path);
-                    }
-                });
-            }
-        },
+    // 5. setup: the two set-up dialogs (see `FIT_STEPS`). The app draws the frame, the scrim and
+    // the shadow, which are the boards': 680 wide, radius 12, 16 clear of the window's edges.
+    for (const id of ["setup", "setup-fit"]) {
+        ctx.AddDialog({
+            id,
+            title: "S’more Camp set-up",
+            size: "large",
+            fit: id === "setup-fit",
+            radius: 12,
+            onDismiss() {
+                // A double press's second click outside the smaller dialog its first brought opens
+                // set-up again (`view_setup.pressNext`).
+                if (MODULES.view_setup.press(shared, { type: "dismiss", step: setupStepName(), at: Date.now() }) === "drop") return showSetup();
+                closeSetup();
+            },
+            render(view) {
+                if (uiState.setupFrom === "command") setupDialogEvent("command");
+                // A step set by hand (`camp.state.step`) may belong in the other dialog: this
+                // one draws it once and the right one opens in its place.
+                if (setupDialogFor(uiState.step) !== id && !disposed) task.defer(showSetup);
+                const name = setupStepName();
+                // A press that moved set-up on holds this step's presses a moment (`view_setup.pressNext`).
+                const steps = MODULES.view_setup.holding(view, shared, name);
+                // The copy's count goes across the top of the dialog where the dialog hides its toast.
+                return MODULES.view_setup.withCopy(steps, shared, id, draw("setup", name, steps, null, () => setupToday.render(steps)));
+            },
+        });
+    }
+    const setupToday = {
         render(view) {
-            ensureScanned();
+            bringFlow.ensureLook();
             const st = readOnboarding();
             const sq = readSquad();
-            const step = uiState.step;
+            // setup: a look that found nothing hands on "models-none", which today's platforms
+            // step draws from the look's answer.
+            const step = uiState.step === "models-none" ? "models" : uiState.step;
             const ver = [
                 onboardingStore.Version(),
                 squadStore.Version(),
@@ -1447,28 +1679,16 @@ module.exports = plugin.defineWindow((ctx) => {
                 // S’more's models are there once a workspace is chosen, not at sign-in alone.
                 const smoreReady = hasSmore && smoreAccount.models().length > 0;
                 const anyModelReady = smoreReady || providers.ALL_ACCOUNTS.some((a) => Boolean(conn[a.key] && (forcedScreen || (st.discovered && st.discovered[a.key] && st.discovered[a.key].length))));
-                const totalItems = migration.totalPicked(uiState.tools, uiState.off);
                 const noneFound = nothingFound();
 
                 // Compute header (`title`, `description`, `stepNumber`).
-                let headerTitle = "Bring your set-up over";
-                let headerLine = uiState.scan === "pending" ? `Looking for tools on ${thisComputer}` :
-                    uiState.scan === "failed" ? `Couldn’t check ${thisComputer}. Retry or start fresh` : "Open a tool to choose what comes over";
+                // setup: ask, looking and bring are view_setup.js's. What is left here is today's
+                // platforms, connect, Squad and folder steps, for the modules that still ask for them.
+                let headerTitle = "";
+                let headerLine = "";
                 let stepNum = 1;
 
-                if (step === "memories") {
-                    headerTitle = "Review memories";
-                    headerLine = "Add one note at a time. Bringing a set-up over never adds memories";
-                } else if (step === "bringing") {
-                    headerTitle = "Bringing it over";
-                    headerLine = "Copies only, your other tools stay as they are";
-                    stepNum = 1;
-                } else if (step === "brought") {
-                    const archive = uiState.archive || {};
-                    headerTitle = archive.failed ? "Some items couldn’t be copied" : "Your set-up is here";
-                    headerLine = `${migration.plural(archive.copied || 0, "item")} copied, the originals are untouched`;
-                    stepNum = 1;
-                } else if (step === "models") {
+                if (step === "models") {
                     headerTitle = "Connect your models";
                     headerLine = hasSmore
                         ? smoreReady ? "S’more models are available" : "Signed in. Waiting for available models"
@@ -1502,114 +1722,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 let footerLeft = [];
                 let footerRight = [];
 
-                // ── STEP 1A: Bring your set-up over (`DesktopBring.dc.html`) ──────────────
-                if (step === "bring") {
-                    const rows = bring.found(view, uiState, bump);
-                    bodyNodes = [
-                        parts.section(`Found on ${thisComputer}`, [
-                            rows.length ? parts.listCard("found-tools-list", rows) : null,
-                            rows.length ? ui.text(`${migration.plural(totalItems, "item")} picked`, { size: 13, color: "text-weak" }) : null,
-                        ]),
-                    ];
-                    const withMemories = memoryTools();
-                    footerLeft = [
-                        ui.button({
-                            key: "bring-start-fresh",
-                            text: "Start fresh",
-                            variant: "ghost",
-                            onPress: view.Handler(() => {
-                                uiState.step = "models";
-                                bump();
-                            }),
-                        }),
-                        withMemories.length ? ui.button({
-                            key: "bring-memories", text: "Review memories", variant: "outline",
-                            onPress: view.Handler(() => {
-                                uiState.step = "memories";
-                                review.load(withMemories.map((t) => t.id));
-                            }),
-                        }) : null,
-                    ];
-                    footerRight = [
-                        ui.button({
-                            key: "bring-it-over",
-                            text: uiState.scan === "failed" ? "Retry" : "Bring it over",
-                            disabled: uiState.scan === "pending",
-                            variant: "primary",
-                            onPress: view.Handler(() => {
-                                if (uiState.scan === "failed") {
-                                    uiState.scanned = false;
-                                    uiState.scan = "pending";
-                                    ensureScanned();
-                                    bump();
-                                    return;
-                                }
-                                // With nothing ticked there is nothing to copy, so set-up moves on.
-                                if (totalItems) return runBringOver();
-                                uiState.step = "models";
-                                bump();
-                            }),
-                        }),
-                    ];
-                }
-
-                else if (step === "memories") {
-                    bodyNodes = review.render(view, memoryTools().map((t) => t.id));
-                    footerLeft = [ui.button({
-                        key: "memory-back", text: "Back to set-up", variant: "ghost",
-                        onPress: view.Handler(() => { review.reset(); uiState.step = "bring"; bump(); }),
-                    })];
-                }
-                // ── STEP 1B: Bringing it over (`DesktopBringing.dc.html`) ─────────────────
-                else if (step === "bringing") {
-                    bodyNodes = bring.copying(uiState.bringTotals, uiState.bringAt);
-                    footerRight = [
-                        ui.button({
-                            key: "bringing-disabled",
-                            text: "Bringing it over",
-                            variant: "neutral",
-                            disabled: true,
-                        }),
-                    ];
-                }
-
-                // ── STEP 1C: Your set-up is here (`DesktopBrought.dc.html`) ───────────────
-                else if (step === "brought") {
-                    const archive = uiState.archive || {};
-                    // The copy is bounded, so it says when something stayed behind or didn't land.
-                    const left = [
-                        archive.skipped ? `${migration.plural(archive.skipped, "item")} left out` : "",
-                        archive.failed ? `${migration.plural(archive.failed, "item")} couldn’t be copied` : "",
-                    ].filter(Boolean).join(", ");
-                    bodyNodes = bring.copied(view, uiState, archive, [
-                        left ? ui.text(`${left}. The copy takes up to 200 transcripts from each tool`, { size: 13, color: "text-weak", wrap: true }) : null,
-                        !archive.dest && !forcedScreen
-                            ? ui.text("Couldn’t finish the copy. Check your file permissions and available space", { size: 14, wrap: true })
-                            : null,
-                    ]);
-                    footerLeft = [
-                        archive.failed || !archive.copied ? ui.button({ text: "Back", variant: "ghost", onPress: view.Handler(() => {
-                            uiState.step = "bring";
-                            bump();
-                        }) }) : null,
-                        archive.dest ? ui.button({ key: "brought-reveal", text: `Show in ${fileManager}`, variant: "ghost",
-                            onPress: view.Handler(() => System.Reveal(archive.dest)) }) : null,
-                    ];
-                    footerRight = [
-                        ui.button({
-                            key: "brought-continue",
-                            text: "Continue",
-                            variant: "primary",
-                            onPress: view.Handler(() => {
-                                uiState.step = "models";
-                                bump();
-                            }),
-                        }),
-                    ];
-                }
-
                 // ── STEP 2A: Connect your models (`DesktopModels.dc.html`) ────────────────
-                else if (step === "models") {
+                if (step === "models") {
                     const smoreLine = hasSmore
                         ? (st.email ? `Signed in as ${st.email}` : "Signed in to your S’more account")
                         : "Sign in to use S’more’s models";
@@ -1624,10 +1738,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 key: "prov-signin-smore",
                                 text: "Sign in",
                                 variant: "outline",
-                                onPress: view.Handler(() => {
-                                    startAuth("signin");
-                                    Dialog.Open("signin");
-                                }),
+                                onPress: view.Handler(openSignIn),
                             }),
                     });
 
@@ -1649,33 +1760,20 @@ module.exports = plugin.defineWindow((ctx) => {
                                 text: "More ways to connect",
                                 icon: uiState.moreOpen ? "chevron-down" : "chevron-right",
                                 variant: "ghost-muted",
-                                onPress: view.Handler(() => {
-                                    uiState.moreOpen = !uiState.moreOpen;
-                                    bump();
-                                }),
+                                onPress: view.Handler(toggleMoreWays),
                             }),
                         ]),
                         uiState.moreOpen ? parts.listCard("models-more-list", moreRows) : null,
-                        ui.button({ text: "Refresh models", variant: "ghost", onPress: view.Handler(async () => {
-                            await refreshLocal();
-                            if (hasSmore && !smoreReady) await smoreAccount.signedIn(false);
-                        }) }),
+                        ui.button({ text: "Refresh models", variant: "ghost", onPress: view.Handler(refreshModelsNow) }),
                     ];
                     footerLeft = [
                         noneFound ? null : ui.button({
                             key: "models-back",
                             text: "Back",
                             variant: "ghost-muted",
-                            onPress: view.Handler(() => {
-                                uiState.step = "bring";
-                                bump();
-                            }),
+                            onPress: view.Handler(() => goStep("bring")),
                         }),
-                        ui.button({ key: "models-later", text: "Set up later", variant: "ghost", onPress: view.Handler(() => {
-                            uiState.step = "folder";
-                            uiState.connectError = "";
-                            bump();
-                        }) }),
+                        ui.button({ key: "models-later", text: "Set up later", variant: "ghost", onPress: view.Handler(() => goStep("folder")) }),
                     ];
                     footerRight = [
                         ui.button({
@@ -1683,50 +1781,14 @@ module.exports = plugin.defineWindow((ctx) => {
                             text: "Continue",
                             variant: "primary",
                             disabled: !anyModelReady,
-                            onPress: view.Handler(() => {
-                                uiState.step = "work";
-                                bump();
-                            }),
+                            onPress: view.Handler(() => goStep("work")),
                         }),
                     ];
                 }
 
                 // ── STEP 2B: Venice side-by-side browser flow (`DesktopVenice.dc.html`) ───
                 else if (step === "venice") {
-                    const submitVenice = view.Handler(async () => {
-                        const key = veniceKeyEditor.Text().trim();
-                        if (!key) {
-                            uiState.connectError = "Paste your Venice API key first";
-                            bump();
-                            return;
-                        }
-                        uiState.connectBusy = true;
-                        uiState.connectError = "";
-                        bump();
-                        const res = await providers.saveProviderKeyAsync(
-                            { Server, Process, Secrets },
-                            "venice",
-                            key,
-                            {
-                                id: "venice",
-                                name: "Venice",
-                                package: "@opencode/ai/providers/openai-compatible",
-                                baseURL: "https://api.venice.ai/api/v1",
-                                models: [
-                                    ["grok-4.7", "Grok 4.7"],
-                                    ["deepseek-v4-pro-0813", "DeepSeek V4 Pro 0813"],
-                                    ["kimi-k3", "Kimi K3"],
-                                ],
-                            },
-                        );
-                        uiState.connectBusy = false;
-                        if (res.ok) {
-                            await confirmProvider("venice");
-                        } else {
-                            uiState.connectError = res.error || "Could not connect Venice";
-                            bump();
-                        }
-                    });
+                    const submitVenice = view.Handler(connectVenice);
 
                     bodyNodes = [
                         parts.listCard("venice-card", [
@@ -1739,14 +1801,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                     key: "venice-open-btn",
                                     text: "Open Venice",
                                     variant: "outline",
-                                    onPress: view.Handler(async () => {
-                                        const url = "https://venice.ai/settings/api";
-                                        if (Browser && typeof Browser.Available === "function" && Browser.Available()) {
-                                            const tab = await Browser.OpenAsync({ url });
-                                            if (tab) return;
-                                        }
-                                        System.OpenExternal(url);
-                                    }),
+                                    onPress: view.Handler(openVenice),
                                 }),
                             }),
                             parts.listRow({
@@ -1772,11 +1827,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             key: "venice-back",
                             text: "Back",
                             variant: "ghost-muted",
-                            onPress: view.Handler(() => {
-                                uiState.step = "models";
-                                uiState.connectError = "";
-                                bump();
-                            }),
+                            onPress: view.Handler(() => goStep("models")),
                         }),
                     ];
                     footerRight = [
@@ -1847,13 +1898,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                         text: "Copy link",
                                         disabled: !uiState.oauthUrl,
                                         variant: "ghost",
-                                        onPress: view.Handler(() => {
-                                            const link = uiState.oauthUrl;
-                                            if (link) {
-                                                System.CopyText(link);
-                                                Toast.Info("Link copied");
-                                            }
-                                        }),
+                                        onPress: view.Handler(copyOAuthLink),
                                     }),
                                     ui.button({
                                         text: "Start again",
@@ -1863,7 +1908,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 ],
                             }),
                         );
-                        if (oauth.phase === "waiting" && (oauth.attempt.mode === "code" || oauth.attempt.paste)) {
+                        if (canPasteOAuth()) {
                             rows.push(authField("oauth-code", "Code or redirect URL", connectKeyEditor, "", { secure: true }));
                         }
                     }
@@ -1878,12 +1923,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                     key: "connect-region-select",
                                     value: uiState.region,
                                     options: providers.REGIONS.map((r) => ({ value: r.value, label: r.label })),
-                                    onChange: view.Handler((ev) => {
-                                        if (ev && ev.value) {
-                                            uiState.region = ev.value;
-                                            bump();
-                                        }
-                                    }),
+                                    onChange: view.Handler((ev) => setRegion(ev && ev.value)),
                                 }),
                             }),
                         );
@@ -2028,31 +2068,18 @@ module.exports = plugin.defineWindow((ctx) => {
                             key: "connect-back",
                             text: "Back",
                             variant: "ghost-muted",
-                            onPress: view.Handler(() => {
-                                stopTimers();
-                                uiState.step = "models";
-                                uiState.connectError = "";
-                                bump();
-                            }),
+                            onPress: view.Handler(connectBack),
                         }),
                     ];
 
                     if (pv.kind === "browser") {
-                        const canPaste = oauth.phase === "waiting" && (oauth.attempt.mode === "code" || oauth.attempt.paste);
+                        const canPaste = canPasteOAuth();
                         footerRight = [
                             ui.button({
                                 text: canPaste ? "Submit code" : oauth.phase === "failed" ? "Retry" : "Waiting for sign-in",
                                 variant: "neutral",
                                 disabled: !canPaste && oauth.phase !== "failed",
-                                onPress: view.Handler(async () => {
-                                    if (!canPaste) return beginBrowserFlow(uiState.prov);
-                                    const pending = oauth;
-                                    const ok = await providers.finishBrowserOAuthAsync(Server, uiState.oauthServerId, uiState.oauthAttemptId, connectKeyEditor.Text().trim());
-                                    if (oauth !== pending) return;
-                                    connectKeyEditor.SetText("");
-                                    uiState.connectError = ok ? "" : "Couldn’t verify that code. Start again";
-                                    bump();
-                                }),
+                                onPress: view.Handler(submitOAuthCode),
                             }),
                         ];
                     } else if (pv.kind === "local" && !up) {
@@ -2070,90 +2097,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 text: pv.cta || `Connect ${pv.name}`,
                                 variant: "primary",
                                 loading: uiState.connectBusy,
-                                onPress: view.Handler(async () => {
-                                    uiState.connectBusy = true;
-                                    uiState.connectError = "";
-                                    bump();
-
-                                    let ok = false;
-                                    let err = "";
-                                    if (pv.kind === "found") {
-                                        const r = await providers.connectLocalClaudeAsync({ Server });
-                                        ok = r.ok;
-                                        err = r.error || "";
-                                    } else if (pv.kind === "local") {
-                                        const addr = localAddrEditor.Text().trim() || pv.defaultAddr;
-                                        const probe = await providers.probeLocalServerAsync(Http, pv.key, addr);
-                                        const r = await providers.saveLocalProviderAsync(
-                                            { Process, Server },
-                                            pv.key,
-                                            addr,
-                                            probe.list,
-                                        );
-                                        if (r.ok) {
-                                            localModels[pv.key] = probe.list;
-                                            updateOnboarding({ localAddresses: Object.assign({}, readOnboarding().localAddresses, { [pv.key]: addr }) });
-                                        }
-                                        ok = r.ok;
-                                        err = r.error || "";
-                                    } else if (pv.kind === "key") {
-                                        const key = connectKeyEditor.Text().trim();
-                                        let extraCfg = null;
-                                        if (pv.key === "ali") {
-                                            const reg = providers.REGIONS.find((x) => x.value === uiState.region) || providers.REGIONS[0];
-                                            extraCfg = {
-                                                id: "bailian-token-plan",
-                                                name: "Alibaba Cloud Model Studio",
-                                                package: "@opencode/ai/providers/anthropic",
-                                                baseURL: reg.baseURL,
-                                                models: providers.BAILIAN_MODELS,
-                                            };
-                                        }
-                                        const r = await providers.saveProviderKeyAsync(
-                                            { Server, Process, Secrets },
-                                            pv.serverId,
-                                            key,
-                                            extraCfg,
-                                        );
-                                        ok = r.ok;
-                                        err = r.error || "";
-                                    } else if (pv.kind === "own") {
-                                        const customName = ownNameEditor.Text().trim() || "Custom provider";
-                                        const baseURL = ownUrlEditor.Text().trim();
-                                        const key = ownKeyEditor.Text().trim();
-                                        const model = ownModelEditor.Text().trim();
-                                        if (!/^(https:\/\/[a-z0-9.-]+|http:\/\/(127\.0\.0\.1|localhost))(:\d+)?(\/[^\s?#]*)?$/i.test(baseURL) || !key || !model) {
-                                            ok = false;
-                                            err = "Enter an HTTPS or localhost address, a model ID and an API key";
-                                        } else {
-                                            const r = await providers.saveProviderKeyAsync(
-                                                { Server, Process, Secrets },
-                                                "custom",
-                                                key,
-                                                {
-                                                    id: "custom",
-                                                    name: customName,
-                                                    package: "@opencode/ai/providers/openai-compatible",
-                                                    baseURL,
-                                                    models: [[model, model]],
-                                                },
-                                            );
-                                            ok = r.ok;
-                                            err = r.error || "";
-                                            if (ok) {
-                                                updateOnboarding({ customProviderName: customName });
-                                            }
-                                        }
-                                    }
-
-                                    uiState.connectBusy = false;
-                                    if (ok) {
-                                        await confirmProvider(pv.key);
-                                    } else {
-                                        uiState.connectError = err || "Could not connect provider";
-                                        bump();
-                                    }
-                                }),
+                                onPress: view.Handler(connectProvider),
                             }),
                         ];
                     }
@@ -2185,10 +2129,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             key: "work-back",
                             text: "Back",
                             variant: "ghost-muted",
-                            onPress: view.Handler(() => {
-                                uiState.step = "models";
-                                bump();
-                            }),
+                            onPress: view.Handler(() => goStep("models")),
                         }),
                     ];
                     footerRight = [
@@ -2197,28 +2138,14 @@ module.exports = plugin.defineWindow((ctx) => {
                             text: "Continue",
                             disabled: !resolved.lead || !resolved.crew,
                             variant: "primary",
-                            onPress: view.Handler(async () => {
-                                const saved = await squad.syncSquadToServerAsync(Process, Composer, resolved);
-                                if (!saved.ok) return Toast.Error("Couldn’t save Squad", saved.error);
-                                updateSquad(resolved);
-                                uiState.step = "folder";
-                                bump();
-                            }),
+                            onPress: view.Handler(() => saveSquadStep(resolved)),
                         }),
                     ];
                 }
 
                 // ── STEP 4: Choose where to work (`DesktopFolder.dc.html`) ────────────────
                 else if (step === "folder") {
-                    const chooseFolder = view.Handler(async () => {
-                        if (Workspace && typeof Workspace.PickDirectoryAsync === "function") {
-                            const picked = await Workspace.PickDirectoryAsync();
-                            if (picked) {
-                                uiState.pickedFolder = picked;
-                                bump();
-                            }
-                        }
-                    });
+                    const chooseFolder = view.Handler(pickFolder);
 
                     const modeCard = parts.listCard("folder-choices-card", [
                         parts.radioRow({
@@ -2227,10 +2154,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             title: "Start with a new folder",
                             description: "Best if you’re new. We make one for you",
                             checked: uiState.dirMode === "new",
-                            onSelect: view.Handler(() => {
-                                uiState.dirMode = "new";
-                                bump();
-                            }),
+                            onSelect: view.Handler(() => setDirMode("new")),
                         }),
                         parts.radioRow({
                             key: "dir-radio-folder",
@@ -2238,10 +2162,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             title: "Use a folder I already have",
                             description: "Documents, notes, a website or any other local project",
                             checked: uiState.dirMode === "folder",
-                            onSelect: view.Handler(() => {
-                                uiState.dirMode = "folder";
-                                bump();
-                            }),
+                            onSelect: view.Handler(() => setDirMode("folder")),
                         }),
                         parts.radioRow({
                             key: "dir-radio-clone",
@@ -2249,10 +2170,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             title: "Copy a project from GitHub",
                             description: "For code someone shared with you",
                             checked: uiState.dirMode === "clone",
-                            onSelect: view.Handler(() => {
-                                uiState.dirMode = "clone";
-                                bump();
-                            }),
+                            onSelect: view.Handler(() => setDirMode("clone")),
                         }),
                     ]);
 
@@ -2329,11 +2247,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             key: "folder-back",
                             text: "Back",
                             variant: "ghost-muted",
-                            onPress: view.Handler(() => {
-                                uiState.step = "work";
-                                uiState.connectError = "";
-                                bump();
-                            }),
+                            onPress: view.Handler(() => goStep("work")),
                         }),
                     ];
                     footerRight = [
@@ -2343,35 +2257,14 @@ module.exports = plugin.defineWindow((ctx) => {
                             variant: "primary",
                             disabled: !canOpen,
                             loading: uiState.openingApp,
-                            onPress: view.Handler(async () => {
-                                uiState.openingApp = true;
-                                uiState.connectError = "";
-                                bump();
-
-                                const prep = await migration.prepareWorkspaceFolderAsync(Process, {
-                                    mode: uiState.dirMode,
-                                    folder: uiState.pickedFolder,
-                                    repo: repoUrlEditor.Text().trim(),
-                                });
-                                uiState.openingApp = false;
-                                if (!prep.ok) {
-                                    uiState.connectError = prep.error || "Could not prepare folder";
-                                    bump();
-                                    return;
-                                }
-
-                                const targetPath = prep.path || "";
-                                updateOnboarding({ stage: "done", workspaceDir: targetPath });
-                                Dialog.Close();
-                                if (targetPath) {
-                                    Layout.NewDraft(targetPath);
-                                }
-                            }),
+                            onPress: view.Handler(openTheApp),
                         }),
                     ];
                 }
 
-                return ui.col({ w: "full", h: "full" }, [
+                // setup: this list scrolls inside its dialog, so in the dialog that fits its
+                // content it takes a height of its own until view_models.js draws the step.
+                return ui.col({ w: "full", h: FIT_STEPS[step] ? 560 : "full" }, [
                     ui.dialogHeader({
                         key: "setup-header",
                         title: headerTitle,
@@ -2397,83 +2290,12 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]);
             });
         },
-    });
+    };
 
-    // 6. Settings › Squad (`DesktopSettingsModels.dc.html`: `New sessions` + `Squad`).
-    ctx.AddSettingsPage({
-        id: "squad",
-        title: "Squad",
-        description: "What new sessions and squads start on",
-        icon: "models",
-        render(view) {
-            const st = readOnboarding();
-            const sq = readSquad();
-            const ver = `${onboardingStore.Version()}:${squadStore.Version()}:${changed.Version()}`;
-            return view.Memo("settings-squad-page", ver, () => {
-                const modelOptions = squad.buildModelOptions(st, Models, smoreAccount.models(), smoreAccount.text);
-                const resolved = squad.resolveSquadValues(sq, st, modelOptions);
-                const applyPatch = (patch) => {
-                    const next = Object.assign({}, resolved, patch);
-                    task.spawn(async () => {
-                        const saved = await squad.syncSquadToServerAsync(Process, Composer, next);
-                        if (saved.ok) updateSquad(next);
-                        else Toast.Error("Couldn’t save Squad", saved.error);
-                    });
-                };
+    // 6. Settings › Models is view_settings_models.js (`DesktopSettingsModels.dc.html`). accountfix: the
+    // old Squad page that stood here wrote every field and switched the open session's model, so it went.
 
-                return ui.col({ w: "full", gap: 24 }, [
-                    parts.section("New sessions", [
-                        parts.listCard("settings-new-sessions-card", [
-                            parts.listRow({
-                                key: "smore-default-model",
-                                title: "Model",
-                                description: "What a new session starts on",
-                                right: ui.select({
-                                    key: "smore-default-model-select",
-                                    value: resolved.defaultModel,
-                                    options: modelOptions,
-                                    onChange: view.Handler((ev) => {
-                                        if (ev && ev.value) applyPatch({ defaultModel: ev.value });
-                                    }),
-                                }),
-                            }),
-                            parts.listRow({
-                                key: "smore-default-effort",
-                                title: "Effort",
-                                description: "How long it thinks before it answers",
-                                right: ui.select({
-                                    key: "smore-default-effort-select",
-                                    value: resolved.effort,
-                                    options: squad.EFFORT_OPTIONS,
-                                    onChange: view.Handler((ev) => {
-                                        if (ev && ev.value) applyPatch({ effort: ev.value });
-                                    }),
-                                }),
-                            }),
-                        ]),
-                    ]),
-                    squad.renderSquadSection({
-                        sectionTitle: "Squad",
-                        values: resolved,
-                        options: modelOptions,
-                        customName: st.customProviderName,
-                        showPreview: true,
-                        onSetLead: view.Handler((ev) => {
-                            if (ev && ev.value) applyPatch({ lead: ev.value });
-                        }),
-                        onSetCount: view.Handler((ev) => {
-                            if (ev && ev.value) applyPatch({ count: ev.value });
-                        }),
-                        onSetCrew: view.Handler((ev) => {
-                            if (ev && ev.value) applyPatch({ crew: ev.value });
-                        }),
-                    }),
-                ]);
-            });
-        },
-    });
-
-    memories.install(ctx, changed);
+    memories.install(ctx, changed, forced ? (sample && sample.memories) || samples.MEMORIES : null);
 
     // 7. Timeline `Squad` card (`DesktopSquad.dc.html`).
     ctx.AddCodeBlock({
@@ -2500,7 +2322,12 @@ module.exports = plugin.defineWindow((ctx) => {
         campScene,
         readOnboarding,
         forcedScreen,
+        // addmemberfix: no forced step here; view_add.js draws the add-a-team-member screens itself.
+        draw,
+        drawSidebar: (view, props, today) => drawWith("camp_sidebar", "sidebar", view, props, today),
         App,
+        Layout,
+        I18n,
         Store,
         Server,
         Process,
@@ -2510,6 +2337,7 @@ module.exports = plugin.defineWindow((ctx) => {
         Images: ctx.GetService("Images"),
         Notifications: ctx.GetService("Notifications"),
     });
+    shared.team = campTeam;
 
     // 8. Commands & slash commands (`/setup` and `/squad`).
     ctx.AddCommand({
@@ -2529,7 +2357,7 @@ module.exports = plugin.defineWindow((ctx) => {
         section: "general",
         slash: { name: "setup", description: "Open S’more Camp set-up" },
         run() {
-            openSetupAt("bring");
+            openSetupAt();
         },
     });
 
@@ -2539,7 +2367,41 @@ module.exports = plugin.defineWindow((ctx) => {
         section: "model",
         slash: { name: "squad", description: "Choose lead model and team member count" },
         run() {
-            Layout.OpenSettings("squad");
+            // accountfix: the Squad rows are on Settings › Models now (view_settings_models.js).
+            Layout.OpenSettings("smore-openwork.models");
         },
     });
+
+    // 9. The main-pane pages. A page's module draws it; null leaves the pane to the app.
+    for (const page of PAGES) {
+        pages.addPage({
+            id: page.id,
+            render(view, props) {
+                const mine = Boolean(forced && forced.kind === "page" && forced.page === page.id);
+                const row = mine ? forced : screens.find(page.name);
+                return MODULES[page.module].draw(view, {
+                    name: row.name,
+                    row,
+                    hook: "page",
+                    props: props || null,
+                    forced: mine,
+                    // Today the camp leader's page is the app's own new chat and no other page exists.
+                    today: mine && !row.today ? null : page.id === "leader" ? () => null : null,
+                }, shared);
+            },
+        });
+    }
+
+    // 10. The guides over the window: the first-open tour, then Google for Scout.
+    ctx.AddSlot({
+        id: "camp-guide",
+        at: "window.overlay",
+        order: 3,
+        render(view, props) {
+            return drawWith("camp_tour", "guide", view, props, null) || drawWith("camp_google", "guide", view, props, null);
+        },
+    });
+
+    // 11. Each screen module's own start, after every editor above so each keeps its place.
+    for (const name of Object.keys(MODULES)) installModule(name, MODULES[name], shared);
 });

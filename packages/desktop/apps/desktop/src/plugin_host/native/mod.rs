@@ -21,6 +21,7 @@ pub mod perf;
 pub mod sidebar;
 pub mod terminal;
 pub mod tree;
+mod tree_board;
 
 use std::rc::Rc;
 

@@ -22,9 +22,9 @@ const PAD: f32 = 6.0;
 /// Row-count threshold above which [`view`] windows offscreen rows behind exact-height spacers.
 const WINDOW_THRESHOLD: usize = 24;
 /// `palette-menu-title`: 13 at 530 on the 16 pt compact line, -0.04 tracking.
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
+const TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
 /// A shell entry's title: the mono face at 440.
-const SHELL_TITLE: TextStyle = TextStyle::new(13.0, 440.0).mono().lh(16.0).tracking(-0.04);
+const SHELL_TITLE: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(16.0);
 
 /// Collects matching `(index, text)` history entries, newest first, mapped by `map`.
 fn collect_matching<'a, T>(host: &'a dyn SuggestionsHost, query: &str, mut map: impl FnMut(usize, &'a str) -> T) -> Vec<T> {

@@ -54,18 +54,23 @@ const BOX: [&str; 128] = [
     ".", ".", ".", ".", "000L", "L000", "0L00", "00L0", "000H", "H000", "0H00", "00H0", "0H0L", "L0H0", "0L0H", "H0L0",
 ];
 
-/// Draws `ch` into the cell at `x` (`w` by `h` points, `s` device pixels a point) as geometry,
-/// for box drawing (U+2500..=U+257F), block elements (U+2580..=U+259F), Braille (U+2800..=U+28FF)
-/// and the Powerline separators: every edge on a whole device pixel and every line a whole
-/// number of pixels thick, centred the same way in every cell, so lines meet cell to cell at any
-/// scale and in any font, as Ghostty's and Windows Terminal's built-in glyphs do. `false` for
-/// any other character.
-pub fn draw_cell_art(shape: &mut Shape, ch: char, x: f32, w: f32, h: f32, s: f32, color: Color) -> bool {
+/// Draws `ch` into the cell from `x0` to `x1` (`h` points tall, `s` device pixels a point) as
+/// geometry, for box drawing (U+2500..=U+257F), block elements (U+2580..=U+259F), Braille
+/// (U+2800..=U+28FF) and the Powerline separators: every edge on a whole device pixel and every
+/// line a whole number of pixels thick, centred the same way in every cell, so lines meet cell to
+/// cell at any scale and in any font, as Ghostty's and Windows Terminal's built-in glyphs do.
+/// `false` for any other character.
+pub fn draw_cell_art(shape: &mut Shape, ch: char, [x0, x1]: [f32; 2], h: f32, s: f32, color: Color) -> bool {
     let c = ch as u32;
-    let (wp, hp) = ((w * s).round().max(1.0), (h * s).round().max(1.0));
+    // Both sides round to the device grid and the width is what lies between them, so a cell
+    // ends on the pixel the next one starts on: a cell is the face's own advance, not a whole
+    // number of pixels, and rounding its width on its own leaves a pixel's gap every few cells.
+    // The row is a whole number of pixels tall (`metrics::cell_metrics_at`).
+    let left = (x0 * s).round();
+    let (wp, hp) = (((x1 * s).round() - left).max(1.0), (h * s).round().max(1.0));
     let light = (hp / 18.0).round().max(1.0);
     let heavy = (light * 2.0).max(light + 1.0);
-    let mut p = Px { shape, x, s, color };
+    let mut p = Px { shape, x: left / s, s, color };
     match c {
         0x2500..=0x257F => match BOX[(c - 0x2500) as usize].as_bytes() {
             [u, r, d, l] => p.arms([*u, *r, *d, *l].map(|b| match b { b'L' => 1, b'H' => 2, b'D' => 3, _ => 0 }), wp, hp, light, heavy),

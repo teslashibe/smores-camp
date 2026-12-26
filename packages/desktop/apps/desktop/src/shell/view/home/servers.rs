@@ -111,7 +111,7 @@ fn server_row(s: &App, p: &Pal, v: &ServerView, selected: bool, collapsed: bool)
     if let Some(badge) = v.conn.label() {
         // `rounded-[3px] border px-1 py-0.5 text-[9px] leading-none text-muted`.
         label = label.child(
-            row().key("badge").px(4.0).py(2.0).radius(3.0).box_shadow(Pal::ring_in(p.border)).child(text(badge.to_owned()).font(rune::TextStyle::new(9.0, 440.0).lh(9.0)).color(p.muted)),
+            row().key("badge").px(4.0).py(2.0).radius(3.0).box_shadow(Pal::ring_in(p.border)).child(text(badge.to_owned()).font(rune::TextStyle::new(9.0, 400.0).lh(9.0)).color(p.muted)),
         );
     }
     let focus_key = key.clone();
@@ -194,7 +194,7 @@ fn authenticate_button(p: &Pal, v: &ServerView) -> El {
     let key = v.key.clone();
     let label = if connecting { t!("server.status.connecting") } else { t!("server.action.authenticate") };
     #[allow(deprecated)]
-    let mut b = crate::widgets::button(label, rune_kit::ButtonVariant::Neutral).size(rune_kit::ButtonSize::Small);
+    let mut b = crate::widgets::button(label, rune_kit::ButtonVariant::Neutral).control_size(rune_kit::ControlSize::Regular);
     if connecting {
         let ring = rune_kit::Loader::new().size(14.0).build(&crate::palette::kit(p));
         b = b.disabled(true).label_with(move |font, color| row().gap(6.0).center_y().child(ring).child(text(label).font(font).color(color)));

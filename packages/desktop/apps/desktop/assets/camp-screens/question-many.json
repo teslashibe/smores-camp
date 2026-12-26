@@ -1,0 +1,66 @@
+{
+ "open": "ses_camp0001aaaaaaaaaaaaaaaa",
+ "tabs": [
+  "ses_camp0001aaaaaaaaaaaaaaaa"
+ ],
+ "requests": [
+  {
+   "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+   "id": "frm_camp0001"
+  }
+ ],
+ "status_events": [
+  {
+   "t": 0.1,
+   "type": "form.created",
+   "data": {
+    "id": "frm_camp0001",
+    "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+    "title": "",
+    "fields": [
+     {
+      "key": "q0",
+      "type": "string",
+      "title": "Plan name",
+      "description": "What should the yearly plan be called on the pricing page?",
+      "custom": true,
+      "options": [
+       {
+        "value": "Yearly (Recommended)",
+        "label": "Yearly (Recommended)"
+       },
+       {
+        "value": "Annual",
+        "label": "Annual"
+       },
+       {
+        "value": "Twelve months",
+        "label": "Twelve months"
+       },
+       {
+        "value": "Best value",
+        "label": "Best value"
+       },
+       {
+        "value": "Save with yearly",
+        "label": "Save with yearly"
+       },
+       {
+        "value": "One payment a year, with two months free and the same features as the monthly plan, billed on the day you sign up",
+        "label": "One payment a year, with two months free and the same features as the monthly plan, billed on the day you sign up"
+       },
+       {
+        "value": "Pay once a year",
+        "label": "Pay once a year"
+       },
+       {
+        "value": "Yearly plan",
+        "label": "Yearly plan"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

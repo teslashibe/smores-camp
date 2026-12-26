@@ -20,8 +20,8 @@ use crate::palette::Pal;
 
 const CARD_W: f32 = 480.0;
 const CARD_H: f32 = 78.0;
-const STATUS: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const MASK: TextStyle = TextStyle::new(11.0, 440.0).mono().lh(16.0).tracking(1.5);
+const STATUS: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const MASK: TextStyle = TextStyle::new(11.0, 400.0).mono().lh(16.0).tracking(1.5);
 
 /// Whether a failed `request_secret` call was cancelled by the user rather than an unexpected error
 /// (`isCancelledSecretError`, `secret.tsx:27-32`).

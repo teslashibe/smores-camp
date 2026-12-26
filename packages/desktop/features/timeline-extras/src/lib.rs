@@ -1,5 +1,6 @@
 //! Cohesive session timeline interaction docks and live row helpers for OpenCode (Rune):
 //! - [`todos`]: agent plan pill, floating todo list, and completion fill/strike animations over [`TodosHost`].
+//! - [`todo_card`]: the plan as a card in the timeline, where the agent wrote it.
 //! - [`permission`]: permission/form reply state machines, timeout orchestration, and wire-error recovery over [`PermissionHost`].
 //! - [`question`]: question dock host boundary, reply state machine, and long-question fixtures over [`QuestionHost`].
 //! - [`agent_rows`]: live subagent step log, steered-call windowing, and shared run clock over [`AgentRowsHost`].
@@ -17,6 +18,7 @@ pub mod permission;
 pub mod question;
 pub mod shell_fold;
 pub mod short_group;
+pub mod todo_card;
 pub mod todos;
 
 pub use agent_rows::AgentRowsHost;

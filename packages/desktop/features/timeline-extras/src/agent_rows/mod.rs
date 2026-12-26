@@ -6,6 +6,7 @@ use calls::{get_scoped, has_scoped, remove_scoped};
 pub use calls::{has_drawn_running_subagent_row, has_shown_running_subagent_row, wake_for_reentered_row};
 
 mod bytes;
+pub mod squad;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};

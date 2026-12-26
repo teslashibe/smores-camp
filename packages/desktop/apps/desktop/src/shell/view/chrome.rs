@@ -1,38 +1,86 @@
-//! Where the window's own controls sit over the shell (`Cx::chrome_insets`), per tab layout
-//! (`titlebar.tsx`, `shell.tsx`). Top tabs keep a titlebar row everywhere: Desktop's 44pt on
-//! Windows with the caption buttons at its end, 36pt elsewhere with the traffic lights at its
-//! start. Side tabs and the inbox keep the row on Windows only, with the sidebar toggle in it;
-//! elsewhere the traffic lights share the sidebar's header line. Below a Windows row the shell
-//! sits 1pt down, elsewhere 8pt.
+//! Where the window's own controls sit over the shell (`Cx::chrome_insets`). Every platform and
+//! every layout keeps one 44pt titlebar row (`Desktop.dc.html` `.oc-bar`), and the sidebar and
+//! panels start right under it (`.oc-app`). Windows puts the caption buttons at the row's end
+//! and the app menu at its start; macOS centres the traffic lights in the row, in place of the
+//! app menu, and the sidebar toggle follows them.
 //!
 //! Linux takes Windows' row where the window has no frame but Rune's (a Wayland compositor that
 //! draws none, GNOME's: `Cx::chrome_insets` then has a height): the window's controls sit in the
 //! row, in place of a second bar above it. Desktop itself keeps the system's frame on Linux, so
-//! this row is ours alone (#1146). Under X11 and compositors that draw the frame, Linux is as
-//! before.
+//! this row is ours alone (#1146). Under X11 and compositors that draw the frame, the same row
+//! sits under the native frame.
 
 use std::cell::Cell;
 
-use rune::{ChromeInsets, Color, El, Titlebar, el};
+use rune::{ChromeInsets, Color, El, Icon, Titlebar, el};
 
 use crate::layout_state::TabLayout;
 
-/// The titlebar the window declares at launch (`App::titlebar`): Desktop's 44pt on Windows
-/// (`defaults.ts`'s `titlebarHeight`) and on Linux, where it is the row Rune's own frame puts the
-/// window's controls in and nothing under a native frame; the session header's 48pt line on macOS.
-pub(crate) const TITLEBAR_H: f32 = if cfg!(any(target_os = "windows", target_os = "linux")) { 44.0 } else { 48.0 };
+/// The titlebar row's height at 100 % in every layout and on every platform (`.oc-bar`), and
+/// the titlebar the window declares at launch (`App::titlebar`).
+pub(crate) const TITLEBAR_H: f32 = 44.0;
+/// A row icon button's side (`.oc-ib`), the gap between the row's controls and the row's
+/// padding at both ends (`.oc-bar`: `gap: 4px; padding: 0 8px`).
+pub(crate) const ROW_BUTTON: f32 = 32.0;
+pub(crate) const ROW_GAP: f32 = 4.0;
+pub(crate) const ROW_PAD: f32 = 8.0;
+/// The shell's margin at the window's sides and foot, and the gap between the sidebar column
+/// and the main pane (`.oc-app`: `gap: 8px; padding: 0 8px 8px`).
+pub(crate) const SHELL_INSET: f32 = 8.0;
+/// The main pane's corner radius (`.oc-pane`, `--r-3`). Its outline is 1pt of `Pal::border_muted`.
+pub(crate) const PANE_RADIUS: f32 = 10.0;
+/// From the traffic lights' end to the row's first control (`macTrafficLightsGap`).
+pub(crate) const LIGHTS_GAP: f32 = 10.0;
+/// The traffic lights' left edge: where the app menu's glyph starts on the other platforms.
+const LIGHTS_X: f32 = 16.0;
+/// The traffic lights' place in the row at 100 %, as `mac_titlebar(1.0, false, false)` declares
+/// it: the window's launch chrome (`rune::Chrome::traffic_lights`).
+pub(crate) const ROW_LIGHTS: (f32, f32) = (LIGHTS_X, TITLEBAR_H / 2.0 - 7.0);
 
-/// Windows keeps a titlebar row of its own above the sidebar and panels in every layout.
+/// The row's glyphs as the design draws them (`.ico`: a 24 grid, 1.6 strokes, round ends).
+pub(crate) static ROW_MENU: Icon = Icon {
+    name: "row-menu",
+    view: 24.0,
+    body: r#"<path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub(crate) static ROW_SIDEBAR: Icon = Icon {
+    name: "row-sidebar",
+    view: 24.0,
+    body: r#"<path d="M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM10 5v14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub(crate) static ROW_PLUS: Icon = Icon {
+    name: "row-plus",
+    view: 24.0,
+    body: r#"<path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// Windows keeps the caption buttons in the titlebar row.
 const WINDOWS: bool = cfg!(target_os = "windows");
 
-/// Top tabs' row off Windows (`titlebarHeight`): 36pt, its 28pt controls 8pt down.
-const TOP_ROW_H: f32 = 36.0;
-const TOP_ROW_PAD: f32 = 8.0;
+/// `--bare-window`: draws the window as the design does, on any platform. No room is kept for
+/// traffic lights or caption buttons at either edge, the window shows none, and the row opens
+/// with the app menu as it does on Windows. For measuring the app against the design.
+pub(crate) fn bare_window() -> bool {
+    static BARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *BARE.get_or_init(|| crate::flag("--bare-window"))
+}
 
-/// The shell's inset above the sidebar and panels (`--shell-top-inset`).
-const TOP_INSET: f32 = 8.0;
-/// Below a Windows row, Desktop keeps only the panels' outline clear.
-const TOP_INSET_UNDER_ROW: f32 = 1.0;
+/// What the window's own controls take of the titlebar row (`Cx::chrome_insets`), with nothing
+/// at either edge under `--bare-window`. Every reader of the insets goes through here.
+pub(crate) fn window_insets(cx: &rune::Cx<crate::App>) -> ChromeInsets {
+    let mut insets = cx.chrome_insets();
+    if bare_window() {
+        insets.leading = 0.0;
+        insets.trailing = 0.0;
+    }
+    insets
+}
+
+/// The row opens with the app menu (`windows-menu.tsx`): Windows' and Linux's, and every
+/// platform's under `--bare-window`. macOS has the menu bar and a browser has none.
+pub(crate) fn app_menu_in_row() -> bool {
+    bare_window() || !cfg!(any(target_os = "macos", target_arch = "wasm32"))
+}
 
 /// The window's chrome as this frame's view sees it: plain data read once per frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,9 +89,9 @@ pub(crate) struct WindowChrome {
     /// macOS LTR traffic lights, mirrored Windows RTL caption buttons, or Linux left-edge buttons.
     /// 0 without controls on the physical left edge.
     pub lights_end: f32,
-    /// The titlebar row's height; 0 where the shell has none.
+    /// The titlebar row's height: every layout keeps one.
     pub row_h: f32,
-    /// Points above the row's controls: 8 in a 36pt row, 0 in Windows' 44pt one.
+    /// Points above the row's controls: 8 under a phone's notch, else 0 (they sit centred).
     pub row_pad: f32,
     /// Physical right inset reserved for the window's own controls (`ChromeInsets::trailing`):
     /// Windows LTR caption buttons, mirrored macOS RTL traffic lights, or Linux right-edge buttons.
@@ -70,76 +118,77 @@ thread_local! {
     };
 }
 
-/// Tighter Windows titlebar row when no horizontal tabs sit in it (side tabs / inbox): 36pt
-/// (+ 1pt inset = 37pt, keeping 4pt above and 5pt below untouched 28pt controls). Top tabs stay
-/// at 44pt to match macOS's 44pt (8 + 28 + 8) rather than going tighter than macOS.
-const WINDOWS_SIDE_TITLEBAR_H: f32 = 36.0;
-
 /// The titlebar's height in window points at the app's `zoom`, for `Cx::titlebar_height`.
 /// Grows with a zoom in and holds zoomed out, as Windows caption buttons do (`titleBarOverlay`).
 pub(crate) fn titlebar_height(zoom: f32) -> f32 {
     TITLEBAR_H * zoom.max(1.0)
 }
 
-/// The main window's Windows/Linux titlebar height for `layout` at `zoom`.
-pub(crate) fn layout_titlebar_height(layout: TabLayout, zoom: f32) -> f32 {
-    let base = if WINDOWS && layout == TabLayout::Vertical { WINDOWS_SIDE_TITLEBAR_H } else { TITLEBAR_H };
-    base * zoom.max(1.0)
+/// Hides the window's own buttons under `--bare-window` (`Titlebar::controls`).
+fn bare(titlebar: Titlebar) -> Titlebar {
+    if bare_window() { titlebar.controls(false) } else { titlebar }
 }
 
-/// The titlebar macOS declares for `layout` at `zoom` (`titlebar.tsx`): top tabs' 36pt band
-/// with the traffic lights at its start, 14pt in and centred on its controls; at the window's
-/// top edge, `(14, 14)`, while a narrow window keeps the row along its foot (`bottom`); or the
-/// sidebar header's 48pt line, the buttons centred 27pt in and 32pt down at every zoom, as the
-/// sidebar's icons are (`macVerticalTrafficLights`).
-pub(crate) fn mac_titlebar(layout: TabLayout, zoom: f32, bottom: bool) -> Titlebar {
-    match layout {
-        TabLayout::Horizontal if bottom => Titlebar::new((TOP_ROW_H * zoom).round()).traffic_lights(14.0, 14.0),
-        TabLayout::Horizontal => Titlebar::new((TOP_ROW_H * zoom).round()).traffic_lights(14.0, (22.0 * zoom - 7.0).round()),
-        TabLayout::Vertical => Titlebar::new(TITLEBAR_H).traffic_lights((27.0 * zoom - 7.0).round(), (32.0 * zoom - 7.0).round()),
-    }
+/// The titlebar the window declares at launch off macOS (`App::titlebar`).
+pub(crate) fn launch_titlebar() -> Titlebar {
+    bare(Titlebar::new(TITLEBAR_H))
+}
+
+/// The titlebar a `--bare-window` run declares each frame at `zoom`: the row's height, and no
+/// buttons of the window's own on any platform.
+pub(crate) fn bare_titlebar(zoom: f32) -> Titlebar {
+    let h = if cfg!(target_os = "macos") { (TITLEBAR_H * zoom).round() } else { titlebar_height(zoom) };
+    Titlebar::new(h).controls(false)
+}
+
+/// The titlebar macOS declares at `zoom`: the 44pt row in every layout, with the traffic lights
+/// centred in it and `LIGHTS_X` in; at the window's top edge, `(14, 14)`, while a narrow window
+/// keeps the row along its foot (`bottom`). Under a whole-window plugin page (`page`) the row is
+/// covered and the lights sit on the centre line of the page's own 64pt header (`PAGE_DRAG_H`),
+/// level with its wordmark.
+pub(crate) fn mac_titlebar(zoom: f32, bottom: bool, page: bool) -> Titlebar {
+    let h = (TITLEBAR_H * zoom).round();
+    let (x, y) = match () {
+        _ if page => (LIGHTS_X, (PAGE_DRAG_H / 2.0 * zoom - 7.0).round()),
+        _ if bottom => (14.0, 14.0),
+        _ => (LIGHTS_X, (TITLEBAR_H / 2.0 * zoom - 7.0).round()),
+    };
+    bare(Titlebar::new(h).traffic_lights(x, y))
 }
 
 /// The titlebar macOS declares for the dedicated popped-out Settings window (`shell.tsx`,
 /// `opencode#67759`): 42 pt band with traffic lights at `(14, 14)`.
 pub(crate) fn settings_mac_titlebar() -> Titlebar {
-    Titlebar::new(42.0).traffic_lights(14.0, 14.0)
+    bare(Titlebar::new(42.0).traffic_lights(14.0, 14.0))
 }
 
-/// The titlebar `view::app`'s first run sets in a window of the saved layout and zoom
-/// (`App::load_live`, `App::new_window`), for `rune::App::titlebar`: the window opens with its
-/// traffic lights there, so Rune draws a launch's first frame once. With `App::chrome`'s spot
-/// (side tabs' at 100 %) top tabs' first frame was drawn, the lights moved, and the frame drawn
-/// again before it reached the screen. Where this differs from the view's (a narrow window with
-/// side tabs, whose first frame has top tabs' row) Rune still draws twice.
+/// The titlebar `view::app`'s first run sets in a window of the saved zoom (`App::load_live`,
+/// `App::new_window`), for `rune::App::titlebar`: the window opens with its traffic lights
+/// there, so Rune draws a launch's first frame once.
 #[cfg(target_os = "macos")]
 pub(crate) fn saved_mac_titlebar() -> Titlebar {
-    let settings = crate::appearance::load_cached_settings();
-    let layout = crate::arg("--tab-layout").map_or_else(|| settings.effective_tab_layout(), |layout| TabLayout::parse(Some(&layout)));
     let zoom = crate::tabs::load_zoom().or_else(|| crate::arg("--zoom").and_then(|z| z.parse::<f32>().ok())).unwrap_or(1.0);
     let eff = super::active_zoom(zoom.clamp(crate::shortcuts::ZOOM_MIN, crate::shortcuts::ZOOM_MAX));
-    mac_titlebar(layout, eff, false)
+    mac_titlebar(eff, false, false)
 }
 
 /// Notes the window's chrome for this frame's view (`view::app`), drawn at the app's `zoom`.
-/// The insets and `scale` are the view's (`Cx::chrome_insets`, `Cx::env`), at the zoom. On Windows the row
-/// is the titlebar's height (`titlebar_height`), so it lines up with the caption buttons at
-/// every zoom: 44pt zoomed out (`44 / min(zoom, 1)` in the shell, as Desktop's), and 44 shell
-/// points zoomed in.
+/// The insets and `scale` are the view's (`window_insets`, `Cx::env`), at the zoom. Where the
+/// caption buttons sit in the row it is the titlebar's height (`titlebar_height`), so it lines up
+/// with them at every zoom: 44pt zoomed out (`44 / min(zoom, 1)` in the shell, as Desktop's),
+/// and 44 shell points zoomed in. Elsewhere it is 44 shell points at every zoom.
 /// `notch`: the browser reports a top safe area (a phone's status bar or camera housing).
-pub(crate) fn set_chrome(insets: ChromeInsets, zoom: f32, scale: f32, layout: TabLayout, narrow: bool, bottom: bool, notch: bool, reserve_row: bool) {
+pub(crate) fn set_chrome(insets: ChromeInsets, zoom: f32, scale: f32, layout: TabLayout, narrow: bool, bottom: bool, notch: bool) {
     // Rune's own frame on Linux reports the titlebar's height, as Windows' does; a native frame
     // reports none.
     let caption_row = WINDOWS || (cfg!(target_os = "linux") && insets.height > 0.0);
     let (row_h, row_pad) = match () {
         // Full screen hides the caption buttons, not the row.
-        _ if caption_row => (layout_titlebar_height(layout, zoom) / zoom, 0.0),
-        // A narrow page's top row keeps 16 under a top safe area, 8 without one (`titlebar.tsx`'s
+        _ if caption_row => (titlebar_height(zoom) / zoom, 0.0),
+        // A narrow page's top row keeps 8 more under a top safe area (`titlebar.tsx`'s
         // `mobileTopClearance`: `max(8px, min(16px, env(safe-area-inset-top) * 1000))`).
-        _ if layout == TabLayout::Horizontal && narrow && !bottom && notch => (TOP_ROW_H + 8.0, TOP_ROW_PAD + 8.0),
-        _ if layout == TabLayout::Horizontal => (TOP_ROW_H, TOP_ROW_PAD),
-        _ if reserve_row => (TOP_ROW_H, TOP_ROW_PAD),
-        _ => (0.0, 0.0),
+        _ if layout == TabLayout::Horizontal && narrow && !bottom && notch => (TITLEBAR_H + 8.0, 8.0),
+        _ => (TITLEBAR_H, 0.0),
     };
     let hairline = scale.floor().max(1.0) / scale;
     // Linux's controls are in the row, so it stays at the window's top: along the foot they
@@ -147,16 +196,22 @@ pub(crate) fn set_chrome(insets: ChromeInsets, zoom: f32, scale: f32, layout: Ta
     let bottom = narrow && bottom && (WINDOWS || !caption_row);
     let chrome = WindowChrome { lights_end: insets.leading, row_h, row_pad, caption_w: insets.trailing, hairline, layout, narrow, bottom, caption_row, top_slot_h: 0.0 };
     CHROME.with(|c| c.set(chrome));
-    // Keep modal dialogs clear of Windows' visible custom-frame caption buttons (which hit-test
-    // `HTCLOSE` ahead of raised client overlays, including mirrored RTL caption buttons on the
-    // physical left edge); macOS, Linux, Web, mobile, and hidden-caption Windows fullscreen stay 0.
-    let dialog_top =
-        if cfg!(target_os = "windows") && (chrome.lights_end > 0.0 || chrome.caption_w > 0.0) {
-            chrome.row_h.max(insets.height)
-        } else {
-            0.0
-        };
+    // The row a modal dialog stays out of while the window's own buttons sit in it: none on the
+    // Web, a phone, under a native frame, in full screen (the buttons are hidden) and under
+    // `--bare-window`.
+    let row = match () {
+        _ if chrome.lights_end == 0.0 && chrome.caption_w == 0.0 => 0.0,
+        _ if caption_row => chrome.row_h.max(insets.height),
+        // macOS centres the traffic lights in the row's 44 shell points at every zoom.
+        _ => chrome.row_h,
+    };
+    // Windows' visible custom-frame caption buttons hit-test `HTCLOSE` ahead of raised client
+    // overlays (mirrored RTL caption buttons on the physical left edge included), so there the
+    // dialogs' window starts under the row. Elsewhere a dialog centres in the whole window, as
+    // the design draws it, and only gets shorter to stay out of the row (`DialogSize::height`).
+    let (dialog_top, dialog_band) = if cfg!(target_os = "windows") { (row, 0.0) } else { (0.0, row) };
     opencode_ui::style::set_dialog_top_inset(dialog_top);
+    opencode_ui::dialog::set_clear_band(dialog_band);
 }
 
 impl std::hash::Hash for WindowChrome {
@@ -198,6 +253,23 @@ pub(crate) fn set_top_slot_h(h: f32) {
 /// Connect screen): as tall as S'more's page header (`Desktop.dc.html` `.oc-splash-top`).
 pub const PAGE_DRAG_H: f32 = 64.0;
 
+thread_local! {
+    /// A whole-window plugin page is among the overlays of the view being built.
+    static PAGE_COVER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes whether a whole-window plugin page covers the shell in the view being built:
+/// `view::app` clears it before it builds the overlays, and the plugin host sets it as it
+/// builds such a page. macOS places the traffic lights by it (`mac_titlebar`).
+pub(crate) fn set_page_cover(covered: bool) {
+    PAGE_COVER.with(|c| c.set(covered));
+}
+
+/// Whether the overlays built so far in this view hold a whole-window plugin page.
+pub(crate) fn page_cover() -> bool {
+    PAGE_COVER.with(Cell::get)
+}
+
 /// A strip along the window's top edge that moves the window, clear of the window's own buttons
 /// at both physical edges. It stays live while a dialog is open (`modal_exempt`): a whole-window
 /// modal turns every other drag region off, so the window could not be moved until it closed.
@@ -215,19 +287,15 @@ impl WindowChrome {
         (self.lights_end, self.caption_w)
     }
 
-    /// Where the sidebar and panels start: under the titlebar row, or the shell's inset.
+    /// Where the sidebar and panels start: right under the titlebar row (`.oc-app`).
     pub fn top(&self) -> f32 {
         self.chrome_top() + self.top_slot_h
     }
 
     /// Top inset reserved solely by the titlebar row (excluding `window.top`).
     pub fn chrome_top(&self) -> f32 {
-        match () {
-            // A titlebar along the foot leaves the panels' top edge to the window's (`shell.tsx:221`).
-            _ if self.bottom => 0.0,
-            _ if self.row_h > 0.0 && self.row_pad == 0.0 => self.row_h + TOP_INSET_UNDER_ROW,
-            _ => self.row_h + TOP_INSET,
-        }
+        // A titlebar along the foot leaves the panels' top edge to the window's (`shell.tsx:221`).
+        if self.bottom { 0.0 } else { self.row_h }
     }
 
     /// Where the main area starts (`<main>`, `shell.tsx`): right under the titlebar row, above
@@ -237,12 +305,13 @@ impl WindowChrome {
         bar + self.top_slot_h
     }
 
-    /// Whether the sidebar opens with its own header line (traffic lights, the toggle's slot).
     /// Room the shell keeps along its foot for a titlebar there.
     pub fn foot(&self) -> f32 {
         if self.bottom { self.row_h } else { 0.0 }
     }
 
+    /// Whether the sidebar opens with its own header line: only without a titlebar row, which
+    /// every layout now keeps.
     pub fn sidebar_header(&self) -> bool {
         self.row_h == 0.0
     }

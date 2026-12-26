@@ -1,0 +1,387 @@
+{
+ "now": 1792659400000,
+ "home": "/Users/demo",
+ "agents": [
+  "build",
+  "plan"
+ ],
+ "agent_list": [
+  {
+   "id": "build",
+   "name": "build",
+   "mode": "primary",
+   "description": "The default agent."
+  },
+  {
+   "id": "general",
+   "name": "general",
+   "mode": "subagent",
+   "description": "General-purpose agent for multi-step tasks."
+  },
+  {
+   "id": "camp-member",
+   "name": "camp-member",
+   "mode": "subagent",
+   "description": "A squad helper."
+  },
+  {
+   "id": "title",
+   "name": "title",
+   "mode": "primary",
+   "hidden": true
+  }
+ ],
+ "files": [],
+ "commands": [],
+ "skills": [],
+ "models": [
+  {
+   "id": "smores-max",
+   "provider": "smore",
+   "group": "S’mores",
+   "name": "S’mores Max",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "smores-flash",
+   "provider": "smore",
+   "group": "S’mores",
+   "name": "S’mores Flash",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "grok-4.7",
+   "provider": "venice",
+   "group": "Venice",
+   "name": "Grok 4.7",
+   "variants": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "deepseek-v4-pro-0813",
+   "provider": "venice",
+   "group": "Venice",
+   "name": "DeepSeek V4 Pro 0813",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "kimi-k3",
+   "provider": "venice",
+   "group": "Venice",
+   "name": "Kimi K3",
+   "variants": [],
+   "limit": {
+    "context": 200000
+   }
+  },
+  {
+   "id": "openrouter/free",
+   "provider": "openrouter",
+   "group": "Free models",
+   "name": "Free Models Router",
+   "variants": [],
+   "limit": {
+    "context": 200000
+   }
+  },
+  {
+   "id": "intellect-4",
+   "provider": "openrouter",
+   "group": "Free models",
+   "name": "INTELLECT-4",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "glm-5.3",
+   "provider": "openrouter",
+   "group": "Free models",
+   "name": "GLM 5.3",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "opus",
+   "provider": "claude-agent",
+   "group": "Claude",
+   "name": "Opus",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "sonnet",
+   "provider": "claude-agent",
+   "group": "Claude",
+   "name": "Sonnet",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "haiku",
+   "provider": "claude-agent",
+   "group": "Claude",
+   "name": "Haiku",
+   "variants": [],
+   "limit": {
+    "context": 200000
+   }
+  }
+ ],
+ "providers": [
+  {
+   "id": "smore",
+   "name": "S’mores"
+  },
+  {
+   "id": "venice",
+   "name": "Venice"
+  },
+  {
+   "id": "openrouter",
+   "name": "Free models"
+  },
+  {
+   "id": "claude-agent",
+   "name": "Claude"
+  }
+ ],
+ "integrations": [
+  {
+   "id": "smore",
+   "name": "S’mores",
+   "methods": [
+    {
+     "type": "oauth"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_smore",
+     "label": "Larkfield",
+     "method": "oauth"
+    }
+   ]
+  },
+  {
+   "id": "venice",
+   "name": "Venice",
+   "methods": [
+    {
+     "type": "key"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_venice",
+     "label": "API key",
+     "method": "key"
+    }
+   ]
+  },
+  {
+   "id": "openrouter",
+   "name": "Free models",
+   "methods": [
+    {
+     "type": "key"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_openrouter",
+     "label": "API key",
+     "method": "key"
+    }
+   ]
+  },
+  {
+   "id": "claude-agent",
+   "name": "Claude",
+   "methods": [
+    {
+     "type": "external"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_claude_agent",
+     "label": "Claude Code",
+     "method": "external"
+    }
+   ]
+  },
+  {
+   "id": "openai",
+   "name": "ChatGPT",
+   "methods": [
+    {
+     "type": "oauth"
+    }
+   ],
+   "connections": []
+  },
+  {
+   "id": "google-agy",
+   "name": "Google",
+   "methods": [
+    {
+     "type": "oauth"
+    }
+   ],
+   "connections": []
+  }
+ ],
+ "projects": [
+  {
+   "id": "736d6f7265730000",
+   "canonical": "/Users/demo/Documents/S’mores",
+   "vcs": null,
+   "time": {
+    "created": 1790067400000,
+    "updated": 1792658860000,
+    "active": 1792658860000
+   },
+   "sandboxes": []
+  }
+ ],
+ "sessions": [
+  {
+   "id": "ses_camp0030aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "smores-max",
+    "providerID": "smore"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792658980000,
+    "updated": 1792659280000,
+    "idle": 1792659280000,
+    "viewed": 1792659280000
+   },
+   "title": "Camp leader",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  },
+  {
+   "id": "ses_camp0031aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792657900000,
+    "updated": 1792658200000,
+    "idle": 1792658200000,
+    "viewed": 1792658200000
+   },
+   "title": "Scout",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  },
+  {
+   "id": "ses_camp0032aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792657300000,
+    "updated": 1792657600000,
+    "idle": 1792657600000,
+    "viewed": 1792657600000
+   },
+   "title": "Hoot",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  }
+ ],
+ "messages": {
+  "ses_camp0030aaaaaaaaaaaaaaaa": [],
+  "ses_camp0031aaaaaaaaaaaaaaaa": [],
+  "ses_camp0032aaaaaaaaaaaaaaaa": []
+ },
+ "open": "ses_camp0030aaaaaaaaaaaaaaaa",
+ "tabs": [
+  "ses_camp0030aaaaaaaaaaaaaaaa"
+ ],
+ "running": [],
+ "requests": [],
+ "status_events": [],
+ "stream": {
+  "session": "",
+  "events": [],
+  "played": true
+ },
+ "reply": [],
+ "question": null,
+ "vcs": null,
+ "diffs": {},
+ "file_contents": {}
+}

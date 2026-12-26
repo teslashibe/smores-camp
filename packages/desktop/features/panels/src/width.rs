@@ -1,7 +1,9 @@
 //! How the session row splits between the chat panel and the side region
-//! (`session/session-panel-width.ts`, `session/screen-layout.ts`). The side region has no width of
-//! its own: the chat panel keeps one (600 until the divider is dragged, then the session's own) and
-//! the side region takes the rest of the row, so it grows with the window rather than the chat.
+//! (`session/session-panel-width.ts`, `session/screen-layout.ts`). The chat panel keeps a width
+//! once the divider is dragged (the session's own, else the window's) and the side region takes
+//! the rest of the row. Until then the side region opens as the Camp boards draw it: at the width
+//! its panel asks for (DesktopSquad's 380), else at its share of the row (DesktopReview's and
+//! DesktopTerminal's 616 beside a 536 chat at 1440).
 //!
 //! Also owns transient per-window compact (tape) panel size overrides so any panel can collapse
 //! below the drag minimum without mutating persisted `session_width` / `bottom_height` (including
@@ -16,7 +18,7 @@ use crate::state::{
     BOTTOM_DEFAULT_H, SPLIT_DEFAULT_RATIO, SessionSideState, all_panels, bottom_open,
     live_new_tabs, shown_new_tab,
 };
-use crate::tabs::{session_pane_tab, session_tab_pane};
+use crate::tabs::{session_pane_tab, session_tab_pane, split_panel_key};
 
 /// `DEFAULT_SESSION_WIDTH` (`shell/state/layout.tsx`).
 pub const SESSION_DEFAULT_W: f32 = 600.0;
@@ -43,6 +45,10 @@ const REVIEW_FIT_SPLIT_W: f32 = 800.0;
 /// The row's inline insets (`px-[var(--shell-inline-inset,8px)]`) and the gap between its panes.
 const ROW_INSET: f32 = 8.0;
 const ROW_GAP: f32 = 8.0;
+/// The side pane's share of the row on the Camp boards: `.oc-right { flex: 1.15 1 0 }` beside the
+/// chat's `flex: 1 1 0`, shared after each pane's 1 pt ring on either side (`border-box`).
+const SIDE_SHARE: f32 = 1.15 / 2.15;
+const PANE_RINGS: f32 = 2.0;
 
 /// Explicit state machine tracking whether a divider drag promotes a compact (tape) panel to Full.
 ///
@@ -307,7 +313,8 @@ pub fn quantize_drag_w(
     q_exact
 }
 
-/// The width the routed session stores for its chat panel, and whether the user dragged it.
+/// The width the routed session stores for its chat panel, and whether the user dragged it
+/// ([`SESSION_DEFAULT_W`] stands in until then and [`chat_width`] opens by the side pane instead).
 fn stored_session_width(host: &dyn PanelsHost) -> (f32, bool) {
     let stored = live_or_stored(host, host.side().chat_resize.dragging(), DragAxis::Chat, |st| st.session_width)
         .or(host.side().default_session_width);
@@ -331,7 +338,33 @@ pub fn chat_width(host: &dyn PanelsHost, zoomed_w: f32) -> f32 {
         return (avail - COMPACT_SIDE_W).max(SESSION_MIN_W).min(avail);
     }
     let (width, resized) = stored_session_width(host);
-    clamp_session_width(width, avail, side_wide(host), resized)
+    if resized {
+        return clamp_session_width(width, avail, side_wide(host), true);
+    }
+    // A panel with a width of its own keeps it beside the chat's 400 pt minimum, as a drag would.
+    if let Some(own) = asked_side_width(host).filter(|w| w.is_finite() && *w > 0.0) {
+        return clamp_session_width(avail - own, avail, false, true);
+    }
+    // Only the opening panel widens the opening: the MCP apps registration asks for the wider
+    // minimum all the time, so `side_wide` would hold every pane at its split fit.
+    let side = (avail - 2.0 * PANE_RINGS) * SIDE_SHARE + PANE_RINGS;
+    let wide = opening_side_panel(host).is_some_and(|p| p.is_wide(host));
+    clamp_session_width(avail - side, avail, wide, false)
+}
+
+/// The width the side pane's opening panel asks for (`PanelSpec.width`), if it asks.
+fn asked_side_width(host: &dyn PanelsHost) -> Option<f32> {
+    opening_side_panel(host)?.default_width
+}
+
+/// The registration of the panel whose tab leads the routed session's side pane: the first tab,
+/// not the shown one, so moving between tabs (a squad's 380 beside a terminal's share) keeps the
+/// chat where it is; only a drag moves it.
+fn opening_side_panel(host: &dyn PanelsHost) -> Option<crate::PanelRegistration> {
+    let tabs = &routed_side(host)?.tab_state.tabs;
+    let key = tabs.all.iter().map(String::as_str).find(|t| session_tab_pane(tabs, t) == SessionPane::Side)?;
+    let (plugin, _) = split_panel_key(key)?;
+    all_panels(host).into_iter().find(|p| p.plugin == plugin)
 }
 
 /// The side region's open width: what the chat panel leaves of the row.

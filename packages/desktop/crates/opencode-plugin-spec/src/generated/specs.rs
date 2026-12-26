@@ -22,8 +22,10 @@ pub struct CommandSlash {
     pub arguments: Option<bool>,
     /// Lists the entry right after the slash entry with this name.
     pub after: Option<String>,
+    /// The slash list's line after the title, in place of the command's `description`.
+    pub description: Option<String>,
 }
-impl_record!(CommandSlash, ["name", "arguments", "after"], [], []);
+impl_record!(CommandSlash, ["name", "arguments", "after", "description"], [], []);
 
 /// A command in the palette, with an optional keybind and slash command. Published as `<plugin>.<id>`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -189,8 +191,10 @@ pub struct SettingsPageSpec {
     /// Search entries.
     #[serde(default, deserialize_with = "crate::lenient::opt_seq")]
     pub entries: Option<Vec<SettingEntry>>,
+    /// The id of a host settings page, such as `models`, whose row in the Settings rail opens this page instead. The host page stays what `Layout.OpenSettings` opens under its own id, so this page can link to it. A section on a host page ignores it, and the first plugin to name a host page keeps it.
+    pub replaces: Option<String>,
 }
-impl_record!(SettingsPageSpec, ["id", "title", "description", "icon", "page", "about", "entries"], ["render", "renderActions"], []);
+impl_record!(SettingsPageSpec, ["id", "title", "description", "icon", "page", "about", "entries", "replaces"], ["render", "renderActions"], []);
 
 /// An item of a host menu.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -470,8 +474,10 @@ pub struct DialogSpec {
     pub radius: Option<f64>,
     /// Hides the scroll bar when a `normal` dialog's content overflows, as Desktop's `dialog-content` does. Defaults to false.
     pub hide_scrollbar: Option<bool>,
+    /// Makes a `large` or `x-large` dialog as tall as its content, up to its size's height, and keeps it centred. Defaults to false: those sizes take their full height.
+    pub fit: Option<bool>,
 }
-impl_record!(DialogSpec, ["id", "title", "size", "layer", "radius", "hideScrollbar"], ["render", "onDismiss"], []);
+impl_record!(DialogSpec, ["id", "title", "size", "layer", "radius", "hideScrollbar", "fit"], ["render", "onDismiss"], []);
 
 /// Popover content, opened with `Popover.Open` or `ui.flyoutRow`. The host owns placement, focus and dismissal.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -485,7 +491,7 @@ pub struct PopoverSpec {
     /// Its width in points.
     pub width: Option<f64>,
 }
-impl_record!(PopoverSpec, ["id", "title", "width"], ["render"], []);
+impl_record!(PopoverSpec, ["id", "title", "width"], ["render", "onClose"], []);
 
 /// A tool on the app's client MCP server, named `<plugin>_<name>`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

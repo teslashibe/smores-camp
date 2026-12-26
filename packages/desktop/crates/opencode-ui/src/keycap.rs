@@ -14,16 +14,14 @@ use rune::{Color, Direction, El, Family, OpticalSize, TextStyle, row, text};
 use crate::metrics_cache::StampCache;
 use crate::palette::Pal;
 
-/// Label typography for [`Size::Md`] (`18×18`): 11 pt weight 530, tabular/lining figures.
-pub const LABEL_MD: TextStyle = TextStyle::new(11.0, 530.0)
+/// Label typography for [`Size::Md`] (`18×18`): 11 pt weight 500, tabular/lining figures.
+pub const LABEL_MD: TextStyle = TextStyle::new(11.0, 500.0)
     .lh(11.0)
-    .tracking(0.05)
     .features("\"tnum\", \"lnum\"");
 
-/// Label typography for [`Size::Sm`] (`15×15`): 10 pt weight 530, tabular/lining figures.
-pub const LABEL_SM: TextStyle = TextStyle::new(10.0, 530.0)
+/// Label typography for [`Size::Sm`] (`15×15`): 10 pt weight 500, tabular/lining figures.
+pub const LABEL_SM: TextStyle = TextStyle::new(10.0, 500.0)
     .lh(10.0)
-    .tracking(0.05)
     .features("\"tnum\", \"lnum\"");
 
 /// How far horizontal optical centering leans from a glyph's ink bounds toward its centre of mass

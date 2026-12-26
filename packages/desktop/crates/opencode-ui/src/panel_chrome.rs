@@ -235,4 +235,4 @@ pub fn change_letter(p: &Pal, status: FileStatus) -> El {
     el().w(16.0).center().child(text(letter).font(CHANGE).color(color))
 }
 
-const CHANGE: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0).features("'tnum' 1, 'lnum' 1");
+const CHANGE: TextStyle = TextStyle::new(11.0, 500.0).lh(11.0).features("'tnum' 1, 'lnum' 1");

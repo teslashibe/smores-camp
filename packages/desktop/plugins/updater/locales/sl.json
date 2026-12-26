@@ -4,7 +4,7 @@
   "action.checking": "Preverjanje …",
   "action.downloading": "Prenašanje …",
   "action.installRestart": "Namestite in znova zaženite",
-  "action.download": "Prenesi OpenCode",
+  "action.download": "Prenesi Camp",
   "action.installing": "Namestitev …",
   "toast.installed.description": "Različica {{version}} je nameščena. Zagnala se bo, ko naslednjič odprete OpenCode.",
   "toast.latest.title": "Ste na tekočem",

@@ -24,6 +24,8 @@ pub enum PreferencePage {
     Appearance,
     Notifications,
     Experimental,
+    /// setprefsfix: Advanced (`pages::more`).
+    More,
 }
 
 impl PreferencePage {
@@ -34,7 +36,13 @@ impl PreferencePage {
             Self::Appearance => Page::Appearance,
             Self::Notifications => Page::Notifications,
             Self::Experimental => Page::Experimental,
+            Self::More => Page::More,
         }
+    }
+
+    /// setprefs: the pages drawn from the boards, which set a switch's track against its row's end.
+    const fn flush_switches(self) -> bool {
+        matches!(self, Self::General | Self::Appearance | Self::Notifications)
     }
 }
 
@@ -391,14 +399,17 @@ impl PreferenceRow {
 
 /// Every static preference descriptor slice across Settings, in canonical page order.
 pub const GROUPS: &[&[PreferenceRow]] = &[
-    pages::sidebar_nav::PREFERENCES,
     pages::general::MAIN_PREFERENCES,
-    pages::general::TAIL_PREFERENCES,
-    pages::timeline::PREFERENCES,
     pages::experimental::PREFERENCES,
     pages::appearance::PREFERENCES,
     pages::notifications::NOTIFY_PREFERENCES,
     pages::notifications::SOUND_PREFERENCES,
+    pages::more::PREFERENCES,
+    pages::more::TAIL_PREFERENCES,
+    pages::timeline::PREFERENCES,
+    pages::more::LOOK_PREFERENCES,
+    pages::more::NOTIFY_PREFERENCES,
+    pages::more::SOUND_PREFERENCES,
 ];
 
 /// Iterates every static [`PreferenceRow`] descriptor without allocating.
@@ -427,7 +438,11 @@ pub(crate) fn render_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, 
     let description = row.description_text(s);
     let control = match row.control {
         PreferenceControl::Switch(sw) => {
-            let mut el = crate::switch(p, row.key.control, sw.current(s));
+            // The boards set the track itself against the row's end, so on their pages the switch
+            // drops its 4 pt of padding: a margin hanging it past the row would leave it outside
+            // its parent. The other pages keep it.
+            let el = crate::switch(p, row.key.control, sw.current(s));
+            let mut el = if row.page.flush_switches() { el.padding(0.0) } else { el };
             if sw.label_static {
                 el = el.label_static(title);
             }

@@ -43,7 +43,7 @@ fn dismisses_message_popup(request: &Request) -> bool {
     matches!(
         request,
         Request::ClosePopover | Request::CopyText(_) | Request::PromptDialog(_)
-            | Request::OpenExternal(_) | Request::Reveal(_) | Request::OpenSettings(_)
+            | Request::OpenExternal(_) | Request::Reveal(_) | Request::OpenSettings(_) | Request::OpenPage { .. }
             | Request::OpenDraft { .. } | Request::NewDraft { .. } | Request::OpenProject { .. }
             | Request::Toast { .. } | Request::OpenDialog { .. } | Request::OpenPopover { .. }
             | Request::OpenIn { .. } | Request::RunCommand { .. } | Request::OpenPanel { .. }

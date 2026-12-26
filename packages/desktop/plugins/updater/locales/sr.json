@@ -4,7 +4,7 @@
   "action.checking": "Проверавам…",
   "action.downloading": "Преузимање…",
   "action.installRestart": "Инсталирајте и поново покрените",
-  "action.download": "Преузми OpenCode",
+  "action.download": "Преузми Camp",
   "action.installing": "Инсталирање…",
   "toast.installed.description": "Верзија {{version}} је инсталирана. Покренуће се када следећи пут отворите OpenCode.",
   "toast.latest.title": "Ажурни сте",

@@ -67,7 +67,8 @@ fn p(a: &NodeArgs) -> Pal {
 
 fn shimmer(a: &mut NodeArgs) -> Result<El, String> {
     let words = a.content().unwrap_or_default().to_owned();
-    let font = text_style(a, TextStyle::new(13.0, 440.0));
+    let font = text_style(a, TextStyle::new(13.0, 400.0));
+    let font = a.string("family").map_or(font, |name| font.family(ui_nodes::text_family(name)));
     let pal = p(a);
     cx::with_app(|app| session_view::working::shimmer(app, &pal, &words, font)).ok_or_else(|| "ui.shimmer draws only in a render".into())
 }
@@ -99,11 +100,11 @@ fn select(a: &mut NodeArgs) -> Result<El, String> {
         .unwrap_or_else(|| placeholder.clone());
     let anchor = format!("{key}-trigger");
     let open = cx::with_app(|app| app.popup.open_at(&anchor)).unwrap_or(false);
-    let mut trigger = rune_kit::Select::new(key, &[shown.as_str()])
+    let select = rune_kit::Select::new(key, &[shown.as_str()])
         .current((!shown.is_empty()).then_some(shown.as_str()))
         .label(label.clone())
-        .open(open)
-        .trigger(&kit(&pal));
+        .open(open);
+    let mut trigger = opencode_ui::kit_look::select_trigger(select, &kit(&pal));
     if disabled {
         return Ok(opencode_ui::widgets::not_allowed(trigger.disabled(true).layer_opacity(0.5), true));
     }
@@ -230,13 +231,13 @@ fn flyout_row(a: &mut NodeArgs) -> Result<El, String> {
     if let Some(name) = lead_icon.as_deref() {
         r = r.child(rune::icon(named_icon(name), 16.0).color(pal.icon_muted));
     }
-    let font = if menu_style { crate::view::UI } else { TextStyle::new(13.0, 440.0).lh(16.0) };
+    let font = if menu_style { crate::view::UI } else { TextStyle::new(13.0, 400.0).lh(16.0) };
     r = r.child(text(words).font(font).color(pal.text).truncate().grow(1.0).shrink().min_w(0.0));
     if a.flag("alert") {
         r = r.child(el().w(6.0).h(16.0).center().child(el().size(6.0, 6.0).radius(3.0).fill(crate::widgets::status_ink(&pal, "failed"))));
     }
     if let Some(detail) = a.string("detail").filter(|d| !d.is_empty()) {
-        r = r.child(text(detail.to_owned()).font(TextStyle::new(12.0, 440.0).lh(16.0).features("\"tnum\"")).color(pal.faint).single_line());
+        r = r.child(text(detail.to_owned()).font(TextStyle::new(12.0, 400.0).lh(16.0).features("\"tnum\"")).color(pal.faint).single_line());
     }
     r = if menu_style {
         r.child(rune::icon(&MENU_SUB_TRIANGLE, 16.0).color(pal.faint))

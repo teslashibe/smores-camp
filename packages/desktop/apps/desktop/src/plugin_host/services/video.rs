@@ -500,7 +500,7 @@ fn controls_bar(plugin: &Rc<str>, id: u32, info: &opencode_plugin_runtime::video
         });
 
     let time_label = rune::el::text_fmt(format_args!("{} / {}", format_time(info.time), format_time(duration)))
-        .font(TextStyle::new(11.0, 440.0).lh(14.0).features("\"tnum\""))
+        .font(TextStyle::new(11.0, 400.0).lh(14.0).features("\"tnum\""))
         .color(Color::WHITE.alpha(0.9))
         .single_line();
 

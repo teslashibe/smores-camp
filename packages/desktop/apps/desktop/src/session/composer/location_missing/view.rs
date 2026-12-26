@@ -5,10 +5,10 @@
 
 use opencode_i18n::t;
 use opencode_ui::palette::{Elevate as _, Pal, kit};
-use opencode_ui::style::dock_w;
 use rune::{El, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::Loader;
 use rune_theme_opencode::icons as ic;
+use session_view::composer::composer_w;
 use session_view::dock::{Variant, button};
 
 use super::card::{Card, Source};
@@ -17,13 +17,13 @@ use super::{CHOOSE, PROJECT, RETRY, ROOT, Subject, WORKTREE};
 use crate::App;
 
 /// `location-title`: 13 on the base line height at 530.
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0);
+const TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 /// `location-path`: the code face at 12.
 const PATH: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(20.0);
 /// `location-description`: 13 at 440.
-const COPY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
+const COPY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 /// `button-v2`'s label.
-const BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04).features("\"tnum\"");
+const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0).features("\"tnum\"");
 /// How far the tray tucks up under the body (`margin-block-start: -9px`).
 const TUCK: f32 = 9.0;
 
@@ -93,7 +93,7 @@ pub(crate) fn panel(s: &App, p: &Pal) -> El {
         .labelled_by("location-title")
         .description(format!("{} {description}", subject.directory))
         .w_full()
-        .max_w(dock_w())
+        .max_w(composer_w())
         .child(body)
         .child(footer)
 }

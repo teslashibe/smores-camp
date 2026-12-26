@@ -130,8 +130,10 @@ impl PanelsHost for App {
             })
     }
 
-    fn session_has_header(&self, sid: &str) -> bool {
-        crate::session_state::view(self, sid) == crate::session_state::View::Session
+    // pagekind: the session header ends in its own terminal button, so the floating side toggle
+    // and its slot in the side strip are never drawn. The side pane still opens from its shortcut.
+    fn session_has_header(&self, _sid: &str) -> bool {
+        false
     }
 
     fn sidebar_resizing(&self) -> bool {

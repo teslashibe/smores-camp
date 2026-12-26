@@ -22,6 +22,7 @@ mod net;
 pub mod notifications;
 #[cfg(all(feature = "office", not(target_arch = "wasm32")))]
 pub(crate) mod office;
+pub(crate) mod platforms;
 mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod power;
@@ -63,6 +64,8 @@ use super::plugin::{Half, Kind};
 use super::vm::Vmx;
 use crate::App;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use app::launch_arg;
 pub use i18n::locale_changed;
 pub use session::session_version;
 pub(crate) use session::CachedUsage;
@@ -526,7 +529,7 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
         Dep::Store(plugin, key) => store_version(plugin, key).hash(&mut h),
         Dep::MemoryStore(plugin, key) => store::memory_version(plugin, key).hash(&mut h),
         Dep::Editor(plugin, index) => super::editors::version_in(app, plugin, *index).hash(&mut h),
-        Dep::Popover(plugin, id) => app.plugins.overlay.popover_open(plugin, id).hash(&mut h),
+        Dep::Popover(plugin, id) => (app.plugins.overlay.popover_open(plugin, id) || super::ui::tips::is_open(app, plugin, id)).hash(&mut h),
         Dep::Flyout(plugin) => app.plugins.overlay.flyout_row(plugin).hash(&mut h),
         Dep::Dialog(plugin, id) => app
             .plugins
@@ -553,6 +556,7 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
         Dep::LayoutScroll(plugin, key) => ui::scroll_version(app, plugin, key).hash(&mut h),
         Dep::SplitPane(key) => super::ui::split_pane::dep_version(app, key).hash(&mut h),
         Dep::Narrow => ui::narrow(app).hash(&mut h),
+        Dep::WindowInsets => { let (l, r) = crate::view::chrome().physical_chrome_insets(); [l.to_bits(), r.to_bits()].hash(&mut h) }
         Dep::Locale => opencode_i18n::locale().id().hash(&mut h),
         Dep::ReducedMotion => (*app.appearance_state.reduced_motion).hash(&mut h),
         Dep::HostWindowCount => crate::windows::host_window_count().hash(&mut h),
@@ -587,6 +591,8 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
             let single = super::native::sidebar::PanelSidebar::is_single_pane(pane_w);
             let ps = &app.workspace_panes.panel_sidebar;
             (ps.review_opened, ps.files_tree_shown, ps.narrow_pane, single, ps.width.map(f32::to_bits), ps.side, app.kernel.slots.version(&super::native::sidebar::PLUGIN_PANEL_SIDEBARS)).hash(&mut h);
+            // `Layout.SessionsSidebar` reads the Sessions in the sidebar choice under this too.
+            app.settings.sessions_sidebar.hash(&mut h);
         }
         Dep::Plugin(id) => app
             .plugins

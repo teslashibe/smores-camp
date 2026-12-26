@@ -30,7 +30,7 @@ plugins/session-stats/
 id = "session-stats"
 name = "Session stats"
 version = "1.0.0"
-contract = "1.22"
+contract = "1.26"
 description = "A session's tokens, spend and last 20 tool calls"
 
 [[stores]]
@@ -238,11 +238,35 @@ OpenCode Desktop compiles `.ts`, `.jsx`, and `.tsx` entry files (`entry` / `app`
 
 ## 10. Surfaces, services, and widgets
 
-### Slots (19 `SlotName` targets)
+### Slots (22 `SlotName` targets)
 
-`window.top`, `window.bottom`, `window.right`, `window.overlay`, `titlebar.end`, `sidebar.header`, `sidebar.section`, `sidebar.footer`, `home.main`, `new-session.composer.after`, `session.header`, `session.location.menu`, `session.panel.end`, `session.panel.new`, `session.panel.new.list`, `session.message.footer`, `session.message.menu`, `composer.before`, and `composer.toolbar`.
+`window.top`, `window.bottom`, `window.right`, `window.overlay`, `titlebar.end`, `sidebar.header`, `sidebar.section`, `sidebar.footer`, `home.main`, `main.page`, `new-session.composer.after`, `session.header`, `session.location.menu`, `session.panel.end`, `session.panel.new`, `session.panel.new.list`, `session.message.footer`, `session.message.menu`, `session.empty`, `composer.before`, `composer.replace`, and `composer.toolbar`.
+
+`composer.before` adds a row above the composer. `composer.replace` takes the composer's place on a session or New session page: while its render returns a node the host draws that node there and draws no composer, and when it returns nothing the composer is back with its text, attachments and caret.
 
 Set `alwaysInTitlebar: true` on `TitlebarItemSpec` to keep a titlebar button in the top bar across both Top-Tabs and Side-Tabs layouts (otherwise it moves into the sidebar footer in Side-Tabs).
+
+### Pages in the main pane (`main.page`)
+
+A `main.page` slot is a whole page in the main pane. It shows in place of Home, a new session or a session, inside the pane's frame, while the top row and the sidebar stay the app's own. Nothing shows until the page is opened.
+
+```js
+ctx.AddSlot({ id: "team", at: "main.page", render: (view, props) =>
+    view.Memo("team", `${props.width}x${props.height}:${props.param || ""}`, () =>
+        ui.col({ w: "full", h: "full", pad: 24, gap: 12, scrollY: true }, [ui.text("Camp team")])) });
+Layout.OpenPage("team");            // or Layout.OpenPage("team", "scout") to pass props.param
+Layout.ClosePage();                 // the window lands as it does with nothing open
+```
+
+- `props` carries `width` and `height` of the pane's content box, the `param` the page was opened with, and `server` and `directory`. The page scrolls its own content (`scrollY`), and Tab reaches its controls.
+- When a page opens with the keyboard driving, focus moves to the page's first control. After a click, the next Tab reaches the page. A dialog or a whole-window page over the pane keeps its focus.
+- `App.Route()` reports an open page as `kind: "page"` with `page`, `pagePlugin` and `pageParam`. `App.RouteChanged` fires when it changes and carries the same fields, so a sidebar row can mark itself active.
+- Opening a session, a new session or Automations closes the page. So does the app's own Home, unless the plugin names a `home_page`. Settings covers the page and gives it back. Back and Forward step through pages like any other place.
+- `plugin.toml` names the pages the app opens by itself: `landing_page = "team"` (a window with no tab to show lands on it, and no new session is made) and `home_page = "team"` (it shows wherever the app's own Home would). `window_pages = ["welcome"]` names the `window.overlay` slots that cover the whole window as pages. When two plugins name a `landing_page` or a `home_page`, the first one wins and the other gets a warning in its console.
+- While the window's server does not answer, the app's connection card (Retry, Add server) takes the place of the `landing_page` and the `home_page`. They come back when the server answers. A page the plugin opened itself stays.
+- A page whose render throws closes: the window lands as it does with nothing open, the error is in the plugin's console, and the page stays closed until the plugin reloads.
+- In a narrow window the top row shows the plugin's name while one of its pages is open, and Home's title for the `home_page`.
+- `Layout.HideSidebar()` closes the sidebar without changing the layout, and `Layout.ReleaseSidebar()` puts it back the way the person had it. The hold also ends when the person opens the sidebar. It does not end when a page closes, so release it yourself.
 
 ### Menus (6 `MenuName` targets)
 
@@ -367,11 +391,11 @@ function load(query) {
 
 ## 13. Porting from Electron (`@opencode/plugin/gui`) to Rune
 
-| Legacy Electron (`@opencode/plugin/gui`) | OpenCode Desktop (Rune, Contract 1.22) |
+| Legacy Electron (`@opencode/plugin/gui`) | OpenCode Desktop (Rune, Contract 1.26) |
 | --- | --- |
 | `Plugin.define(...)` | `plugin.defineWindow((ctx) => ...)` in `init.js`/`init.ts` and `plugin.defineApp((ctx) => ...)` in `app.js` |
 | `Registry.define`, `ctx.add`, `ctx.list` | `Contracts.Register(id, item)`, `Contracts.List(id)`, `Contracts.RegistryChanged(id)` |
-| `Slot` | `ctx.AddSlot({ id, at, render })` (19 `SlotName` targets) |
+| `Slot` | `ctx.AddSlot({ id, at, render })` (22 `SlotName` targets) |
 | `Panel` | `ctx.AddPanel({ id, title, icon, render })` |
 | `Command` | `ctx.AddCommand({ id, title, bind, slash, run })` |
 | `MenuItem` | `ctx.AddMenuItem({ id, menu, title, icon, when, enabled, run })` (6 `MenuName` targets) |

@@ -404,7 +404,9 @@ pub fn retry_load() {
 #[cfg(target_arch = "wasm32")]
 pub fn register_waker(waker: rune::Waker) { web::register_waker(waker); }
 
-/// The index of `id` in [`all`], or the default's (0) for an unknown id.
+/// The index of `id` in [`all`], or the default's (0) for an empty id. setprefsfix: an id no
+/// theme answers to (a plugin's not registered yet, a removed theme file) paints S’mores
+/// ([`DEFAULT_PREF`]), Camp's default, or the default where S’mores is not listed.
 pub fn index(id: &str) -> usize {
     if id.is_empty() || id == DEFAULT { return 0; }
     let list = all();
@@ -415,7 +417,7 @@ pub fn index(id: &str) -> usize {
         None if !id.contains(':') => web::ensure_loaded(),
         _ => {}
     }
-    found.unwrap_or(0)
+    found.unwrap_or_else(|| list.iter().position(|t| t.id == DEFAULT_PREF).unwrap_or(0))
 }
 
 thread_local! {

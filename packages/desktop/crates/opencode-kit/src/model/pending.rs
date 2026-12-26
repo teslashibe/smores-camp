@@ -33,6 +33,9 @@ pub enum Pending {
         save: Box<[String]>,
         automation: Option<Arc<PermissionAutomation>>,
         required: bool,
+        /// The tool call the request holds up (`source.id`, or `tool.callID` on an older
+        /// server); empty when the request names none.
+        call: Box<str>,
     },
     /// A form, such as the question tool's or a global MCP elicitation (`session == "global"`).
     /// `directory` preserves `eventLocation.directory` (or the queried `GET /api/form` directory)

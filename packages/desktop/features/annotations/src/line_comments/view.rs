@@ -29,12 +29,12 @@ use super::{CommentMenuPick, LineComment, LineCommentsHost, Range, Spot, Surface
 use editor::{editor_v1, editor_v2};
 
 /// `line-comment-v2-textarea` and `-text`: 13 at 440 on `--line-height-compact`.
-const V2_TEXT: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+const V2_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 /// `line-comment-text` (v1): `--font-size-base` on `--line-height-x-large`.
-const V1_TEXT: TextStyle = TextStyle::new(14.0, 440.0).lh(25.2);
+const V1_TEXT: TextStyle = TextStyle::new(14.0, 400.0).lh(25.2);
 /// `line-comment-label`, `-editor-label`, `-action` and `-textarea` (v1): 13 on 19.5.
-const V1_LABEL: TextStyle = TextStyle::new(13.0, 530.0).lh(19.5);
+const V1_LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(19.5);
 
 /// Chromium's textarea resizer corner (`ScrollableAreaPainter::DrawPlatformResizerImage`), inside
 /// the border.

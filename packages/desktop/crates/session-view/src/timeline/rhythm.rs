@@ -6,9 +6,13 @@
 //!
 //! | above, below                                                    | gap     |
 //! |-----------------------------------------------------------------|---------|
-//! | a different block, or either is the user's, or work reporting back | `L` 32 |
-//! | the agent's words beside its activity, in a block               | `M` 20  |
-//! | two of the same kind (words, or lines of activity), in a block  | `S` 16  |
+//! | either is a divider or a compaction                             | `L` 32  |
+//! | two call lines (`activity::call_row`)                           | 6       |
+//! | any other two rows                                              | `S` 16  |
+//!
+//! That is Camp's thread: every row stands 16 from the next, box to box (a line of words counts
+//! its whole line box), and a run of call lines reads as one block. Desktop's finer table (32
+//! around the user's rows, 20 between words and activity) is gone with it.
 //!
 //! Dividers and compactions classify as `Who::Event` rows spaced `L` (32 pt) from prompts and
 //! agent blocks (`timeline-next/spacing.ts` `rowBlock`), while stacked dividers keep their own
@@ -39,7 +43,9 @@ pub const L: f32 = 32.0;
 /// The prompt owns this part of the gap whether Working or the first reply follows it
 /// (packages/app/src/session/timeline/message-timeline.tsx, StatusLane). Keep it on
 /// one growth track: a folding tail can shed it faster than streaming text opens.
-pub(super) const PROMPT_LEAD: f32 = L - M;
+pub(super) const PROMPT_LEAD: f32 = S - 8.0;
+/// Two call lines, one over the other.
+pub(crate) const LINE_GAP: f32 = 6.0;
 
 /// A wordless tail directly under a prompt keeps the same landing motion even
 /// when an empty completion folds the gap away before Working finishes fading.
@@ -58,53 +64,47 @@ enum Who {
     Event = 2,
 }
 
-/// What a row shows (`TimelineItem`): the agent's words, or a line of activity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-enum Item {
-    Prose = 0,
-    Line = 1,
-}
-
 const FLAG_WHO_MASK: u8 = 0b0000_0011;
-const FLAG_ITEM_LINE: u8 = 1 << 2;
-const FLAG_REPORTS: u8 = 1 << 3;
-/// An `AssistantPart` activity row (`timeline-next/row.tsx:808-830`, `opencode#67434`):
-/// blocks stand `M` (20 pt) apart except between a standalone `execute` part row and its own
-/// immediately following script file changes, which keep `S` (16 pt).
-const FLAG_ASSISTANT_PART: u8 = 1 << 4;
 /// Standalone `22 pt` icon tile row (`Timeline icon tiles`): measures from the tile's edges
 /// (`TILE_INSET = 3 pt`) against prose/thoughts, while adjacent tile rows keep a crisp `14 pt`
 /// tile-to-tile stack pitch (`20 pt` text-to-text).
 const FLAG_TILE: u8 = 1 << 5;
-const FLAG_SCRIPT_MASK: u8 = 0b1100_0000;
-const FLAG_SCRIPT_EXECUTE: u8 = 0b0100_0000;
-const FLAG_SCRIPT_CHANGES: u8 = 0b1000_0000;
 
-/// A row's place in the rhythm: who and what, how far inside its box what shows starts and
-/// ends (a 28 pt trigger's 16 pt line sits 6 in; Markdown's trimmed half-leading, prose_insets), whether it
-/// is work reporting back, which always starts a block, and the room at its foot a finished
-/// turn's tail holds (`tail::settled_tail`).
+/// A row's place in the rhythm: whose it is, how far inside its box what shows starts and
+/// ends (a 28 pt trigger's 16 pt line sits 6 in), and the room at its foot a finished turn's
+/// tail holds (`tail::settled_tail`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edges {
     top: f32,
     bottom: f32,
-    /// Non-zero 32-bit hash of the script ID when this row is a standalone `Calls::One` `execute`
-    /// part (`FLAG_SCRIPT_EXECUTE`) or `Calls::Files` starting with a `Step::Change`
-    /// (`FLAG_SCRIPT_CHANGES`). Mutually exclusive by block kind, so one field serves both.
-    script_tag: u32,
-    /// Bit-packed `Who` (0..2), `Item` (2), `reports` (3), `assistant_part` (4), `tile` (5),
-    /// and script role (6..8).
+    /// Bit-packed `Who` (0..2) and `tile` (5).
     flags: u8,
+    /// Camp's rows (`activity::call_row`): `CAMP_LINE`, `CAMP_HANDOFF`.
+    camp: u8,
 }
 
-const _: () = assert!(std::mem::size_of::<Edges>() == 16);
+const CAMP_LINE: u8 = 1;
+const CAMP_HANDOFF: u8 = 1 << 1;
+
+const _: () = assert!(std::mem::size_of::<Edges>() == 12);
 
 impl Edges {
     #[inline]
     const fn with_flag(mut self, flag: u8) -> Self {
         self.flags |= flag;
         self
+    }
+
+    #[inline]
+    const fn with_camp(mut self, camp: u8) -> Self {
+        self.camp = camp;
+        self
+    }
+
+    /// Whether the row is a hand-off line (`activity::call_row::handoff`).
+    #[inline]
+    pub(crate) const fn is_handoff(self) -> bool {
+        self.camp & CAMP_HANDOFF != 0
     }
 
     #[inline]
@@ -120,15 +120,6 @@ impl Edges {
     }
 
     #[inline]
-    const fn with_script(mut self, role: u8, tag: u32) -> Self {
-        if tag != 0 {
-            self.flags = (self.flags & !FLAG_SCRIPT_MASK) | role;
-            self.script_tag = tag;
-        }
-        self
-    }
-
-    #[inline]
     const fn who(self) -> Who {
         match self.flags & FLAG_WHO_MASK {
             0 => Who::User,
@@ -138,67 +129,29 @@ impl Edges {
     }
 
     #[inline]
-    const fn item(self) -> Item {
-        if self.flags & FLAG_ITEM_LINE != 0 { Item::Line } else { Item::Prose }
-    }
-
-    #[inline]
-    const fn reports(self) -> bool {
-        self.flags & FLAG_REPORTS != 0
-    }
-
-    #[inline]
-    const fn assistant_part(self) -> bool {
-        self.flags & FLAG_ASSISTANT_PART != 0
-    }
-
-    #[inline]
     const fn tile(self) -> bool {
         self.flags & FLAG_TILE != 0
     }
-
-    #[inline]
-    const fn execute_tag(self) -> u32 {
-        if self.flags & FLAG_SCRIPT_MASK == FLAG_SCRIPT_EXECUTE { self.script_tag } else { 0 }
-    }
-
-    #[inline]
-    const fn changes_script_tag(self) -> u32 {
-        if self.flags & FLAG_SCRIPT_MASK == FLAG_SCRIPT_CHANGES { self.script_tag } else { 0 }
-    }
 }
 
-const fn edges(who: Who, item: Item, inset: f32) -> Edges {
-    let flags = (who as u8) | if matches!(item, Item::Line) { FLAG_ITEM_LINE } else { 0 };
-    Edges { top: inset, bottom: inset, script_tag: 0, flags }
+const fn edges(who: Who, inset: f32) -> Edges {
+    Edges { top: inset, bottom: inset, flags: who as u8, camp: 0 }
 }
 
-const TILE_EDGES: Edges = edges(Who::Agent, Item::Line, crate::activity::tiles::TILE_INSET)
-    .with_flag(FLAG_ASSISTANT_PART | FLAG_TILE);
+const TILE_EDGES: Edges = edges(Who::Agent, crate::activity::tiles::TILE_INSET).with_flag(FLAG_TILE);
 
 /// Edge-to-edge gap between two stacked `22 pt` icon tiles (`20 pt` text-to-text, `36 pt` pitch).
 const TILE_STACK: f32 = 14.0;
-
-fn script_tag(id: &str) -> u32 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::hash::DefaultHasher::new();
-    id.hash(&mut h);
-    let raw = h.finish();
-    ((raw ^ (raw >> 32)) as u32).max(1)
-}
 
 /// A 28 pt trigger around a 16 pt line.
 pub(super) const LINE_INSET: f32 = 6.0;
 /// Half-leading over and under `md` in points, as Desktop trims it (`timeline-next.css:449-452`,
 /// `text-box: trim-both text`): Inter's ascent (1984/2048 em) and descent (494/2048) rounded to
 /// device pixels, the leading floored above them and the rest below, as Blink splits it and Rune
-/// lays the line out.
-fn line_insets(md: rune::TextStyle) -> (f32, f32) {
-    let s = crate::scroller::device_scale();
-    let line = (md.line_px() * s * 64.0).round() / 64.0;
-    let text = (md.size * s * 1984.0 / 2048.0).round() + (md.size * s * 494.0 / 2048.0).round();
-    let over = ((line - text) / 2.0).floor();
-    (over / s, (line - text - over) / s)
+/// lays the line out. Camp trims none: its thread measures from a line's whole box, so words keep
+/// their leading over and under them.
+fn line_insets(_md: rune::TextStyle) -> (f32, f32) {
+    (0.0, 0.0)
 }
 
 fn atx_heading_level(line: &str) -> Option<usize> {
@@ -374,47 +327,33 @@ pub(crate) fn prose_top_inset_prose(body: &opencode_kit::model::ProseText) -> f3
 }
 
 fn prose(body: &str) -> Edges {
-    edges(Who::Agent, Item::Prose, 0.0).with_top(prose_top_inset(body))
+    edges(Who::Agent, 0.0).with_top(prose_top_inset(body))
 }
 
 fn prose_edges(body: &opencode_kit::model::ProseText) -> Edges {
-    edges(Who::Agent, Item::Prose, 0.0).with_top(prose_top_inset_prose(body))
+    edges(Who::Agent, 0.0).with_top(prose_top_inset_prose(body))
 }
 
 /// Block `b`'s place in the rhythm, which its row keeps from the fold that made it
 /// (`RowContent::Turn`'s `detail.edges`), so spacing a turn never folds it again.
 pub fn block_edges(b: &Block, tiles: bool) -> Edges {
-    let part = edges(Who::Agent, Item::Line, LINE_INSET).with_flag(FLAG_ASSISTANT_PART);
+    use crate::activity::call_row::Rhythm;
+    let part = edges(Who::Agent, LINE_INSET);
+    let flush = edges(Who::Agent, 0.0);
+    match crate::activity::call_row::rhythm_of(b) {
+        Some(Rhythm::Line) => return flush.with_camp(CAMP_LINE),
+        Some(Rhythm::Card) => return flush,
+        Some(Rhythm::Handoff) => return part.with_camp(CAMP_HANDOFF),
+        None => {}
+    }
     match b {
         Block::Text { body, .. } => prose_edges(body),
-        // Work reporting back starts a block of its own, which the reply continues; with
-        // Timeline icon tiles enabled, tiled shell reports stay on the unified tile pitch.
-        Block::Events { steps, .. } => {
-            if tiles {
-                TILE_EDGES
-            } else if steps.iter().all(|s| matches!(s, turns::Step::Notice(_))) {
-                part.with_flag(FLAG_REPORTS)
-            } else {
-                part
-            }
-        }
-        // A subagent's rows, its reports too, continue the reply (`spacing.ts`'s `reportsBack`
-        // counts only events rows).
-        Block::Subagent { .. } if tiles => TILE_EDGES,
-        Block::Subagent { .. } | Block::Group { .. } | Block::Thought { .. } => part,
+        // With Timeline icon tiles enabled, tiled rows stay on the unified tile pitch.
+        Block::Events { .. } | Block::Subagent { .. } if tiles => TILE_EDGES,
+        Block::Events { .. } | Block::Subagent { .. } | Block::Group { .. } | Block::Thought { .. } => part,
         Block::Calls { kind, steps, .. } => {
             let top = if *kind == turns::Calls::Files && turns::file_run_head_is_card(steps) { 0.0 } else { LINE_INSET };
-            let mut e = part.with_top(top);
-            if *kind == turns::Calls::One {
-                if let Some(tool) = steps.first().and_then(turns::Step::tool_ref).filter(|t| t.name == "execute") {
-                    e = e.with_script(FLAG_SCRIPT_EXECUTE, script_tag(tool.id));
-                }
-            } else if *kind == turns::Calls::Files
-                && let Some(turns::Step::Change { script, .. }) = steps.first()
-            {
-                e = e.with_script(FLAG_SCRIPT_CHANGES, script_tag(script));
-            }
-            e
+            part.with_top(top)
         }
         // Its 28 pt header sits 6 in like a trigger, and its open answers end 6 over its foot
         // (`question_row::answered`), so the rhythm measures from the words either way.
@@ -432,34 +371,25 @@ fn is_divider(t: &Transcript, row: &RowContent) -> bool {
 }
 
 fn edges_of(t: &Transcript, tiles: bool, row: &RowContent) -> Option<Edges> {
-    let part = edges(Who::Agent, Item::Line, LINE_INSET).with_flag(FLAG_ASSISTANT_PART);
+    let part = edges(Who::Agent, LINE_INSET);
     Some(match row {
-        RowContent::User { .. } | RowContent::Pending { .. } | RowContent::UserImages { .. } => edges(Who::User, Item::Line, 0.0),
+        RowContent::User { .. } | RowContent::Pending { .. } | RowContent::UserImages { .. } => edges(Who::User, 0.0),
         RowContent::Notice { message, .. } => match &t.messages[*message as usize] {
             Message::Notice(n) if tiles && !crate::turn_errors::is_divider(n) => TILE_EDGES,
-            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(ref f) if f.subagent) => part,
-            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(_)) => part.with_flag(FLAG_REPORTS),
-            _ => edges(Who::Event, Item::Line, 0.0),
+            Message::Notice(n) if matches!(n.kind, opencode_kit::model::NoticeKind::Finished(_)) => part,
+            _ => edges(Who::Event, 0.0),
         },
-        RowContent::Compaction { piece, .. } => {
-            if crate::compaction::is_divider(*piece) {
-                edges(Who::Event, Item::Line, 0.0)
-            } else {
-                edges(Who::Event, Item::Prose, 10.0)
-            }
-        }
-        RowContent::CompactionQueued(_) | RowContent::TurnDivider(_) | RowContent::ForkOrigin(_) => edges(Who::Event, Item::Line, 0.0),
-        RowContent::PendingNotice(_, subagent, _) => {
+        RowContent::Compaction { piece, .. } => edges(Who::Event, if crate::compaction::is_divider(*piece) { 0.0 } else { 10.0 }),
+        RowContent::CompactionQueued(_) | RowContent::TurnDivider(_) | RowContent::ForkOrigin(_) => edges(Who::Event, 0.0),
+        RowContent::PendingNotice(..) => {
             if tiles {
                 TILE_EDGES
-            } else if *subagent {
-                part
             } else {
-                part.with_flag(FLAG_REPORTS)
+                part
             }
         }
         // Changed files owns its top padding, but the next turn still needs its full gap.
-        RowContent::Error { .. } | RowContent::TurnDiff { .. } => edges(Who::Agent, Item::Line, 0.0),
+        RowContent::Error { .. } | RowContent::TurnDiff { .. } => edges(Who::Agent, 0.0),
         RowContent::TurnText { message, part, .. } => match &t.messages[*message] {
             Message::Assistant(a) => match a.parts.get(*part) {
                 Some(Part::Text { text }) => prose_edges(text),
@@ -471,26 +401,23 @@ fn edges_of(t: &Transcript, tiles: bool, row: &RowContent) -> Option<Edges> {
         // A group's tool-result gallery keeps its own `S` (16 pt) top gap below the group and
         // holds 8 pt bottom padding (`images::gallery`), spacing the row after it as an activity
         // block (`M` 20 pt to prose/activity, `L` 32 pt to the next prompt).
-        RowContent::ToolImages { .. } => edges(Who::Agent, Item::Line, 0.0).with_bottom(8.0).with_flag(FLAG_ASSISTANT_PART),
+        RowContent::ToolImages { .. } => edges(Who::Agent, 0.0).with_bottom(8.0),
         // The running turn's tail spaces itself; a finished turn's footer sits above the full `L` gap.
-        RowContent::TurnFooter { .. } => edges(Who::Agent, Item::Prose, 0.0),
+        RowContent::TurnFooter { .. } => edges(Who::Agent, 0.0),
         _ => return None,
     })
 }
 
-/// The gap between two rows (`spacing.ts`'s `gap` + `timeline-next/row.tsx:805-816`):
-/// blocks stand `M` apart while a script stands `S` from its own file changes.
+/// The gap between two rows: the table at the top of this file.
 fn gap(above: Edges, below: Edges) -> f32 {
-    if below.reports() || above.who() != below.who() || below.who() == Who::User {
+    if above.who() == Who::Event || below.who() == Who::Event {
         L
-    } else if above.item() == below.item() {
-        if above.tile() && below.tile() {
-            return TILE_STACK;
-        }
-        let before_own_changes = above.execute_tag() != 0 && above.execute_tag() == below.changes_script_tag();
-        if above.assistant_part() && !before_own_changes { M } else { S }
+    } else if above.camp & below.camp & CAMP_LINE != 0 {
+        LINE_GAP
+    } else if above.tile() && below.tile() {
+        TILE_STACK
     } else {
-        M
+        S
     }
 }
 
@@ -697,6 +624,6 @@ pub(super) fn top_of(row: &mut RowContent) -> Option<&mut f32> {
 /// user prompt, `M` 20 pt below prose or activity) instead of crowding at `LANE_TEXT_TOP` (11 pt).
 pub(super) fn tail_extra_iter<'a>(t: &Transcript, tiles: bool, rows_rev: impl IntoIterator<Item = &'a RowSpec>) -> f32 {
     let Some(prev) = rows_rev.into_iter().find_map(|r| edges_of(t, tiles, &r.content)) else { return 0.0 };
-    let tail = edges(Who::Agent, Item::Line, crate::working::LANE_TEXT_TOP).with_flag(FLAG_ASSISTANT_PART);
+    let tail = edges(Who::Agent, crate::working::LANE_TEXT_TOP);
     (gap(prev, tail) - prev.bottom - tail.top).max(0.0).round()
 }

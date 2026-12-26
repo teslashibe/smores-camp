@@ -237,7 +237,7 @@ pub(in crate::shell::view) fn composer_chrome_stamp_hash(s: &App) -> u64 {
     let (composing, focused) = (e.is_composing(), e.focused);
     let (has_pills, has_newline) = (e.pills().next().is_some(), e.text.contains('\n'));
     let mut h = DefaultHasher::new();
-    (id, composing, focused, has_pills, has_newline).hash(&mut h);
+    (id, composing, focused, has_pills, has_newline, super::kind::look_stamp(s)).hash(&mut h);
     h.finish()
 }
 
@@ -418,7 +418,7 @@ fn composer_body_hash(
     (
         (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
         opencode_i18n::locale().id(),
-        session_view::style::dock_w().to_bits(),
+        session_view::composer::composer_w().to_bits(),
         (touch, session_view::style::hover_none(), session_view::style::settled_software(), touch_server_ver, kb_bits),
         (s.narrow(), s.layout.narrow.sm(), opencode_ui::style::a11y_active()),
         session_view::scroller::device_scale().to_bits(),
@@ -537,7 +537,7 @@ pub(in crate::shell::view) fn composer_dock_hash(
     let selected_badge = (!is_child && body_hash.is_none()).then(|| selected_model_badge(s));
     let pal_key = (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp());
     let locale_id = opencode_i18n::locale().id();
-    let dock_w_bits = session_view::style::dock_w().to_bits();
+    let dock_w_bits = session_view::composer::composer_w().to_bits();
     let go_stamp = (!is_child && !missing).then(|| crate::go_limit::dock_stamp(s)).flatten();
     let has_go_limit = go_stamp.is_some();
     let has_queue = queue_key.is_some();
@@ -692,14 +692,17 @@ pub(in crate::shell::view) fn composer_dock_with(
                 col()
                     .key("plugin-composer-before")
                     .w_full()
-                    .max_w(session_view::style::dock_w())
+                    .max_w(session_view::composer::composer_w())
                     .mb(8.0)
                     .gap(6.0)
                     .children(before)
             })
         })
         .flatten();
-    let body = if missing {
+    let replaced = (!missing && active_dock_region.is_none()).then(|| crate::plugin_host::ui::slots::composer_replace::node(s, p, false)).flatten();
+    let body = if let Some(node) = replaced {
+        super::seat::in_composer_seat(super::seat::REPLACE_KEY, node)
+    } else if missing {
         if let Some(d) = s.kernel.slots.try_untracked(&crate::question::QUESTION) { d.clear_rendered(); }
         with_prefixed_key("composer-missing-", target, |miss_key| {
             rune::region_with(miss_key, (dock_hash, true), || {

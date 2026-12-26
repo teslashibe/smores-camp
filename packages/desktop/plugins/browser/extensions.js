@@ -341,7 +341,6 @@ extensions.renderAddDialog = function (env, view) {
                 editor: env.linkEditor,
                 label: i18n.T("settings.extensions.store.label"),
                 placeholder: i18n.T("settings.extensions.store.placeholder"),
-                size: "large",
                 grow: 1,
                 shrink: true,
                 minW: 0,
@@ -353,7 +352,6 @@ extensions.renderAddDialog = function (env, view) {
             ui.button({
                 key: "ext-store-add-btn",
                 text: i18n.T("settings.extensions.add"),
-                size: "large",
                 variant: "neutral",
                 disabled: blocked || linkEmpty,
                 loading: st.busy === "install-store",

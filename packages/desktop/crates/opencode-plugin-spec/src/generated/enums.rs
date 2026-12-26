@@ -182,6 +182,8 @@ string_enum! {
         NewSessionComposerAfter = "new-session.composer.after",
         /// Rendered beneath each assistant turn in the session timeline. Receives `{ sessionId, messageId, model?, provider?, inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens, cost, steps, completed }`.
         SessionMessageFooter = "session.message.footer",
+        /// The body of a session with no messages, in place of the app's own empty state. While a render returns a node the app draws it in the pane above the composer and draws no session header; when every render returns `null` the header and the app's empty state show. Receives `{ sessionId, kind?, width, height }`: `kind` is the `SessionOwnerSpec.kind` of the session (`"leader"` or `"member"`, absent on a plain session), and `width` and `height` are the pane's inner area above the composer in points.
+        SessionEmpty = "session.empty",
         /// Custom rows appended to a timeline message's action and context menu. Receives `{ sessionId, messageId, role, text }`.
         SessionMessageMenu = "session.message.menu",
         /// Rendered as a custom section in the left navigation sidebar. Receives `{ server?, directory? }`.
@@ -196,10 +198,14 @@ string_enum! {
         WindowTop = "window.top",
         /// Rendered directly above the composer on session and draft routes. Receives `{ server?, directory?, sessionId?, draft }`.
         ComposerBefore = "composer.before",
+        /// Rendered in the composer's place on session and draft routes: while the render returns a node the host draws it there and draws no composer, and when it returns nothing the composer is back with its text, attachments and caret. Receives `{ server?, directory?, sessionId?, draft }`.
+        ComposerReplace = "composer.replace",
         /// Rendered inside the composer toolbar before its spacer. Receives `{ server?, directory?, sessionId?, compact }`.
         ComposerToolbar = "composer.toolbar",
         /// Rendered in the titlebar trailing cluster across both Top-Tabs and Side-Tabs layouts. Receives `{ server?, directory?, sessionId? }`.
         TitlebarEnd = "titlebar.end",
+        /// A whole page in the main pane, in place of Home, a draft or a session, while `Layout.OpenPage` has it open. The pane's frame, the top row and the sidebar stay the app's own. One page shows at a time, picked by its slot `id`. Receives `{ server?, directory?, width, height, param? }`.
+        MainPage = "main.page",
     }
 }
 
@@ -378,6 +384,22 @@ string_enum! {
         Sans = "sans",
         /// The code font.
         Mono = "mono",
+    }
+}
+
+string_enum! {
+    /// A typeface the app ships, by its family name. Geist, Geist Mono and Funnel Display cover Latin text, and other characters draw in the interface font.
+    pub enum TextFamily {
+        /// Inter, at any weight from 100 to 900.
+        Inter = "Inter",
+        /// Geist, at any weight from 100 to 900.
+        Geist = "Geist",
+        /// Funnel Display, at any weight from 300 to 800.
+        FunnelDisplay = "Funnel Display",
+        /// Geist Mono, at any weight from 100 to 900.
+        GeistMono = "Geist Mono",
+        /// IBM Plex Mono: its Regular cut below weight 470, its Medium cut from there up.
+        IbmPlexMono = "IBM Plex Mono",
     }
 }
 

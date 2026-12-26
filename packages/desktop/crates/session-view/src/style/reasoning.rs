@@ -16,13 +16,13 @@ use crate::palette::Pal;
 
 /// A thought's Markdown: 13/20 at the body weight (`message-part.css:677-682`), stepping up to
 /// 13.5/21.5 in High-readability mode.
-pub(crate) const THOUGHT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
+pub(crate) const THOUGHT: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 pub(crate) fn thought_font() -> TextStyle {
     if opencode_ui::readability::active() {
         TextStyle::new(13.5, 430.0)
             .lh(21.5)
-            .tracking(0.05)
+
             .features("'cv05' 1")
     } else {
         THOUGHT

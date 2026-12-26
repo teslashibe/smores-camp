@@ -23,7 +23,7 @@ use super::machine::CaptureDrawerState;
 use super::machine::OpenContent;
 use super::viewer_lens;
 
-const MONO_LABEL: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(18.0);
+const MONO_LABEL: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(18.0);
 
 /// Renders the offline `.runecap` viewer modal when open, loading, or showing a load failure.
 pub fn layer<H: DiagHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> {

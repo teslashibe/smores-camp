@@ -11,7 +11,7 @@ use rune_kit::ButtonVariant;
 use super::{DeepLinkEvent, ready_servers, run};
 use crate::App;
 
-const FOLDER_LABEL: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const FOLDER_LABEL: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 const FOLDER_CODE: TextStyle = TextStyle::new(12.0, 500.0).mono().lh(16.0);
 
 /// Whether the deep-link project confirmation dialog is currently shown.

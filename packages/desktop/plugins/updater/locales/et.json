@@ -4,7 +4,7 @@
   "action.checking": "Kontrollimine…",
   "action.downloading": "Allalaadimine…",
   "action.installRestart": "Installige ja taaskäivitage",
-  "action.download": "Laadi OpenCode alla",
+  "action.download": "Laadi Camp alla",
   "action.installing": "Installimine…",
   "toast.installed.description": "Versioon {{version}} on installitud. See käivitub järgmisel korral, kui avad OpenCode’i.",
   "toast.latest.title": "Oled kursis",

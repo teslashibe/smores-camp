@@ -341,6 +341,11 @@ pub fn calls_row<S: TimelineHost>(
     output_after: &std::collections::HashMap<String, ScriptOutputMeta<&str>>,
     pt: f32,
 ) -> El {
+    // Camp's call lines and its plan card draw whole; an opened line shows the call's own row.
+    let detail = || calls(s, p, session, kind, steps, live, after_changes, output_after);
+    if let Some(row) = crate::activity::call_row::calls_row(s, p, session, kind, steps, live, pt, &detail) {
+        return row;
+    }
     let foot = calls_foot(s, session, live, kind, steps, after_changes, output_after);
     let inner = calls(
         s,
@@ -406,10 +411,26 @@ pub fn calls<S: TimelineHost>(
 /// A subagent's event on its row (`timeline-subagent`): nothing while its call is still being
 /// written.
 pub fn subagent<S: TimelineHost>(s: &S, p: &Pal, session: &str, step: &Step, stagger: usize) -> El {
+    // Work passed to a camp team member reads as one line with the member's face.
+    if let Some(line) = crate::activity::call_row::handoff(s, p, session, step) {
+        return line;
+    }
+    // A squad's helpers read as one line (`CampRows::squad`).
+    if let Some(line) = squad(s, p, session, step) {
+        return line;
+    }
     let call = step.tool_ref().map(|t| (t.id, t.status));
     activity::step_event(step).map_or_else(col, |e| {
         event_row::subagent_with(s, p, session, &e, call, stagger)
     })
+}
+
+/// The squad's line, or nothing, in a squad helper's call's row; `None` for any other call.
+fn squad<S: TimelineHost>(s: &S, p: &Pal, session: &str, step: &Step) -> Option<El> {
+    let camp = s.camp_rows()?;
+    let event = activity::step_event(step);
+    let child = event.as_ref().and_then(|e| s.resolve_subagent(session, e.subagent_target()));
+    camp.squad(p, session, child)
 }
 
 /// Formats `prefix` followed by what keys a row of files (its first call's id, or its first change's).

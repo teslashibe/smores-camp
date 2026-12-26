@@ -22,7 +22,7 @@ const ROW_H: f32 = 4.0 + 19.5 + 4.0;
 const GAP: f32 = 8.0;
 /// A submenu's narrowest (`min-width: 8rem`).
 const SUB_MIN_W: f32 = 128.0;
-const LABEL: TextStyle = TextStyle::new(13.0, 530.0).lh(19.5);
+const LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(19.5);
 
 /// `menu-v2-item-chevron`.
 static CHEVRON: Icon = Icon {

@@ -280,13 +280,14 @@ pub(crate) fn session_project_id<'a>(app: &'a App, info: &'a opencode_kit::model
         .or_else(|| (!info.project.is_empty() && info.project != "global").then_some(info.project.as_str()))
 }
 
-/// Single reverse-scan summary of `t`'s last assistant reply failure:
-/// `(failed_non_aborted, http_status)`.
+/// Latest failure in the current turn as `(failed_non_aborted, http_status)`.
 pub(super) fn last_assistant_failure(t: Option<&opencode_kit::model::Transcript>) -> (bool, Option<u16>) {
     let failure = t.and_then(|t| {
+        // A new user message starts a fresh turn before the busy signal arrives.
         t.messages
             .iter()
             .rev()
+            .take_while(|m| !matches!(m, opencode_kit::model::Message::User { .. }))
             .find_map(|m| match m {
                 opencode_kit::model::Message::Assistant(a) => Some(a),
                 _ => None,

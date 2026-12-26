@@ -164,6 +164,59 @@ impl Choice for FileLinks {
     }
 }
 
+/// Sessions in the sidebar (Rune's own `sessionsSidebar`): whether the sidebar lists sessions, New
+/// session and the folders. Nobody has chosen until the switch, or a plugin, does; until then the
+/// list shows only for a profile that already has sessions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SessionsSidebar {
+    #[default]
+    NotChosen,
+    On,
+    Off,
+}
+
+impl SessionsSidebar {
+    pub fn parse(v: Option<&str>) -> Self {
+        match v {
+            Some("on") => Self::On,
+            Some("off") => Self::Off,
+            _ => Self::NotChosen,
+        }
+    }
+
+    /// The stored word; none while nobody has chosen, so the key stays out of the file.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::NotChosen => None,
+            Self::On => Some("on"),
+            Self::Off => Some("off"),
+        }
+    }
+
+    /// The choice, or none while nobody has made one.
+    pub fn chosen(self) -> Option<bool> {
+        match self {
+            Self::NotChosen => None,
+            Self::On => Some(true),
+            Self::Off => Some(false),
+        }
+    }
+
+    /// The one transition: a choice, from any state.
+    pub fn choose(self, on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+
+    /// Whether the sidebar shows the sessions list, given whether the profile has any session.
+    pub fn shown(self, has_sessions: bool) -> bool {
+        match self {
+            Self::NotChosen => has_sessions,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
 choice! {
     /// Where running subagents and shells show over the composer (`general.backgroundActivity`).
     BackgroundActivity { Off => "off", "settings.timeline.row.backgroundActivity.off", Left => "left", "settings.timeline.row.backgroundActivity.left", Center => "center", "settings.timeline.row.backgroundActivity.center", Right => "right", "settings.timeline.row.backgroundActivity.right" } default Left
@@ -256,6 +309,10 @@ pub struct Sounds {
     pub permissions: Option<String>,
     pub questions: Option<String>,
     pub errors: Option<String>,
+    /// setprefs: the sound each event that is switched off plays again when switched back on
+    /// (agent, permissions, questions, errors), when it is not the event's default. It is saved
+    /// as that event's sound beside its `<kind>Enabled: false`, as Desktop saves one.
+    pub kept: [Option<String>; 4],
     /// Interface sounds: the wordmark's.
     pub interface: bool,
 }
@@ -268,6 +325,7 @@ impl Default for Sounds {
             permissions: on("staplebops-02"),
             questions: on("staplebops-05"),
             errors: on("nope-03"),
+            kept: [None, None, None, None],
             interface: true,
         }
     }
@@ -275,12 +333,12 @@ impl Default for Sounds {
 
 impl Sounds {
     pub fn to_json(&self) -> serde_json::Value {
-        let pair = |s: &Option<String>, d: &str| (s.is_some(), s.clone().unwrap_or_else(|| d.to_owned()));
+        let pair = |s: &Option<String>, kept: &Option<String>, d: &Option<String>| (s.is_some(), s.clone().or_else(|| kept.clone()).or_else(|| d.clone()).unwrap_or_default());
         let d = Sounds::default();
-        let (ae, a) = pair(&self.agent, d.agent.as_deref().unwrap_or_default());
-        let (pe, p) = pair(&self.permissions, d.permissions.as_deref().unwrap_or_default());
-        let (qe, q) = pair(&self.questions, d.questions.as_deref().unwrap_or_default());
-        let (ee, e) = pair(&self.errors, d.errors.as_deref().unwrap_or_default());
+        let (ae, a) = pair(&self.agent, &self.kept[0], &d.agent);
+        let (pe, p) = pair(&self.permissions, &self.kept[1], &d.permissions);
+        let (qe, q) = pair(&self.questions, &self.kept[2], &d.questions);
+        let (ee, e) = pair(&self.errors, &self.kept[3], &d.errors);
         serde_json::json!({
             "agentEnabled": ae, "agent": a, "permissionsEnabled": pe, "permissions": p,
             "questionsEnabled": qe, "questions": q, "errorsEnabled": ee, "errors": e, "interfaceEnabled": self.interface,
@@ -292,15 +350,50 @@ impl Sounds {
         let d = Sounds::default();
         let read = |kind: &str, d: &Option<String>| {
             let on = v[format!("{kind}Enabled")].as_bool().unwrap_or(true);
-            on.then(|| v[kind].as_str().filter(|id| SOUNDS.iter().any(|(s, _)| s == id)).map(str::to_owned).or_else(|| d.clone())).flatten()
+            let id = v[kind].as_str().filter(|id| SOUNDS.iter().any(|(s, _)| s == id)).map(str::to_owned);
+            if on { (id.or_else(|| d.clone()), None) } else { (None, id.filter(|id| Some(id) != d.as_ref())) }
         };
-        Sounds {
-            agent: read("agent", &d.agent),
-            permissions: read("permissions", &d.permissions),
-            questions: read("questions", &d.questions),
-            errors: read("errors", &d.errors),
-            interface: v["interfaceEnabled"].as_bool().unwrap_or(true),
+        let ((agent, ka), (permissions, kp), (questions, kq), (errors, ke)) = (read("agent", &d.agent), read("permissions", &d.permissions), read("questions", &d.questions), read("errors", &d.errors));
+        Sounds { agent, permissions, questions, errors, kept: [ka, kp, kq, ke], interface: v["interfaceEnabled"].as_bool().unwrap_or(true) }
+    }
+
+    /// setprefsfix: `kind`'s sound (`None` when off), what it keeps while off, and its default.
+    fn slot(&mut self, kind: crate::types::NotifyKind) -> (&mut Option<String>, &mut Option<String>, Option<String>) {
+        use crate::types::NotifyKind;
+        let d = Sounds::default();
+        match kind {
+            NotifyKind::Agent => (&mut self.agent, &mut self.kept[0], d.agent),
+            NotifyKind::Permission => (&mut self.permissions, &mut self.kept[1], d.permissions),
+            NotifyKind::Question => (&mut self.questions, &mut self.kept[2], d.questions),
+            NotifyKind::Error => (&mut self.errors, &mut self.kept[3], d.errors),
         }
+    }
+
+    /// setprefsfix: picks sound `id` for `kind`, or none, as Advanced's sound rows do. None
+    /// switches the sound off and keeps the one it played, as [`Sounds::switch`] does.
+    pub fn pick(&mut self, kind: crate::types::NotifyKind, id: Option<&str>) {
+        let Some(id) = id else {
+            self.switch(kind, false);
+            return;
+        };
+        let (slot, kept, _) = self.slot(kind);
+        *slot = Some(id.to_owned());
+        *kept = None;
+    }
+
+    /// setprefs: switches `kind`'s sound on or off. Off keeps the sound it played, and on plays
+    /// that again, or the event's default when it kept none. Returns the sound switched on.
+    pub fn switch(&mut self, kind: crate::types::NotifyKind, on: bool) -> Option<String> {
+        let (slot, kept, fallback) = self.slot(kind);
+        if on == slot.is_some() {
+            return None;
+        }
+        if on {
+            *slot = kept.take().or(fallback);
+            return slot.clone();
+        }
+        *kept = slot.take().filter(|id| Some(id) != fallback.as_ref());
+        None
     }
 }
 

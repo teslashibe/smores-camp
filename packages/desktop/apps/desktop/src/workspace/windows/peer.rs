@@ -756,6 +756,14 @@ pub(crate) fn watch_session(s: &App, sid: &str) {
 #[inline]
 pub(crate) fn is_unjoined(s: &App) -> bool { Tracked::untracked(&s.store).peer.is_none() }
 
+/// Whether the window's fields hold its server's copy now: always outside a peer, and in one
+/// between [`enter`] and [`leave`]. A poll that runs after the turn has ended sees the vault's
+/// empty stand-in instead, where every session looks as if nothing of it was read.
+pub(crate) fn holds_copy(s: &App) -> bool {
+    let link = Tracked::untracked(&s.store);
+    link.peer.as_ref().is_none_or(|peer| peer.vault.borrow().at == At::Out { token: link.token })
+}
+
 /// Non-swapping O(1) readiness probe on `link`'s own peer stream and member `heard` queue.
 #[inline]
 pub(crate) fn has_pending_events(link: &Link) -> bool { link.has_pending_events() }

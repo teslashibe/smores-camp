@@ -336,6 +336,7 @@ pub(super) fn build_rows(
 ) -> Vec<Rc<GridRow>> {
     let now = Instant::now();
     let style_sig = RowStyleSig::new(style_key, style, p);
+    let underline = super::metrics::cell_underline(style_key.0, style, scale);
     GRID_ROWS.with_borrow_mut(|cache| {
         let tab_cache = if let Some(existing) = cache.get_mut(tab_id) {
             existing
@@ -434,7 +435,7 @@ pub(super) fn build_rows(
                 let prev = &slots[j];
                 (Rc::clone(&prev.row), prev.est_bytes)
             } else {
-                let (built, bytes) = grid_row(row_data, p, cell_w, cell_h, scale, style);
+                let (built, bytes) = grid_row(row_data, p, (cell_w, cell_h), scale, style, underline);
                 (Rc::new(built), bytes)
             };
 
@@ -458,14 +459,15 @@ pub(super) fn build_rows(
 
 /// A terminal row as the grid draws it: background and selection runs, the narrow cells' text
 /// in one styled line, cells that must sit exactly on their column (wide, emoji, other scripts)
-/// on their own, and box drawing, curly and double underlines and strikethrough as vectors.
+/// on their own, and box drawing, underlines and strikethrough as vectors. A single underline is
+/// one line along each run of cells with the same colour, at `underline` (`cell_underline`).
 fn grid_row(
     row_data: &TerminalRow,
     p: &Pal,
-    cell_w: f32,
-    cell_h: f32,
+    (cell_w, cell_h): (f32, f32),
     scale: f32,
     base_style: TextStyle,
+    underline: (f32, f32),
 ) -> (GridRow, usize) {
     let text_end = row_data
         .cells
@@ -485,6 +487,8 @@ fn grid_row(
     let mut line_spans: Vec<Span> = Vec::new();
     let mut pinned: Vec<(u16, u16, String, TextStyle, Color)> = Vec::new();
     let mut shape_ops = 0usize;
+    // The single underline being drawn: its first column, the column after it, and its colour.
+    let mut ul_run: Option<(u16, u16, Color)> = None;
 
     for (idx, cell) in row_data.cells.iter().enumerate() {
         let col_idx = idx as u16;
@@ -495,6 +499,18 @@ fn grid_row(
             continue;
         }
         let fg = cell_fg_color(cell);
+        let ul_color = (cell.underline == UnderlineKind::Single).then(|| cell.underline_color.map_or(fg, |c| c.to_rune()));
+        let next_col = col_idx.saturating_add(u16::from(cell.width.max(1)));
+        match (&mut ul_run, ul_color) {
+            (Some((_, end, run_color)), Some(color)) if *end == col_idx && *run_color == color => *end = next_col,
+            (run, color) => {
+                if let Some(done) = run.take() {
+                    shape = draw_underline_run(shape, done, cell_w, underline);
+                    shape_ops += 1;
+                }
+                *run = color.map(|c| (col_idx, next_col, c));
+            }
+        }
         if cell.flags.contains(CellFlags::STRIKETHROUGH) {
             let x0 = f32::from(col_idx) * cell_w;
             let x1 = x0 + f32::from(cell.width.max(1)) * cell_w;
@@ -515,8 +531,9 @@ fn grid_row(
             shape_ops += 1;
         }
         let single = cell.grapheme.single_char();
+        // Each side of the cell from its own column, so neighbours share the very same edge.
         if let Some(ch) = single
-            && draw_cell_art(&mut shape, ch, f32::from(col_idx) * cell_w, cell_w, cell_h, scale, fg)
+            && draw_cell_art(&mut shape, ch, [f32::from(col_idx) * cell_w, f32::from(next_col) * cell_w], cell_h, scale, fg)
         {
             if idx < text_end {
                 line_text.push(' ');
@@ -554,23 +571,23 @@ fn grid_row(
         let byte_end = line_text.len();
         let weight = cell.flags.contains(CellFlags::BOLD).then_some(700.0);
         let italic = cell.flags.contains(CellFlags::ITALIC);
-        let underline = (cell.underline == UnderlineKind::Single)
-            .then(|| cell.underline_color.map_or(fg, |c| c.to_rune()));
         if let Some(last) = line_spans.last_mut()
             && last.end as usize == byte_start
             && last.color == Some(fg)
             && last.weight == weight
             && last.italic == italic
-            && last.underline == underline
         {
             last.end = byte_end as u32;
         } else {
             let mut sp = Span::new(byte_start, byte_end).color(fg);
             sp.weight = weight;
             sp.italic = italic;
-            sp.underline = underline;
             line_spans.push(sp);
         }
+    }
+    if let Some(done) = ul_run {
+        shape = draw_underline_run(shape, done, cell_w, underline);
+        shape_ops += 1;
     }
 
     let est_bytes = std::mem::size_of::<GridRow>()
@@ -599,6 +616,12 @@ fn grid_row(
         row = row.cell(col, width, text, style, fg);
     }
     (row.shape(shape), est_bytes)
+}
+
+/// A single underline under columns `start..end`, its top and thickness `(top, th)` points.
+fn draw_underline_run(shape: Shape, (start, end, color): (u16, u16, Color), cell_w: f32, (top, th): (f32, f32)) -> Shape {
+    let y = top + th * 0.5;
+    shape.line([f32::from(start) * cell_w, y], [f32::from(end) * cell_w, y], th, LineCap::Butt, color)
 }
 
 pub(super) fn cell_fg_color(cell: &RenderedCell) -> Color {

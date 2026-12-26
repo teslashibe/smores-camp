@@ -312,13 +312,13 @@ pub fn new_terminal_in(host: &mut dyn TerminalSurfaceHost, ws_key: &str, after: 
     let prompt = format!(
         "\x1b[1;34m~/{short_dir}\x1b[0m \x1b[38;5;245mgit:(\x1b[1;36mmain\x1b[0;38;5;245m)\x1b[0m \x1b[1;32m\u{276f}\x1b[0m "
     );
-    let banner = if num == 1 {
-        format!(
+    let banner = match host.fixture_terminal_text().filter(|_| num == 1) {
+        Some(recorded) => fixture_colors(&recorded, &host.terminal_palette(terminal_dark(host), None, false)),
+        None if num == 1 => format!(
             "{prompt}cargo test --quiet\r\n\x1b[1;32m   Finished\x1b[0m `test` profile in 0.42s\r\n\
              \x1b[1;32mtest result: ok.\x1b[0m 14 passed; 0 failed\r\n\r\n{prompt}"
-        )
-    } else {
-        prompt
+        ),
+        None => prompt,
     };
     let id = insert_stream_with(
         host,
@@ -340,6 +340,22 @@ pub fn new_terminal_in(host: &mut dyn TerminalSurfaceHost, ws_key: &str, after: 
     focus_terminal_surface(host);
     persist::queue_terminal_save(host);
     Some(id)
+}
+
+/// A fixture's recorded lines with their colour words as the terminal's own escapes, in the
+/// palette the window paints: `{muted}`, `{accent}` and `{success}` set those inks, `{underline}`
+/// underlines and `{/}` goes back to plain text. Anything else in braces stays as written.
+fn fixture_colors(recorded: &str, p: &opencode_ui::palette::Pal) -> String {
+    let ink = |c: rune::Color| {
+        let c = terminal::Rgb::from_rune(c);
+        format!("\x1b[38;2;{};{};{}m", c.r, c.g, c.b)
+    };
+    recorded
+        .replace("{muted}", &ink(p.muted))
+        .replace("{accent}", &ink(p.v2.icon_accent))
+        .replace("{success}", &ink(p.success))
+        .replace("{underline}", "\x1b[4m")
+        .replace("{/}", "\x1b[0m")
 }
 
 /// `Terminal:Create`: starts a terminal of session `sid` on the server the window works

@@ -9,7 +9,7 @@ use opencode_ui::popup::{self, Item, Menu};
 use rune::{El, Tx, el, icon, row};
 use rune_theme_opencode::icons as ic;
 
-use super::view_model::{SessionRow, Status};
+use super::view_model::{SessionRow, Status, SubagentAction, SubagentView};
 use crate::App;
 use crate::session_menu::{Spot, Target};
 use crate::tabs::pins::{self, PinRef};
@@ -104,6 +104,21 @@ pub(crate) static EYE: rune::Icon = rune::Icon {
     name: "eye",
     view: 16.0,
     body: r#"<path d="M1.5 8C2.5 6.5 4.5 4 8 4C11.5 4 13.5 6.5 14.5 8C13.5 9.5 11.5 12 8 12C4.5 12 2.5 9.5 1.5 8ZM10 8A2 2 0 1 1 6 8A2 2 0 0 1 10 8Z" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor"/>"#,
+};
+
+/// The row menu's Expand Helpers: a chevron opening downwards, in the session menu board's
+/// stroke (24 grid, 1.6, round ends). No board draws this line.
+static FOLD_OPEN: rune::Icon = rune::Icon {
+    name: "board-fold-open",
+    view: 24.0,
+    body: r#"<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+/// The row menu's Collapse Helpers: the same chevron folding upwards.
+static FOLD_SHUT: rune::Icon = rune::Icon {
+    name: "board-fold-shut",
+    view: 24.0,
+    body: r#"<path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
 /// Resolves the live `recent_page` activity time (derived from `time.idle`) for `(server, id)` at
@@ -247,6 +262,22 @@ pub(crate) fn action_bar(p: &Pal, target: &ActionRow<'_>, actions: &[RowAction])
     (count > 0).then_some(bar)
 }
 
+/// The active server's session `id`: its row's menu, drawn under the row (a forced screen's stage).
+pub(crate) fn open_menu_under_row(s: &mut App, id: &str, tx: &mut Tx) {
+    let server = crate::servers::runtime::active(s).clone();
+    let uid = crate::tabs::session_uid(&server, id);
+    let activity = s.session(id).map_or(0, |info| info.updated);
+    open_session_menu(s, &server, id, &uid, activity, false, false, ArchiveAction::Archive, None, format!("nav-row-{uid}"), tx);
+}
+
+/// The session row's menu (`row_menu`), with the lines the session menu board lists: Rename,
+/// Pin, Mark as unread, Mute, Add to section and Copy with their lists, Export… and Delete. A
+/// pinned row adds Move up and Move down, a hidden one Unhide; the board's row is neither. It
+/// hangs from the row, so Escape brings focus back to the row.
+///
+/// `helpers`: the row's key and how its helpers show, when it has any. The menu then folds and
+/// opens them after Mute, as the button at the row's end does where it shows. The board's row has
+/// no helpers, so its menu has no such line.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn open_session_menu(
     s: &mut App,
@@ -257,53 +288,61 @@ pub(super) fn open_session_menu(
     pinned: bool,
     archived: bool,
     archive_action: ArchiveAction,
-    press: rune::PointerPress,
+    helpers: Option<(std::rc::Rc<str>, SubagentView)>,
+    _press: impl Into<popup::PopupAnchor>,
     tx: &mut Tx,
 ) {
+    use crate::shell::menus::row_menu::{self, Item as RowItem, Line};
     crate::session_menu::hydrate(s);
     let target = Target::on(server, id, Spot::Row);
     let regenerating = s.kernel.slots.get(&crate::session_menu::MENUS).generating(server, id);
     let read = crate::servers::runtime::with_server(s, server, |s| {
         crate::session_menu::lines(s, &target).into_iter().find_map(|line| match line {
-            crate::session_menu::Line::Item(i) if matches!(i.id, "read" | "unread") => Some(Item::new(i.id, i.title)),
+            crate::session_menu::Line::Item(i) if matches!(i.id, "read" | "unread") => Some((i.id, i.title)),
             _ => None,
         })
     })
     .flatten();
     let copy_sub = crate::servers::runtime::with_server(s, server, |s| crate::session_menu::copy::submenu(s, server, id)).flatten();
     let muted = crate::session_menu::preferences::muted(server, id);
-    // Rename, Copy and Export first, then everything else.
-    let mut menu = Menu::new(t!("command.category.session")).item(Item::new("rename", t!("common.rename")).enabled(!regenerating));
-    if let Some(crate::session_menu::Line::Sub { id: sid, title, menu: sub }) = copy_sub {
-        menu = menu.submenu(sid, title, sub);
-    }
-    menu = menu
-        .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(server, id)))
-        .separator()
-        .item(Item::new("pin", if pinned { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") }));
+    let mut lines = vec![
+        Line::Item(RowItem::new("rename", t!("common.rename"), &row_menu::RENAME).enabled(!regenerating)),
+        Line::Item(RowItem::new("pin", if pinned { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") }, &row_menu::PIN)),
+    ];
     // Rune-only (`pin_drag.rs`): official Recent's pinned rows offer these (`sidebar.recent.moveUp`).
     if let Some((at, count)) = super::pin_drag::position(s, server, id).filter(|&(_, count)| count > 1) {
-        menu = menu
-            .item(Item::new("pin-up", t!("sidebar.recent.moveUp")).enabled(at > 0))
-            .item(Item::new("pin-down", t!("sidebar.recent.moveDown")).enabled(at + 1 < count));
+        lines.push(Line::Item(RowItem::new("pin-up", t!("sidebar.recent.moveUp"), &row_menu::UP).enabled(at > 0)));
+        lines.push(Line::Item(RowItem::new("pin-down", t!("sidebar.recent.moveDown"), &row_menu::DOWN).enabled(at + 1 < count)));
     }
-    if !pinned && !archived && !id.is_empty() {
-        menu = menu.submenu("sec:add", t!("rune.sections.addTo"), crate::view::sidebar::sections::session_add_to(s, uid));
+    lines.extend(read.map(|(read, title)| Line::Item(RowItem::new(read, title, &row_menu::DOT))));
+    if !id.is_empty() {
+        lines.push(Line::Item(RowItem::new("mute", if muted { t!("sidebar.recent.unmute") } else { t!("sidebar.recent.mute") }, &row_menu::BELL)));
     }
-    menu = menu
-        .items(read)
-        .items((!id.is_empty()).then(|| Item::new("mute", if muted { t!("sidebar.recent.unmute") } else { t!("sidebar.recent.mute") })));
+    lines.extend(helpers.as_ref().map(|(_, view)| {
+        let name = t!("navigation.setting.subagents.title");
+        let (label, glyph) =
+            if view.folded() { (t!("navigation.section.expand", name = name), &FOLD_OPEN) } else { (t!("navigation.section.collapse", name = name), &FOLD_SHUT) };
+        Line::Item(RowItem::new("helpers", label, glyph))
+    }));
     if archive_action == ArchiveAction::ShowAgain {
-        menu = menu.item(Item::new("unhide", t!("sidebar.recent.unhide")));
+        lines.push(Line::Item(RowItem::new("unhide", t!("sidebar.recent.unhide"), &EYE)));
     }
-    if !archived {
-        menu = menu.submenu("hide", t!("rune.navigation.rowAction.hide"), hide_menu(t!("rune.navigation.rowAction.hide"), false));
+    lines.push(Line::Rule);
+    if !pinned && !archived && !id.is_empty() {
+        lines.push(Line::Item(RowItem::new("sec:add", t!("rune.sections.addTo"), &row_menu::FOLDER).list(&crate::view::sidebar::sections::session_add_to(s, uid))));
     }
-    menu = menu.item(Item::new("delete", format!("{}\u{2026}", t!("common.delete"))).danger(true));
+    if let Some(crate::session_menu::Line::Sub { id: sid, title, menu: sub }) = copy_sub {
+        lines.push(Line::Item(RowItem::new(sid, title, &row_menu::COPY).list(&sub)));
+    }
+    lines.push(Line::Item(RowItem::new("export", format!("{}\u{2026}", t!("common.export")), &row_menu::EXPORT).enabled(!s.exporting(server, id))));
+    lines.push(Line::Rule);
+    lines.push(Line::Item(RowItem::new("delete", t!("common.delete"), &row_menu::DELETE)));
+    // The menu hangs from the row wherever the row was pressed, as the board draws it: both ways
+    // here (a press on the row, a forced screen's stage) have the row on screen.
+    let row = format!("nav-row-{uid}");
     let (srv, sid, suid) = (server.clone(), id.to_owned(), uid.to_owned());
     s.kernel.slots.get_mut(&crate::session_menu::MENUS).on = Some(target.clone());
-    tx.instant();
-    popup::open(s, menu, press, tx, move |s: &mut App, picked, tx| {
+    row_menu::open(s, lines, row, tx, move |s: &mut App, picked, tx| {
         s.kernel.slots.get_mut(&crate::session_menu::MENUS).on = None;
         tx.instant();
         let Some(picked) = picked else { return };
@@ -324,6 +363,11 @@ pub(super) fn open_session_menu(
                 !muted,
             ),
             "unhide" => super::hide::unhide(s, &srv, &sid),
+            "helpers" => {
+                if let Some((key, view)) = &helpers {
+                    super::subagents::set(s, key, view.step(SubagentAction::ToggleBranch));
+                }
+            }
             hide if apply_hide(s, &srv, &sid, activity, hide, tx) => {}
             section if section.starts_with("sec:") && crate::view::sidebar::sections::run_session_menu(s, &suid, section, tx) => {}
             "delete" => s.ask_delete_on(&srv, &sid),

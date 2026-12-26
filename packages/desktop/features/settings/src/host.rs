@@ -11,7 +11,7 @@ mod dto;
 
 pub use config::{SettingsConfig, build_channel, build_version, configure};
 pub use dto::{
-    AboutInfo, CommandItem, HttpServer, PluginPageMeta, PluginSearchItem, PluginServerInfo,
+    AboutInfo, CommandItem, HttpServer, PlatformRow, PluginPageMeta, PluginSearchItem, PluginServerInfo,
     ProviderRow, ServerEntry, ServerKind,
 };
 
@@ -39,6 +39,28 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn settings_pages(&self) -> &pages::State;
     fn settings_pages_mut(&mut self) -> &mut pages::State;
 
+    /// Whether the sidebar lists sessions now: the Sessions in the sidebar choice, or, while nobody
+    /// has chosen, whether the profile has any session.
+    fn sessions_in_sidebar(&self) -> bool {
+        self.settings().sessions_sidebar.shown(false)
+    }
+    /// setprefs: whether this run draws a design board (`--openwork-screen`), whose lists show
+    /// the board's sample and whose controls change nothing.
+    fn board_sample(&self) -> bool {
+        false
+    }
+    /// setprefs: Preferences › Permissions, the composer's permission modes as `(id, label)`,
+    /// the one a new profile starts in first and named as the default.
+    fn permission_modes(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// setprefs: the id of the permission mode in force, one of [`Self::permission_modes`].
+    fn permission_mode(&self) -> &str {
+        ""
+    }
+    /// setprefs: makes the mode `id` the one in force, saved as the composer saves it.
+    fn set_permission_mode(&mut self, _id: &str) {}
+
     /// Whether this window may issue mutating requests to the server.
     fn can_write(&self) -> bool {
         false
@@ -58,6 +80,12 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     /// The folder the window's server was started in (`GET /api/location`), once it's known.
     fn server_directory(&self) -> Option<&str> {
         None
+    }
+    // setextfix: Folders, Worktrees and Extensions print a folder from its server's real home.
+    /// `dir` with `server`'s home folder shown as `~`, as the app knows that home (this machine's,
+    /// or the one that server reported); else the folder as it is.
+    fn home_short(&self, _server: &ServerKey, dir: &str) -> String {
+        dir.to_owned()
     }
     /// Raw user zoom level (without `appearance.fontSize` scale), for Settings › Appearance › Zoom.
     fn zoom_level(&self) -> f32 {
@@ -241,6 +269,19 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
         Vec::new()
     }
     fn open_connect(&mut self, _provider: Option<&str>, _from_settings: bool, _tx: &mut Tx) {}
+    /// The platforms a plugin lists on Platforms (`Layout.SetPlatforms`), in its order. None
+    /// while no plugin lists any: the page then shows the server's own providers.
+    fn platform_rows(&self) -> Option<Vec<PlatformRow>> {
+        None
+    }
+    /// Whether a plugin lists platforms, without building the rows.
+    fn has_platform_rows(&self) -> bool {
+        false
+    }
+    /// Runs the plugin command a platform row names; false when no plugin answers to it.
+    fn run_platform_command(&mut self, _command: &str, _tx: &mut Tx) -> bool {
+        false
+    }
     fn models(&self) -> &[Model] {
         &[]
     }

@@ -22,14 +22,16 @@ pub struct Demo {
     paused: Option<(i64, Vec<demo_script::Event>)>,
 }
 
-/// `--scene demo`: the run never reads or writes Kit's server (`App::load`).
+/// `--scene demo`, or a forced screen (`--openwork-screen`, whatever it names): the run never
+/// reads or writes Kit's server (`App::load`), and nothing of it is saved.
 pub fn requested() -> bool {
-    crate::arg("--scene").as_deref() == Some("demo")
+    crate::arg("--scene").as_deref() == Some("demo") || super::camp_screens::forced()
 }
 
 /// The scene: a fresh session in the fixture's first project, and the script queued from now.
 pub fn start(s: &mut App) {
-    if !matches!(*s.source, crate::Source::Fixture) {
+    // A forced screen stands still: no scripted turn, nothing typed.
+    if !matches!(*s.source, crate::Source::Fixture) || super::camp_screens::forced() {
         return;
     }
     // A send in the fixture answers with its canned reply; the script is the reply here.
@@ -125,6 +127,7 @@ pub fn apply(s: &mut App, ty: &str, data: &Value, tx: &mut Tx) {
                 });
             }
         }
+        super::camp_screens::STAGE_EVENT => super::camp_screens::apply(s, data, tx),
         "demo.pick" => {
             let key = KeyEvent { key: Key::Text(data["key"].as_str().unwrap_or("1").into()), mods: Mods::default() };
             s.question_key(&key, tx);

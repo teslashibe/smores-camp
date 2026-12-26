@@ -290,7 +290,7 @@ fn build_item_opt(
         // `ServerLabel`'s `gap-1`: 4 from the name.
         Some(hint) => o.after(
             rune::el::text_fmt(format_args!("· {hint}"))
-                .font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04))
+                .font(TextStyle::new(13.0, 400.0).lh(16.0))
                 .color(p.muted)
                 .ml(4.0 - MENU.gap),
         ),
@@ -300,7 +300,7 @@ fn build_item_opt(
     let o = match &i.note {
         Some(note) => o.after(el().grow(1.0)).after(
             text(note.clone())
-                .font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04))
+                .font(TextStyle::new(13.0, 400.0).lh(16.0))
                 .color(p.faint),
         ),
         None => o,
@@ -383,7 +383,7 @@ fn build_sub_opt(p: &Pal, sub: &Sub, is_lit: bool) -> Opt {
     let o = match &sub.note {
         Some(note) => o.after(el().grow(1.0)).after(
             text(note.clone())
-                .font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04))
+                .font(TextStyle::new(13.0, 400.0).lh(16.0))
                 .color(p.muted),
         ),
         None => o,

@@ -4,7 +4,7 @@
   "action.checking": "ޗެކް ކުރަމުން…",
   "action.downloading": "ޑައުންލޯޑް ކުރަމުން…",
   "action.installRestart": "އިންސްޓޯލްކޮށް އަލުން ސްޓާޓްކުރުން",
-  "action.download": "OpenCode ޑައުންލޯޑް ކުރަން",
+  "action.download": "Camp ޑައުންލޯޑް ކުރަން",
   "action.installing": "އިންސްޓޯލް ކުރަމުން…",
   "toast.installed.description": "ވަރޝަން ⁨{{version}}⁩ އިންސްޓޯލްކުރެވިއްޖެއެވެ. ދެން OpenCode ހުޅުވާ ފަހަރަކު އެ ހިނގާނެއެވެ.",
   "toast.latest.title": "ޔޫ އާ އަޕް ޓު ޑޭޓް",

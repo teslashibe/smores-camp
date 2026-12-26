@@ -6,6 +6,7 @@ use opencode_ui::palette::Pal;
 use rune::{Color, El, TextStyle, row, text};
 
 use super::items::SUB_META;
+use crate::view::sidebar::camp;
 use crate::view::sidebar::section_head::fade;
 
 /// The gap between a two-line row's lines: 3 pt more than the review's mocks, so the lines read apart.
@@ -70,13 +71,23 @@ impl Design {
         !matches!(self, Self::Plain | Self::Time)
     }
 
+    /// A row's height: the design's 32.
+    pub(crate) fn height(self) -> f32 {
+        self.height_at(0)
+    }
+
+    /// A row's height at `depth`: the design's 32, or 28 for a helper under its parent.
+    pub(crate) fn height_at(self, depth: usize) -> f32 {
+        match depth {
+            _ if self.two_line() => TWO_LINE_H,
+            0 => camp::ROW_H,
+            _ => camp::CHILD_H,
+        }
+    }
+
     /// The age to show in the end slot, which it takes only when there's no status in it.
     pub(crate) fn slot_age(self, age: Option<&str>, has_status: bool) -> Option<&str> {
         age.filter(|_| self == Self::Time && !has_status)
-    }
-
-    pub(crate) fn height(self) -> f32 {
-        if self.two_line() { TWO_LINE_H } else { 28.0 }
     }
 
     /// Whether the project's 16 pt tile leads the row: whenever its name isn't shown.
@@ -105,7 +116,7 @@ impl Design {
     }
 
     pub(super) fn gap(self) -> f32 {
-        8.0
+        camp::ROW_PART_GAP
     }
 
     /// The row's second line, left-aligned: "server / project" (or whichever is shown), with the
@@ -148,6 +159,17 @@ pub(crate) fn slot_age_el(age: &str, slot_w: f32, color: Color) -> El {
 /// The age's width in the end slot.
 pub(crate) fn slot_age_width(age: &str) -> f32 {
     rune::text::measure(age, &[], TIME, None).0.ceil()
+}
+
+/// What a sessions-list row says before its mark (`.m`): its age, how many helpers run, a
+/// helper's state.
+pub(super) fn end_text_el(label: &str, font: TextStyle, color: Color) -> El {
+    text(label.to_owned()).key("age").font(font).color(color).a11y_hidden()
+}
+
+/// That text's width.
+pub(super) fn end_text_width(label: &str, font: TextStyle) -> f32 {
+    rune::text::measure(label, &[], font, None).0.ceil()
 }
 
 fn meta_text(s: &str, color: Color) -> El {

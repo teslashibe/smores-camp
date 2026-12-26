@@ -719,7 +719,7 @@ fn excerpt_card_frame(p: &Pal, bytes: usize, save_btn: Option<El>, body_el: El) 
 }
 
 fn output_view_opt<S: TimelineHost>(p: &Pal, session: &str, id: Option<&str>, raw: &str, shared: Option<Arc<str>>, shell: bool) -> El {
-    let (font, ink, lh) = if shell { (TOOL_CODE, p.muted, 20.0) } else { (crate::style::MD, p.text, 22.4) };
+    let (font, ink, lh) = if shell { (TOOL_CODE, p.muted, 20.0) } else { (crate::style::MD, p.text, 24.0) };
     match Excerpt::new(raw) {
         Excerpt::Whole(t) => log::visible_shared::<S>(p, t, shared, font, ink, shell, lh),
         Excerpt::Ends { first, last, bytes } => {

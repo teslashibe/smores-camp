@@ -505,6 +505,13 @@ pub(crate) fn view_impl(app: &App, p: &Pal, args: crate::files::split::FileTreeA
     if args.workspace {
         return workspace(app, p, &args.sid, args.narrow, args.width, args.kinds, args.selected, &args.filter, args.pick);
     }
+    // The Camp look draws the board's rows (`tree_board.rs`).
+    if p.look.is_some() {
+        if args.filter.is_empty() {
+            return super::tree_board::change_tree(app, p, &args.sid, args.kinds, args.selected, args.pick);
+        }
+        return super::tree_board::filtered(app, p, &args.sid, &args.filter, args.kinds, args.selected, args.pick);
+    }
     if args.filter.is_empty() {
         change_tree(app, p, &args.sid, args.kinds, args.selected, args.pick)
     } else {
@@ -611,7 +618,7 @@ fn letter(p: &Pal, kind: &str) -> Option<El> {
     Some(chrome::change_letter(p, status))
 }
 
-fn picked(row: El, pick: &Option<crate::files::split::TreePickAttach>, path: &str) -> El {
+pub(super) fn picked(row: El, pick: &Option<crate::files::split::TreePickAttach>, path: &str) -> El {
     match pick {
         Some(attach) => attach(row, path.to_owned()),
         None => row,
@@ -686,7 +693,7 @@ fn change_tree(app: &App, p: &Pal, sid: &str, kinds: Rc<HashMap<String, String>>
 }
 
 /// The change tree's Right, Left, PageUp and PageDown, as the Files tree's (`files::view::tree_key`).
-fn change_tree_key(s: &mut App, sid: &str, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+pub(super) fn change_tree_key(s: &mut App, sid: &str, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if ev.mods != rune::Mods::default() { return false; }
     if matches!(ev.key, rune::Key::PageUp | rune::Key::PageDown)
         && tx.focused().is_some_and(|k| k.starts_with("rt:"))

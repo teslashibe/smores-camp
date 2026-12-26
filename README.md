@@ -4,7 +4,7 @@ Run AI coding sessions on your Mac or Windows PC and pick them up on your phone
 
 **[Download for Mac or Windows](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/openwork/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
-Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Get started for free** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
+Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Try for free** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
 
 ![Camp showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
 
@@ -17,7 +17,7 @@ Open a project and ask an assistant to reproduce a bug. While it works, start an
 Drag related sessions into a folder. To switch between the sidebar and tabs, press **Shift+Command+B** on Mac or **Ctrl+Shift+B** on Windows.
 
 <p align="center">
-  <img src="docs/openwork/welcome.webp" width="49%" alt="Camp’s winter campsite in dark mode with the Get started for free button">
+  <img src="docs/openwork/welcome.webp" width="49%" alt="Camp’s winter campsite in dark mode with the Try for free button">
   <img src="docs/openwork/providers.webp" width="49%" alt="Choosing a model provider during setup in light mode">
 </p>
 

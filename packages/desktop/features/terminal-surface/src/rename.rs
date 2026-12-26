@@ -15,7 +15,6 @@ use opencode_kit::persistent_pty::PersistentPtyInfo;
 use rune::machine::{Attempt, Effects, Seq};
 use rune::{El, Key, KeyEvent, PointerPress, TextEdit, Tx};
 use opencode_ui::palette::Pal;
-use opencode_ui::style::UI;
 use rustc_hash::FxHashMap;
 
 use crate::{ContextMenuEntry, ContextMenuSpec, TerminalJob, TerminalSurfaceHost, ops, panel_key, persist};
@@ -238,7 +237,8 @@ pub fn field<H: TerminalSurfaceHost + 'static>(s: &H, p: &Pal, id: &str) -> Opti
 }
 
 fn field_shell(p: &Pal, edit: &TextEdit, spellcheck: bool) -> El {
-    opencode_ui::style::field(edit, UI)
+    // In the title's own style, so the name stays put as the field opens over it.
+    opencode_ui::style::field(edit, crate::TAB_UI)
         .key("terminal-rename")
         .label_static(t!("common.rename"))
         .spellcheck(spellcheck)

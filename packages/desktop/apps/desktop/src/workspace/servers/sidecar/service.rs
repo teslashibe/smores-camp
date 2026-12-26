@@ -83,11 +83,13 @@ pub(super) const QUIT_TIMING: EnsureTiming = EnsureTiming {
     ..DEFAULT_TIMING
 };
 
-/// User-facing retry notice emitted when `ensure` loops on a competing or restarting service.
+/// User-facing notice emitted when `ensure` loops on a competing or restarting service, or gives
+/// up because another program holds the service's port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RetryNotice {
     Competing,
     Startup { attempt: u32 },
+    PortTaken { port: u16 },
 }
 
 pub(super) const ERR_TIMED_OUT: &str = "Timed out waiting for the background service to start";
@@ -495,6 +497,16 @@ fn contender_failure(status: ExitStatus, stderr: &str) -> String {
     if stderr.is_empty() { message } else { format!("{message}\n{stderr}") }
 }
 
+/// The port a contender's `failure` says another program holds: the CLI's "Managed service port
+/// 49374 on 127.0.0.1 is already in use by …" (`packages/cli/src/server-process.ts`).
+fn port_taken(failure: &str) -> Option<u16> {
+    let line = failure.split("Managed service port ").nth(1)?.lines().next()?;
+    if !line.contains(" is already in use") {
+        return None;
+    }
+    line.split_whitespace().next()?.parse().ok()
+}
+
 /// Whether a repeated spawn/replace loop inside one `ensure` call has already been surfaced to the UI.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RetryReport {
@@ -693,6 +705,9 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
                     let adopted_existing = !pool.owns_pid(svc.info.pid);
                     return Ok(Discovered { endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
                 }
+                if let Some(port) = port_taken(&failed) {
+                    (opts.on_retry)(RetryNotice::PortTaken { port });
+                }
                 return Err(failed);
             }
             // Match service-contender.ts:100-108: give a live booting registration one spawn
@@ -706,7 +721,9 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
                     eprintln!("opencode-rune: starting local OpenCode background service (pid {})", contender.pid);
                 } else {
                     eprintln!("opencode-rune: retrying local OpenCode background service start (attempt #{spawns}, pid {})", contender.pid);
-                    if reported == RetryReport::Quiet {
+                    // A contender started beside one still booting is no retry: a loaded machine
+                    // starts slowly, and a port another program holds fails both (`PortTaken`).
+                    if reported == RetryReport::Quiet && !pool.has_contenders() {
                         reported = RetryReport::Reported;
                         (opts.on_retry)(RetryNotice::Startup { attempt: spawns });
                     }

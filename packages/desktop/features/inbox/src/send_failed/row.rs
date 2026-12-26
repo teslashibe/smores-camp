@@ -48,6 +48,7 @@ fn serialize_prompt_with_blobs(
         agent,
         model,
         secrets,
+        session_permissions,
     } = p;
     let mut out = Vec::with_capacity(text.len().saturating_add(256));
     out.push(b'{');
@@ -114,6 +115,11 @@ fn serialize_prompt_with_blobs(
     if !secrets.is_empty() {
         push_key(&mut out, &mut first, "secrets");
         serde_json::to_writer(&mut out, secrets)?;
+    }
+    // The rules the prompt gives its session, so a send replayed after a restart keeps them.
+    if let Some(rules) = session_permissions {
+        push_key(&mut out, &mut first, "session_permissions");
+        serde_json::to_writer(&mut out, rules)?;
     }
     out.push(b'}');
     Ok(String::from_utf8(out).unwrap_or_else(|_| "null".into()))

@@ -1,0 +1,33 @@
+{
+ "sessions": [
+  {
+   "id": "ses_camp0030aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "openrouter/free",
+    "providerID": "openrouter"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792658980000,
+    "updated": 1792659280000,
+    "idle": 1792659280000,
+    "viewed": 1792659280000
+   },
+   "title": "Camp leader",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  }
+ ]
+}

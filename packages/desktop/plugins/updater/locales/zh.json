@@ -4,7 +4,7 @@
   "action.checking": "正在检查…",
   "action.downloading": "正在下载…",
   "action.installRestart": "安装并重启",
-  "action.download": "下载 OpenCode",
+  "action.download": "下载 Camp",
   "action.installing": "正在安装…",
   "toast.installed.description": "已安装版本 {{version}}。下次打开 OpenCode 时将运行此版本。",
   "toast.latest.title": "已是最新版本",

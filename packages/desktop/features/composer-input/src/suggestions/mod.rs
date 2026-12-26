@@ -412,6 +412,7 @@ impl SmallStr {
 
 /// The composer's text changed by typing (`input.changed`).
 pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
+    let listed = ListIdentity::of(host);
     let is_context_open = matches!(host.suggest().state, Popover::Context(_));
     let (context_match, command, directory) = {
         let composer = host.composer();
@@ -463,6 +464,21 @@ pub fn suggest_input(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
         },
         tx,
     );
+    list_from_top(host, listed.as_ref(), tx);
+}
+
+/// A new query lights the first row of the `/` or `@` list, so the list scrolls back to its top:
+/// a list scrolled down for the last query would otherwise keep the lit row out of sight.
+fn list_from_top(host: &dyn SuggestionsHost, listed: Option<&ListIdentity>, tx: &mut Tx) {
+    if listed.is_some_and(|before| before.matches(host)) {
+        return;
+    }
+    let scroll = match host.suggest().state {
+        Popover::Context(_) => "mentions-scroll",
+        Popover::CommandInline(_) | Popover::CommandMenu(_) => "commands-scroll",
+        _ => return,
+    };
+    tx.scroll_to_instant(scroll, 0.0, 0.0);
 }
 
 /// The command and typed argument when the draft is `/name rest` and `name` completes as a
@@ -680,8 +696,10 @@ pub fn suggest_edited(host: &mut dyn SuggestionsHost) {
 
 /// The search field of the commands menu or the history list changed (`popover.query`).
 pub fn suggest_query(host: &mut dyn SuggestionsHost, tx: &mut Tx) {
+    let listed = ListIdentity::of(host);
     let query = SmallStr::new(&host.suggest().search.text);
     suggest(host, Event::Query(query.as_str()), tx);
+    list_from_top(host, listed.as_ref(), tx);
 }
 
 /// The pointer moved over a row (`popover.active`); a stale row isn't offered.

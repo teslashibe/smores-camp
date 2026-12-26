@@ -388,10 +388,11 @@ fn coalescing_waker(handle: rune::AppHandle<App>, poll: fn(&mut App, &mut Tx) ->
     })
 }
 
-/// Coalesce a burst into one quiet poll. An ordinary window wake requests a drawable even
-/// when the batch only updated a background session; a timer lets Rune skip that present.
+/// Drain a burst in one queued update, presenting only when the poll changes the view.
+/// A timer alone can stay in the pending transaction while the window is resting, leaving
+/// received events unapplied until an unrelated input produces a frame.
 pub fn inbox_waker(handle: rune::AppHandle<App>) -> rune::Waker {
-    coalescing_waker(handle, |_, tx| { tx.wake_after(Duration::ZERO); false })
+    coalescing_waker(handle, |s, tx| crate::tick::poll(s, tx.clock(), tx))
 }
 
 /// What the browser engine's messages wake: a quiet poll that reads them and steps the agent's

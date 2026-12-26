@@ -1,7 +1,7 @@
 //! Settings › About › Third-party notices (`settings/about/notices/dialog.tsx`): an x-large
-//! scrollable dialog listing OpenCode (Rune)'s bundled third-party notices, clickable upstream
-//! repository links, verbatim notices, and collapsible full license texts parsed from the
-//! repository's `THIRD_PARTY_NOTICES.md`.
+//! scrollable dialog that opens on OpenCode's credits and licence ([`super::credits`]), then lists
+//! OpenCode (Rune)'s bundled third-party notices, clickable upstream repository links, verbatim
+//! notices, and collapsible full license texts parsed from the repository's `THIRD_PARTY_NOTICES.md`.
 
 use std::collections::BTreeSet;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,13 +18,13 @@ use rune::{Cursor, Cx, El, Link, LinkPaint, Span, TextStyle, Tx, col, row, rule,
 use crate::ABOUT_NOTICES_OVERLAY_ID;
 use crate::host::SettingsHost;
 
-const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
-const DESC: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const HEADING: TextStyle = TextStyle::new(13.0, 540.0).lh(20.0).tracking(-0.04);
-const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const COMPACT: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-const META: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const PRE: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0).mono();
+const TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
+const DESC: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const HEADING: TextStyle = TextStyle::new(13.0, 540.0).lh(20.0);
+const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const COMPACT: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+const META: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const PRE: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).mono();
 
 #[cfg(not(target_arch = "wasm32"))]
 const RAW_NOTICES: &str = include_str!("../../../../../THIRD_PARTY_NOTICES.md");
@@ -49,6 +49,9 @@ pub fn open(host: &mut dyn SettingsHost, tx: &mut Tx) {
     let was_open = host.settings_pages().about_notices.open;
     host.settings_pages_mut().about_notices.open = true;
     if !was_open {
+        // The credits' wordmark scrambles as it shows, as it did on the page.
+        let now = host.clock();
+        host.settings_pages_mut().wordmark.activate(true, now);
         host.on_overlay_opened(ABOUT_NOTICES_OVERLAY_ID, Some(TRIGGER_KEY.to_owned()));
     }
 }
@@ -263,22 +266,16 @@ pub fn dialog<H: SettingsHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> 
     if !st.open {
         return Vec::new();
     }
-    let mut list = col().key("settings-notices").w_full().px(20.0).pb(20.0).gap(20.0);
+    let mut list = col().key("settings-notices").w_full().px(20.0).pb(20.0).gap(20.0).child(super::credits::view::<H>(s, p, &st.expanded));
     #[cfg(not(target_arch = "wasm32"))]
     for (idx, sec) in sections().iter().enumerate() {
-        if idx > 0 {
-            list = list.child(rule(0.5, p.border));
-        }
-        list = list.child(render_section::<H>(p, idx, sec, &st.expanded));
+        list = list.child(rule(0.5, p.border)).child(render_section::<H>(p, idx, sec, &st.expanded));
     }
     #[cfg(target_arch = "wasm32")]
     match web::snapshot(s.waker()) {
         web::Snapshot::Ready(secs) => {
             for (idx, sec) in secs.iter().enumerate() {
-                if idx > 0 {
-                    list = list.child(rule(0.5, p.border));
-                }
-                list = list.child(render_section::<H>(p, idx, sec, &st.expanded));
+                list = list.child(rule(0.5, p.border)).child(render_section::<H>(p, idx, sec, &st.expanded));
             }
         }
         web::Snapshot::Loading => {
@@ -410,7 +407,8 @@ fn render_entry<H: SettingsHost + 'static>(
     entry
 }
 
-fn render_disclosure<H: SettingsHost + 'static>(p: &Pal, id: usize, title: &str, body: &str, open: bool) -> El {
+/// A folded licence text: its title as a button, the text under it while `open`.
+pub(super) fn render_disclosure<H: SettingsHost + 'static>(p: &Pal, id: usize, title: &str, body: &str, open: bool) -> El {
     let glyph = if open { "▾ " } else { "▸ " };
     let label = [glyph, title].concat();
     let summary = with_u64_key("notice-disclosure-", id as u64, |k| row().key(k))

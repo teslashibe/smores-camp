@@ -16,7 +16,7 @@ mod diff_cache;
 pub mod error;
 mod execute;
 pub(crate) mod fallback;
-mod files;
+pub(crate) mod files;
 mod lists;
 mod log;
 pub mod media;

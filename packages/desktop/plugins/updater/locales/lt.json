@@ -4,7 +4,7 @@
   "action.checking": "Tikrinama…",
   "action.downloading": "Atsisiunčiama…",
   "action.installRestart": "Įdiekite ir paleiskite iš naujo",
-  "action.download": "Atsisiųsti „OpenCode“",
+  "action.download": "Atsisiųsti „Camp“",
   "action.installing": "Diegiama…",
   "toast.installed.description": "Versija {{version}} įdiegta. Ji bus paleista kitą kartą atidarius „OpenCode“.",
   "toast.latest.title": "Jūs esate atnaujintas",

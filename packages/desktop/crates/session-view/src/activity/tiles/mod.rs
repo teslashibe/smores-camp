@@ -25,7 +25,7 @@ pub const ROW_H: f32 = 28.0;
 pub const TILE_GAP: f32 = 8.0;
 /// Vertical inset from `ROW_H` to the `22 pt` squircle tile's top and bottom edges (`(28 - 22) / 2`).
 pub const TILE_INSET: f32 = (ROW_H - SIZE) / 2.0;
-pub const CODE_LINE: TextStyle = TextStyle::new(13.0, 440.0).mono().lh(16.0).tracking(-0.04);
+pub const CODE_LINE: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(16.0);
 
 pub(super) const SIZE: f32 = 22.0;
 const GLYPH: f32 = 14.0;

@@ -33,13 +33,13 @@ pub const KEY_IS_OPEN: Key = Key::new("IsOpen");
 
 /// Typed host implementation trait for `Popover`.
 pub trait Service: 'static {
-    /// Opens a popover beside an element, closing any other of this plugin's.
-    fn open(&self, ctx: &mut HostCtx<'_>, spec: spec::PopoverOpenSpec) -> JsResult<()>;
+    /// Opens a popover beside an element, closing any other of this plugin's. Answers `true`. With `surface: "tip"` it opens a tip, closing this plugin's other tip and no popover. A tip answers `false` and draws nothing when the plugin has no popover of that id, or when its target was not on screen at the last draw: one of the app's own targets, or a key a plugin asked about before. A key asked about for the first time answers `true`: if it then proves not to be on screen, the tip never draws and its `onClose("target")` says so.
+    fn open(&self, ctx: &mut HostCtx<'_>, spec: spec::PopoverOpenSpec) -> JsResult<bool>;
     /// Opens it, or closes it when it is open.
     fn toggle(&self, ctx: &mut HostCtx<'_>, spec: spec::PopoverOpenSpec) -> JsResult<()>;
-    /// Closes this plugin's open popover.
-    fn close(&self, ctx: &mut HostCtx<'_>) -> JsResult<()>;
-    /// Whether a popover is open.
+    /// Closes this plugin's open popover and leaves its tip open. With the id of an open tip, closes that tip and nothing else.
+    fn close(&self, ctx: &mut HostCtx<'_>, id: Option<String>) -> JsResult<()>;
+    /// Whether a popover or a tip is open.
     fn is_open(&self, ctx: &mut HostCtx<'_>, id: String) -> JsResult<bool>;
 }
 
@@ -57,8 +57,9 @@ pub fn register<S: Service>(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half, s
         Ok(svc_1.toggle(ctx, p0)?.encode_val(ctx))
     });
     let svc_2 = Rc::clone(&svc);
-    method(ctx, obj, KEY_CLOSE.as_str(), move |ctx, _args| {
-        Ok(svc_2.close(ctx)?.encode_val(ctx))
+    method(ctx, obj, KEY_CLOSE.as_str(), move |ctx, args| {
+        let p0 = arg_opt_str(ctx, args, 0)?;
+        Ok(svc_2.close(ctx, p0)?.encode_val(ctx))
     });
     method(ctx, obj, KEY_IS_OPEN.as_str(), move |ctx, args| {
         let p0 = arg_str(ctx, args, 0)?;

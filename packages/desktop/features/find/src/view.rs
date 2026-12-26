@@ -17,9 +17,9 @@ use crate::preview::{self, MAX_MARKERS, PreviewEvent, Zone, bucket_of, build_car
 const PREVIEW_W: f32 = 336.0;
 const RAIL_W: f32 = 24.0;
 const RAIL_PAD_Y: f32 = 6.0;
-const PROMPT_FONT: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
-const ROLE_FONT: TextStyle = TextStyle::new(11.0, 530.0).lh(16.0);
-const SNIPPET_FONT: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0);
+const PROMPT_FONT: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+const ROLE_FONT: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0);
+const SNIPPET_FONT: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
 
 /// The session header's Find bar (`TimelineSearchBar`).
 pub fn bar<H: FindHost + 'static>(s: &H, p: &Pal) -> Option<El> {
@@ -145,7 +145,7 @@ pub fn preview_overlay<H: FindHost + 'static>(s: &H, p: &Pal) -> Option<El> {
     let spans: Vec<Span> = card
         .marks
         .into_iter()
-        .map(|r| Span::new(r.start, r.end).bg(p.accent, 2.0).color(p.bg_deep).weight(530.0))
+        .map(|r| Span::new(r.start, r.end).bg(p.accent, 2.0).color(p.bg_deep).weight(500.0))
         .collect();
     let snippet = rich(card.snippet, spans)
         .key("find-preview-snippet")

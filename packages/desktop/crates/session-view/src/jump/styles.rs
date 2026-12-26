@@ -145,7 +145,7 @@ static CHEVRON_DOWN_TAB: Icon = Icon {
     body: r#"<path d="M2.75 4.55L6 7.8L9.25 4.55" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
 
-const LATEST_PILL_FONT: TextStyle = TextStyle::new(12.0, 510.0).lh(16.0).tracking(-0.01);
+const LATEST_PILL_FONT: TextStyle = TextStyle::new(12.0, 510.0).lh(16.0);
 
 fn live_halo_cycle() -> Cycle {
     static STOPS: OnceLock<&'static [(f32, f32)]> = OnceLock::new();

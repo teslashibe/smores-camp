@@ -46,4 +46,4 @@ pub(crate) fn slash(p: &Pal, gap: f32) -> El {
         .mr((gap - 0.5).max(0.0) - 0.34)
 }
 
-const SLASH: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+const SLASH: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);

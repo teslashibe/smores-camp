@@ -11,9 +11,9 @@ use rune_theme_opencode::icons as ic;
 
 use super::{AutomationsHost, detail, list, parts, source};
 
-const SIDEBAR_TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
-const EMPTY_TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
-const EMPTY_DESC: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+const SIDEBAR_TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+const EMPTY_TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
+const EMPTY_DESC: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 pub fn page<H: AutomationsHost + 'static>(s: &H, p: &Pal, panel_sz: [f32; 2]) -> El {
     let proj = source::projection(s);

@@ -320,6 +320,12 @@ fn run_search(host: &mut dyn MentionsHost, effects: &mut dyn Iterator<Item = sea
                             (server_key, directory, attempt, found)
                         });
                     }
+                    search::FileRoot::Workspace if query.is_empty() => {
+                        host.mentions_mut().files_fetch.request((), move |()| async move {
+                            let found = list_folder(&server, &directory).await;
+                            (server_key, directory, attempt, found)
+                        });
+                    }
                     search::FileRoot::Workspace => {
                         host.mentions_mut().files_fetch.request(query, move |query| async move {
                             let found = opencode_kit::servers::fs::find_paths(&server, &directory, &query, false, None).await.ok();
@@ -661,6 +667,25 @@ fn direct_reference_child<'a>(
         return None;
     }
     Some((direct, rel))
+}
+
+/// What a bare `@` lists: the folder's own entries as `/api/fs/list` gives them, a folder with `/`
+/// after its name, dot entries left out, at most [`crate::LIST_LIMIT`]. `None` when the folder
+/// can't be read.
+async fn list_folder(server: &Server, directory: &str) -> Option<Vec<String>> {
+    let windows = opencode_kit::path::windows(directory);
+    let entries = opencode_kit::servers::fs::list_entries(server, directory, "").await.ok()??;
+    let mut paths = Vec::new();
+    for (raw, is_dir) in entries {
+        let absolute = resolve_listed_path(directory, &raw, windows);
+        let name = if windows { opencode_kit::path::strip_dir(&absolute, directory) } else { strip_posix_dir(&absolute, directory) };
+        let Some(name) = name.filter(|n| !n.starts_with('.') && !n.contains(['/', '\\'])) else { continue };
+        paths.push(if is_dir { [name, "/"].concat() } else { name.to_owned() });
+        if paths.len() >= crate::LIST_LIMIT {
+            break;
+        }
+    }
+    Some(paths)
 }
 
 /// Lists entries inside a referenced directory by walking actual directory entries via raw

@@ -200,6 +200,10 @@ pub fn user_bubble<S: TimelineHost>(
     position: PromptPosition,
     quotes: Option<El>,
 ) -> El {
+    // A scheduled run's prompt reads as the time it ran, never as a bubble (`call_row`).
+    if let Some(note) = crate::activity::call_row::run_note(s, p, id, body) {
+        return rune::col().w_full().pt(place.top).child(note);
+    }
     let pending = position != PromptPosition::Delivered;
     let Place {
         above,
@@ -336,16 +340,16 @@ pub fn user_bubble<S: TimelineHost>(
     }
     // A run's bubbles share one footer, under its last one, shown while any of them is hovered.
     let assistive = s.assistive();
-    let (hover, compact, turn) = s.with_transcript(session, |t| {
-        let (end, compact) = prompt_run(t, id).unwrap_or((id, false));
+    let (hover, turn) = s.with_transcript(session, |t| {
+        let (end, _) = prompt_run(t, id).unwrap_or((id, false));
         let turn = assistive.then(|| t.hot_index_of(id).map(|i| super::turn_of::message_turn(t, i))).flatten();
-        (prompt_hover(end), compact, turn)
-    }).unwrap_or_else(|| (prompt_hover(id), false, None));
+        (prompt_hover(end), turn)
+    }).unwrap_or_else(|| (prompt_hover(id), None));
     let face = face.hover_group_shared(hover.clone());
     let footer = (!below).then(|| {
         let copy = has_body.then(|| copy_prompt_button(s, p, id, body, turn));
         let actions = s.user_actions(p, session, id);
-        ui::prompt_footer(p, copy, actions, sent_label(id, s.now_minute_ms()), hover, open, compact)
+        ui::prompt_footer(p, copy, actions, sent_label(id, s.now_minute_ms()), hover, open)
     });
     ui::wrap_bubble_row(face, status, footer.flatten(), over, moving_fold, definite_width)
 }
@@ -440,7 +444,7 @@ fn has_rtl(s: &str) -> bool {
 pub const REPLY_HOVER: &str = "reply-hover";
 
 /// The footer's "Model · 1s" (`text-part-meta`): 12/18 at weight 440 in `text-faint`.
-pub(super) const META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05);
+pub(super) const META: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
 
 fn is_non_empty_text(p: &Part) -> bool {
     matches!(p, Part::Text { text } if !text.is_blank())
@@ -512,12 +516,9 @@ pub fn settled_hover(id: &str) -> String {
 /// (`session-timeline-row.tsx`'s `latestCopyTurn`, anomalyco/opencode#64640): computed once per
 /// timeline build by walking backwards from the last non-live message, so each row check is `O(1)`
 /// even in a 10,000-message session.
-pub fn latest_copy_message<S: TimelineHost>(s: &S, t: &Transcript) -> Option<usize> {
-    t.latest_copy_message(
-        s.session_revert(&t.session),
-        s.run_state(&t.session).is_running(),
-    )
-}
+///
+/// Camp keeps no Copy at rest under any reply: the latest one shows it on hover like the rest.
+pub fn latest_copy_message<S: TimelineHost>(_s: &S, _t: &Transcript) -> Option<usize> { None }
 
 pub(super) fn rest_trim() {
     ui::rest_trim();

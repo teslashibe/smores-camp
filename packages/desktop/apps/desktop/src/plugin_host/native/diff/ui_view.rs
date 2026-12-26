@@ -51,6 +51,10 @@ pub fn view(a: &mut NodeArgs) -> Result<El, String> {
 pub(crate) fn view_impl(app: &App, pal: &crate::palette::Pal, args: crate::files::split::DiffViewArgs) -> El {
     let crate::files::split::DiffViewArgs { sid, mode, expand, file, list, title, is_bundled_review } = args;
     let pal = *pal;
+    // The review heads the one file it shows itself (DesktopReview's 40 pt `.oc-diff-h`), and
+    // the S'more look draws that file's lines on the board's own grid (`.oc-diff-b`).
+    let headed = is_bundled_review && file.is_some();
+    let board = file.clone().filter(|_| headed && pal.look.is_some());
     if list {
         let server = app.comment_server_for_session(&sid);
         let notes = crate::line_comments::host::Notes::new(server, &sid, crate::line_comments::Surface::Narrow)
@@ -107,30 +111,51 @@ pub(crate) fn view_impl(app: &App, pal: &crate::palette::Pal, args: crate::files
             }
         }
         let (get, get_mut, counts_sid) = (sid.clone(), sid.clone(), sid.clone());
-        let viewer = DiffViewer::new(
-            format!("review-diff-{sid}"),
-            move |s: &App| {
-                let review = s.kernel.slots.get(&crate::review::REVIEW);
-                review.session_for(&get, live_review_base_of(&s.source)).map_or(&review.empty_diffs, |r| &r.diffs)
-            },
-            move |s: &mut App| {
-                let live_base = live_review_base_of(&s.source);
-                s.kernel.slots.get_mut(&crate::review::REVIEW).diffs_for_mut(&get_mut, live_base)
-            },
-        )
-        .file_counts(move |s: &App, _, file| {
-            session_review(s, &counts_sid)
-                .and_then(|sr| sr.tree.get(file.path()))
-                .and_then(|n| n.data.as_ref())
-                .map_or_else(
-                    || (file.additions(), file.deletions()),
-                    |m| (m.additions as usize, m.deletions as usize),
-                )
-        })
-        .overview(true)
-        .on_fetch_text(|s: &mut App, f: usize| s.request_review_file_text(f))
-        .notes(crate::line_comments::host::Notes::new(app.comment_server_for_session(&sid), &sid, crate::line_comments::Surface::Review))
-        .build(app, &pal);
+        let notes = crate::line_comments::host::Notes::new(app.comment_server_for_session(&sid), &sid, crate::line_comments::Surface::Review);
+        let viewer = if let Some(path) = board {
+            crate::code_view::BoardDiff::new(
+                format!("review-diff-{sid}"),
+                path,
+                move |s: &App| {
+                    let review = s.kernel.slots.get(&crate::review::REVIEW);
+                    review.session_for(&get, live_review_base_of(&s.source)).map_or(&review.empty_diffs, |r| &r.diffs)
+                },
+                move |s: &mut App| {
+                    let live_base = live_review_base_of(&s.source);
+                    s.kernel.slots.get_mut(&crate::review::REVIEW).diffs_for_mut(&get_mut, live_base)
+                },
+            )
+            .notes(notes)
+            .on_fetch_text(|s: &mut App, f: usize| s.request_review_file_text(f))
+            .build(app, &pal)
+        } else {
+            DiffViewer::new(
+                format!("review-diff-{sid}"),
+                move |s: &App| {
+                    let review = s.kernel.slots.get(&crate::review::REVIEW);
+                    review.session_for(&get, live_review_base_of(&s.source)).map_or(&review.empty_diffs, |r| &r.diffs)
+                },
+                move |s: &mut App| {
+                    let live_base = live_review_base_of(&s.source);
+                    s.kernel.slots.get_mut(&crate::review::REVIEW).diffs_for_mut(&get_mut, live_base)
+                },
+            )
+            .file_counts(move |s: &App, _, file| {
+                session_review(s, &counts_sid)
+                    .and_then(|sr| sr.tree.get(file.path()))
+                    .and_then(|n| n.data.as_ref())
+                    .map_or_else(
+                        || (file.additions(), file.deletions()),
+                        |m| (m.additions as usize, m.deletions as usize),
+                    )
+            })
+            .overview(!is_bundled_review)
+            .file_headers(!headed)
+            .code_font(if is_bundled_review { REVIEW_CODE } else { DEFAULT_CODE })
+            .on_fetch_text(|s: &mut App, f: usize| s.request_review_file_text(f))
+            .notes(notes)
+            .build(app, &pal)
+        };
         let bar = sr.filter(|sr| sr.diffs.find_open()).map(|sr| {
             let d = &sr.diffs;
             let bar = FindBar {
@@ -173,6 +198,11 @@ pub(crate) fn view_impl(app: &App, pal: &crate::palette::Pal, args: crate::files
         }
     pane
 }
+
+/// DesktopReview's diff rows: 12 pt mono on 22 pt lines (`.oc-diff-b`).
+const REVIEW_CODE: rune::TextStyle = rune::TextStyle::new(12.0, 400.0).mono().lh(22.0);
+/// Every other diff's rows: 13 pt mono on 24 pt lines (`opencode_code_view::LINE_H`).
+const DEFAULT_CODE: rune::TextStyle = rune::TextStyle::new(13.0, 400.0).mono().lh(crate::code_view::LINE_H);
 
 fn builtin_review_shown(app: &App, sid: &str) -> bool {
     !app.narrow() && app.side_tab_visible(crate::review::REVIEW_KEY) && app.active_session_id() == Some(sid)

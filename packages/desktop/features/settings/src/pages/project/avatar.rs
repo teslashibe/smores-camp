@@ -63,7 +63,7 @@ fn tile(p: &Pal, letter: &str, v: usize, size: f32, font: f32) -> El {
     if letter.is_empty() {
         return t;
     }
-    t.child(text(letter.to_uppercase()).font(TextStyle::new(font, 530.0).lh(font).tracking(0.05)).color(p.avatar_fg))
+    t.child(text(letter.to_uppercase()).font(TextStyle::new(font, 500.0).lh(font)).color(p.avatar_fg))
 }
 
 pub(super) fn view(s: &dyn SettingsHost, p: &Pal, x: &Project) -> El {

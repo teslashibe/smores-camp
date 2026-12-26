@@ -7,7 +7,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use opencode_ui::one_line::one_line;
-use opencode_ui::style::{UI, UI_SMALL};
+use opencode_ui::style::UI_SMALL;
 use rune::TextStyle;
 
 use crate::TERMINAL_PLUGIN;
@@ -16,19 +16,18 @@ use crate::state::ResolvedEntry;
 /// A strip's narrowest tab (`tabs.css:503`).
 pub(super) const TAB_MIN_W: f32 = 72.0;
 
-/// A tab's words: Desktop's trigger sets `font-variant-numeric: tabular-nums` (`tabs.css:554`),
-/// whose `tnum` in Inter changes letters' advances too (`New tab` 50.797 against 50.891).
-pub const TAB_UI: TextStyle = UI.features("\"tnum\"");
+/// A tab's words: the Camp boards' `.oc-tab`, 13/20 at 500 (DesktopReview's "Files changed 1").
+pub const TAB_UI: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 pub(super) const TAB_SMALL: TextStyle = UI_SMALL.features("\"tnum\"");
 
 /// File tab filename (`packages/gui-plugins/src/file/label.tsx:14`, `packages/ui/src/styles/theme.css:9,13,19`,
 /// `packages/ui/src/navigation/tabs/tabs.css:556,561`): `13px`, `font-medium` (`--font-weight-medium: 530`),
 /// `leading-[calc(var(--font-size-base)*1.5)]` (`14px * 1.5 = 21px`), `tracking-normal` (`0`), inheriting `tnum`.
-pub(super) const FILE_TAB_UI: TextStyle = TextStyle::new(13.0, 530.0).lh(21.0).features("\"tnum\"");
+pub(super) const FILE_TAB_UI: TextStyle = TextStyle::new(13.0, 500.0).lh(21.0).features("\"tnum\"");
 
-/// What a closable tab takes after its label: the wrapper's 8 pt gap, the 20 pt close button and
-/// the 4 pt end padding (`tabs-trigger-wrapper`, `tabs.css`).
-pub(super) const CLOSE_END: f32 = 8.0 + 20.0 + 4.0;
+/// What a closable tab takes after its label: the 8 pt gap, the close button's 4 pt margin, the
+/// 20 pt button and the 10 pt end padding (`.oc-tab` and `.oc-x` on the Camp boards).
+pub(super) const CLOSE_END: f32 = 8.0 + 4.0 + 20.0 + 10.0;
 
 /// Hard cap on cached tab-label / badge advances so long-lived multi-session apps stay bounded.
 const CACHE_CAP: usize = 64;
@@ -169,8 +168,8 @@ pub(super) fn new_tab_natural() -> f32 {
 }
 
 /// The width tab `entry`'s content takes unshrunk (CSS `max-content`), as `tab_trigger` lays
-/// it out: 10 in, the icon and 6, the title, the badge, then 8 to the close button and 4 from the
-/// end, or 10 without one. A panel's own label (`lead`) is taken as the icon and the title it shows; a
+/// it out: 6 in (8 for a file, 10 without an icon), the icon and 8, the title, the badge, then
+/// [`CLOSE_END`], or 10 without a close button. A panel's own label (`lead`) is taken as the icon and the title it shows; a
 /// terminal's or browser's title stops at 160 (`TerminalTabLabel`, `browser/renderer.tsx` `max-w-40`).
 pub(super) fn tab_natural(entry: &ResolvedEntry, lead: bool) -> f32 {
     let (style_tag, style) = if !lead && entry.tab.file.is_some() {
@@ -180,28 +179,33 @@ pub(super) fn tab_natural(entry: &ResolvedEntry, lead: bool) -> f32 {
     };
     let title = cached_advance(&one_line(&entry.tab.title), style_tag, style).ceil();
     let body = match (lead, entry.tab.icon.as_ref()) {
-        (true, _) if matches!(entry.plugin, TERMINAL_PLUGIN | "browser") => 22.0 + title.min(160.0),
+        // review: the Camp boards keep 8 between a tab's glyph and its title ("Terminal 1").
+        (true, _) if matches!(entry.plugin, TERMINAL_PLUGIN | "browser") => 24.0 + title.min(160.0),
         // `packages/gui-plugins/src/context/renderer.tsx:23`: `gap-2` (8 pt) between 16 pt ring and title.
         (true, _) if entry.plugin == "context" => 24.0 + title,
         (true, _) => 22.0 + title,
-        (false, Some(_)) if entry.tab.file.is_some() => 16.0 + 8.0 + title,
-        (false, Some(_)) => 16.0 + 6.0 + title,
+        (false, Some(_)) => 16.0 + 8.0 + title,
         (false, None) => title,
     };
     let badge = entry.tab.badge.as_ref().map_or(0.0, |b| {
         6.0 + cached_advance(b, StyleTag::TabSmall, TAB_SMALL)
     });
-    let start = if !lead && entry.tab.file.is_some() {
-        8.0
-    } else {
-        10.0
-    };
+    let start = tab_start(lead, entry);
     let end = if entry.tab.can_close() {
         CLOSE_END
     } else {
         10.0
     };
     start + body + badge + end
+}
+
+/// Where a tab's content starts: 8 in for a file, 10 for a title alone, else 6 (`.oc-tab`).
+pub(super) fn tab_start(lead: bool, entry: &ResolvedEntry) -> f32 {
+    match (lead, entry.tab.file.is_some(), entry.tab.icon.is_some()) {
+        (false, true, _) => 8.0,
+        (false, false, false) => 10.0,
+        _ => 6.0,
+    }
 }
 
 /// How wide a strip's tabs are, given each one's content width and the room they share (the

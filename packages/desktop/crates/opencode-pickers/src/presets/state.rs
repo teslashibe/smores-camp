@@ -53,6 +53,7 @@ pub struct PresetMenuState {
     /// The one list's Recent models (`super::list`), as they stood when the menu opened: a click
     /// applies a row with the menu open, and the rows must not move under the pointer.
     pub recent: Vec<String>,
+    pub(super) camp: super::view::groups::Camp,
 }
 
 impl PresetMenuState {
@@ -62,6 +63,7 @@ impl PresetMenuState {
         self.tweak.clear();
         self.speed_menu.step(SpeedEvent::Close);
         self.recent.clear();
+        self.camp.reset();
     }
 }
 

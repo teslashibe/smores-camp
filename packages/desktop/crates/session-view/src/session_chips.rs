@@ -373,7 +373,7 @@ pub fn chips<S: TimelineHost>(s: &S, src: &str) -> Option<String> {
 /// muted medium-weight text with hover underline for known sessions, plain mono for unknown IDs.
 pub fn look(p: &Pal, url: &str) -> Option<(Span, LinkPaint)> {
     if session_of_link(url).is_some() {
-        let rest = Span::new(0, 0).color(p.muted).weight(530.0);
+        let rest = Span::new(0, 0).color(p.muted).weight(500.0);
         return Some((rest, LinkPaint::new().color(p.muted).underline(p.muted)));
     }
     if session_of_raw_link(url).is_some() {

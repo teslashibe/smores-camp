@@ -1,5 +1,5 @@
-//! Pure state machine (`Capture`, `Event`, `Effect`) for Settings › Shortcuts capture, inline
-//! conflict confirmation, and key-search filtering (`keybinds/machine.ts`).
+//! Pure state machine (`Capture`, `Event`, `Effect`) for Settings › Shortcuts capture and inline
+//! conflict confirmation (`keybinds/machine.ts`).
 
 use std::borrow::Cow;
 
@@ -25,8 +25,9 @@ pub struct State {
     pub(super) instance_id: InstanceId,
 }
 
-/// Recording a shortcut (`KeybindCaptureState`), resolving a replaceable conflict inline, or
-/// recording keys to filter the shortcuts list (`opencode#63521`).
+/// Recording a shortcut (`KeybindCaptureState`) or resolving a replaceable conflict inline. The
+/// page draws no Record keys button (DesktopSettingsKeys has none), so the search finds a
+/// shortcut by its keys' names instead (`render::typed_chord`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Capture {
     #[default]
@@ -44,16 +45,12 @@ pub enum Capture {
         conflicts: Vec<ConflictTarget>,
         previous_prefix: Vec<Chord>,
     },
-    /// Read-only key-search capture: pressed chords filter the shortcuts list without rebinding.
-    SearchRecord { strokes: Vec<Chord> },
 }
 
 /// What happens to a recording (`KeybindCaptureEvent`); the driver classifies a pressed key.
 pub enum Event {
     Toggled(String),
     Extended { id: String, chord: Vec<Chord> },
-    SearchToggled,
-    SearchCleared,
     Cancelled,
     ConfirmReplace,
     Unbind(String),
@@ -71,7 +68,6 @@ pub enum Effect {
     ResetOne(String),
     Reset,
     ConflictToast { keys: String, titles: Vec<String> },
-    SetFilter(String),
     Focus { key: String, ring: bool },
 }
 
@@ -84,7 +80,7 @@ impl Capture {
     }
 
     pub fn is_capturing(&self) -> bool {
-        matches!(self, Self::Recording { .. } | Self::SearchRecord { .. })
+        matches!(self, Self::Recording { .. })
     }
 
     pub fn is_conflicting(&self) -> bool {
@@ -98,26 +94,10 @@ impl Capture {
         }
     }
 
-    pub fn search_strokes(&self) -> Option<&[Chord]> {
-        match self {
-            Self::SearchRecord { strokes } => Some(strokes),
-            _ => None,
-        }
-    }
-
     pub(super) fn prefix(&self) -> &[Chord] {
         match self {
             Self::Recording { prefix, .. } => prefix,
             _ => &[],
-        }
-    }
-
-    fn search_seed(&self) -> Vec<Effect> {
-        match self {
-            Self::SearchRecord { strokes } if !strokes.is_empty() => {
-                vec![Effect::SetFilter(sequence::label(strokes))]
-            }
-            _ => Vec::new(),
         }
     }
 
@@ -156,31 +136,12 @@ impl Capture {
                     Vec::new()
                 }
                 _ => {
-                    let effects = self.search_seed();
                     *self = Self::Recording { id, prefix: Vec::new() };
-                    effects
+                    Vec::new()
                 }
             },
             Event::Extended { id, chord } => {
-                let effects = self.search_seed();
                 *self = Self::Recording { id, prefix: chord };
-                effects
-            }
-            Event::SearchToggled => match self {
-                Self::SearchRecord { .. } => {
-                    let effects = self.search_seed();
-                    *self = Self::Idle;
-                    effects
-                }
-                _ => {
-                    *self = Self::SearchRecord { strokes: Vec::new() };
-                    vec![Effect::SetFilter(String::new())]
-                }
-            },
-            Event::SearchCleared => {
-                if let Self::SearchRecord { strokes } = self {
-                    strokes.clear();
-                }
                 Vec::new()
             }
             Event::Escape => match std::mem::take(self) {
@@ -190,7 +151,6 @@ impl Capture {
                     *self = Self::Recording { id, prefix: previous_prefix };
                     vec![Effect::Focus { key, ring: false }]
                 }
-                prev @ Self::SearchRecord { .. } => prev.search_seed(),
                 Self::Recording { .. } => Vec::new(),
                 other => {
                     *self = other;
@@ -210,10 +170,6 @@ impl Capture {
                         *self = Self::Idle;
                         return vec![Effect::Bind { id, spec: "none".into() }];
                     }
-                    Vec::new()
-                }
-                Self::SearchRecord { strokes } => {
-                    strokes.clear();
                     Vec::new()
                 }
                 Self::Idle | Self::Saved(_) | Self::Conflict { .. } => Vec::new(),
@@ -253,13 +209,6 @@ impl Capture {
                         vec![Effect::Bind { id, spec: seq.to_string() }]
                     }
                 }
-            }
-            Self::SearchRecord { strokes } => {
-                if strokes.len() >= sequence::MAX_STROKES {
-                    strokes.clear();
-                }
-                strokes.push(chord);
-                Vec::new()
             }
             Self::Idle | Self::Saved(_) | Self::Conflict { .. } => Vec::new(),
         }

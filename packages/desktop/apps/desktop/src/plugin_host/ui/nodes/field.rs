@@ -2,6 +2,7 @@
 //! modifier-chord `keys` parsing, and auxiliary-window editable field synchronization.
 
 use opencode_plugin_runtime::ui_nodes::{dir, named_icon};
+use opencode_ui::kit_look::{self, Variant};
 use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, el};
 use rune_psychoscript::{Data, NodeArgs};
 
@@ -260,13 +261,15 @@ pub(super) fn field(a: &mut NodeArgs) -> Result<El, String> {
                 });
             }
         }
-        if a.string("size") == Some("large") {
+        // `large` is the web-style input: 40 tall, 10 pt corners, Geist 14/20 on `layer-01`.
+        let web = a.string("size") == Some("large");
+        if web {
             input = input.large();
         } else if a.string("size") == Some("small") {
             input = input.height(24.0);
         }
         if a.flag("mono") {
-            input = input.text_style(TextStyle::new(13.0, 440.0).mono().lh(20.0));
+            input = input.text_style(TextStyle::new(13.0, 400.0).mono().lh(20.0));
         }
         if a.flag("secure") {
             input = input.secure();
@@ -336,7 +339,9 @@ pub(super) fn field(a: &mut NodeArgs) -> Result<El, String> {
                 false
             });
         }
-        let mut built = input.build(&kit(&pal));
+        // The field's 1 pt edge is a real border, so its kit leaves the ring out.
+        let field_kit = kit_look::variant(&pal, if web { Variant::Web } else { Variant::Field });
+        let mut built = kit_look::field_edge(&pal, input.build(&field_kit), web);
         if let Some(target) = described_by {
             built = built.described_by(target);
         }
@@ -360,9 +365,9 @@ fn bare_field(a: &NodeArgs, edit: &TextEdit, plugin: String, index: usize, seed:
     let is_aux = seed.is_some();
     let (on_edit, on_change, on_submit, on_key) = (plugin.clone(), plugin.clone(), plugin.clone(), plugin);
     let font = if a.flag("mono") {
-        TextStyle::new(13.0, 440.0).mono().lh(16.0)
+        TextStyle::new(13.0, 400.0).mono().lh(16.0)
     } else {
-        TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04)
+        TextStyle::new(13.0, 400.0).lh(16.0)
     };
     let read_only = a.flag("readOnly");
     let mut input = session_view::style::field(edit, font)
@@ -507,7 +512,6 @@ fn filter_field(a: &NodeArgs, edit: &TextEdit, plugin: String, index: usize, see
         let mut ti = rune_kit::TextInput::new(edit)
             .placeholder(placeholder)
             .width(None)
-            .height(28.0)
             .disabled(disabled)
             .read_only(read_only)
             .selection_style(pal.field_selection);
@@ -523,7 +527,7 @@ fn filter_field(a: &NodeArgs, edit: &TextEdit, plugin: String, index: usize, see
                 });
             }
         }
-        return ti.build(&kit(&pal)).key(key);
+        return kit_look::field_edge(&pal, ti.build(&kit_look::variant(&pal, Variant::Field)), false).key(key);
     }
     let (key_sub, key_clear, key_k) = (key.clone(), key.clone(), key.clone());
     let (on_edit, on_submit, on_key, on_clear) = (plugin.clone(), plugin.clone(), plugin.clone(), plugin);

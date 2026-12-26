@@ -37,10 +37,11 @@ fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Re
     #[cfg(not(windows))]
     if program == "openwork-python" {
         let base_env: Option<Vec<(String, String)>> = crate::servers::sidecar::login_env().map(|env| env.into_iter().collect());
-        // A Linux package has no fixed place on disk (an AppImage mounts somewhere new on every
-        // start), so the scripts are told where this build's files and executable are.
-        #[cfg(target_os = "linux")]
-        let base_env = linux_env(base_env);
+        // The scripts are told where this build's own files are, so a copy run from anywhere seeds
+        // from itself and never from another install. A Linux package has no fixed place on disk
+        // (an AppImage mounts somewhere new on every start), so it also names its executable.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let base_env = own_env(base_env);
         return Some(opencode_plugin_runtime::process::Resolved {
             program: "python3".into(),
             prefix_args: Vec::new(),
@@ -51,11 +52,7 @@ fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Re
     // Never search PATH for the helper or take its location from a project.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if program == "openwork-memory" {
-        #[cfg(target_os = "macos")]
-        let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/openwork-bundled")));
-        #[cfg(target_os = "linux")]
-        let bundled = linux_bundled();
-        let script = bundled.map(|dir| dir.join("openwork-memory/manage.py")).unwrap_or_default();
+        let script = own_bundled().map(|dir| dir.join("openwork-memory/manage.py")).unwrap_or_default();
         return Some(opencode_plugin_runtime::process::Resolved {
             program: "python3".into(),
             prefix_args: vec!["-I".into(), script.to_string_lossy().into_owned()],
@@ -93,27 +90,34 @@ fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Re
     })
 }
 
-/// The Linux package's copy of Camp's agents, skills and memory tool: `share/<executable name>/
-/// openwork-bundled` beside `bin`, where the bundled CLI also is (`sidecar::cli`).
-#[cfg(target_os = "linux")]
-fn linux_bundled() -> Option<std::path::PathBuf> {
+/// This build's own copy of Camp's agents, skills and memory tool: `Contents/Resources/
+/// openwork-bundled` in the Mac app, and `share/<executable name>/openwork-bundled` beside `bin`
+/// in the Linux package, where the bundled CLI also is (`sidecar::cli`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn own_bundled() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    #[cfg(target_os = "macos")]
+    let dir = exe.parent()?.parent()?.join("Resources/openwork-bundled");
+    #[cfg(target_os = "linux")]
     let dir = exe.parent()?.parent()?.join("share").join(exe.file_stem()?).join("openwork-bundled");
     dir.is_dir().then_some(dir)
 }
 
-/// `base_env` (or this process's own environment when there is none) with the two things a
-/// Camp script cannot find by itself on Linux: the bundled files, and the command that starts
+/// `base_env` (or this process's own environment when there is none) with what a Camp script
+/// cannot find by itself: this build's own bundled files and, on Linux, the command that starts
 /// this app again. For an AppImage that is the AppImage file, since the mounted executable is
 /// gone once the app quits.
-#[cfg(target_os = "linux")]
-fn linux_env(base_env: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>> {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn own_env(base_env: Option<Vec<(String, String)>>) -> Option<Vec<(String, String)>> {
+    #[cfg(target_os = "macos")]
+    let app = None;
+    #[cfg(target_os = "linux")]
     let app = std::env::var_os("APPIMAGE")
         .map(std::path::PathBuf::from)
         .filter(|path| path.is_file())
         .or_else(|| std::env::current_exe().ok());
     let set = [
-        ("SMORE_OPENWORK_BUNDLED_DIR", linux_bundled()),
+        ("SMORE_OPENWORK_BUNDLED_DIR", own_bundled()),
         ("SMORE_OPENWORK_APP", app),
     ];
     if set.iter().all(|(_, path)| path.is_none()) {

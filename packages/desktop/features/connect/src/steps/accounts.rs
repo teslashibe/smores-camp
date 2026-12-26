@@ -616,7 +616,7 @@ fn account_menu(
     overlay.child(item(remove_idx, MENU_KEYS[1], &remove_label, false))
 }
 
-/// The confirmation's small buttons are `button-v2` size small, which only the deprecated `ButtonSize` has.
+/// The confirmation's small buttons keep the compact 28 pt height.
 #[allow(deprecated)]
 pub(super) fn view<H: ConnectHost + 'static>(
     s: &H,
@@ -629,7 +629,7 @@ pub(super) fn view<H: ConnectHost + 'static>(
             opencode_i18n::t!("common.cancel"),
             ButtonVariant::GhostMuted,
         )
-        .size(rune_kit::ButtonSize::Small)
+        .control_size(rune_kit::ControlSize::Regular)
         .on_press(|s: &mut H, tx: &mut Tx| cancel_remove(s, tx))
         .build(&kit(p))
     };
@@ -638,7 +638,7 @@ pub(super) fn view<H: ConnectHost + 'static>(
             opencode_i18n::t!("dialog.provider.accounts.remove"),
             ButtonVariant::Danger,
         )
-        .size(rune_kit::ButtonSize::Small)
+        .control_size(rune_kit::ControlSize::Regular)
         .on_press(move |s: &mut H, tx: &mut Tx| confirm_remove(s, &confirm, tx))
         .build(&kit(p))
     };

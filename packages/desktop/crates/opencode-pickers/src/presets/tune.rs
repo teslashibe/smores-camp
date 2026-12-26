@@ -25,7 +25,7 @@ const SPEED_GAP: f32 = 7.0;
 const MARGIN: f32 = 8.0;
 /// A level's side padding, in letters of its name, when the levels share their track by length.
 const LEVEL_PAD_CHARS: f32 = 3.0;
-const FOOTNOTE: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0);
+const FOOTNOTE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
 #[inline(never)]
 fn level_button_face(p: &Pal, level: &str, on: bool, crowded: bool) -> El {
@@ -389,7 +389,7 @@ fn finish_speed_submenu(
             row().w_full().px(layout.pad).pt(6.0).pb(4.0).child(
                 text(opencode_i18n::t!("model.presets.speeds.footnote"))
                     .font(if layout.compact {
-                        TextStyle::new(10.0, 440.0).lh(14.0)
+                        TextStyle::new(10.0, 400.0).lh(14.0)
                     } else {
                         FOOTNOTE
                     })

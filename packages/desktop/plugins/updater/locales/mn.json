@@ -4,7 +4,7 @@
   "action.checking": "Шалгаж байна…",
   "action.downloading": "Татаж авч байна…",
   "action.installRestart": "Суулгаад дахин эхлүүлнэ үү",
-  "action.download": "OpenCode татах",
+  "action.download": "Camp татах",
   "action.installing": "Суулгаж байна…",
   "toast.installed.description": "{{version}} хувилбар суулаа. Дараагийн удаа OpenCode-г нээхэд энэ хувилбар ажиллана.",
   "toast.latest.title": "Та шинэчлэгдсэн байна",

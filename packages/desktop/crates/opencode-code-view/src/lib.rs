@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 
 use rune::{KeyEvent, KeyPlatform, Keybind, Tx};
 
-pub use diff::{DiffDocState, DiffFind, DiffViewer, ExpandMode, PreparedDiffDoc, SharedFileDiffs, default_file_header};
+pub use diff::{BoardDiff, DiffDocState, DiffFind, DiffViewer, ExpandMode, PreparedDiffDoc, SharedFileDiffs, default_file_header};
 pub use file::{
     CodeDocState, CodeViewer, Content, ContentEffect, ContentEvent, DocFind, DocFindEvent,
     FileLineSelection,

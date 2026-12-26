@@ -309,6 +309,8 @@ fn dialog_card_at(app: &App, p: &Pal, win: [f32; 2]) -> Option<(&'static str, El
     let (fit, default_radius, fill) = match size {
         DialogSize::Normal => (Fit::Content, 6.0, p.layer1),
         DialogSize::Tall => (Fit::Content, 12.0, p.bg_base),
+        // `fit`: a large one as tall as its content (the design's 680-wide dialogs sized by content).
+        DialogSize::Large | DialogSize::XLarge if spec.fit == Some(true) => (Fit::Content, 12.0, p.bg_base),
         DialogSize::Large | DialogSize::XLarge | DialogSize::Fullscreen => (Fit::Fixed, 12.0, p.bg_base),
     };
     let radius = spec.radius.map_or(default_radius, |r| r as f32);

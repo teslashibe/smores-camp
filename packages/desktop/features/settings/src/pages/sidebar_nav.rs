@@ -1,51 +1,60 @@
-//! Settings > Preferences > Navigation: Tabs or Sidebar; the sidebar's own List options menu holds
-//! the rest, its Sort included (`packages/app/src/shell/navigation/settings-page.tsx`,
-//! `opencode#67793`, `opencode#67795`).
+//! The order of the Settings rail's own rows ([`rail`]). Preferences' Layout row, which picked
+//! Tabs or Sidebar here with cards, is a select on that page now (`general.rs`).
 
 use opencode_i18n::t;
-use opencode_ui::palette::Pal;
-use opencode_ui::popup::PopupHost;
-use rune::{El, Tx};
 
-use crate::host::SettingsHost;
-use crate::mode_card::{Sketch, card, group};
-use crate::new_navigation::{NavMode, SidebarSort};
-use crate::preferences::PreferenceRow;
-use crate::{change_settings, setting_at};
+use super::{Page, replace};
+use crate::host::PluginPageMeta;
 
-fn pick_mode(host: &mut dyn SettingsHost, mode: NavMode, tx: &mut Tx) {
-    change_settings(host, |x| x.new_navigation.mode = mode);
-    host.sync_tab_layout(tx);
+/// The Settings rail as the boards list it, a group a line: a host page by its id, or a
+/// plugin's page by the end of its key (`<plugin>.<name>`), listed while a plugin adds it. A
+/// plugin page's row reads as the plugin titles it unless the table gives the words.
+const RAIL: &[&[(&str, Option<opencode_i18n::Key>)]] = &[
+    &[("general", None), ("appearance", None), ("notifications", None), ("shortcuts", None)],
+    &[
+        ("account", Some(opencode_i18n::key!("rune.camp.setshell.rail.account"))),
+        ("providers", None),
+        ("models", None),
+        ("extensions", None),
+        ("projects", None),
+        ("workspaces", None),
+        ("servers", None),
+        ("pairing", None),
+    ],
+    &[("experimental", None), ("about", None)],
+];
+
+/// One row of the rail.
+pub(crate) struct RailRow {
+    /// The page it opens.
+    pub page: Page,
+    pub label: String,
+    /// The host page a plugin's page stands in for: the row is lit on that page too.
+    pub stands_for: Option<Page>,
 }
 
-pub(crate) const PREFERENCES: &[PreferenceRow] = &[];
+impl RailRow {
+    /// The row is the open page's.
+    pub(crate) fn shows(&self, open: &Page) -> bool {
+        &self.page == open || self.stands_for.as_ref() == Some(open)
+    }
+}
 
-/// Navigation rows at the top of Settings > Preferences.
-pub(crate) fn rows<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> Vec<(&'static str, El)> {
-    let nav = &s.settings().new_navigation;
-    let cards = NavMode::ALL.into_iter().fold(
-        group("new-navigation-mode", t!("navigation.setting.mode.title")),
-        |r, mode| {
-            let (key, sketch) = match mode {
-                NavMode::Tabs => ("new-nav-mode-tabs", Sketch::Top),
-                NavMode::Sessions if nav.sidebar_sort == SidebarSort::Manual => ("new-nav-mode-sessions", Sketch::Side),
-                NavMode::Sessions => ("new-nav-mode-sessions", Sketch::List),
-            };
-            r.child(
-                card(p, key, mode.label(), sketch, mode == nav.mode)
-                    .on_press(move |s: &mut H, tx: &mut Tx| pick_mode(s, mode, tx)),
-            )
-        },
-    );
-    vec![(
-        "settings-navigation-mode",
-        setting_at(
-            p,
-            "settings-navigation-mode",
-            t!("navigation.setting.mode.title"),
-            t!("navigation.setting.mode.description"),
-            cards,
-            false,
-        ),
-    )]
+/// The rail's groups ([`RAIL`]). Every other page (a plugin's own that the boards don't list,
+/// Roles, Secrets) stays in settings search and opens by its id, and has no row here.
+pub(crate) fn rail(plugin_pages: &[PluginPageMeta], multiple_servers: bool) -> Vec<Vec<RailRow>> {
+    let row = |(name, words): &(&str, Option<opencode_i18n::Key>)| -> Option<RailRow> {
+        let words = words.map(|key| opencode_i18n::I18N.text(key).to_owned());
+        let page = Page::parse(name);
+        if !matches!(page, Page::Plugin(_)) {
+            if let Some(meta) = replace::of(plugin_pages, page.id()) {
+                return Some(RailRow { page: Page::Plugin(meta.id.clone()), label: words.unwrap_or_else(|| meta.title.clone()), stands_for: Some(page) });
+            }
+            let label = if page == Page::Servers && multiple_servers { t!("settings.tab.servers") } else { page.tab_label() };
+            return Some(RailRow { page, label: words.unwrap_or_else(|| label.to_owned()), stands_for: None });
+        }
+        let meta = plugin_pages.iter().find(|p| replace::host_page(p).is_none() && (p.id == *name || p.id.rsplit('.').next() == Some(*name)))?;
+        Some(RailRow { page: Page::Plugin(meta.id.clone()), label: words.unwrap_or_else(|| meta.title.clone()), stands_for: None })
+    };
+    RAIL.iter().map(|group| group.iter().filter_map(row).collect::<Vec<_>>()).filter(|group| !group.is_empty()).collect()
 }

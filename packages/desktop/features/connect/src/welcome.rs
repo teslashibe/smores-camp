@@ -4,7 +4,7 @@
 use opencode_i18n::t;
 use rune::{Align, Cx, El, Key, KeyEvent, Link, LinkPaint, Spring, TextStyle, Tx, icon, text};
 #[allow(deprecated)]
-use rune_kit::{ButtonSize, ButtonVariant};
+use rune_kit::{ButtonVariant};
 use rune_theme_opencode::provider_icons;
 use opencode_ui::dialog::DialogSize;
 use opencode_ui::palette::{Pal, kit};
@@ -12,8 +12,8 @@ use opencode_ui::palette::{Pal, kit};
 use crate::ui::{self, BODY, Fit};
 use crate::{ConnectHost, ModalEvent};
 
-/// `text-[20px] font-[530] leading-7 tracking-[-0.3px]`.
-const TITLE: TextStyle = TextStyle::new(20.0, 530.0).lh(28.0).tracking(-0.3);
+/// `text-[20px] leading-7`, at the design's weight 500 and with no letter spacing.
+const TITLE: TextStyle = TextStyle::new(20.0, 500.0).lh(28.0);
 const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 /// Shows the welcome after a connect that earned it, unless it was ever shown or another modal is open.
@@ -63,7 +63,6 @@ pub fn dialog<H: ConnectHost + 'static>(s: &H, p: &Pal, win: [f32; 2]) -> Vec<El
         return Vec::new();
     }
     let confirm = ui::button(t!("provider.connect.chatgptWelcome.confirm"), ButtonVariant::Contrast)
-        .size(ButtonSize::Large)
         .on_press(|s: &mut H, tx: &mut Tx| close(s, tx))
         .build(&kit(p))
         .key("chatgpt-welcome-confirm")

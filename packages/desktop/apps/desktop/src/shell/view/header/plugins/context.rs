@@ -210,7 +210,7 @@ pub(super) fn context_button(
                 &NumberFormat { style: Some(NumberStyle::Currency), ..Default::default() },
             );
             // Count sits in a `button-v2`, which sets figures at one width (`button.css:21`).
-            let metric_font = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04).features("\"tnum\"");
+            let metric_font = TextStyle::new(13.0, 400.0).lh(20.0).features("\"tnum\"");
             // Light-mode `faint` drops to ~3.1:1 on white; lift metric digits to `muted` (`ui_nodes.rs:311`).
             let faint_digit = if !p.dark { p.muted } else { p.faint };
 
@@ -255,7 +255,7 @@ pub(super) fn context_button(
                 let cost_key = scoped(scope, &format!("header-cost-{sid}"));
                 let cost = odometer_end(cost_key, cost_text, cost_val, metric_font, faint_digit);
                 // A faint dot between the count and the cost.
-                let dot_font = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+                let dot_font = TextStyle::new(13.0, 400.0).lh(20.0);
                 let dot = text("\u{00b7}").font(dot_font).color(p.faint);
                 btn = btn.child(el().w(6.0).center().child(dot)).child(cost);
             }

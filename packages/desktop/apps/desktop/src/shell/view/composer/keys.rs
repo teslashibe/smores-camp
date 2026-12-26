@@ -10,7 +10,9 @@ impl App {
     /// Runs one of the composer's five prompt shortcuts ([`Bind::PROMPT`]). Returns `true` when
     /// `bind` is a prompt shortcut (including key-repeat suppression on submit binds).
     pub(crate) fn dispatch_prompt_bind(&mut self, bind: Bind, tx: &mut Tx) -> bool {
-        if self.dock_shown() || self.composer.is_composing() {
+        // A dock in the composer's place hides the prompt, and a set-up dialog holds every send
+        // back: its keys send nothing.
+        if self.dock_shown() || crate::view::composer_seat_replaced(self) || self.composer_held() || self.composer.is_composing() {
             return false;
         }
         match bind {

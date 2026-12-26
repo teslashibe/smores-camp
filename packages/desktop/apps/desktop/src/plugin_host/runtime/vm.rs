@@ -89,7 +89,7 @@ pub fn options(half: Rc<Half>) -> ScriptOptions {
         .strict_props(strict_props)
         .palette(Rc::new(palette))
         .shadows(Rc::new(shadows))
-        .text(TextStyle::new(13.0, 440.0), [440.0, 530.0, 600.0, 700.0])
+        .text(TextStyle::new(13.0, 400.0), [400.0, 500.0, 600.0, 700.0])
         .setup(move |host| setup(host, &half))
         .start(move |ctx, module, vm| start(ctx, module, vm, kind))
         .around(move |state, tx, run| around(state, tx, run, &around_half))

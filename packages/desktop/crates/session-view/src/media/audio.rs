@@ -20,7 +20,7 @@ use crate::style::UI_SMALL;
 
 const MAX_BAR_W: f32 = 576.0;
 const BAR_H: f32 = 36.0;
-const TIME_FONT: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const TIME_FONT: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Presentation {

@@ -1,0 +1,28 @@
+{
+ "open": "ses_camp0002aaaaaaaaaaaaaaaa",
+ "tabs": [
+  "ses_camp0002aaaaaaaaaaaaaaaa"
+ ],
+ "requests": [
+  {
+   "sessionID": "ses_camp0002aaaaaaaaaaaaaaaa",
+   "id": "per_camp0001"
+  }
+ ],
+ "status_events": [
+  {
+   "t": 0.15,
+   "type": "permission.asked",
+   "data": {
+    "id": "per_camp0001",
+    "sessionID": "ses_camp0002aaaaaaaaaaaaaaaa",
+    "action": "bash",
+    "resources": [
+     "python3 make_invoices.py --month january --customers customers/active.csv --template templates/invoice-2027.html --out invoices/january --currency USD --round-to-cents --skip-paid && zip -r invoices/january.zip invoices/january && python3 check_totals.py invoices/january --against ledger/2027-01.csv --strict"
+    ],
+    "save": [],
+    "message": "Makes 14 PDF invoices in the invoices/january folder, zips them, then checks every total against the January ledger so nothing goes out with a wrong amount"
+   }
+  }
+ ]
+}

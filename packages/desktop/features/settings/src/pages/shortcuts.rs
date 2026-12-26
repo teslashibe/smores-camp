@@ -2,6 +2,10 @@
 //! by group, with recording, multi-stroke extension up to four keys, scope-aware conflict
 //! detection (inline Replace for listed clashes; toast for unlisted built-ins and fixed macOS menu
 //! items), per-row reset, unbind, and Reset to defaults.
+//!
+//! DesktopSettingsKeys draws no Record keys button beside the search, so the page has none: a
+//! shortcut is found by typing its keys into the search instead, as its row writes them ("⌘K",
+//! "Ctrl+K") or by their names ("cmd k", `render::typed_chord`).
 
 mod cache;
 mod conflicts;
@@ -12,7 +16,7 @@ mod row;
 
 use opencode_i18n::t;
 use opencode_ui::keymap::{Bind, overrides, types_plain_text_in_field, valid_prompt_first_stroke};
-use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, KeySequence, TextEdit, Tx};
+use rune::{Chord, ChordKey, ChordMod, Key, KeyEvent, KeyPlatform, KeySequence, Tx};
 
 pub use self::conflicts::{ConflictCheck, ConflictTarget};
 pub use self::machine::{Capture, Effect, Event, State};
@@ -26,9 +30,6 @@ use crate::host::SettingsHost;
 
 /// Reserved capture id for the single-chord terminal leader key (`Settings::terminal_leader_key`).
 pub const LEADER_KEY_ID: &str = "terminal.leaderKey";
-
-/// Element key for the shortcuts search bar's Record-keys toggle button (`opencode#63521`).
-const RECORD_KEYS_BUTTON_KEY: &str = "settings-shortcuts-record-keys";
 
 fn dispatch(s: &mut dyn SettingsHost, event: Event, tx: &mut Tx) {
     let effects = s.settings_pages_mut().shortcuts.capture.step(event);
@@ -53,11 +54,6 @@ fn dispatch(s: &mut dyn SettingsHost, event: Event, tx: &mut Tx) {
                     titles = titles.join(", ")
                 ),
             ),
-            Effect::SetFilter(text) => {
-                let filter = &mut s.settings_pages_mut().shortcuts.filter;
-                *filter = TextEdit::new(&text);
-                filter.focused = false;
-            }
             Effect::Focus { key, ring } => {
                 if tx.focused() != Some(key.as_str()) {
                     tx.focus(key, ring);
@@ -81,28 +77,6 @@ fn start_capture(s: &mut dyn SettingsHost, event: Event, tx: &mut Tx) {
     }
 }
 
-fn toggle_search_record(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    start_capture(s, Event::SearchToggled, tx);
-    if s.settings_pages().shortcuts.capture.search_strokes().is_some()
-        && tx.focused() != Some(RECORD_KEYS_BUTTON_KEY)
-    {
-        tx.focus(RECORD_KEYS_BUTTON_KEY, false);
-    }
-}
-
-fn clear_search_record(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    tx.instant();
-    dispatch(s, Event::SearchCleared, tx);
-}
-
-fn exit_search_record_to_text(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    tx.instant();
-    dispatch(s, Event::Cancelled, tx);
-    let pages = s.settings_pages_mut();
-    pages.find.query.focused = false;
-    pages.shortcuts.filter.focused = true;
-}
-
 fn unbind_shortcut(s: &mut dyn SettingsHost, id: &str, tx: &mut Tx) {
     tx.instant();
     dispatch(s, Event::Unbind(id.to_owned()), tx);
@@ -123,7 +97,14 @@ fn cancel_conflict(s: &mut dyn SettingsHost, tx: &mut Tx) {
     dispatch(s, Event::Escape, tx);
 }
 
+/// Reset to defaults. setprefsfix: with nothing changed it says so, and resets nothing: the board
+/// draws the button enabled, so it stays pressable.
 fn reset_button_pressed(s: &mut dyn SettingsHost, tx: &mut Tx) {
+    if s.settings().keybinds.is_empty() && s.settings().terminal_leader_key.is_none() {
+        dispatch(s, Event::Cancelled, tx);
+        s.toast_say(t!("rune.camp.setprefs.keys.alreadyDefault").into(), String::new());
+        return;
+    }
     dispatch(s, Event::Reset, tx);
 }
 
@@ -260,7 +241,7 @@ pub(crate) fn cancel_on_input_focus(s: &mut dyn SettingsHost, tx: &mut Tx) {
     }
 }
 
-/// Captures keys while recording or searching by keys before Rune's focus traversal (`Tab`,
+/// Captures keys while recording before Rune's focus traversal (`Tab`,
 /// `Shift+Tab`, `Option+Tab`, `F6`) and button `Space` activation consume them, and lets `Escape`
 /// cancel an inline conflict bar without closing Settings.
 pub(crate) fn preview_key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -274,7 +255,7 @@ pub(crate) fn preview_key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) 
     false
 }
 
-/// Handles keys for active shortcut capture, key-search capture, and inline conflict dismissal.
+/// Handles keys for active shortcut capture and inline conflict dismissal.
 pub fn key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.settings_pages().page != super::Page::Shortcuts {
         return false;
@@ -316,10 +297,7 @@ pub fn key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Modifier { .. } => return true,
         _ => {
             let Some(chord) = chord_of(ev, tx) else { return true };
-            let Some(id) = s.settings_pages().shortcuts.capture.recording().map(str::to_owned) else {
-                dispatch(s, Event::Stroke { chord, conflicts: ConflictCheck::None }, tx);
-                return true;
-            };
+            let Some(id) = s.settings_pages().shortcuts.capture.recording().map(str::to_owned) else { return true };
             if id == LEADER_KEY_ID {
                 if !has_leader_modifier(chord) {
                     return true;

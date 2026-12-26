@@ -52,6 +52,17 @@ pub struct UiSelectOption {
 }
 impl_record!(UiSelectOption, ["value", "label"], [], []);
 
+/// The room the window keeps for its own buttons at the two ends of its top edge, in points. A whole-window page keeps its own top-left and top-right controls clear of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowInsets {
+    /// From the window's left edge to the end of its buttons there: the macOS traffic lights, or caption buttons mirrored to the left. 0 without any, in full screen, and where the system draws the window's frame.
+    pub left: f64,
+    /// From the window's right edge to the start of its buttons there: the Windows caption buttons, or a Linux frame's. 0 without any, in full screen, and where the system draws the window's frame.
+    pub right: f64,
+}
+impl_record!(WindowInsets, ["left", "right"], [], []);
+
 /// The panels' shared file sidebar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -639,8 +650,12 @@ pub struct PopoverOpenSpec {
     pub data: Option<BTreeMap<String, Value>>,
     /// How it appears.
     pub transition: Option<Transition>,
+    /// The tree key of an element of the app itself to open beside, such as `composer`, in place of `anchorKey`.
+    pub native_key: Option<String>,
+    /// `"tip"` opens it as a tip: the host draws the dark frame and the pointer that touches the target, and the popover's render draws only the inside. A tip takes no focus, stays open through presses and typing elsewhere, follows its target and closes when the target leaves the screen. Each plugin shows one tip at a time, beside its ordinary popover. `anchorKey` may then name a keyed element of this plugin in any slot. `align: "center"` points at the middle of the target.
+    pub surface: Option<String>,
 }
-impl_record!(PopoverOpenSpec, ["id", "anchorKey", "x", "y", "offset", "triggerKey", "side", "align", "gap", "data", "transition"], [], []);
+impl_record!(PopoverOpenSpec, ["id", "anchorKey", "x", "y", "offset", "triggerKey", "side", "align", "gap", "data", "transition", "nativeKey", "surface"], [], []);
 
 /// One entry of a menu.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

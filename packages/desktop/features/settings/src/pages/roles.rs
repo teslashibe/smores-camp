@@ -20,12 +20,12 @@ use opencode_ui::virtual_key::with_prefixed_key;
 use rune::{Align, Color, El, TextStyle, Tx, col, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
-use super::{header_with, page_with, revealable, section};
+use super::{header_with, page, revealable, section};
 use crate::host::SettingsHost;
 use crate::jobs::{SettingsJob, SettingsRequest};
 use crate::pages::models::group_models;
 
-const CTRL: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const CTRL: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 /// Parsed `providerID/modelID[#variant]` reference (`AgentModelRef`, `agent-models.ts`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -618,5 +618,5 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         t!("settings.roles.description"),
         super::servers::switcher(s, p),
     );
-    page_with(p, "settings-roles-page", header, body, true)
+    page(p, "settings-roles-page", header, body)
 }

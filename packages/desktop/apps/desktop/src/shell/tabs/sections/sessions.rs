@@ -29,13 +29,6 @@ pub fn add(s: &mut App, uid: &str, id: &str) {
     crate::shell::navigation::state_mut(s).collapsed.remove(&list_id(id));
 }
 
-/// The sidebar action creates a folder before the user has picked any sessions.
-pub fn new_folder(s: &mut App, tx: &mut Tx) {
-    s.close_settings();
-    super::clear_selection(s);
-    create_folder(s, Vec::new(), tx);
-}
-
 pub fn create(s: &mut App, uid: &str, tx: &mut Tx) {
     create_folder(s, vec![uid.to_owned()], tx);
 }

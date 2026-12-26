@@ -1,10 +1,12 @@
-//! The `/` command popover over the composer, as in Desktop (`suggestions/machine.ts`,
-//! `composer/model.ts`'s `slashCommands`): the server's commands for the composer's directory,
-//! then the app's own (those with a `/name`), filtered by the draft's first word.
+//! The `/` command popover over the composer (`suggestions/machine.ts`, `composer/model.ts`'s
+//! `slashCommands`): the app's own commands (those with a `/name`) that DesktopCommands draws, in
+//! its order, then the server's commands for the composer's directory, then the app's other
+//! commands and the plugins', filtered by the draft's first word.
 //! Picking an app command runs it at once; a server command fills in `/name `.
 
 mod view;
 mod wire;
+mod words;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -32,11 +34,10 @@ pub struct Command {
     pub description: String,
 }
 
-/// The app's `/` commands in the order Desktop registers them: the session's
-/// (`use-session-commands.tsx:445-500`), Open file (`:515-522`), the terminal plugin after it
-/// (`gui-plugins/src/terminal/renderer.tsx:90`), MCPs (`:655-664`), then the composer's
+/// The app's `/` commands in order: the nine DesktopCommands draws, as it draws them (Choose
+/// model right after Open file), then the terminal, MCPs, the composer's
 /// (`composer/commands.tsx:109-162`) and BTW (`gui-plugins/src/btw/renderer.tsx:47`).
-const ORDER: [&str; 19] = ["new", "undo", "redo", "compact", "fork", "export", "cd", "open", "terminal", "mcp", "model", "fast", "speed", "connect", "secret", "reload", "agent", "btw", "feedback"];
+const ORDER: [&str; 19] = ["new", "undo", "redo", "compact", "fork", "export", "cd", "open", "model", "terminal", "mcp", "fast", "speed", "connect", "secret", "reload", "agent", "btw", "feedback"];
 
 /// One app or plugin `/` command offered alongside the server's commands.
 #[derive(Clone, Debug, PartialEq)]
@@ -444,9 +445,9 @@ pub fn slash_query(host: &dyn SlashHost) -> Option<String> {
     host.slash_suggest().state.commands().map(|l| l.query.clone())
 }
 
-/// Every `/` command, as Desktop lists them (`composer/model.ts:261-291`): the server's, then
-/// the app's in Desktop's order ([`ORDER`]), each with its description only (none for
-/// `/new` and `/terminal`) and its keys.
+/// Every `/` command: the app's that the board draws, in its order and with its words
+/// ([`words`]), then the server's (the project's and the person's own), then the app's others in
+/// Desktop's order ([`ORDER`]) and the plugins'.
 pub fn slash_list(host: &dyn SlashHost) -> Vec<Item> {
     let server_key = host.slash_server_key();
     let dir = host.slash_directory();
@@ -465,21 +466,32 @@ pub fn slash_list(host: &dyn SlashHost) -> Vec<Item> {
     let mut own: Vec<Item> = host
         .builtin_slash_commands()
         .into_iter()
-        .map(|c| Item {
-            id: format!("builtin.{}", c.id),
-            name: c.name,
-            title: c.title,
-            description: rune::text::collapse_whitespace_owned(c.description),
-            keys: c.keys,
-            builtin: Some(c.id),
-            args: c.args,
-            row_key: String::new(),
-            label: String::new(),
-            keycaps: Vec::new(),
+        .map(|c| {
+            let mut item = Item {
+                id: format!("builtin.{}", c.id),
+                name: c.name,
+                title: c.title,
+                description: rune::text::collapse_whitespace_owned(c.description),
+                keys: c.keys,
+                builtin: Some(c.id),
+                args: c.args,
+                row_key: String::new(),
+                label: String::new(),
+                keycaps: Vec::new(),
+            };
+            words::apply(&mut item);
+            item
         })
         .collect();
     own.sort_by_key(|c| ORDER.iter().position(|n| *n == c.name).unwrap_or(ORDER.len()));
-    server.chain(own).collect()
+    let (drawn, rest): (Vec<Item>, Vec<Item>) = own.into_iter().partition(words::drawn);
+    drawn.into_iter().chain(server).chain(rest).collect()
+}
+
+/// The ids of the app commands DesktopCommands draws, in its order: its forced screen lists
+/// exactly these, offered or not (`SlashHost::builtin_slash_commands`).
+pub fn board_ids() -> impl Iterator<Item = &'static str> {
+    words::ids()
 }
 
 fn ensure_projection(host: &dyn SlashHost) {

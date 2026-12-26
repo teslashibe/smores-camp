@@ -20,7 +20,7 @@ use crate::presets::{
 };
 use crate::{PickerHost, Pickers};
 
-const KEY_SLOT: TextStyle = TextStyle::new(11.0, 530.0).lh(14.0).features("\"tnum\"");
+const KEY_SLOT: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0).features("\"tnum\"");
 
 struct PresetRowData<'a> {
     r: &'a Row<'a>,
@@ -347,7 +347,7 @@ fn name_match_range(name: &str, query: &str) -> Option<Range<usize>> {
 
 fn matched_name(p: &Pal, name: &str, mark: Option<Range<usize>>) -> El {
     let label = if let Some(r) = mark {
-        rich(name.to_owned(), vec![Span::new(r.start, r.end).weight(530.0)])
+        rich(name.to_owned(), vec![Span::new(r.start, r.end).weight(500.0)])
     } else {
         text(name.to_owned())
     };

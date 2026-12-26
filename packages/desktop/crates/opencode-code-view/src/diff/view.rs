@@ -24,11 +24,11 @@ type Get<S> = Rc<dyn Fn(&S) -> &DiffDocState>;
 type GetMut<S> = Rc<dyn Fn(&mut S) -> &mut DiffDocState>;
 type FileCounts<S> = Rc<dyn Fn(&S, usize, &FileDiff) -> (usize, usize)>;
 
-const STATUS_TY: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0).tracking(-0.04).features("'tnum' 1, 'lnum' 1");
-const NAME_TY: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04).features("'tnum' 1, 'lnum' 1");
-const PATH_TY: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04).features("'tnum' 1, 'lnum' 1");
-const COUNT_TY: TextStyle = TextStyle::new(11.0, 440.0).lh(11.0).tracking(0.05);
-const CODE_FONT: TextStyle = TextStyle::new(13.0, 440.0).mono().lh(LINE_H);
+const STATUS_TY: TextStyle = TextStyle::new(11.0, 500.0).lh(11.0).features("'tnum' 1, 'lnum' 1");
+const NAME_TY: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0).features("'tnum' 1, 'lnum' 1");
+const PATH_TY: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0).features("'tnum' 1, 'lnum' 1");
+const COUNT_TY: TextStyle = TextStyle::new(11.0, 400.0).lh(11.0);
+const CODE_FONT: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(LINE_H);
 
 /// Maximum rows allowed for eager non-virtualized `whole(true)` layout; larger diffs stay
 /// virtualized against a bounded scroll viewport so 5,000-line diffs never mount eagerly.
@@ -61,12 +61,20 @@ pub struct DiffViewer<S> {
     on_fetch_text: Option<Rc<dyn Fn(&mut S, usize)>>,
     file_counts: Option<FileCounts<S>>,
     notes: Option<Rc<dyn LineNotes<S>>>,
+    code_font: TextStyle,
+    file_headers: bool,
 }
 
 impl<S: 'static> DiffViewer<S> {
     pub fn new(key: impl Into<String>, get: impl Fn(&S) -> &DiffDocState + 'static, get_mut: impl Fn(&mut S) -> &mut DiffDocState + 'static) -> Self {
-        Self { key: key.into(), get: Rc::new(get), get_mut: Rc::new(get_mut), sticky_headers: true, whole: false, overview: false, on_fetch_text: None, file_counts: None, notes: None }
+        Self { key: key.into(), get: Rc::new(get), get_mut: Rc::new(get_mut), sticky_headers: true, whole: false, overview: false, on_fetch_text: None, file_counts: None, notes: None, code_font: CODE_FONT, file_headers: true }
     }
+
+    /// The rows' code font, whose line height is each row's height (default 13/24 mono).
+    pub fn code_font(mut self, font: TextStyle) -> Self { self.code_font = font; self }
+    /// Whether each file draws its header row (default `true`); a caller that heads the one file
+    /// it shows itself turns it off.
+    pub fn file_headers(mut self, shown: bool) -> Self { self.file_headers = shown; self }
 
     pub fn notes(mut self, notes: Rc<dyn LineNotes<S>>) -> Self { self.notes = Some(notes); self }
     pub fn sticky_headers(mut self, enabled: bool) -> Self { self.sticky_headers = enabled; self }
@@ -78,14 +86,14 @@ impl<S: 'static> DiffViewer<S> {
 
     pub fn build(self, s: &S, p: &Pal) -> El {
         let (k, st) = (kit(p), (self.get)(s));
-        let (hide_hdr, wrap, root_key, get, get_mut) = (st.hide_file_headers, st.wrap(), self.key.clone(), self.get.clone(), self.get_mut.clone());
+        let (hide_hdr, wrap, root_key, get, get_mut) = (st.hide_file_headers || !self.file_headers, st.wrap(), self.key.clone(), self.get.clone(), self.get_mut.clone());
         let show_overview = self.overview && !self.whole;
         let sticky_cap = self.sticky_headers && !hide_hdr;
         let (sg, sm, mg) = (get.clone(), get_mut.clone(), get.clone());
         let mut dv = DiffView::new(move |s: &S| &(sg)(s).state, move |s: &mut S| &mut (sm)(s).state)
             .key(self.key).look(diff_look(p, &k))
             .syntax_theme(p.syntax.syntax(SyntaxTheme::from_kit(&k), p.diff_add, p.diff_del))
-            .code_font(CODE_FONT)
+            .code_font(self.code_font)
             .fold_row(FoldRow::LineInfo).labels(diff_label)
             .sticky_headers(sticky_cap).whole(self.whole && wrap && st.row_count() <= MAX_WHOLE_ROWS)
             .header_height(if hide_hdr { 0.0 } else { HEADER_H })
@@ -622,7 +630,7 @@ fn row_in_selection(doc: &DiffDocState, file: usize, idx: usize) -> bool {
     }).unwrap_or(false)
 }
 
-fn resolve_unified_line<'a>(doc: &'a DiffDocState, m: DiffRowMeta, side: Side, line_no: Option<u32>) -> (LineKind, &'a str, &'a [Range<usize>], bool) {
+pub(super) fn resolve_unified_line<'a>(doc: &'a DiffDocState, m: DiffRowMeta, side: Side, line_no: Option<u32>) -> (LineKind, &'a str, &'a [Range<usize>], bool) {
     let Some(n) = line_no else { return (LineKind::Context, "", &[], false) };
     let (file, n64) = (&doc.files()[m.file], u64::from(n));
     let h = file.hunks.partition_point(|hk| hk.end_u64(side) <= n64);

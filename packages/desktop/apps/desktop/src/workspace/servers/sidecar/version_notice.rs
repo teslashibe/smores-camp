@@ -505,11 +505,14 @@ pub(super) fn poll(host: &mut dyn SidecarHost, tx: &mut Tx, managed: bool) {
         (shared.retry_notice.take(), shared.state.clone())
     };
     if let Some(notice) = retry_notice {
-        let description = match notice {
-            super::service::RetryNotice::Competing => t!("rune.sidecar.competing").to_owned(),
-            super::service::RetryNotice::Startup { attempt } => t!("rune.sidecar.retrying", attempt = attempt),
+        let (title, description) = match notice {
+            super::service::RetryNotice::Competing => (t!("rune.sidecar.restarting.title"), t!("rune.sidecar.competing").to_owned()),
+            super::service::RetryNotice::Startup { attempt } => {
+                (t!("rune.sidecar.restarting.title"), t!("rune.sidecar.retrying", attempt = attempt))
+            }
+            super::service::RetryNotice::PortTaken { port } => (t!("rune.sidecar.portTaken.title"), t!("rune.sidecar.portTaken", port = port)),
         };
-        host.show_retry_toast(t!("rune.sidecar.restarting.title"), description);
+        host.show_retry_toast(title, description);
     }
     sync_window(host, tx, &snapshot, generation);
 }

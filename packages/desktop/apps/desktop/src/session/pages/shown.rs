@@ -347,6 +347,11 @@ impl crate::App {
     /// its pages being evicted, reads it again instead of leaving the page without messages.
     pub(super) fn read_shown_session(&mut self, tx: &mut rune::Tx) -> bool {
         crate::launch::saved::page_tab::left(self);
+        // Outside a turn the transcripts are the peer's empty stand-in: reading the shown session
+        // from there opened it again on every such poll, and each open closed the open picker.
+        if !crate::windows::peer::holds_copy(self) {
+            return false;
+        }
         if rune::Tracked::untracked(&self.launch).shown_read.is_some() {
             let shown = match rune::Tracked::untracked(&self.route) {
                 crate::Route::Session { id, .. } => Some(id.as_str()),

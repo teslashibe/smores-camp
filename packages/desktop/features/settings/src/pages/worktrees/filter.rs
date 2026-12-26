@@ -37,7 +37,7 @@ pub(super) fn project_menu<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal
         .max_w(192.0)
         .min_w(0.0)
         .focus_default(p)
-        .child(text(label).font(rune::TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04)).color(p.muted).truncate().shrink().min_w(0.0))
+        .child(text(label).font(rune::TextStyle::new(13.0, 400.0).lh(20.0)).color(p.muted).truncate().shrink().min_w(0.0))
         .child(icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted));
     let b = if open { b.fill(p.pressed) } else { b.hover(p.hover) };
     Some(b.press(p.pressed).menu_button(FILTER, move |s: &mut H, tx: &mut Tx| {

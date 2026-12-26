@@ -2,27 +2,36 @@
 //! `frame`, `divider`, `icon`, `loader`, `metric`, `keybind`, `button`, `iconButton`, `radio`, `checkbox`,
 //! `badge`, `serverIndicator`, `dialogHeader`, `progressCircle`, and `segmented`.
 
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use opencode_plugin_spec::NodeKind;
 use opencode_ui::palette::{Pal, kit, pal, token};
 use opencode_ui::{keymap, odometer, widgets};
-use rune::{Chord, Color, Direction, DynamicIconId, El, Icon, IconSource, OwnedIcon, Shadow, TextStyle, col, el, icon as rune_icon, row, text};
-use rune_kit::{ButtonSkin, ButtonVariant, Loader};
+use rune::{Chord, Direction, DynamicIconId, El, IconSource, OwnedIcon, TextStyle, col, el, icon as rune_icon, row, text};
+use opencode_ui::kit_look::{self, Variant};
+use rune_kit::{ButtonSkin, ButtonVariant, ControlSize, Loader};
 use rune_psychoscript::{Data, HostNode, NodeArgs};
 
 mod controls;
 mod data_display;
+mod toggles;
+pub(crate) mod family;
 
 use self::data_display::badge_widget;
+use self::toggles::{Mark, checkbox_box, checkbox_widget, radio_widget};
+pub use self::family::text_family;
 use crate::icons;
 
 struct RenderCtx {
     plugin: Option<Rc<str>>,
     surface: String,
     session: String,
+    /// The name the host knows the whole page (plugin.toml `window_pages`) this render draws by,
+    /// when the page hears its keys from the first key ([`page_keys`]); empty otherwise.
+    page: String,
 }
 
 #[derive(Default)]
@@ -39,6 +48,41 @@ impl RenderStack {
 
 thread_local! {
     static RENDER_STACK: RefCell<RenderStack> = RefCell::new(RenderStack::default());
+    /// The keyed frames of the whole pages drawn, by the name the host knows each page by (its
+    /// container's key in one window), the frame built last at the end. An entry lives as long as
+    /// its frame's element: a frame a memo hands back keeps its entry, and one no render draws any
+    /// more drops out.
+    static PAGE_KEYS: RefCell<HashMap<String, Vec<Weak<dyn Any>>>> = RefCell::new(HashMap::new());
+}
+
+/// A keyed frame's `keys` and `onKey`, and whether the frame is in the live tree.
+struct FrameKeys<S> {
+    /// False from the frame's unmount until it mounts again: a memo keeps a subtree it no longer
+    /// draws for a while, and an exit transition keeps one on screen.
+    mounted: Cell<bool>,
+    /// True when the key was one of the frame's keys and `onKey` ran.
+    run: Box<dyn Fn(&mut S, &rune::KeyEvent, &mut rune::Tx) -> bool>,
+}
+
+/// Runs the keyed frames in the live tree of the whole page the host knows as `page` (the name it
+/// gave [`rendering_surface`]) for `ev`, the frame built last first (an outer frame before the
+/// frames inside it), until one takes it. The host's container for the page calls this while focus
+/// sits on the container itself, as it does when the page opens and after a press on an empty part
+/// of it, where no frame of the page hears a key.
+pub fn page_keys<S: 'static>(page: &str, s: &mut S, ev: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+    let frames: Vec<_> = PAGE_KEYS.with_borrow(|pages| pages.get(page).map(|f| f.iter().rev().filter_map(Weak::upgrade).collect()).unwrap_or_default());
+    // Run outside the borrow: an `onKey` may draw again, which notes the page's frames afresh.
+    frames.iter().filter_map(|f| f.downcast_ref::<FrameKeys<S>>()).filter(|f| f.mounted.get()).any(|f| (f.run)(s, ev, tx))
+}
+
+fn note_page_keys(page: String, frame: Weak<dyn Any>) {
+    PAGE_KEYS.with_borrow_mut(|pages| {
+        pages.retain(|_, frames| {
+            frames.retain(|f| f.strong_count() > 0);
+            !frames.is_empty()
+        });
+        pages.entry(page).or_default().push(frame);
+    });
 }
 
 fn prop_session_id(props: &Data) -> Option<&str> {
@@ -52,8 +96,11 @@ fn prop_session_id(props: &Data) -> Option<&str> {
 /// Runs `f` as plugin `plugin`'s render on `surface`: nodes that act for their plugin (`ui.icon`,
 /// `ui.flyoutRow`, `ui.image`, `ui.video`) read `plugin` with [`rendering`], and stateful host
 /// primitives (`ui.metric` odometers) scope their keys lazily to `surface` and any routed
-/// `sessionId` in `props` so tab switches never roll digits.
-pub fn rendering_surface<R>(plugin: &Rc<str>, surface: &str, props: &Data, f: impl FnOnce() -> R) -> R {
+/// `sessionId` in `props` so tab switches never roll digits. `page`: when the surface is one of the
+/// plugin's whole pages (plugin.toml `window_pages`) that hear their keys from the first key, the
+/// name the host knows the page by in this window, under which the page's keyed frames are noted
+/// for [`page_keys`].
+pub fn rendering_surface<R>(plugin: &Rc<str>, surface: &str, page: Option<&str>, props: &Data, f: impl FnOnce() -> R) -> R {
     struct Restore(usize);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -69,10 +116,12 @@ pub fn rendering_surface<R>(plugin: &Rc<str>, surface: &str, props: &Data, f: im
     let prev = RENDER_STACK.with_borrow_mut(|s| {
         let idx = s.depth;
         if idx == s.slots.len() {
-            s.slots.push(RenderCtx { plugin: None, surface: String::new(), session: String::new() });
+            s.slots.push(RenderCtx { plugin: None, surface: String::new(), session: String::new(), page: String::new() });
         }
         let slot = &mut s.slots[idx];
         slot.plugin = Some(plugin.clone());
+        slot.page.clear();
+        slot.page.push_str(page.unwrap_or_default());
         slot.surface.clear();
         slot.surface.push_str(surface);
         slot.session.clear();
@@ -87,6 +136,12 @@ pub fn rendering_surface<R>(plugin: &Rc<str>, surface: &str, props: &Data, f: im
 /// The plugin whose render runs now.
 pub fn rendering() -> Option<Rc<str>> {
     RENDER_STACK.with_borrow(|s| s.active().and_then(|c| c.plugin.clone()))
+}
+
+/// The name the host gave [`rendering_surface`] for the whole page the render running now draws, if
+/// it draws one that hears its keys from the first key.
+fn rendering_page() -> Option<String> {
+    RENDER_STACK.with_borrow(|s| s.active().filter(|c| !c.page.is_empty()).map(|c| c.page.clone()))
 }
 
 /// Icon `name`: the rendering plugin's own (`icons/<name>.svg`), else the host's or the app's.
@@ -120,6 +175,7 @@ pub fn base_nodes<S: 'static>(command_strokes: fn(&str) -> Vec<Chord>) -> Vec<Ho
         node_fn("slider", controls::slider::<S>),
         node_fn("table", data_display::table),
         node_fn("tree", data_display::tree),
+        node_fn(family::NODE, family::apply),
     ]
 }
 
@@ -159,8 +215,8 @@ pub fn text_style(a: &NodeArgs, base: TextStyle) -> TextStyle {
         s.size = n as f32;
     }
     s.weight = match a.string("weight") {
-        Some("regular") => 440.0,
-        Some("medium") => 530.0,
+        Some("regular") => 400.0,
+        Some("medium") => 500.0,
         Some("semibold") => 600.0,
         Some("bold") => 700.0,
         _ => a.number("weight").map_or(s.weight, |w| w as f32),
@@ -249,7 +305,32 @@ fn frame<S: 'static>(a: &mut NodeArgs) -> Result<El, String> {
         });
     }
     out = key_handler::<S>(a, out);
+    out = shadow(a, out)?;
     Ok(focus(a, out))
+}
+
+/// `shadow`: an elevation name, drawn as `rune-psychoscript` draws one on any box, or layers listed
+/// front to back as CSS `box-shadow` lists them, each `{ x, y, blur, spread, color, inset }`. The
+/// host draws them as its own shadows, following the frame's corner radii; an `inset` layer draws
+/// inside the border. Read here so the elevation-only decode never sees a list.
+fn shadow(a: &NodeArgs, el: El) -> Result<El, String> {
+    let layers = match a.data("shadow") {
+        None | Some(Data::Nil) => return Ok(el),
+        Some(Data::String(name)) => crate::theme::shadows(&name, a.dark()).unwrap_or_default(),
+        Some(Data::List(list)) => list.iter().map(|layer| shadow_layer(a, layer)).collect::<Result<Vec<_>, _>>()?,
+        Some(other) => return Err(format!("shadow must be an elevation name or a list of layers, got {other:?}")),
+    };
+    Ok(layers.into_iter().rev().fold(el, El::box_shadow))
+}
+
+fn shadow_layer(a: &NodeArgs, layer: &Data) -> Result<rune::Shadow, String> {
+    let n = |name: &str| layer.get(name).as_f64().unwrap_or(0.0) as f32;
+    let color = match layer.get("color").as_str() {
+        Some(c) if c.starts_with('#') => rune::color::hex(c).ok_or_else(|| format!("shadow color {c} is not a #rrggbb or #rrggbbaa colour"))?,
+        Some(c) => a.palette(c).ok_or_else(|| format!("unknown shadow color {c}"))?,
+        None => return Err("a shadow layer needs a color".to_owned()),
+    };
+    Ok(rune::Shadow { x: n("x"), y: n("y"), blur: n("blur").max(0.0), spread: n("spread"), color, inset: layer.get("inset").as_bool().unwrap_or(false) })
 }
 
 /// `ui.listbox` (contract 1.12): a [`frame`] with `role("listbox")` set directly in Rust so
@@ -281,7 +362,10 @@ fn focus(a: &NodeArgs, el: El) -> El {
 /// `keys` and `onKey`: a key or modifier chord `keys` names (unmodified keys like `Enter` or
 /// `ArrowUp`, or modified chords like `alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`), pressed
 /// while focus is on the frame or inside it (not in a text field, whose keys stay its own), runs
-/// `onKey` with the matched entry string in `event.keyName`.
+/// `onKey` with the matched entry string in `event.keyName`. On a whole page that hears its keys
+/// from the first key, the frame is also noted for [`page_keys`], which runs it while the frame is
+/// in the live tree and focus sits on the host's container for the page itself: as the page opens,
+/// or after a press on an empty part of it. Focus anywhere else keeps its keys, Tab included.
 fn key_handler<S: 'static>(a: &NodeArgs, el: El) -> El {
     let Some(press) = a.press_later("onKey") else { return el };
     let Some(Data::List(names)) = a.data("keys") else { return el };
@@ -296,12 +380,29 @@ fn key_handler<S: 'static>(a: &NodeArgs, el: El) -> El {
     if keys.is_empty() {
         return el;
     }
-    el.on_key(move |s: &mut S, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
-        let Some((_, name)) = keys.iter().find(|(chord, _)| chord.matches_tx(ev, tx)) else {
-            return false;
-        };
-        press.run(s, tx, vec![("keyName", Data::String(name.clone()))]);
-        true
+    let frame = Rc::new(FrameKeys::<S> {
+        mounted: Cell::new(true),
+        run: Box::new(move |s: &mut S, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
+            let Some((_, name)) = keys.iter().find(|(chord, _)| chord.matches_tx(ev, tx)) else {
+                return false;
+            };
+            press.run(s, tx, vec![("keyName", Data::String(name.clone()))]);
+            true
+        }),
+    });
+    let on_key = frame.clone();
+    let el = el.on_key(move |s: &mut S, ev: &rune::KeyEvent, tx: &mut rune::Tx| (on_key.run)(s, ev, tx));
+    let Some(page) = rendering_page() else { return el };
+    let noted: Rc<dyn Any> = frame.clone();
+    note_page_keys(page, Rc::downgrade(&noted));
+    let mounted = frame.clone();
+    el.on_mount_any(move |tx: &mut rune::Tx| {
+        mounted.mounted.set(true);
+        tx.live_only();
+    })
+    .on_unmount_any(move |tx: &mut rune::Tx| {
+        frame.mounted.set(false);
+        tx.live_only();
     })
 }
 
@@ -337,7 +438,7 @@ fn icon(a: &mut NodeArgs) -> Result<El, String> {
 fn metric(a: &mut NodeArgs) -> Result<El, String> {
     let value = a.number("value").unwrap_or(0.0);
     let words = a.string("text").unwrap_or_default().to_owned();
-    let mut font = text_style(a, TextStyle::new(13.0, 440.0));
+    let mut font = text_style(a, TextStyle::new(13.0, 400.0));
     if flag_or_true(a, "tabular") {
         font = font.features("\"tnum\"");
     }
@@ -387,51 +488,63 @@ fn variant(name: Option<&str>) -> ButtonVariant {
     }
 }
 
-#[allow(deprecated)]
+/// `ui.button`: `size` picks the sheet's height, `small` the compact 28, `normal` the app's 32 and
+/// `large` the web-style 36 with 10 pt corners and a Geist 14/20 label. An outline one has a real
+/// 1 pt `border-base` edge (on `bg-base` at `large`), and an icon sits 8 before the words.
 fn button(a: &mut NodeArgs) -> Result<El, String> {
     let pal = p(a);
-    let k = kit(&pal);
     let words = a.string("text").unwrap_or_default().to_owned();
     let (disabled, loading) = (a.flag("disabled"), a.flag("loading"));
-    // Desktop's button sizes (`button.css`): small 24 tall, normal 28, large 32 with 15 a side.
-    #[allow(deprecated)]
-    let size = match a.string("size") {
-        Some("small") => rune_kit::ButtonSize::Small,
-        Some("large") => rune_kit::ButtonSize::Large,
-        _ => rune_kit::ButtonSize::Normal,
+    let (size, web) = match a.string("size") {
+        Some("small") => (ControlSize::Regular, false),
+        Some("large") => (ControlSize::ExtraLarge, true),
+        _ => (ControlSize::Large, false),
     };
+    let k = if web { kit_look::variant(&pal, Variant::Web) } else { kit(&pal) };
     // A busy button keeps its look and its words at every size: it is disabled, drops its icon
-    // and shows a 14 loader before the words, in their color and at the button's own 6 gap
+    // and shows a 14 loader before the words, in their color and at the button's own gap
     // (`packages/app/src/runtime/plugin/ui.tsx:25-41`: `disabled={props.disabled || props.busy}`,
-    // `icon={props.busy ? undefined : props.icon}`, `<Loader width={14} height={14} />`;
-    // `button.css:13`). The SSH cover's and row's own buttons do the same (`ssh/cover.tsx:46-59`).
+    // `icon={props.busy ? undefined : props.icon}`, `<Loader width={14} height={14} />`).
     let button_variant = variant(a.string("variant"));
-    let mut b = widgets::button(words.clone(), button_variant).size(size).disabled(disabled || loading);
+    let outline = button_variant == ButtonVariant::Outline && pal.look.is_some();
+    let mut b = widgets::button(words.clone(), button_variant).control_size(size).disabled(disabled || loading);
+    if outline {
+        // The kit's inset ring gives way to the border below.
+        b = b.skin_with(move |skin| ButtonSkin { ring: None, ..kit_look::button_skin(button_variant, skin) });
+    }
     if let Some(lead) = a.string("icon").filter(|_| !loading) {
-        match named_icon(lead) {
-            IconSource::Static(ic) => b = b.icon(ic),
-            IconSource::Dynamic(ic) => {
-                let ink = ButtonSkin::for_variant(&k, button_variant).icon;
-                b = b.leading(rune_icon(ic, k.text_size(16.0)).key("icon").color(ink));
-            }
-        }
+        // The kit sets 6 between icon and words; the sheet's 8 is the icon's own 2 more.
+        let glyph = named_icon(lead);
+        b = b.leading_with(move |ink| rune_icon(glyph.clone(), 16.0).key("icon").color(ink).mr(2.0));
     }
     if loading {
         let k_spin = k.clone();
         b = b.label_with(move |style, ink| {
             let spinner = Loader::new().size(14.0).color(ink).build(&k_spin);
-            row().gap(6.0).center_y().child(spinner).child(text(words).font(style).color(ink))
+            row().gap(8.0).center_y().child(spinner).child(text(words).font(TextStyle { weight: 500.0, ..style }).color(ink))
         });
     }
-    let el = focus(a, widgets::not_allowed(b.build(&k), disabled));
+    let mut built = b.build(&k);
+    if outline {
+        built = built.border(1.0, pal.border);
+        if web {
+            built = built.fill(pal.bg_base);
+        }
+    }
+    let el = focus(a, widgets::not_allowed(built, disabled));
     Ok(if disabled || loading { el } else { a.on_press(el, "onPress") })
 }
 
+/// `ui.iconButton`: 24 square at `small`, 28 at `normal`, and the sheet's 32 at `large`, 6 pt
+/// corners and a 16 pt icon. Pressed or expanded it sits on `layer-03` in the flat look.
 fn icon_button(a: &mut NodeArgs, command_strokes: fn(&str) -> Vec<Chord>) -> Result<El, String> {
     let pal = p(a);
     let name = a.string("icon").unwrap_or_default().to_owned();
-    let small = a.string("size") == Some("small");
-    let side = if small { 24.0 } else { 28.0 };
+    let side = match a.string("size") {
+        Some("small") => 24.0,
+        Some("large") => 32.0,
+        _ => 28.0,
+    };
     let pressed = a.flag("pressed");
     let expanded = a.flag("expanded");
     let active = pressed || expanded;
@@ -442,10 +555,12 @@ fn icon_button(a: &mut NodeArgs, command_strokes: fn(&str) -> Vec<Chord>) -> Res
         b = if a.flag("menuTrigger") { b.expanded(pressed) } else { b.checked(pressed) };
     }
     if active {
-        b = b.fill(pal.pressed);
+        b = b.fill(if pal.look.is_some() { pal.layer3 } else { pal.pressed });
     }
-    // ghost-muted draws its icon in icon-muted, icon-base while pressed (`icon-button.css`).
-    let ink = a.color("color").unwrap_or(if a.string("variant") == Some("ghost-muted") && !active { pal.icon_muted } else { pal.icon });
+    // ghost-muted draws its icon in icon-muted, icon-base while pressed (`icon-button.css`); in
+    // the flat look every icon button does.
+    let muted = (a.string("variant") == Some("ghost-muted") || pal.look.is_some()) && !active;
+    let ink = a.color("color").unwrap_or(if muted { pal.icon_muted } else { pal.icon });
     let mut b = b.child(rune_icon(named_icon(&name), 16.0).color(ink));
     if let Some(command) = a.string("keybind") {
         let caps = keymap::sequence::caps(&command_strokes(command));
@@ -470,7 +585,7 @@ fn radio(a: &mut NodeArgs) -> Result<El, String> {
         Some("accent") => token(pal.dark, "text-text-accent"),
         _ => None,
     };
-    let r = radio_widget(&kit(&pal), a.string("text").unwrap_or_default(), a.string("description").unwrap_or_default(), checked, a.flag("disabled"), tone, a.number("lineHeight").unwrap_or(20.0) as f32);
+    let r = radio_widget(&kit(&pal), pal.look, a.string("text").unwrap_or_default(), a.string("description").unwrap_or_default(), checked, a.flag("disabled"), tone, a.number("lineHeight").unwrap_or(20.0) as f32);
     Ok(if a.flag("disabled") { r } else { a.on_press_with(r, "onChange", vec![("checked", Data::Bool(true))]) })
 }
 
@@ -485,113 +600,12 @@ fn checkbox(a: &mut NodeArgs) -> Result<El, String> {
         (false, false) => Mark::None,
     };
     if a.flag("presentation") {
-        // `Checkbox presentation` (`site-chooser.tsx:599-604`): draws only the 16x20 box visually
+        // `Checkbox presentation` (`site-chooser.tsx:599-604`): draws only the 16 pt box visually
         // inside an `option` row, with no role, focus or click handler.
-        return Ok(checkbox_box(&kit(&pal), mark, disabled, layer).a11y_hidden());
+        return Ok(checkbox_box(&kit(&pal), pal.look, mark, disabled, layer, 0.0).a11y_hidden());
     }
-    let c = checkbox_widget(&kit(&pal), a.string("text").unwrap_or_default(), a.string("description").unwrap_or_default(), mark, disabled, layer);
+    let c = checkbox_widget(&kit(&pal), pal.look, a.string("text").unwrap_or_default(), a.string("description").unwrap_or_default(), mark, disabled, layer);
     Ok(if disabled { c } else { a.on_press_with(c, "onChange", vec![("checked", Data::Bool(!checked))]) })
-}
-
-/// What a checkbox's box shows: nothing, the check, or the dash of one whose set is ticked in
-/// part (`[data-indeterminate]`, `checkbox-compact.css`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mark {
-    None,
-    Check,
-    Dash,
-}
-
-/// `checkbox.tsx`'s `checkbox-v2-icon--minus`.
-static CHECKBOX_DASH: Icon = Icon {
-    name: "checkbox-dash",
-    view: 16.0,
-    body: r#"<path d="M12.75 8H3.25" stroke="currentColor" stroke-linejoin="round" stroke-width="1"/>"#,
-};
-
-fn toggle_control(k: &rune_kit::Kit, radius: f32, base: Color, active: bool, disabled: bool) -> El {
-    let c = &k.c;
-    let hairline = Shadow { spread: 0.5, color: c.border_strong, inset: true, ..Shadow::default() };
-    let mut control = el().key("control").size(16.0, 16.0).absolute(0.0, 2.0).radius(radius).box_shadow(hairline);
-    control = if active {
-        control.fill(c.bg_accent).gradient(k.light_on(0.2, c.bg_accent), k.light(0.0))
-    } else {
-        control.fill(base)
-    };
-    if !disabled {
-        control = control.hover(if active { over(k.on(c.contrast_hover, c.bg_accent), c.bg_accent) } else { over(c.hover, base) });
-    }
-    control
-}
-
-/// A `checkbox-v2` (`checkbox-compact.css`, Desktop's `Checkbox appearance="compact"`): the 16 pt
-/// box 2 down in its 16 × 20 stack, radius 4, on `bg-base` (`layer-1` on that surface) with a
-/// 0.5 hairline, ticked the accent with its 20% white sheen and the 1 pt check; the 13/440 label on
-/// a 20 line, 8 after it, and the 11/440 description 6 under it. Disabled, the row is half opacity.
-/// With a dash it is filled as a ticked one is (`:where([data-checked], [data-indeterminate])`).
-fn checkbox_box(k: &rune_kit::Kit, mark: Mark, disabled: bool, layer: bool) -> El {
-    let c = &k.c;
-    let base = if layer { c.layer_01 } else { c.bg_base };
-    let mut control = toggle_control(k, 4.0, base, mark != Mark::None, disabled)
-        .center()
-        .child(rune_icon(&rune_theme_opencode::icons::CHECK, 16.0).key("check").color(c.icon_contrast).opacity(if mark == Mark::Check { 1.0 } else { 0.0 }));
-    if mark == Mark::Dash {
-        control = control.child(rune_icon(&CHECKBOX_DASH, 16.0).key("dash").absolute(0.0, 0.0).color(c.icon_contrast));
-    }
-    let box_el = el().key("stack").size(16.0, 20.0).child(control);
-    if disabled { box_el.layer_opacity(0.5) } else { box_el }
-}
-
-fn checkbox_widget(k: &rune_kit::Kit, label: &str, description: &str, mark: Mark, disabled: bool, layer: bool) -> El {
-    let c = &k.c;
-    let mut words = col().key("text").gap(6.0).grow(1.0).shrink().min_w(0.0).child(text(label.to_owned()).key("label").font(TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04)).color(c.text_base));
-    if !description.is_empty() {
-        words = words.child(text(description.to_owned()).key("description").font(TextStyle::new(11.0, 440.0).lh(16.0).tracking(0.05)).color(c.text_muted));
-    }
-    let r = row().role("checkbox").label(label.to_owned()).checked(mark == Mark::Check).gap(8.0).items_start().disabled(disabled)
-        .child(checkbox_box(k, mark, false, layer).a11y_hidden())
-        .child(words.a11y_hidden());
-    if disabled { r.layer_opacity(0.5) } else { r }
-}
-
-/// `top` over `bottom`, as CSS layers paint.
-fn over(top: Color, bottom: Color) -> Color {
-    let a = top.a + bottom.a * (1.0 - top.a);
-    if a <= 0.0 {
-        return Color::TRANSPARENT;
-    }
-    let mix = |t: f32, b: f32| (t * top.a + b * bottom.a * (1.0 - top.a)) / a;
-    Color { r: mix(top.r, bottom.r), g: mix(top.g, bottom.g), b: mix(top.b, bottom.b), a }
-}
-
-/// A `radio-v2` item (`radio.css`): the 16 pt control in its 16 × 20 stack, the 13/440 label on
-/// a 20 line and the 12/440 description under it, 8 apart; the description in `tone` when given.
-/// A control that is not selected is flat on `bg-base`; only the selected one has the top light
-/// (`packages/ui/src/forms/radio/radio.css:92`, `:125`). The dot has the depth gradient over its
-/// grey, a ring in the contrast icon colour and the small elements' drop (`radio.css:140-160`).
-fn radio_widget(k: &rune_kit::Kit, label: &str, description: &str, checked: bool, disabled: bool, tone: Option<Color>, label_lh: f32) -> El {
-    let c = &k.c;
-    let mut control = toggle_control(k, 8.0, c.bg_base, checked, disabled);
-    if checked {
-        let dot = el().key("dot").size(6.0, 6.0).absolute(5.0, 5.0).radius(3.0).fill(c.knob_on)
-            .gradient(k.on(c.depth_top, c.knob_on), k.on(c.depth_bottom, c.knob_on))
-            .box_shadow(Shadow { spread: 0.5, color: c.icon_contrast, inset: true, ..Shadow::default() });
-        control = control.child(k.elevate(dot, &k.elevation.elements));
-    }
-    if disabled {
-        control = control.layer_opacity(0.5);
-    }
-    let ink = if disabled { c.text_muted } else { c.text_base };
-    // The 16-point text sits centred in its line box.
-    let lead = ((label_lh - 16.0) / 2.0).max(0.0);
-    let mut words = col().key("text").gap(6.0 + lead).grow(1.0).shrink().min_w(0.0).child(text(label.to_owned()).key("label").font(TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04)).color(ink).mt(lead));
-    if !description.is_empty() {
-        let ink = if disabled { c.text_faint } else { tone.unwrap_or(c.text_muted) };
-        words = words.child(text(description.to_owned()).key("description").font(TextStyle::new(12.0, 440.0).lh(12.0).tracking(0.05).features("\"tnum\"")).color(ink));
-    }
-    row().role("radio").label(label.to_owned()).gap(8.0).items_start().focus_selected(checked).disabled(disabled)
-        .child(el().key("stack").size(16.0, 20.0).child(control).a11y_hidden())
-        .child(words.a11y_hidden())
 }
 
 /// Desktop's `ServerHealthIndicator` (`servers/registry/row.tsx`) as a plugin row's
@@ -642,13 +656,13 @@ fn server_indicator(a: &mut NodeArgs) -> Result<El, String> {
         .label_static(label))
 }
 
-/// `ui.dialogHeader` (`dialog.css`): `dialog-header` 16 in, its `dialog-title-group`, and the
-/// 20 pt close button wired by `attach_close`.
+/// `ui.dialogHeader`: `dialog-header` 16 in and 12 between its parts, the 15/20 title at 500 over
+/// its 13/20 muted description, and the 32 pt close button wired by `attach_close`.
 pub fn dialog_header(a: &mut NodeArgs, attach_close: impl FnOnce(El) -> El) -> Result<El, String> {
     let pal = p(a);
     let title = a.string("title").unwrap_or_default().to_owned();
     let badge = a.string("badge").map(str::to_owned);
-    let title_el = text(title).font(TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13)).color(pal.text);
+    let title_el = text(title).font(kit_look::TITLE).color(pal.text);
     // With a badge the title stays on its line beside it, and each is cut short where the line
     // has no room for both (`site-chooser.tsx:363-369`: `truncate` beside a `min-w-0 shrink` badge).
     let title_el = match badge {
@@ -657,15 +671,15 @@ pub fn dialog_header(a: &mut NodeArgs, attach_close: impl FnOnce(El) -> El) -> R
             .child(badge_widget(&kit(&pal), &badge)),
         None => if flag_or_true(a, "wrapTitle") { title_el.wrap_anywhere().w_full() } else { title_el },
     };
-    let mut group = col().key("dialog-title-group").grow(1.0).shrink().min_w(0.0).gap(4.0).child(title_el);
+    let mut group = col().key("dialog-title-group").grow(1.0).shrink().min_w(0.0).child(title_el);
     if let Some(description) = a.string("description") {
         group = group.child(text(description.to_owned()).font(widgets::BODY).color(pal.muted).wrap_anywhere().w_full());
     }
-    let mut header = row().key("dialog-header").w_full().padding(16.0).child(group);
+    let mut header = row().key("dialog-header").w_full().padding(16.0).gap(12.0).items_start().child(group);
     if !a.flag("hideClose") {
         let label = a.string("closeLabel").map_or_else(|| opencode_i18n::t!("common.close").to_owned(), str::to_owned);
-        let close = el().key("dialog-close-button").role("button").label(label).size(20.0, 20.0).mt(-2.0).mr(-2.0)
-            .radius(4.0).center().hover(pal.hover).press(pal.pressed)
+        let close = el().key("dialog-close-button").role("button").label(label).size(32.0, 32.0)
+            .radius(6.0).center().hover(pal.hover).press(pal.pressed)
             .child(rune_icon(&widgets::DIALOG_CLOSE, 16.0).color(pal.icon_muted));
         header = header.child(attach_close(close));
     }

@@ -1,6 +1,7 @@
 //! UI for the model preset control and popover menu
 //! (`packages/app/src/providers/models/preset-menu.tsx` and `preset-menu.css`, `opencode#69456`).
 
+pub mod groups;
 mod rows;
 mod sections;
 
@@ -18,10 +19,10 @@ const MENU_W: f32 = 415.0;
 const LIST_MAX_H: f32 = 358.0;
 
 const BUTTON: TextStyle = UI.lh(20.0);
-pub(super) const HEADING: TextStyle = TextStyle::new(11.5, 510.0).lh(14.0).tracking(0.01).features("\"tnum\"");
-pub(super) const SMALL: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+pub(super) const HEADING: TextStyle = TextStyle::new(11.5, 510.0).lh(14.0).features("\"tnum\"");
+pub(super) const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 pub(super) const SMALL_MED: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
-pub(super) const ROW_TEXT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
+pub(super) const ROW_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 fn effort_ink(p: &Pal) -> Color {
     if p.dark && !p.forced && !p.readable { p.muted.mix(p.faint, 0.25) } else { p.muted }
@@ -175,6 +176,9 @@ pub fn trigger_label_w<S: PickerHost>(s: &S, measure: impl Fn(&str) -> f32) -> [
 
 /// Full overlay layer: outside scrim, anchored preset popover, and optional speed submenu.
 pub fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
+    if groups::on() {
+        return groups::layer(s, p);
+    }
     let scrim = pop::scrim_with::<S>("picker-presets-dismiss", |s: &S| s.knobs(), |s: &mut S, tx| {
         s.close_picker_with(menu::CloseReason::Outside, tx);
     })
@@ -282,12 +286,12 @@ pub fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
     out
 }
 
-fn search_header<S: PickerHost>(s: &S, p: &Pal, active_desc: String) -> El {
-    let placeholder = opencode_i18n::t!("dialog.model.search.placeholder");
-    let field = pop::search_field(p, "model-presets-search", &s.pickers().search, placeholder)
-        .label_static(placeholder)
+/// The search field itself: typing filters the list and the list's keys act from it.
+/// `hint` is what the empty field says.
+fn search_input<S: PickerHost>(s: &S, p: &Pal, active_desc: String, hint: &'static str) -> El {
+    pop::search_field(p, "model-presets-search", &s.pickers().search, hint)
+        .label_static(opencode_i18n::t!("dialog.model.search.placeholder"))
         .active_descendant(active_desc)
-        .pl(10.0)
         .on_edit(|s: &mut S| &mut s.pickers_mut().search)
         .on_input_change(|s: &mut S, tx: &mut Tx| {
             let pm = &mut *s.pickers_mut().preset_menu;
@@ -296,7 +300,11 @@ fn search_header<S: PickerHost>(s: &S, p: &Pal, active_desc: String) -> El {
             pm.speed_menu.step(SpeedEvent::Close);
             tx.scroll_to_y("model-presets-scroll", 0.0);
         })
-        .on_input_key(|s: &mut S, ev, tx| s.picker_key(ev, tx));
+        .on_input_key(|s: &mut S, ev, tx| s.picker_key(ev, tx))
+}
+
+fn search_header<S: PickerHost>(s: &S, p: &Pal, active_desc: String) -> El {
+    let field = search_input::<S>(s, p, active_desc, opencode_i18n::t!("dialog.model.search.placeholder")).pl(10.0);
 
     let clear = (!s.pickers().search.text.is_empty()).then(|| {
         pop::search_button::<S>(

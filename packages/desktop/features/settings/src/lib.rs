@@ -11,7 +11,6 @@
 #![forbid(unsafe_code)]
 
 pub mod host;
-mod mode_card;
 pub mod new_navigation;
 pub mod row_layout;
 pub mod jobs;
@@ -31,12 +30,12 @@ use rune::{Color, Key, KeyEvent, Tx};
 use serde_json::{Map, Value, json};
 
 pub use host::{
-    AboutInfo, CommandItem, HttpServer, PluginPageMeta, PluginSearchItem, PluginServerInfo, ProviderRow, ServerEntry, ServerKind, SettingsConfig, SettingsHost, build_channel,
+    AboutInfo, CommandItem, HttpServer, PlatformRow, PluginPageMeta, PluginSearchItem, PluginServerInfo, ProviderRow, ServerEntry, ServerKind, SettingsConfig, SettingsHost, build_channel,
     build_version, configure,
 };
 pub use jobs::{SettingsJob, SettingsReply, SettingsRequest, apply_reply, execute_request};
 pub use preferences::{PreferenceKey, PreferenceRow};
-pub use prefs::{BackgroundActivity, Choice, FileLinks, FollowUp, SOUNDS, Sounds, StartIn, TimelineWidth, TitlebarPosition, Worktree};
+pub use prefs::{BackgroundActivity, Choice, FileLinks, FollowUp, SOUNDS, SessionsSidebar, Sounds, StartIn, TimelineWidth, TitlebarPosition, Worktree};
 pub use types::{
     CODE_FONTS, DockPlacement, FONT_SIZE_DEFAULT, FONT_SIZE_MAX, FONT_SIZE_MIN, Font, NotifyKind, NotifyKinds, ReduceMotion, Renderer, RendererOverride, Scheme, TERMINAL_FONTS, TabLayout,
     TerminalMarkShell, TextRenderer, UI_FONTS, ZOOM_LEVELS, ZOOM_MAX, ZOOM_MIN, clamp_font_size, css_family, custom_name, font_index, step_zoom,
@@ -44,6 +43,8 @@ pub use types::{
 
 pub const OVERLAY_ID: &str = "dialog.settings";
 pub const PROVIDER_REMOVAL_OVERLAY_ID: &str = "dialog.settings.provider_removal";
+/// The key of the button that confirms a removal in that dialog.
+pub const PROVIDER_REMOVAL_CONFIRM_KEY: &str = "provider-removal-confirm";
 pub const WORKTREE_DELETE_OVERLAY_ID: &str = "dialog.settings.worktree_delete";
 pub const ABOUT_NOTICES_OVERLAY_ID: &str = "dialog.settings.about_notices";
 pub use pages::go_usage::OVERLAY_ID as GO_USAGE_OVERLAY_ID;
@@ -69,6 +70,10 @@ pub struct Settings {
     pub notify: NotifyKinds,
     /// Answer every permission request "once" as it arrives (Desktop's `permissions.autoApprove`).
     pub auto_accept: bool,
+    /// The permission mode, saved as `permissions.mode` beside `autoApprove`: one of `ask`,
+    /// `edits`, `auto`, `plan`, `full`. None means it reads from `auto_accept`. A word a later
+    /// build wrote is kept as it is and saved back, and reads as none of the five.
+    pub permission_mode: Option<String>,
     /// Projects whose own Auto-accept permissions overrides that default, by project id.
     pub project_auto_accept: BTreeMap<String, bool>,
     /// Desktop's colour theme id (`opencode_ui::themes`); `oc-2` is OpenCode's own.
@@ -180,6 +185,8 @@ pub struct Settings {
     pub scroll_to_bottom_on_submit: bool,
     /// Preferences › Timeline › Open file links in (Rune's own `fileLinks`).
     pub file_links: FileLinks,
+    /// Preferences › Sessions in the sidebar (Rune's own `sessionsSidebar`).
+    pub sessions_sidebar: SessionsSidebar,
     /// Experimental › New navigation (`settings.v3` -> `navigation`, `opencode#67793`).
     pub new_navigation: new_navigation::NavigationSettings,
 }
@@ -195,6 +202,7 @@ impl Default for Settings {
             terminal_placement: DockPlacement::Side,
             notify: NotifyKinds::default(),
             auto_accept: false,
+            permission_mode: None,
             project_auto_accept: BTreeMap::new(),
             theme: opencode_ui::themes::DEFAULT_PREF.into(),
             reduce_motion: ReduceMotion::default(),
@@ -248,12 +256,19 @@ impl Default for Settings {
             wrap_code_blocks: false,
             scroll_to_bottom_on_submit: true,
             file_links: FileLinks::default(),
+            sessions_sidebar: SessionsSidebar::NotChosen,
             new_navigation: new_navigation::NavigationSettings::default(),
         }
     }
 }
 
 impl Settings {
+    /// The runnable default. Older profiles may contain a permission mode this build does not
+    /// implement; those profiles ask instead of silently auto-approving under that label.
+    pub fn effective_auto_accept(&self) -> bool {
+        self.auto_accept && self.permission_mode.as_deref().is_none_or(|mode| matches!(mode, "ask" | "full"))
+    }
+
     pub fn to_json(&self) -> Value {
         let mut v = self.to_json_base();
         if let Some(m) = v.as_object_mut() {
@@ -261,6 +276,7 @@ impl Settings {
             m.insert("keepServiceRunning".into(), json!(self.keep_service_running));
             m.insert("backgroundNoticeShown".into(), json!(self.background_notice_shown));
             m.insert("disableLocalServer".into(), json!(self.disable_local_server));
+            if let Some(v) = self.sessions_sidebar.name() { m.insert("sessionsSidebar".into(), json!(v)); }
             if let Some(on) = self.smooth_timeline { m.insert("smoothTimelineV2".into(), json!(on)); }
             if let Some(on) = self.readability { m.insert("readability".into(), json!(on)); }
             if let Some(on) = self.styled_menus { m.insert("styledMenus".into(), json!(on)); }
@@ -288,6 +304,9 @@ impl Settings {
         m.insert("terminalPlacement".into(), json!(self.terminal_placement.name()));
         m.insert("notifications".into(), self.notify.to_json());
         m.insert("permissions".into(), json!({ "autoApprove": self.auto_accept, "projects": self.project_auto_accept }));
+        if let (Some(mode), Some(permissions)) = (&self.permission_mode, m.get_mut("permissions").and_then(Value::as_object_mut)) {
+            permissions.insert("mode".into(), json!(mode));
+        }
         m.insert("theme".into(), json!(self.theme));
         m.insert("reduceMotion".into(), json!(self.reduce_motion.name()));
         m.insert("textRenderer".into(), json!(self.text_renderer.name()));
@@ -299,7 +318,10 @@ impl Settings {
         m.insert("fontSize".into(), json!(self.font_size.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX)));
         m.insert("developer".into(), json!({ "rewind": self.record_glitches }));
         m.insert("sharedSidePanel".into(), json!(self.shared_side_panel));
-        m.insert("terminal".into(), json!({ "optionAsMeta": self.terminal_option_meta, "marks": self.terminal_marks, "leaderKey": self.terminal_leader_key }));
+        // `face` names the terminal font too, so a file says it was saved by a build that reads
+        // `terminalFont` 3 as a choice ([`terminal_face`]).
+        let face = TERMINAL_FONTS[self.terminal_font.min(TERMINAL_FONTS.len() - 1)];
+        m.insert("terminal".into(), json!({ "optionAsMeta": self.terminal_option_meta, "marks": self.terminal_marks, "leaderKey": self.terminal_leader_key, "face": face }));
         m.insert("language".into(), json!(self.language));
         m.insert("workspaces".into(), json!({ "startIn": self.start_in.name(), "worktree": self.worktree.name(), "lastUsed": self.last_used }));
         m.insert("followUpBehavior".into(), json!(self.follow_up.name()));
@@ -329,6 +351,7 @@ impl Settings {
         // Previous versions wrote the old default names into `settings.json` even when
         // untouched; migrate them to the new default OpenMono (`opencode#64797`).
         let code_font = v["codeFont"].as_str().filter(|&s| s != "IBM Plex Mono");
+        let terminal_font_name = v["terminalFontName"].as_str().map(str::trim).filter(|&s| s != "JetBrainsMono Nerd Font Mono").unwrap_or("");
         let strings = |val: &Value| -> Vec<String> { val.as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_owned)).collect()).unwrap_or_default() };
         Settings {
             show_agent: v["showAgentPicker"].as_bool().unwrap_or(true),
@@ -337,17 +360,18 @@ impl Settings {
             terminal_placement: DockPlacement::parse(v["terminalPlacement"].as_str()),
             notify: NotifyKinds::from_json(&v["notifications"]),
             auto_accept: v["permissions"]["autoApprove"].as_bool().unwrap_or(false),
+            permission_mode: v["permissions"]["mode"].as_str().filter(|mode| !mode.is_empty() && mode.len() <= 32).map(str::to_owned),
             project_auto_accept: v["permissions"]["projects"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect()).unwrap_or_default(),
             theme: theme_id(v["theme"].as_str().unwrap_or_default()),
             reduce_motion: ReduceMotion::parse(v["reduceMotion"].as_str()),
             text_renderer: TextRenderer::parse(v["textRenderer"].as_str()),
             renderer: Renderer::parse(v["renderer"].as_str()),
-            terminal_font: v["terminalFont"].as_u64().map_or(3, |i| (i as usize).min(TERMINAL_FONTS.len() - 1)),
+            terminal_font: terminal_face(v, !terminal_font_name.is_empty(), d.terminal_font),
             ui_font: font_index(&UI_FONTS, ui_font),
             code_font: font_index(&CODE_FONTS, code_font),
             ui_font_name: custom_name(&UI_FONTS, ui_font),
             code_font_name: custom_name(&CODE_FONTS, code_font),
-            terminal_font_name: v["terminalFontName"].as_str().map(str::trim).filter(|&s| s != "JetBrainsMono Nerd Font Mono").unwrap_or("").to_owned(),
+            terminal_font_name: terminal_font_name.to_owned(),
             font_size: v["fontSize"]
                 .as_f64()
                 .or_else(|| v["appearance"]["fontSize"].as_f64())
@@ -408,6 +432,7 @@ impl Settings {
             wrap_code_blocks: v["wrapCodeBlocks"].as_bool().unwrap_or(false),
             scroll_to_bottom_on_submit: v["scrollToBottomOnSubmit"].as_bool().unwrap_or(d.scroll_to_bottom_on_submit),
             file_links: FileLinks::parse(v["fileLinks"].as_str()),
+            sessions_sidebar: SessionsSidebar::parse(v["sessionsSidebar"].as_str()),
             new_navigation: new_navigation::NavigationSettings::from_json(&v["newNavigation"]),
         }
     }
@@ -515,6 +540,21 @@ pub fn families(settings: &Settings) -> (String, String) {
     )
 }
 
+/// The terminal font a file holds, `default` (the design's IBM Plex Mono) when it holds none.
+/// Builds before `terminal.face` saved `terminalFont` 3, their default OpenMono, whenever they
+/// saved settings, picked or not, and Settings › Appearance showed it as an empty field, so in
+/// a file without `face` a 3 is no choice, unless a font name was `typed`: a typed name is saved
+/// on 3 (`pages::appearance`). `face` names the font the index holds; the index wins where a
+/// patch (`settings_set`, a forced screen's fixture) changed it alone.
+fn terminal_face(v: &Value, typed: bool, default: usize) -> usize {
+    let face = v["terminal"]["face"].as_str();
+    match v["terminalFont"].as_u64().map(|i| (i as usize).min(TERMINAL_FONTS.len() - 1)) {
+        Some(3) if face.is_none() && !typed => default,
+        Some(i) => i,
+        None => face.and_then(|name| TERMINAL_FONTS.iter().position(|&f| f == name)).unwrap_or(default),
+    }
+}
+
 fn parse_leader_key(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.is_empty() || s.eq_ignore_ascii_case("none") {
@@ -523,8 +563,8 @@ fn parse_leader_key(raw: Option<&str>) -> Option<String> {
     s.parse::<rune::Chord>().ok().map(|c| c.to_string())
 }
 
-/// Accepts any safe saved theme id — bundled, plugin (`<plugin>:<id>`), or custom theme loaded
-/// from disk (including spaces and non-ASCII filenames) — while rejecting empty strings, control
+/// Accepts any safe saved theme id (bundled, plugin `<plugin>:<id>`, or a custom theme loaded
+/// from disk, including spaces and non-ASCII filenames), while rejecting empty strings, control
 /// characters, oversized values, and `CONTRAST`.
 fn is_valid_theme_id(id: &str) -> bool {
     !id.is_empty()
@@ -536,6 +576,8 @@ fn is_valid_theme_id(id: &str) -> bool {
 /// A saved theme id: one of Desktop's, a plugin's (`<plugin>:<id>`), or a custom theme loaded
 /// from user/project config dirs, kept as written so startup and project switches preserve the
 /// selection until custom/plugin themes register (`packages/ui/src/theme/context.tsx:460-462`).
+/// setprefsfix: kept even when Appearance does not list it (`appearance::theme_options`), which
+/// shows and paints an id no theme answers to as S’mores; only a pick saves another.
 fn theme_id(id: &str) -> String {
     let trimmed = id.trim();
     if trimmed.is_empty() || trimmed == opencode_ui::themes::CONTRAST {
@@ -621,8 +663,8 @@ pub fn close_settings(host: &mut dyn SettingsHost) {
         p.console_expanded = false;
     }
     pages::go_usage::close(host);
-    if was_open && host.settings_pages().page == pages::Page::Appearance {
-        pages::appearance::commit_terminal_font_on_leave(host);
+    if was_open && host.settings_pages().page == pages::Page::More {
+        pages::more::commit_terminal_font_on_leave(host);
     }
     pages::theme_picker::dispose(host);
     host.settings_pages_mut().blur_fields();
@@ -724,13 +766,15 @@ pub fn toggle_settings(host: &mut dyn SettingsHost, tx: &mut Tx) {
     }
 }
 
-/// Runs every Settings per-frame poll in one call (search reveal, server retry, worktree delete,
-/// project blur-save, About wordmark scramble, and Projects inline rename blur).
+/// Runs every Settings per-frame poll in one call (search reveal, server retry, Preferences'
+/// shells, worktree delete, project blur-save, About wordmark scramble, and Projects inline
+/// rename blur).
 pub fn poll(host: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= search::poll(host, tx);
     changed |= pages::models::poll(host, tx);
     pages::servers::unavailable::poll(host, tx);
+    pages::general::poll(host, now, tx);
     changed |= pages::worktrees::poll(host, tx);
     changed |= pages::project::poll(host, tx);
     changed |= pages::about::poll(host, now, tx);

@@ -1,16 +1,12 @@
 //! Non-generic chrome, option-list layout, and keyboard classification helpers outlined from
 //! [`super`].
 
-use rune::{Anim, Color, Curve, Easing, El, Key, KeyEvent, Spring, col, row, text};
+use rune::{Color, El, Key, KeyEvent, col, row, text};
 
-use super::super::shared::{
-    OptionContent, QUESTION, attach_option_content, details_scroll, prompt_text,
-};
-use super::super::{Enter, Problem, digit_option, enter, focus_in_options, submit_keys};
-use super::FOOTER_H;
-use crate::dock::{Variant, button, flat};
-use crate::focus::FocusExt;
-use crate::palette::{Elevate as _, Pal};
+use super::super::shared::{OptionContent, attach_option_content, details_scroll, prompt_text};
+use super::super::{Enter, Problem, digit_option, enter, focus_in_options};
+use crate::dock::camp;
+use crate::palette::Pal;
 
 #[inline(never)]
 pub(super) fn prompt_has_markdown(minimized: bool, text_of: &str) -> bool {
@@ -22,6 +18,8 @@ pub(super) fn prompt_has_markdown(minimized: bool, text_of: &str) -> bool {
             || text_of.contains("- "))
 }
 
+/// The question over its answers, the board's legend: 14/22 at 500 with 4 pt under it, and any
+/// problem with the answer below it. A long question scrolls on its own.
 #[inline(never)]
 pub(super) fn build_details(
     p: &Pal,
@@ -37,7 +35,7 @@ pub(super) fn build_details(
     details_scroll(
         tab,
         max,
-        col().w_full().shrink().min_h(0.0).pt(6.0).gap(4.0),
+        col().w_full().shrink().min_h(0.0).pb(if minimized { 0.0 } else { 4.0 }),
         col().w_full().gap(4.0).child(question).children(prob),
     )
 }
@@ -51,9 +49,12 @@ pub(super) struct OptionsListParams<'a> {
     pub(super) reduced: bool,
     pub(super) live: bool,
     pub(super) active: Option<usize>,
-    pub(super) header_tint: bool,
+    /// The person moves with keys, so the active answer shows its wash.
+    pub(super) keyboard: bool,
 }
 
+/// The answers, 10 pt apart: a radio group for one answer, a list of boxes when several may be
+/// picked. The group is the one Tab stop and points at the active answer.
 #[inline(never)]
 pub(super) fn build_options_list(
     p: &Pal,
@@ -61,12 +62,12 @@ pub(super) fn build_options_list(
     wire_list: &dyn Fn(El) -> El,
     wire_option: &dyn Fn(El, usize) -> El,
 ) -> El {
-    let n = params.list.len();
+    let (list_role, row_role) = if params.multi { ("listbox", "option") } else { ("radiogroup", "radio") };
     let mut list_el = col()
         .key(format!("q-options-{}", params.tab))
         .w_full()
-        .gap(1.0)
-        .role("listbox")
+        .gap(10.0)
+        .role(list_role)
         .label(params.text_of.to_owned())
         .multiselectable(params.multi)
         .focusable(params.live)
@@ -78,35 +79,13 @@ pub(super) fn build_options_list(
     let mut answers = wire_list(list_el);
     for (i, (value, label, desc)) in params.list.iter().enumerate() {
         let picked = params.picks.contains(value);
-        let prev_picked = i > 0 && params.picks.contains(&params.list[i - 1].0);
-        let next_picked = i + 1 < n && params.picks.contains(&params.list[i + 1].0);
-        // Hovered header steps back unpicked active highlight (`question-answer-composer.css:403-412`, `opencode#68559`).
-        let is_active = params.active == Some(i) && !(params.header_tint && !picked);
-        let base = option_row(
-            p,
-            picked,
-            is_active,
-            prev_picked,
-            next_picked,
-            desc.is_empty(),
-        );
+        let base = option_row(p, params.keyboard && params.active == Some(i));
         let row_el = attach_option_content(
             base,
             p,
-            OptionContent {
-                role: "option",
-                multi: params.multi,
-                idx: i,
-                label,
-                desc,
-                picked,
-                instant: params.reduced,
-                unpicked: Some(p.layer1),
-                gap: 2.0,
-            },
+            OptionContent { role: row_role, multi: params.multi, idx: i, label, desc, picked, instant: params.reduced },
         );
         let row_el = if params.live {
-            // Listbox `q-options-{tab}` is the single Tab stop (`session-question-dock-classic.tsx:81`); single-choice clicks advance (`opencode#68047`).
             wire_option(row_el.focusable(false), i)
         } else {
             row_el.disabled(true).focusable(false)
@@ -114,42 +93,6 @@ pub(super) fn build_options_list(
         answers = answers.child(row_el);
     }
     answers
-}
-
-#[inline(never)]
-pub(super) fn body_card_layout(
-    minimized: bool,
-    allow_custom: bool,
-    first_has_desc: bool,
-    max: Option<f32>,
-) -> ([f32; 4], f32, Option<f32>) {
-    let footer_h = if !minimized && allow_custom {
-        rune::memo::layout_with("question-footer", |r| (r[3].round() + 8.0).max(FOOTER_H))
-            .unwrap_or(FOOTER_H)
-    } else {
-        FOOTER_H
-    };
-    let pad = [
-        if minimized { 12.0 } else { 10.0 },
-        12.0,
-        if minimized { 12.0 } else { 6.0 },
-        16.0,
-    ];
-    let gap = if minimized {
-        0.0
-    } else if first_has_desc {
-        4.0
-    } else {
-        2.0
-    };
-    let max_h = max.map(|m| {
-        if minimized {
-            m
-        } else {
-            (m - footer_h).max(0.0)
-        }
-    });
-    (pad, gap, max_h)
 }
 
 #[inline(never)]
@@ -162,130 +105,55 @@ pub(super) fn problem_alert(p: &Pal, err: Problem) -> El {
     text(msg)
         .key("q-problem")
         .role("alert")
-        .font(QUESTION)
+        .font(camp::WORDS)
         .color(p.danger)
         .wrap()
 }
 
-fn mark_ease(reduced: bool) -> Anim {
-    if reduced {
-        crate::style::INSTANT
-    } else {
-        Anim::new(Curve::tween(0.18, Easing::cubic(0.2, 0.0, 0.0, 1.0)))
-    }
-}
-
+/// The board's answer field: 32 pt tall, 10 in from its 1 pt edge, 6 pt corners, on the page
+/// colour. It grows with the answer up to six lines. An empty field's words are drawn over it,
+/// where the tree reports them, as the composer draws its own; the field keeps them for
+/// assistive technology.
 #[inline(never)]
-pub(super) fn custom_mark_face(
-    p: &Pal,
-    multi: bool,
-    custom_chosen: bool,
-    mark_shown: bool,
-    reduced: bool,
-) -> El {
-    let ease = mark_ease(reduced);
-    let btn = row()
-        .key("question-custom-mark")
-        .role("checkbox")
-        .checked(custom_chosen)
-        .label_static(opencode_i18n::t!("rune.browser.prompt.value"))
-        .ml(if mark_shown { 8.0 } else { 0.0 })
-        .size(if mark_shown { 16.0 } else { 0.0 }, 28.0)
-        .opacity(if mark_shown { 1.0 } else { 0.0 })
-        .center()
-        .self_start()
-        .frame_motion(ease)
-        .opacity_motion(ease)
-        .focus_default(p)
-        .preserve_focus_on_press(true)
-        .child(super::super::shared::mark(
-            p,
-            multi,
-            custom_chosen,
-            reduced,
-            Some(p.layer1),
-        ));
-    if mark_shown { btn } else { btn.clip_soft(0.0) }
-}
-
-#[inline(never)]
-pub(super) fn input_wrap_el(input: El, n: usize, mark_shown: bool, reduced: bool) -> El {
-    let input_pl = if n == 0 {
-        8.0
-    } else if mark_shown {
-        6.0
-    } else {
-        4.0
-    };
-    col()
+pub(super) fn field_box(p: &Pal, input: El, placeholder: Option<&str>) -> El {
+    let shown = placeholder.map(|words| {
+        rune::el()
+            .key("q-placeholder")
+            .inert()
+            .a11y_hidden()
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .child(text(words.to_owned()).font(camp::WORDS).color(p.faint).max_lines(1).shrink().min_w(0.0))
+    });
+    // A border takes no room here, so the padding counts the 1 pt edge. The box only passes a
+    // press on its edge to the field, so assistive technology sees the field alone.
+    row()
         .key("q-field")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .min_h(28.0)
-        .pl(input_pl)
-        .py(4.0)
-        .frame_motion(mark_ease(reduced))
-        .child(input)
+        .role("presentation")
+        .focusable(false)
+        .w_full()
+        .min_h(32.0)
+        .px(11.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(p.bg_base)
+        .border(1.0, p.border)
+        .center_y()
+        .child(col().key("q-field-body").grow(1.0).shrink().min_w(0.0).child(input).children(shown))
 }
 
+/// Back at the left once past the first question, then Next, or Submit on the last.
 #[inline(never)]
-pub(super) fn advance_button_face(p: &Pal, last: bool, live: bool) -> El {
-    let advance_label = if last {
-        opencode_i18n::t!("ui.promptInput.send")
-    } else {
-        opencode_i18n::t!("ui.common.next")
-    };
-    let b = button(
-        p,
-        "q-next",
-        advance_label,
-        if last {
-            Variant::Submit
-        } else {
-            Variant::Neutral
-        },
-        None,
-        live,
-    );
-    if live {
-        b.help(advance_label)
-            .help_keys(submit_keys())
-            .help_above()
-    } else {
-        b
-    }
-}
-
-#[inline(never)]
-pub(super) fn composer_footer_frame(
-    p: &Pal,
-    fade: rune::Transition,
-    allow_custom: bool,
-    custom_mark: Option<El>,
-    input_wrap: El,
-    advance_btn: El,
-) -> El {
-    let actions_el = row().key("q-actions").child(advance_btn);
-    let base_footer = row()
+pub(super) fn footer_row(fade: rune::Transition, back: Option<El>, advance: El) -> El {
+    row()
         .key("question-footer")
         .w_full()
-        .mt(8.0)
-        .transition(fade);
-    if allow_custom {
-        base_footer
-            .padding(8.0)
-            .gap(4.0)
-            .items_end()
-            .radius(crate::composer::RADIUS)
-            .fill(if p.dark { p.layer1 } else { p.bg_base })
-            .elevate(p.raised)
-            .children(custom_mark)
-            .child(input_wrap)
-            .child(actions_el)
-    } else {
-        base_footer.justify_end().child(actions_el)
-    }
+        .mt(4.0)
+        .gap(8.0)
+        .center_y()
+        .transition(fade)
+        .children(back)
+        .child(rune::el().grow(1.0))
+        .child(advance)
 }
 
 #[inline(never)]
@@ -309,40 +177,20 @@ fn option_nav_target(
     }
 }
 
-/// Composer option row (`question-answer-composer.css:50-137`).
+/// One answer's row. Moving through the answers with keys washes the active one, 6 pt past the
+/// row on each side and 4 above and below, without moving anything.
 #[inline(never)]
-fn option_row(
-    p: &Pal,
-    picked: bool,
-    active: bool,
-    prev_picked: bool,
-    next_picked: bool,
-    single_line: bool,
-) -> El {
-    let (top_r, bot_r) = (
-        if picked && prev_picked { 0.0 } else { 6.0 },
-        if picked && next_picked { 0.0 } else { 6.0 },
-    );
-    let bg = match (picked, active) {
-        (true, true) => flat(p.hover, p.layer2),
-        (true, false) => p.layer2,
-        (false, true) => p.layer1,
-        (false, false) => Color::TRANSPARENT,
-    };
-    let r = row()
+fn option_row(p: &Pal, active: bool) -> El {
+    row()
         .w_full()
-        .min_h(34.0)
-        .px(10.0)
-        .py(if single_line { 6.0 } else { 7.0 })
+        .items_start()
         .gap(10.0)
-        .corners([top_r, top_r, bot_r, bot_r])
-        .fill(bg)
-        .motion(Spring::NONE);
-    if single_line {
-        r.center_y()
-    } else {
-        r.items_start()
-    }
+        .mx(-6.0)
+        .px(6.0)
+        .my(-4.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(if active { p.hover } else { Color::TRANSPARENT })
 }
 
 #[derive(Clone, Copy)]
@@ -353,7 +201,7 @@ pub(super) enum OptionKeyAction {
     Highlight(usize),
     Submit,
     TypeIntoCustom,
-    Pick { index: usize, is_digit: bool },
+    Pick(usize),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -417,7 +265,6 @@ pub(super) fn classify_option_key(
             OptionKeyAction::JumpToField
         };
     }
-    let is_digit = digit.is_some();
     let pick_idx =
         if matches!(&ev.key, Key::Text(t) if t == " ") || enter_kind == Some(Enter::Select) {
             active
@@ -430,6 +277,6 @@ pub(super) fn classify_option_key(
     if key_repeat {
         OptionKeyAction::Consume
     } else {
-        OptionKeyAction::Pick { index, is_digit }
+        OptionKeyAction::Pick(index)
     }
 }

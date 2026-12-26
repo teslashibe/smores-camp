@@ -4,7 +4,7 @@
   "action.checking": "Vérification…",
   "action.downloading": "Téléchargement…",
   "action.installRestart": "Installer et redémarrer",
-  "action.download": "Télécharger OpenCode",
+  "action.download": "Télécharger Camp",
   "action.installing": "Installation…",
   "toast.installed.description": "La version {{version}} est installée. Elle sera utilisée à la prochaine ouverture d’OpenCode.",
   "toast.latest.title": "Vous êtes à jour",

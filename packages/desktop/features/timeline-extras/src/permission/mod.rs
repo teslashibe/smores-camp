@@ -125,6 +125,11 @@ pub trait PermissionHost: opencode_kernel::AppFeedback {
     /// while keeping its `Replied` entry in [`Sent`] until `permission.replied` arrives.
     fn on_permission_replied(&mut self, id: &str);
 
+    /// The server took "once" for permission `id`, whoever sent it (the dock, a notification,
+    /// auto-accept): the host may remember the call the request held up, so the timeline can say
+    /// "Allowed once" over it. Called while `id` is still pending.
+    fn on_allowed_once(&mut self, _id: &str) {}
+
     /// Forgets request `id` completely (pending, requests, question answers, sent entry, notifications).
     fn forget_request(&mut self, id: &str);
 
@@ -316,7 +321,12 @@ fn permission_step(host: &mut dyn PermissionHost, id: &str, event: reply::Event<
     let Some(Request { kind: Kind::Permission(state), .. }) = host.permission_sent_mut().0.get_mut(id) else {
         return;
     };
+    let once = matches!(state, reply::Reply::Responding { decision, .. } if decision == "once");
     let effects = reply::step(state, event);
+    // Before the effects below drop the answered request from the pending list.
+    if once && matches!(state, reply::Reply::Replied) {
+        host.on_allowed_once(id);
+    }
     permission_effects(host, id, effects);
 }
 

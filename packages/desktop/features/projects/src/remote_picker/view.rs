@@ -153,8 +153,8 @@ pub fn view<H: ProjectsHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> {
 }
 
 fn header_titles(o: &Open, p: &Pal) -> El {
-    let title = text(o.title.clone()).font(TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04)).color(p.text);
-    let subtitle = text(o.subtitle.clone()).font(TextStyle::new(11.0, 440.0).lh(12.0).tracking(0.05)).color(p.muted).truncate().dir(Direction::Ltr);
+    let title = text(o.title.clone()).font(TextStyle::new(13.0, 500.0).lh(16.0)).color(p.text);
+    let subtitle = text(o.subtitle.clone()).font(TextStyle::new(11.0, 400.0).lh(12.0)).color(p.muted).truncate().dir(Direction::Ltr);
     col().key("directory-picker-titles").grow(1.0).shrink().min_w(0.0).gap(8.0).child(title).child(subtitle)
 }
 
@@ -304,7 +304,7 @@ fn tree_row_shell(p: &Pal, d: &Dir, depth: usize, open: bool, lit: bool, failed:
                 .min_w(0.0),
         );
     if is_git {
-        let label = text(t!("dialog.directory.gitRepo")).font(TextStyle::new(11.0, 530.0).lh(12.0).tracking(0.05)).color(p.muted);
+        let label = text(t!("dialog.directory.gitRepo")).font(TextStyle::new(11.0, 500.0).lh(12.0)).color(p.muted);
         r = r.child(row().key("git").h(16.0).px(4.0).radius(2.0).center_y().fill(p.layer3).child(label));
     }
     if lit {

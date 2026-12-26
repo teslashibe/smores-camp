@@ -1,0 +1,17 @@
+{
+  "accounts": [
+    { "provider": "smore", "caption": "2,000 credits left" },
+    { "provider": "openrouter", "caption": "38 of 50 requests left today", "more": 10 },
+    { "provider": "claude-agent", "caption": "Out of usage, back at 6:00 pm", "out": true }
+  ],
+  "sizes": {
+    "openrouter:openrouter/free": "200K",
+    "openrouter:intellect-4": "1M",
+    "openrouter:glm-5.3": "1M"
+  },
+  "prices": {
+    "venice:grok-4.7": "2,270 in, 6,800 out",
+    "venice:deepseek-v4-pro-0813": "1,650 in, 4,950 out",
+    "venice:kimi-k3": "3,750 in, 18,750 out"
+  }
+}

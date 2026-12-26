@@ -48,9 +48,9 @@ const BUTTON: rune::TextStyle = UI.lh(20.0).features("\"tnum\"");
 /// The model button's names once ⌘⇧K › Composer chrome is tuned: [`BUTTON`] less `tnum`.
 const NAME: rune::TextStyle = UI.lh(20.0);
 /// Badge inside the model trigger (`packages/ui/src/data-display/badge/badge.css`, `opencode#66845`).
-pub const TRIGGER_BADGE: rune::TextStyle = rune::TextStyle::new(11.0, 530.0)
+pub const TRIGGER_BADGE: rune::TextStyle = rune::TextStyle::new(11.0, 500.0)
     .lh(14.0)
-    .tracking(0.05)
+
     .features("\"tnum\"");
 
 /// Formats a remaining budget for the model trigger (`packages/app/src/usage/format.ts`,

@@ -1,14 +1,14 @@
 //! Plugin shell slots rendered into Desktop chrome: `window.bottom`, `window.right`, `window.overlay`,
 //! `session.header`, `session.location.menu`, `session.panel.*`, `home.main`,
 //! `new-session.composer.after`, `session.message.footer`, `session.message.menu`,
-//! `sidebar.section`, `sidebar.header`, and `sidebar.footer`, plus dependency-memoized `titlebar_items` and
+//! `sidebar.section`, `sidebar.header`, and `sidebar.footer` (`main.page` is `pages.rs`), plus dependency-memoized `titlebar_items` and
 //! `composer_pills`. Every slot goes through [`surfaces::render_opt_lazy`](super::surfaces::render_opt_lazy),
 //! so idle frames enter zero JS VMs and construct zero `Data::Map` props on memo hits.
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 
-use opencode_plugin_spec::SlotName;
+use opencode_plugin_spec::{ContractVersion, Manifest, SlotName};
 use opencode_ui::virtual_key::with_stack_key_parts;
 use rune::{El, el};
 use rune_psychoscript::{Data, JsFn};
@@ -21,6 +21,8 @@ use crate::plugin_host::{SurfaceScope, cx, dormant, scope_epoch, slot_scope_epoc
 use crate::route::Route;
 
 mod panel_slots;
+pub(crate) mod composer_replace;
+pub(crate) mod session_empty;
 pub(crate) mod pills;
 
 pub use self::panel_slots::{
@@ -388,10 +390,26 @@ pub fn window_overlay_slots(app: &App, p: &Pal, dims: [f32; 2]) -> Vec<El> {
     crate::plugin_host::runtime::engine::ready(app).map_or_else(Vec::new, |e| (e.window_overlay_slots)(app, p, dims))
 }
 
-/// Window overlays that are whole pages rather than HUDs, as `(plugin, slot)`: S'more's Welcome,
-/// sign-in and sign-up screens. The `ui.*` props give a plugin no way to say so, or to mark a
-/// drag region, so the host names them.
-const PAGE_OVERLAYS: &[(&str, &str)] = &[("smore-openwork", "welcome")];
+const WINDOW_OVERLAY_KEY: &str = "plugin-window-overlay-";
+
+/// The contract from which a whole page's keyed frames hear their keys from the first key.
+const FIRST_KEY_PAGES: ContractVersion = ContractVersion::new(1, 26);
+
+/// For `manifest`'s whole page `id` (plugin.toml `window_pages`), when the plugin targets contract
+/// 1.26 or later, the key of the host's container for the page. Focus sits on that container as
+/// the page opens and after a press on an empty part of it, where no frame of the page hears a
+/// key, so there the container hands the keys to the page's keyed frames (`ui_nodes::page_keys`).
+pub(super) fn first_key_page(manifest: &Manifest, id: &str) -> Option<String> {
+    let since = ContractVersion::parse(&manifest.contract).is_some_and(|v| v >= FIRST_KEY_PAGES);
+    (since && manifest.window_pages.iter().any(|page| page == id)).then(|| [WINDOW_OVERLAY_KEY, &manifest.id, "-", id].concat())
+}
+
+/// The name `ui_nodes::page_keys` knows whole page `page` (its container's key) by in `app`'s
+/// window: every window draws its own copy of a page on the one UI thread, and one window's frames
+/// must not take another window's keys.
+pub(super) fn page_frames(app: &App, page: &str) -> String {
+    [rune::Tracked::untracked(&app.window).id.as_str(), "/", page].concat()
+}
 
 /// A page overlay covers the titlebar, so the host gives it a top band that moves the window.
 fn page_drag_strip() -> El {
@@ -415,13 +433,29 @@ pub(in crate::plugin_host) fn window_overlay_slots_impl(app: &App, p: &Pal, dims
     // Positioned full-window without `.hit()`, so pointer events pass through empty areas
     // to window chrome underneath unless the plugin's own child takes input.
     let layer = |i: usize, id: &str, built: El| {
-        let plugin_id = plugins.list[i].manifest.id.as_str();
-        let layer = with_stack_key_parts(&["plugin-window-overlay-", plugin_id, "-", id], |k| el().key(k))
+        let manifest = &plugins.list[i].manifest;
+        let plugin_id = manifest.id.as_str();
+        let layer = with_stack_key_parts(&[WINDOW_OVERLAY_KEY, plugin_id, "-", id], |k| el().key(k))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-        if PAGE_OVERLAYS.contains(&(plugin_id, id)) {
+        // plugin.toml's `window_pages` names the overlays that are whole pages rather than HUDs: the
+        // `ui.*` props give a plugin no way to say so, or to mark a drag region.
+        if manifest.window_pages.iter().any(|page| page == id) {
             // A page hides the shell, so the shell is out of reach while it shows: a press on the
             // page's empty areas stops there, and Tab stays among the page's own controls.
-            layer.modal_trap().child(page_drag_strip()).child(built)
+            // macOS moves the traffic lights to the page's header line (`mac_titlebar`).
+            crate::shell::view::set_page_cover(true);
+            let layer = layer.modal_trap().child(page_drag_strip());
+            let layer = match first_key_page(manifest, id) {
+                // Only while focus sits on this container itself: a control of the page keeps its keys.
+                Some(page) => {
+                    let frames = page_frames(app, &page);
+                    layer.on_key_preview(move |s: &mut App, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
+                        tx.focused_path().is_some_and(|path| path.rsplit('/').next() == Some(page.as_str())) && cx::page_keys(&frames, s, ev, tx)
+                    })
+                }
+                None => layer,
+            };
+            layer.child(built)
         } else {
             layer.child(built)
         }

@@ -79,8 +79,8 @@ pub(super) fn compute_pane_layout(
     env_scale: f32,
 ) -> PaneLayout {
     let (font_choice, style) = terminal_font_style(host.knobs());
-    // ghostty-web's whole-device-pixel cell, the glyphs spaced one cell apart. `env_scale` is the
-    // view's, at the app's zoom.
+    // The design's cell (`metrics::cell_metrics_at`), the glyphs spaced one cell apart.
+    // `env_scale` is the view's, at the app's zoom.
     let scale = env_scale;
     let (cell_w, cell_h) = cell_metrics_at(font_choice, style, scale);
     let style = style
@@ -148,7 +148,7 @@ pub(super) fn resolve_pane_state<'a>(
     // A stopped attachment keeps its last screen under Desktop's notice (`text-12-regular
     // text-text-danger-base`, `px-6 py-3` on the terminal's background).
     let failure = match tab.session.status() {
-        terminal::SessionStatus::Failed(why) => Some(why),
+        terminal::SessionStatus::Failed(why) => Some(failure_text(why)),
         _ => None,
     };
     let bell = pane.bell.is_ringing(host.clock());
@@ -159,6 +159,17 @@ pub(super) fn resolve_pane_state<'a>(
         a11y_active,
         failure,
         bell,
+    }
+}
+
+/// A stopped attachment's notice in the reader's language: the engine words it in English.
+fn failure_text(why: String) -> String {
+    use terminal::persistent_pty::{CONNECTION_FAILED, DISCONNECTED, OUTDATED};
+    match why.as_str() {
+        DISCONNECTED => opencode_i18n::t!("plugin.terminal.disconnected").into(),
+        CONNECTION_FAILED => opencode_i18n::t!("plugin.terminal.connectionFailed").into(),
+        OUTDATED => opencode_i18n::t!("plugin.terminal.serverOutdated").into(),
+        _ => why,
     }
 }
 

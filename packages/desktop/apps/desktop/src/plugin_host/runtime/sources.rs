@@ -330,28 +330,67 @@ pub fn folders() -> Vec<Found> {
         let mut seen_dirs = std::collections::BTreeSet::new();
         let mut seen_ids = std::collections::HashSet::new();
         let mut found = Vec::new();
-        for (tier, root) in tiers {
-            for mut item in opencode_plugin_runtime::sources::scan(tier, &root) {
-                if let Some(dir) = item.origin.dir() {
-                    let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-                    if !seen_dirs.insert((tier, canon)) {
-                        continue;
-                    }
-                }
-                if !seen_ids.insert(item.manifest.id.clone()) {
+        for mut item in read_folders(&tiers) {
+            let tier = item.tier;
+            if let Some(dir) = item.origin.dir() {
+                let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                if !seen_dirs.insert((tier, canon)) {
                     continue;
                 }
-                if item.tier == Tier::User && builtin_by_id(&item.manifest.id).is_some() {
-                    continue;
-                }
-                if item.tier.needs_trust() {
-                    item.hash = Some(item.origin.content_hash());
-                }
-                found.push(item);
             }
+            if !seen_ids.insert(item.manifest.id.clone()) {
+                continue;
+            }
+            if item.tier == Tier::User && builtin_by_id(&item.manifest.id).is_some() {
+                continue;
+            }
+            if item.tier.needs_trust() {
+                item.hash = Some(item.origin.content_hash());
+            }
+            found.push(item);
         }
         found
     }
+}
+
+/// Every plugin folder under `tiers`' roots, found and ordered as `opencode_plugin_runtime::sources::scan`
+/// finds them, each read on its own thread. A headless run reads them all before its first frame
+/// (`plugin-boot`'s `setup`): one after another on the app's thread, a disk that holds each open
+/// (a busy virus scanner can, for seconds at a time) added its waits up over ~1,300 files, and a
+/// start could miss its harness's time limit. Now the app's thread waits for the slowest folder.
+/// A folder whose thread can't start is read here.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_folders(tiers: &[(Tier, PathBuf)]) -> Vec<Found> {
+    let dirs: Vec<(Tier, PathBuf)> = tiers
+        .iter()
+        .flat_map(|(tier, root)| {
+            if *tier == Tier::Dev && root.join("plugin.toml").is_file() {
+                return vec![(*tier, root.clone())];
+            }
+            let mut dirs: Vec<PathBuf> =
+                std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.join("plugin.toml").is_file()).collect();
+            dirs.sort_unstable();
+            dirs.into_iter().map(|dir| (*tier, dir)).collect()
+        })
+        .collect();
+    std::thread::scope(|scope| {
+        let reads: Vec<_> = dirs
+            .iter()
+            .map(|(tier, dir)| {
+                std::thread::Builder::new()
+                    .name("plugin-read".to_owned())
+                    .spawn_scoped(scope, move || opencode_plugin_runtime::sources::read(*tier, dir))
+                    .map_err(|_| (*tier, dir))
+            })
+            .collect();
+        reads
+            .into_iter()
+            .filter_map(|read| match read {
+                Ok(thread) => thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                Err((tier, dir)) => opencode_plugin_runtime::sources::read(tier, dir),
+            })
+            .collect()
+    })
 }
 
 /// What built-in `id` contributes (`Slot`, `Panel`, `ComposerPill`, ...: its `ctx.Add…` calls,

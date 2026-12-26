@@ -1,7 +1,7 @@
 // A fresh loopback listener per sign-in. Only the PKCE challenge and public
 // state leave this process before the browser has returned an approval.
 const LISTEN = `
-import base64, hashlib, http.server, json, re, secrets, time
+import base64, hashlib, http.server, json, os, re, secrets, time
 from urllib.parse import parse_qs
 
 verifier = secrets.token_urlsafe(32)
@@ -47,9 +47,13 @@ with http.server.HTTPServer(("127.0.0.1",0),Callback) as server:
     host = "127.0.0.1:"+str(server.server_port)
     deadline = time.monotonic()+600
     print(json.dumps(dict(state=state,challenge=challenge,port=server.server_port)),flush=True)
-    while not server.approved and time.monotonic() < deadline:
+    # On macOS a hard quit can skip window disposal and orphan the helper.
+    parent = os.getppid()
+    def app_alive():
+        return os.name != "posix" or (parent > 1 and os.getppid() == parent)
+    while app_alive() and not server.approved and time.monotonic() < deadline:
         server.handle_request()
-    if server.approved and time.monotonic() < deadline:
+    if app_alive() and server.approved and time.monotonic() < deadline:
         print(json.dumps(dict(code=server.approved,state=state,verifier=verifier)),flush=True)
 `;
 

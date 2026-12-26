@@ -57,7 +57,7 @@ impl<'a> RowCtx<'a> {
     pub(super) fn new(s: &'a App, p: &Pal, show_hints: bool) -> Self {
         // Keep enclosing `sidebar-list` subscribed to async project-icon loads even on per-row hits.
         let _ = &*s.appearance_state.icons;
-        let sidebar_w = *s.sidebar_w;
+        let sidebar_w = super::super::widest(*s.sidebar_w);
         let hover_none = session_view::style::hover_none();
         let actions = &s.settings.new_navigation.row_actions;
         let touch_caps = hover_none.then(|| {

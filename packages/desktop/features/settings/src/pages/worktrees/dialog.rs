@@ -14,9 +14,9 @@ use super::{dispatch, messages};
 use crate::host::SettingsHost;
 
 /// `dialog-title`: 15 on 20 at 530, -0.13 tracking.
-const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+const TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 /// The folder: `font-mono font-medium leading-4` at the description's 13.
-const FOLDER: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).mono();
+const FOLDER: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0).mono();
 
 fn cancel_confirm(s: &mut dyn SettingsHost, attempt: u64, tx: &mut Tx) {
     tx.instant();

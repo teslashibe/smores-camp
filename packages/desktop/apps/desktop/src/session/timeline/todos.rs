@@ -1,6 +1,7 @@
 //! Desktop host adapter for `opencode-feature-timeline-extras::todos`
 //! (`features/timeline-extras`) and kernel registration for `TimelineExtrasFeature`.
 
+pub use opencode_feature_timeline_extras::todo_card::card;
 pub use opencode_feature_timeline_extras::todos::*;
 
 use opencode_kernel::{CommandEntry, CommandTitle, EscapeLayer, Feature, KernelBuilder, Slot};
@@ -131,6 +132,7 @@ impl Feature<App> for TimelineExtrasFeature {
         builder
             .register_slot(&crate::pill_menu::PILL_MENU)
             .register_slot(&TODO_TICKS)
+            .register_slot(&crate::session::timeline::camp_rows::ALLOWED_ONCE)
             .register_slot(&crate::agent_rows::AGENT_ROWS)
             .register_slot(&crate::question::QUESTION)
             .register_slot(&crate::permission::PERMISSION_SENT);

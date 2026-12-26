@@ -100,6 +100,11 @@ impl TerminalSurfaceHost for App {
     }
     crate::kernel::impl_app_spawn_reply_job!(TerminalJob, execute_job, apply_reply);
 
+    fn fixture_terminal_text(&self) -> Option<String> {
+        let lines = self.fixture_run.fixture["terminal"]["lines"].as_array()?;
+        Some(lines.iter().filter_map(|line| line.as_str()).collect::<Vec<_>>().join("\r\n"))
+    }
+
     fn terminal_palette(
         &self,
         system_dark: bool,

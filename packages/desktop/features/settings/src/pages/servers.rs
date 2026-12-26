@@ -1,8 +1,10 @@
-//! Settings › Server / Servers (`settings/servers/servers.tsx`, `servers/registry/row-menu.tsx`):
-//! with one server, its connection (health, name, address, and row menu) and its preferences
-//! (Terminal shell, from the server's shells, written to its global config); with more, one card
-//! per server ([`inventory`]), with each reachable server's Terminal shell picker moved into a
-//! submenu of its `...` row menu (`anomalyco/opencode#63539`).
+//! Settings › Server as the board draws it: Connection (this computer's own server with its state,
+//! then Other servers with Manage servers) and Where your data lives. Manage servers opens the
+//! server list under Connection (`settings/servers/servers.tsx`, `servers/registry/row-menu.tsx`):
+//! with one server, its connection (health, name, address, and row menu) and its Terminal shell
+//! (from the server's shells, written to its global config); with more, one card per server
+//! ([`inventory`]), with each reachable server's Terminal shell picker in a submenu of its `...`
+//! row menu (`anomalyco/opencode#63539`), and Add server under them.
 
 pub mod inventory;
 pub mod switcher;
@@ -10,7 +12,7 @@ pub mod unavailable;
 
 use std::collections::HashMap;
 
-use opencode_i18n::t;
+use opencode_i18n::{I18N, Key, key, t};
 use opencode_kit::json::__serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use opencode_kit::json::lenient::{
     KeyStr, SeqItem, StrictIgnored, StrictLenientBool, StrictLenientStr, StrictLenientString,
@@ -23,23 +25,74 @@ use opencode_ui::palette::{Pal, kit};
 use opencode_ui::popup::{self, Item, Menu, PopupHost};
 use opencode_ui::virtual_key::with_prefixed_key;
 use opencode_ui::widgets::{self, BODY_MED};
-use rune::{Align, El, Tx, col, el, icon, row, rule, text};
-use rune_kit::ButtonVariant;
+use rune::{Align, El, Tx, col, el, icon, row, text};
+use rune_kit::{Badge, ButtonVariant};
 use rune_theme_opencode::icons as ic;
 
-use super::{ghost_menu_button, header_with, page_with, select_cb};
+use super::platforms::{connected_badge, outline_button};
+use super::{ghost_menu_button, header, page, section};
 use crate::host::{HttpServer, SettingsHost};
 use crate::jobs::{SettingsJob, SettingsRequest};
 use crate::{list, setting};
 use inventory::{Kind, Server};
 
-const META: rune::TextStyle = rune::TextStyle::new(11.0, 440.0).lh(14.0);
-const HIDDEN_BADGE: rune::TextStyle = rune::TextStyle::new(11.0, 530.0).lh(14.0);
+const META: rune::TextStyle = rune::TextStyle::new(11.0, 400.0).lh(14.0);
+const HIDDEN_BADGE: rune::TextStyle = rune::TextStyle::new(11.0, 500.0).lh(14.0);
 
-/// What the page read: each server's shells and its global config's choice.
+/// What the page read: each server's shells and its global config's choice; and whether
+/// Manage servers is open.
 #[derive(Default)]
 pub struct State {
     pub shells: HashMap<ServerKey, Shells>,
+    pub manage: Manage,
+}
+
+/// Manage servers: closed each time the page shows, open once its button opens it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Manage {
+    #[default]
+    Closed,
+    Open,
+}
+
+enum ManageEvent {
+    /// The page showed, from the rail, a search or the palette.
+    Shown,
+    /// Manage servers was pressed.
+    Press,
+}
+
+fn step_manage(s: &mut dyn SettingsHost, event: ManageEvent) {
+    let next = match event {
+        ManageEvent::Shown => Manage::Closed,
+        ManageEvent::Press if managing(s) => Manage::Closed,
+        ManageEvent::Press => Manage::Open,
+    };
+    s.settings_pages_mut().servers.manage = next;
+}
+
+/// Whether the server list shows: Manage servers opened it.
+fn managing(s: &dyn SettingsHost) -> bool {
+    s.settings_pages().servers.manage == Manage::Open
+}
+
+/// Words that name the Mac, each beside what other systems say: this computer, then where its
+/// sessions and files stay.
+const MAC_WORDS: [(Key, Key); 2] = [
+    (key!("rune.camp.setabout.server.thisMac"), key!("server.thisComputer")),
+    (key!("rune.camp.setabout.server.dataMac"), key!("rune.camp.setabout.server.dataComputer")),
+];
+
+/// [`MAC_WORDS`] row `at` for this system.
+fn on_this(at: usize) -> &'static str {
+    let (mac, other) = MAC_WORDS[at];
+    I18N.text(if cfg!(target_os = "macos") { mac } else { other })
+}
+
+/// A server's name as the page shows it: this computer's own server by [`MAC_WORDS`], never by
+/// its host name. Settings search names it the same way.
+pub(crate) fn shown_name(server: &Server) -> String {
+    if server.key.is_sidecar() { on_this(0).to_owned() } else { server.name.clone() }
 }
 
 /// One server's shells (`ConfigShellOption`: path, name, acceptable) and its configured one.
@@ -73,8 +126,9 @@ pub fn count(s: &dyn SettingsHost) -> usize {
     inventory::list(s).len()
 }
 
-/// Reads each reachable server's shells and config.
+/// Reads each reachable server's shells and config, with the server list closed.
 pub fn load(s: &mut dyn SettingsHost) {
+    step_manage(s, ManageEvent::Shown);
     let keys: Vec<ServerKey> = inventory::list(s)
         .into_iter()
         .filter(|x| x.availability.pages_connection().is_some())
@@ -262,42 +316,60 @@ fn build_add_server_menu(items: Vec<(String, String)>) -> Menu {
 }
 
 #[inline(never)]
-fn servers_single_sections(p: &Pal, conn_row: El, shell_rows: Option<Vec<El>>) -> Vec<El> {
-    let mut out = vec![super::section(p, "settings-server-connection", Some(t!("settings.server.section.connection")), card(p, vec![conn_row]))];
-    if let Some(rows) = shell_rows {
-        out.push(super::section(p, "settings-server-preferences", Some(t!("settings.tab.preferences")), list(p, "settings-server-preferences-list", rows)));
-    }
-    out
-}
-
-#[inline(never)]
-fn servers_multi_card(s: &dyn SettingsHost, p: &Pal, server: &Server, ready: bool, row: El) -> El {
-    let selected = &s.settings_pages().server.key;
-    let row = if !ready {
-        row
-    } else if server.key == *selected {
-        super::revealable(s, p, "settings-shell", 20.0, row)
-    } else {
-        with_prefixed_key("settings-shell:", server.key.as_str(), |target| {
-            super::revealable(s, p, target, 20.0, row)
-        })
-    };
+fn servers_multi_card(p: &Pal, server: &Server, row: El) -> El {
     with_prefixed_key("settings-server-", server.key.as_str(), |k| col().key(k))
         .role("region")
-        .label(server.name.clone())
+        .label(shown_name(server))
         .w_full()
         .child(card(p, vec![row]))
 }
 
-#[inline(never)]
-fn servers_page_frame(s: &dyn SettingsHost, p: &Pal, single: bool, add: El, sections: Vec<El>) -> El {
-    let title = if single { t!("settings.section.server") } else { t!("settings.tab.servers") };
-    let body = col().w_full().gap(32.0).children(sections).children(s.plugin_sections_for_page(p, "servers"));
-    page_with(p, "settings-servers-page", header_with(p, title, t!("settings.servers.description"), Some(add)), body, true)
+/// This computer's own server as the Connection row says it: Connected, or one plain word. Every
+/// state's badge has the one key, `settings-server-state`.
+fn local_badge(s: &dyn SettingsHost, p: &Pal, own: Option<&Server>) -> El {
+    if s.board_sample() {
+        return connected_badge(p).key(STATE_KEY);
+    }
+    let word = if s.local_server_disabled() {
+        t!("rune.settings.servers.disabled")
+    } else {
+        match indicator(own.and_then(|o| o.health.as_ref())) {
+            Indicator::Healthy => return connected_badge(p).key(STATE_KEY),
+            Indicator::Auth => t!("server.status.authentication"),
+            Indicator::Unreachable | Indicator::Incompatible => t!("settings.server.switcher.unreachable"),
+            Indicator::Unknown | Indicator::Connecting => t!("rune.camp.setabout.server.starting"),
+        }
+    };
+    let b = Badge::new(word).font(opencode_ui::kit_look::SMALL_MEDIUM);
+    match p.look {
+        Some(_) => b.colors(p.layer2, p.muted, None).build(&kit(p)),
+        None => b.build(&kit(p)).border_layout(),
+    }
+    .key(STATE_KEY)
 }
 
-pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
-    let servers = inventory::list(s);
+/// The key of This Mac's badge, whatever it says.
+const STATE_KEY: &str = "settings-server-state";
+
+#[inline(never)]
+fn connection_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, servers: &[Server], managing: bool) -> El {
+    let own = servers.iter().find(|x| x.key.is_sidecar());
+    let this = crate::setting(p, "settings-server-this", on_this(0), t!("rune.camp.setabout.server.localLine"), local_badge(s, p, own));
+    let manage = outline_button(p, "settings-servers-manage".to_owned(), t!("rune.camp.setabout.server.manage"), |s: &mut H, tx: &mut Tx| {
+        tx.instant();
+        step_manage(s, ManageEvent::Press);
+    })
+    .expanded(managing);
+    let other = crate::setting(p, "settings-server-other", t!("rune.camp.setabout.server.other"), t!("rune.camp.setabout.server.otherLine"), manage);
+    let rows = super::rows(s, p, 20.0, vec![("settings-server-this", this), ("settings-server-other", other)]);
+    section(p, "settings-server-connection", Some(t!("settings.server.section.connection")), list(p, "settings-server-connection-list", rows))
+}
+
+/// The server list Manage servers opens: each server's card, then Add server. With one server the
+/// Terminal shell is Preferences' row (DesktopSettingsPrefs), so the list draws no second one;
+/// with several, each card's menu sets that server's shell.
+#[inline(never)]
+fn manage_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, servers: &[Server]) -> El {
     let open = s.popup().open_at("settings-add-server");
     let add = ghost_menu_button(p, "settings-add-server", t!("dialog.server.add.button"), Some(&ic::PLUS), true, true, open, move |s: &mut H, tx: &mut Tx| {
         let items = s.server_add_menu_items();
@@ -306,40 +378,52 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         }
         popup::open(s, build_add_server_menu(items), "settings-add-server", tx, |s: &mut H, picked, tx| handle_add_pick(s, picked, tx));
     });
-    let single = servers.len() <= 1;
-    let sections = if single {
-        match servers.first() {
-            Some(own) => {
-                let conn = connection_row(s, p, own, false);
-                let shells = own.availability.pages_connection().is_some().then(|| shell_row(s, p, own, "settings-shell"));
-                servers_single_sections(p, conn, shells)
-            }
-            None => Vec::new(),
-        }
-    } else {
-        servers.iter().map(|server| {
+    let mut parts = Vec::new();
+    match servers {
+        [own] => parts.push(card(p, vec![connection_row(s, p, own, false)])),
+        _ => parts.extend(servers.iter().map(|server| {
             let ready = server.availability.pages_connection().is_some();
-            servers_multi_card(s, p, server, ready, connection_row(s, p, server, ready))
-        }).collect()
-    };
-    servers_page_frame(s, p, single, add, sections)
+            servers_multi_card(p, server, connection_row(s, p, server, ready))
+        })),
+    }
+    let content = col().key("settings-servers-list").w_full().gap(8.0).children(parts).child(row().child(add));
+    section(p, "settings-servers-manage", Some(t!("settings.tab.servers")), content)
 }
 
-fn shell_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Server, target: &str) -> Vec<El> {
-    let st = s.settings_pages().servers.shells.get(&server.key).cloned().unwrap_or_default();
-    let key = server.key.clone();
-    let control = with_prefixed_key("settings-shell-select-", server.key.as_str(), |anchor| {
-        select_cb(s, p, anchor, t!("settings.general.row.shell.title"), options(&st), &st.current, move |s, value, _| set_shell(s, &key, value))
-    });
-    super::rows(s, p, 20.0, vec![(target, setting(p, target, t!("settings.general.row.shell.title"), t!("settings.general.row.shell.description"), control))])
+/// Where your data lives: one line a row, the board's Europe line on its sample alone.
+#[inline(never)]
+fn data_section(s: &dyn SettingsHost, p: &Pal) -> El {
+    let mut lines = vec![("settings-server-data-local", on_this(1)), ("settings-server-data-model", t!("rune.camp.setabout.server.dataModel"))];
+    if s.board_sample() {
+        lines.push(("settings-server-data-cloud", t!("rune.camp.setabout.server.dataEurope")));
+    }
+    let rows = lines
+        .into_iter()
+        .enumerate()
+        .map(|(at, (target, words))| {
+            let row = setting(p, target, words, "", el());
+            // The board's rows are 56 with the rule above them.
+            (target, if at == 0 { row } else { row.min_h(55.0) })
+        })
+        .collect();
+    section(p, "settings-server-data", Some(t!("rune.camp.setabout.server.data")), list(p, "settings-server-data-list", super::rows(s, p, 20.0, rows)))
+}
+
+pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
+    let servers = inventory::list(s);
+    let managing = managing(s);
+    let body = col()
+        .w_full()
+        .gap(16.0)
+        .child(connection_section(s, p, &servers, managing))
+        .children(managing.then(|| manage_section(s, p, &servers)))
+        .child(data_section(s, p))
+        .children(s.plugin_sections_for_page(p, "servers"));
+    page(p, "settings-servers-page", header(p, t!("settings.section.server"), t!("rune.camp.setabout.server.description")), body)
 }
 
 fn card(p: &Pal, rows: Vec<El>) -> El {
-    let n = rows.len();
-    rows.into_iter().enumerate().fold(
-        col().key("settings-server-list").w_full().px(20.0).radius(8.0).fill(p.layer1).box_shadow(Pal::ring_in(p.border_muted)),
-        |l, (at, r)| if at + 1 < n { l.child(r.pb(16.0)).child(rule(0.5, p.border)).child(el().h(16.0)) } else { l.child(r) },
-    )
+    list(p, "settings-server-list", rows)
 }
 
 fn status_badge(p: &Pal, key: &'static str, label: &'static str) -> El {
@@ -358,12 +442,12 @@ fn status_badge(p: &Pal, key: &'static str, label: &'static str) -> El {
 fn plugin_server_row_wrap(s: &dyn SettingsHost, p: &Pal, server_key: &ServerKey, rec_name: &str, hidden: bool) -> El {
     let drawn = s.plugin_server_row(p, server_key.as_str()).unwrap_or_else(|| text(rec_name.to_owned()).font(BODY_MED.lh(16.0)).color(p.text));
     let drawn = if hidden { drawn.opacity(0.6) } else { drawn };
-    with_prefixed_key("settings-server-row-", server_key.as_str(), |k| col().key(k)).w_full().py(20.0).child(drawn)
+    with_prefixed_key("settings-server-row-", server_key.as_str(), |k| col().key(k)).w_full().min_h(56.0).py(12.0).justify_center().child(drawn)
 }
 
 #[inline(never)]
 fn http_server_row_wrap(server_key: &ServerKey, inner: El) -> El {
-    with_prefixed_key("settings-server-row-", server_key.as_str(), |k| col().key(k)).w_full().py(20.0).child(inner)
+    with_prefixed_key("settings-server-row-", server_key.as_str(), |k| col().key(k)).w_full().min_h(56.0).py(12.0).justify_center().child(inner)
 }
 
 fn connection_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Server, shell_menu: bool) -> El {
@@ -550,8 +634,8 @@ fn own_row_frame(p: &Pal, server: &Server, disabled: bool, hidden: bool, enable:
     } else {
         None
     };
-    row().key("settings-server-local").w_full().py(20.0).gap(16.0).center_y()
-        .child(server_lead(p, server.health.as_ref(), server.name.clone(), server.address(), badge, hidden || disabled))
+    row().key("settings-server-local").w_full().min_h(56.0).py(12.0).gap(16.0).center_y()
+        .child(server_lead(p, server.health.as_ref(), shown_name(server), server.address(), badge, hidden || disabled))
         .child(row().gap(8.0).center_y().children(enable).child(dots))
 }
 
@@ -563,7 +647,7 @@ fn own_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, server: &Serve
     let dots = server_dots::<H>(p, "settings-server-menu".to_owned(), server.key.clone(), None, shell_key, open);
     let enable = (disabled && s.can_toggle_local_server()).then(|| {
         let mut btn = widgets::button(t!("rune.server.menu.enableLocal"), ButtonVariant::Neutral)
-            .size(rune_kit::ButtonSize::Small)
+            .control_size(rune_kit::ControlSize::Regular)
             .disabled(forced)
             .on_press(|s: &mut H, tx: &mut Tx| s.set_disable_local_server(false, tx))
             .build(&kit(p))
@@ -602,7 +686,7 @@ fn http_row_with<H: SettingsHost + PopupHost + 'static>(p: &Pal, server: &HttpSe
     let authenticate = is_unauthorized(health).then(|| {
         let url = server.url.clone();
         let btn = widgets::button(t!("server.action.authenticate"), ButtonVariant::Neutral)
-            .size(rune_kit::ButtonSize::Small)
+            .control_size(rune_kit::ControlSize::Regular)
             .on_press(move |s: &mut H, tx: &mut Tx| open_edit_http(s, &url, tx))
             .build(&kit(p));
         with_prefixed_key("settings-server-authenticate-", &server.url, |k| btn.key(k))

@@ -4,11 +4,10 @@ use rune::{Color, El, TextEdit, TextStyle, Transition, col, el, icon, row};
 use rune_theme_opencode::icons as ic;
 
 use super::{
-    COMPOSER_MAX_H, ComposerHost, RADIUS, SHELL_PROMPT, attachments, composer_fill, field_menu,
-    ready, record_send_click, stop_from_click, stop_glyph_swap, stopping, submit_button,
-    submit_ink,
+    COMPOSER_MAX_H, ComposerHost, RADIUS, SHELL_PROMPT, attachments, face, field_menu, ready,
+    record_send_click, stop_from_click, stop_glyph_swap, stopping,
 };
-use crate::palette::{Elevate as _, Pal};
+use crate::palette::Pal;
 use crate::user_parts::composer_pill_style;
 
 fn prompt_enter_key_hint() -> rune::EnterKeyHint {
@@ -25,9 +24,10 @@ fn prompt_enter_key_hint() -> rune::EnterKeyHint {
 /// The room a scroll bar takes from layout where a scroll box reserves it (`scrollbar.css`).
 const SCROLLBAR: f32 = 8.0;
 
-/// Single-line prompt editor height (`16 pt` top + `8 pt` bottom padding around one line).
+/// The editor's least height: the boards' 56, or one line in its `16 pt` top and `8 pt` bottom
+/// padding when that is taller.
 fn editor_min_h(prompt_font: TextStyle) -> f32 {
-    prompt_font.line_px() + 16.0 + 8.0
+    (prompt_font.line_px() + 16.0 + 8.0).max(face::EDITOR_MIN_H)
 }
 
 /// `editor.tsx:313, 324`: the prompt takes the direction of its text (`dir="auto"`) and each of
@@ -56,9 +56,10 @@ fn apply_card_surface_in(
     } else {
         box_el
     };
+    // The boards' box: white, one hairline, no shadow.
     underlay
-        .fill(composer_fill(p))
-        .elevate(p.raised)
+        .fill(face::box_fill(p))
+        .border(face::EDGE, p.border)
         .clip_soft(0.0)
 }
 
@@ -67,16 +68,16 @@ fn submit_button_face(p: &Pal, stop: bool, shell: bool, live: bool) -> El {
     let glyph = match (stop, shell) {
         (true, _) => icon(&ic::STOP, 16.0).key("stop-glyph"),
         (false, true) => icon(&ic::ARROW_UNDO_DOWN, 16.0).key("send-glyph"),
-        (false, false) => icon(&ic::ARROW_UP, 16.0).key("send-glyph"),
+        (false, false) => icon(&face::SEND_ARROW, 16.0).key("send-glyph"),
     };
     let label = if stop {
         opencode_i18n::t!("ui.promptInput.stop")
     } else {
         opencode_i18n::t!("ui.promptInput.send")
     };
-    let b = submit_button(p, live).label_static(label).child(
+    let b = face::send_tile(p, live).label_static(label).child(
         glyph
-            .color(submit_ink(p, composer_fill(p), live))
+            .color(face::send_ink(p))
             .transition(stop_glyph_swap()),
     );
     // Official `<Tooltip placement="top" inactive={!stopping && disabled}>` and
@@ -120,11 +121,13 @@ fn composer_box_shell(p: &Pal, spec: ComposerBoxSpec<'_>) -> El {
         .role("form")
         .label_static(opencode_i18n::t!("ui.promptInput.label"))
         .w_full()
-        .max_w(crate::style::dock_w())
-        .min_h(if spec.docked && spec.shell {
+        .max_w(super::composer_w())
+        .px(face::EDGE)
+        .py(face::EDGE)
+        .min_h(2.0 * face::EDGE + if spec.docked && spec.shell {
             spec.min_editor_h
         } else {
-            spec.min_editor_h + 44.0
+            spec.min_editor_h + face::BAR_H
         })
         // `rounded-xl` (`editor.tsx:254`): the app's `--radius-xl` is 0.625rem (`theme.css:50`).
         .corners([RADIUS; 4]);
@@ -207,8 +210,8 @@ fn prompt_field_face(p: &Pal, spec: PromptFieldSpec<'_>) -> El {
         // `ps-4 pt-4 pb-2`, and 12 less the gutter at the end
         // (`editor.tsx:314`, `editor.css:29-34`), on the editor itself,
         // so they follow its own direction and cover the full hit box.
-        .pl(16.0)
-        .pr(12.0 - SCROLLBAR)
+        .pl(face::BAR_LEAD)
+        .pr(face::BAR_LEAD - SCROLLBAR)
         .pt(16.0)
         .pb(8.0)
         .color(p.text)
@@ -221,7 +224,9 @@ fn prompt_field_face(p: &Pal, spec: PromptFieldSpec<'_>) -> El {
         // instead of emitting `Commit::Instant` on every keystroke, which drops active bottom
         // scroll slack and `follow_edge` while a paste, dictation, or send transition settles.
         .animate_edit_layout()
-        .placeholder(spec.placeholder.0, spec.placeholder.1)
+        // The words an empty prompt shows are drawn over it (`prompt_pad_frame`), where the tree
+        // reports them; the field keeps them unseen for assistive technology.
+        .placeholder(spec.placeholder.0, spec.placeholder.1.alpha(0.0))
         .caret(p.text, p.selection)
         .selection_style(p.field_selection)
         .spellcheck(spec.spellcheck)
@@ -235,7 +240,19 @@ fn prompt_pad_frame(
     fade: bool,
     ghost: Option<(&str, &str)>,
     empty: bool,
+    shown: Option<(String, Color, TextStyle)>,
 ) -> El {
+    // An empty prompt's words, in the field's own place: 16 in and 16 down, wrapping as it does.
+    let shown = shown.map(|(words, color, font)| {
+        el().key("placeholder")
+            .inert()
+            .a11y_hidden()
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .pl(face::BAR_LEAD)
+            .pr(face::BAR_LEAD - SCROLLBAR)
+            .pt(16.0)
+            .child(rune::text(words).font(font).color(color).wrap_anywhere().shrink().min_w(0.0))
+    });
     let ghost_color = |kind: &str| if kind == "status" { p.muted } else { p.faint };
     let ghost_overlay = ghost.filter(|_| !empty).map(|(gt, kind)| {
         el().key("composer-ghost-text")
@@ -244,10 +261,10 @@ fn prompt_pad_frame(
             .max_w(320.0)
             .px(4.0)
             .radius(4.0)
-            .fill(composer_fill(p).alpha(0.92))
+            .fill(face::box_fill(p).alpha(0.92))
             .child(
                 rune::text(gt)
-                    .font(TextStyle::new(12.0, 440.0).lh(18.0))
+                    .font(TextStyle::new(12.0, 400.0).lh(18.0))
                     .color(ghost_color(kind))
                     .truncate(),
             )
@@ -264,7 +281,7 @@ fn prompt_pad_frame(
         .key("editor-pad")
         .w_full()
         .pr(SCROLLBAR)
-        .child(clip.child(prompt))
+        .child(clip.child(prompt).children(shown))
         .children(ghost_overlay)
 }
 
@@ -320,7 +337,7 @@ fn toolbar_frame(
     submit: Option<El>,
 ) -> El {
     let slot = submit.map(|b| {
-        let s = el().key("submit-slot").size(28.0, 28.0).child(b);
+        let s = el().key("submit-slot").size(face::CONTROL, face::CONTROL).child(b);
         match flight {
             Some(f) => s
                 .matched(format!("{f}/submit"))
@@ -332,7 +349,7 @@ fn toolbar_frame(
     let trailing = (!trailing_items.is_empty() || slot.is_some()).then(|| {
         let cluster = row()
             .key("toolbar-trailing")
-            .h(28.0)
+            .h(face::CONTROL)
             .center_y()
             .shrink()
             .children(trailing_items)
@@ -349,10 +366,11 @@ fn toolbar_frame(
     let bar = row()
         .key("toolbar")
         .transition(transition)
-        // `editor.tsx:424-462`: 44 tall, 8 in, the pickers 2 apart.
-        .h(44.0)
-        .px(8.0)
-        .gap(2.0)
+        // The boards' bar: 48 tall, 16 in at the start and 8 at the end, its things 16 apart.
+        .h(face::BAR_H)
+        .pl(face::BAR_LEAD)
+        .pr(face::BAR_TAIL)
+        .gap(face::BAR_GAP)
         .center_y()
         .children(items)
         // Trailing controls (Exit shell, dictation mic, and Send/Stop) ride the
@@ -415,7 +433,7 @@ pub fn request_dock<S: ComposerHost>(s: &S, p: &Pal) -> Option<El> {
         .role("form")
         .label_static(opencode_i18n::t!("ui.promptInput.label"))
         .w_full()
-        .max_w(crate::style::dock_w())
+        .max_w(super::composer_w())
         .corners([RADIUS; 4]);
     Some(
         apply_card_surface_in(
@@ -457,7 +475,7 @@ struct PromptPadPrep<'a> {
 
 fn prep_prompt_pad<'a, S: ComposerHost>(s: &'a S, p: &Pal, scope: &str) -> PromptPadPrep<'a> {
     let shell = s.composer_shell_mode();
-    let prompt_font = if shell { SHELL_PROMPT } else { crate::style::bubble_font(p.dark) };
+    let prompt_font = if shell { SHELL_PROMPT } else { face::prompt_font(p.dark) };
     let min_editor_h = editor_min_h(prompt_font);
     let edit = s.composer_edit();
     let fade = s.composer_held_height().is_some() || prompt_multiline(edit, scope, min_editor_h);
@@ -566,6 +584,9 @@ fn prompt_pad_version<S: ComposerHost>(s: &S, p: &Pal, prep: &PromptPadPrep<'_>)
 }
 
 fn finish_prompt_pad<S: ComposerHost>(s: &S, p: &Pal, prep: PromptPadPrep<'_>) -> El {
+    // Not while an input method composes into the empty prompt.
+    let shown = (!prep.placeholder.0.is_empty() && !prep.edit.is_composing())
+        .then(|| (prep.placeholder.0.clone(), prep.placeholder.1, prep.prompt_font));
     let prompt = prompt_field_face(
         p,
         PromptFieldSpec {
@@ -600,7 +621,7 @@ fn finish_prompt_pad<S: ComposerHost>(s: &S, p: &Pal, prep: PromptPadPrep<'_>) -
             s.composer_send(tx);
         }
     });
-    prompt_pad_frame(p, prompt, prep.fade, prep.ghost, prep.empty)
+    prompt_pad_frame(p, prompt, prep.fade, prep.ghost, prep.empty, shown)
 }
 
 fn build_prompt_pad<S: ComposerHost>(s: &S, p: &Pal, scope: &str) -> El {
@@ -612,7 +633,7 @@ fn build_submit_button<S: ComposerHost>(s: &S, p: &Pal, scope: &str, shell: bool
     let ready = ready(s);
     let stop = stopping(s);
     // Send finishes a dictation and sends its words, so it stays live while one runs.
-    let live = ready || stop || s.composer_dictating();
+    let live = (ready || stop || s.composer_dictating()) && !s.composer_held();
     let b = submit_button_face(p, stop, shell, live);
     if live {
         let surface = super::submit_id(s, scope);
@@ -680,7 +701,7 @@ pub fn composer_with_region<S: ComposerHost, P: std::ops::Deref<Target = Pal>>(
             Some(sr) => el()
                 .key("submit-host")
                 .transition(Transition::none())
-                .size(28.0, 28.0)
+                .size(face::CONTROL, face::CONTROL)
                 .retained(sr, move |s: &S, cx: &mut rune::Cx<S>| {
                     let p = sync_submit(s, cx);
                     on_submit(s);
@@ -706,11 +727,7 @@ fn composer_build<S: ComposerHost>(
 ) -> El {
     let docked = s.composer_docked_actions() && scope.is_empty();
     let shell = s.composer_shell_mode();
-    let prompt_font = if shell {
-        SHELL_PROMPT
-    } else {
-        crate::style::bubble_font(p.dark)
-    };
+    let prompt_font = if shell { SHELL_PROMPT } else { face::prompt_font(p.dark) };
     let min_editor_h = editor_min_h(prompt_font);
     let busy = s.composer_busy();
     let face = s.composer_face(p);

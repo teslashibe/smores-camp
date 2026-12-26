@@ -1,0 +1,99 @@
+{
+ "sessions": [
+  {
+   "id": "ses_camp0030aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "openrouter/free",
+    "providerID": "openrouter"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792658980000,
+    "updated": 1792659280000,
+    "idle": 1792659280000,
+    "viewed": 1792659280000
+   },
+   "title": "Camp leader",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  }
+ ],
+ "messages": {
+  "ses_camp0030aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0042user",
+    "type": "user",
+    "text": "What needs me today?",
+    "time": {
+     "created": 1792658980000
+    }
+   },
+   {
+    "id": "msg_camp0043asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "openrouter/free",
+     "providerID": "openrouter"
+    },
+    "content": [
+     {
+      "type": "tool",
+      "id": "call_camp_pass_3",
+      "name": "subagent",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "agent": "camp-team-scout",
+        "face": "fox",
+        "description": "Passed this to Scout",
+        "prompt": "Passed this to Scout"
+       },
+       "metadata": {
+        "sessionID": "ses_camp0031aaaaaaaaaaaaaaaa",
+        "status": "completed"
+       }
+      },
+      "time": {
+       "created": 1792658981000
+      }
+     },
+     {
+      "type": "text",
+      "text": "Two things need you today. The Larkfield call moved to 2:00 pm, and Priya is waiting on the signed quote, so Scout drafted a reply for you to send."
+     }
+    ],
+    "time": {
+     "created": 1792658980500,
+     "firstToken": 1792658981000,
+     "streamed": 1792658985500,
+     "completed": 1792658986500
+    },
+    "finish": "stop",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+}

@@ -1,214 +1,100 @@
-//! Settings › About (`settings/about/about.tsx`): the version (pressing it copies it), the
-//! licence, the wordmark, the credits with the count of other contributors, where it was first
-//! published and illustrated, the site, the trademark, the typefaces, the third-party notices,
-//! the tagline, the MIT and globe marks and the copyright over Anomaly's brush mark, centred in
-//! a 560 pt column.
+//! Settings › About as the board draws it: Camp's name, the version this build was made with
+//! (pressing it copies it) and what Camp is built on in one card, then Updates, whose Check for
+//! updates opens S’more's download page, and Third-party notices, whose View opens the notices.
+//! OpenCode's credits and licence head the notices ([`credits`]); the wordmark's scramble state
+//! stays here for them.
 
+mod credits;
 pub mod notices;
 
 use std::cell::Cell;
 
 use opencode_i18n::t;
-use rune::{Cursor, El, Icon, Link, LinkPaint, TextStyle, Tx, col, el, icon, row, text};
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
 use opencode_ui::virtual_key::{format_u64, with_stack_key_parts};
+use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
 
 pub use self::notices::{NoticesState, close as close_notices, dialog as notices_dialog};
+use super::platforms::outline_button;
+use super::{header, page, section};
 use crate::host::SettingsHost;
 
-/// `.settings-about-content`: 13 on 20 at 440, -0.04 tracking.
-const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+/// Where S’more lists Camp's newest version, on every system. The app's own updater reads
+/// OpenCode's feed on a Mac (`features/updater`), so About never asks it.
+const DOWNLOAD_PAGE: &str = "https://makesmores.com/camp/";
+
+/// `.oc-about b`: 16 on 24 at 500, in Inter's 14 pt cut as the boards draw it.
+const NAME: TextStyle = TextStyle::new(16.0, 500.0).lh(24.0).variations("'opsz' 14");
+/// The card's other lines: 13 on 20 at 400.
+const LINE: TextStyle = opencode_ui::kit_look::UI;
 
 /// `FALLBACK_OTHER_CONTRIBUTORS`, until GitHub answers.
 pub const FALLBACK_OTHERS: u32 = 935;
 
 /// The 16 credited writers on Settings › About (hosts subtract `WRITERS_COUNT` from total contributors).
-pub const WRITERS_COUNT: u32 = WRITERS.len() as u32;
-
-const WRITERS: [&str; 16] = [
-    "thdxr", "adamdotdev", "rekram1-node", "kitlangton", "iamdavidhill", "jayair", "fwang", "brendonovich", "nexxeln", "hona", "kommander", "jlongster", "vimtor", "r44vcorp", "simonklee", "arvsrn",
-];
-const ILLUSTRATORS: [&str; 4] = ["usrnk1", "ludvigrask_", "arvsrn", "iamdavidhill"];
-
-static LEGAL: Icon = Icon { name: "about-legal", view: 91.0, body: include_str!("../../assets/legal.svg.body") };
-#[cfg(not(target_arch = "wasm32"))]
-static BRUSH: Icon = Icon { name: "about-anomaly-brush", view: 110.0, body: include_str!("../../assets/anomaly-brush.svg.body") };
+pub const WRITERS_COUNT: u32 = credits::WRITERS.len() as u32;
 
 fn copy_version(host: &mut dyn SettingsHost, value: &str, tx: &mut Tx) {
     tx.copy(value.to_owned());
     host.mark_copied("settings-about-version", tx);
 }
 
-fn profile(name: &str) -> String {
-    match name {
-        "r44vcorp" => "https://github.com/R44VC0RP".to_owned(),
-        "ludvigrask_" => "https://x.com/ludvigrask_".to_owned(),
-        _ => format!("https://github.com/{name}"),
-    }
-}
-
-fn open_notices(host: &mut dyn SettingsHost, tx: &mut Tx) {
-    notices::open(host, tx);
-}
-
-fn credit_line<H: SettingsHost + 'static>(p: &Pal, key: &str, words: String, entries: &[(String, String)]) -> El {
-    let hover = LinkPaint::new().color(p.text).underline(p.text);
-    let mut el = text(words.clone()).key(key.to_owned()).font(BODY).color(p.faint).wrap().align(rune::Align::Center);
-    let mut cursor = 0usize;
-    for (label, url) in entries {
-        if let Some(rel) = words[cursor..].find(label.as_str()) {
-            let start = cursor + rel;
-            let end = start + label.len();
-            el = el.link(Link::new(start..end, url.clone()).role("link").label(label.clone()).hover(hover));
-            cursor = end;
-        }
-    }
-    el.on_link(|s: &mut H, url: &str, tx: &mut Tx| crate::open_external(s, url, tx))
-}
-
-pub fn view<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
-    let info = s.about_info();
-    let version = if info.version.is_empty() { crate::build_version().to_owned() } else { info.version };
+/// The version line, a button that copies it: the board's text at rest.
+fn version_button<H: SettingsHost + 'static>(s: &H, p: &Pal, version: &str) -> El {
     let label = t!("settings.about.version", version = version);
     let copied = s.is_copied("settings-about-version");
     let copy = label.clone();
-    let version_button = row()
+    row()
         .key("settings-about-version")
         .role("button")
-        .label(if copied { t!("common.copied") } else { t!("ui.message.copy") })
+        .label(label.clone())
         .help(if copied { t!("common.copied") } else { t!("ui.message.copy") })
         .help_above()
         .help_open(copied)
+        .self_start()
         .h(24.0)
         .my(-2.0)
-        .px(6.0)
-        .mx(-6.0)
         .radius(4.0)
         .center_y()
         .cursor(Cursor::Pointer)
         .hover_group_focus()
         .hover(p.layer2)
-        // The ring follows the hover fill, which reaches past the label (`settings.css`, opencode#65215).
+        // The fill and ring keep to the line's own width, so nothing reaches past the card's text.
         .focus_default(p)
         .on_press(move |s: &mut H, tx: &mut Tx| copy_version(s, &copy, tx))
-        .child(text(label).font(BODY).color(p.muted).group_color(p.text));
-    let link_hover = LinkPaint::new().color(p.text).underline(p.text);
-    let site_words = t!("settings.about.website");
-    let site = text(site_words)
-        .key("settings-about-site")
-        .dir(rune::Direction::Ltr)
-        .font(BODY)
-        .color(p.faint)
-        .link(Link::new(0..site_words.len(), "https://opencode.ai").role("link").label(site_words).hover(link_hover))
-        .on_link(|s: &mut H, url: &str, tx: &mut Tx| crate::open_external(s, url, tx));
-    let notices_words = t!("settings.about.notices.title");
-    let notices = row()
-        .key(notices::TRIGGER_KEY)
-        .role("button")
-        .label_static(notices_words)
-        .cursor(Cursor::Pointer)
-        .focus_default(p)
-        .hover_group_focus()
-        .radius(4.0)
-        .on_press(|s: &mut H, tx: &mut Tx| open_notices(s, tx))
-        .child(
-            col()
-                .child(text(notices_words).font(BODY).color(p.muted).group_color(p.text))
-                .child(
-                    el()
-                        .pin(Some(0.0), None, Some(0.0), Some(1.0))
-                        .h(1.0)
-                        .fill(p.text)
-                        .group_opacity(0.0, 1.0),
-                ),
-        );
-    build_about_page::<H>(s, p, info.other_contributors, version_button, site, notices)
+        .child(text(label).font(LINE).color(p.muted).group_color(p.text))
 }
 
-fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, version_button: El, site: El, notices: El) -> El {
-    let line = |key: &str, words: &str, faint: bool| {
-        text(words.to_owned())
-            .key(key.to_owned())
-            .font(BODY)
-            .color(if faint { p.faint } else { p.muted })
-            .wrap()
-            .align(rune::Align::Center)
-    };
-    let others_label = opencode_i18n::plural!("settings.about.otherContributor", others);
-    let mut writers: Vec<String> = WRITERS.iter().map(|w| (*w).to_owned()).collect();
-    writers.push(others_label.clone());
-    let mut writer_links: Vec<(String, String)> = WRITERS.iter().map(|w| ((*w).to_owned(), profile(w))).collect();
-    writer_links.push((others_label, "https://github.com/anomalyco/opencode/graphs/contributors".to_owned()));
-    let illustrator_links: Vec<(String, String)> = ILLUSTRATORS.iter().map(|w| ((*w).to_owned(), profile(w))).collect();
-    let ink = p.muted;
-    let (stem, weak) = (ink.alpha(ink.a * 0.2), ink.alpha(ink.a * 0.2 * 0.3));
-    let wordmark = wordmark(&s.settings_pages().wordmark.letters, 178.0 / 234.0, stem, weak).key("settings-about-wordmark");
-    let clipped = |key: &str, glyph: rune::IconSource, w: f32, h: f32| el().key(key.to_owned()).size(w, h).clip_soft(0.0).child(icon(glyph, w));
-    #[cfg(not(target_arch = "wasm32"))]
-    let brush = Some(clipped("settings-about-anomaly-brush", (&BRUSH).into(), 126.72, 48.384));
-    #[cfg(target_arch = "wasm32")]
-    let brush = brush_web::icon_for(s.waker()).map(|ic| clipped("settings-about-anomaly-brush", ic.into(), 126.72, 48.384));
-    let content = col()
-        .key("settings-about-content")
+pub fn view<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
+    // A forced screen draws the board's sample (`SettingsHost::board_sample`): its 1.0.0. Live,
+    // the version this build was made with.
+    let sample = s.board_sample();
+    let version = if sample { "1.0.0" } else { crate::build_version() };
+    let camp = col()
+        .key("setting-settings-about-camp")
         .w_full()
-        .max_w(560.0)
-        .min_h(462.0)
-        .pt(80.0)
-        .pb(80.0)
-        .gap(24.0)
-        .items_center()
-        .child(
-            col()
-                .key("settings-about-openwork")
-                .items_center()
-                .gap(4.0)
-                .child(text("S’more Camp").font(TextStyle::new(15.0, 530.0).lh(20.0)).color(p.text))
-                .child(line("openwork-built-on", "Built on OpenCode, released under the MIT License", false)),
-        )
-        .child(col().key("settings-about-intro").items_center().gap(14.0).child(version_button).child(line("license", t!("settings.about.license"), false)))
-        .child(wordmark)
-        .child(
-            col()
-                .key("settings-about-credits")
-                .w_full()
-                .items_center()
-                .gap(16.0)
-                .child(credit_line::<H>(p, "writers", t!("settings.about.writtenByNames", names = opencode_i18n::list(&writers)), &writer_links))
-                .child(credit_line::<H>(p, "illustrators", t!("settings.about.illustratedByNames", names = opencode_i18n::list(&ILLUSTRATORS)), &illustrator_links)),
-        )
-        .child(
-            col()
-                .w_full()
-                .items_center()
-                .gap(16.0)
-                .child(line("published", t!("settings.about.firstPublished"), false))
-                .child(line("illustrated", t!("settings.about.firstIllustrated"), false)),
-        )
-        .child(site)
-        .child(
-            col()
-                .key("settings-about-details")
-                .w_full()
-                .items_center()
-                .gap(16.0)
-                .child(line("description", t!("settings.about.description"), false))
-                .child(line("trademark", t!("settings.about.trademark"), false))
-                .child(line("typeset", t!("settings.about.typeset"), false))
-                .child(notices),
-        )
-        .child(line("tagline", t!("settings.about.tagline"), false))
-        .child(clipped("settings-about-legal", (&LEGAL).into(), 109.2, 19.2))
-        .child(
-            col()
-                .key("settings-about-copyright")
-                .w_full()
-                .items_center()
-                .gap(12.0)
-                .child(line("copyright", t!("settings.about.copyright"), false))
-                .children(brush),
-        );
-    col().key("settings-about").w_full().px(24.0).items_center().child(content)
+        .py(24.0)
+        .gap(4.0)
+        .child(text(t!("rune.camp.setabout.about.name")).key("settings-about-name").font(NAME).color(p.text).wrap())
+        .child(version_button(s, p, version))
+        .child(text(t!("rune.camp.setabout.about.builtOn")).key("settings-about-built-on").font(LINE).color(p.muted).wrap());
+    let card = crate::list(p, "settings-about-card", super::rows(s, p, 20.0, vec![("settings-about-camp", camp)]));
+    // Nothing checks for a newer version here, so live the line says where to look, not that this is the latest.
+    let line = if sample { t!("rune.camp.setabout.about.latest") } else { t!("rune.camp.setabout.about.updatesLine") };
+    let check = outline_button(p, "settings-about-check".to_owned(), t!("plugin.updater.check.title"), |s: &mut H, tx: &mut Tx| crate::open_external(s, DOWNLOAD_PAGE, tx));
+    let view = outline_button(p, notices::TRIGGER_KEY.to_owned(), t!("rune.camp.setabout.about.view"), |s: &mut H, tx: &mut Tx| notices::open(s, tx))
+        .label(t!("rune.camp.setabout.about.viewNotices"));
+    let rows = vec![
+        ("settings-about-updates", crate::setting(p, "settings-about-updates", t!("plugin.updater.section.title"), line, check)),
+        ("settings-about-notices", crate::setting(p, "settings-about-notices", t!("settings.about.notices.title"), t!("rune.camp.setabout.about.noticesLine"), view)),
+    ];
+    let body = col()
+        .w_full()
+        .gap(16.0)
+        .child(card)
+        .child(section(p, "settings-about-more", None, crate::list(p, "settings-about-list", super::rows(s, p, 20.0, rows))));
+    page(p, "settings-about-page", header(p, t!("settings.tab.about"), t!("rune.camp.setabout.about.description")), body)
 }
 
 /// The wordmark's letters, as `AnimatedWordmark` spells it: o p e n c o d e.
@@ -359,7 +245,8 @@ pub fn poll(s: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {
     let web_changed = false;
     let reduced = s.reduced_motion();
     let wm = &s.settings_pages().wordmark;
-    if wm.scramble == Scramble::Still {
+    // The wordmark is drawn in the notices alone; opening them starts its scramble afresh.
+    if wm.scramble == Scramble::Still || !s.settings_pages().about_notices.open {
         wm.clock.set(now);
         return web_changed;
     }

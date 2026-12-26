@@ -70,6 +70,8 @@ pub struct Cmd {
     pub description: &'static str,
     pub slash: Option<&'static str>,
     pub slash_args: bool,
+    /// `slash.description`: the `/` list's line, in place of `description` when not empty.
+    pub slash_description: &'static str,
     pub keybind: Option<Keybind>,
     pub order: Option<i64>,
     pub section: Option<Section>,
@@ -99,6 +101,7 @@ pub fn all(app: &App) -> Vec<Cmd> {
             description: intern(s.description.as_deref().unwrap_or_default()),
             slash: s.slash.as_ref().map(|sl| intern(sl.name.trim_start_matches('/'))),
             slash_args: s.slash.as_ref().is_some_and(|sl| sl.arguments == Some(true)),
+            slash_description: intern(s.slash.as_ref().and_then(|sl| sl.description.as_deref()).unwrap_or_default()),
             keybind: s.bind.as_deref().and_then(|b| b.parse::<Keybind>().ok()).filter(|k| !k.chords().is_empty()),
             order: s.order,
             section: s.section.map(section),
@@ -659,7 +662,8 @@ pub fn run_slash_then(
     run_with_on_ran(app, id, Some(input), restore_input, tx, Some(Box::new(on_ran)))
 }
 
-/// One plugin command the composer's `/` offers: hidden ones too (`/btw`), while enabled.
+/// One plugin command the composer's `/` offers: hidden ones too (`/btw`), while enabled. Its
+/// line is the command's `slash.description`, else its palette `description`.
 pub struct SlashCommand {
     pub id: &'static str,
     pub name: &'static str,
@@ -670,7 +674,14 @@ pub struct SlashCommand {
 }
 
 pub fn slash_commands(app: &App) -> Vec<SlashCommand> {
-    all(app).into_iter().filter(|c| offered(app, c)).filter_map(|c| Some(SlashCommand { id: c.id, name: c.slash?, title: c.title, description: c.description, args: c.slash_args })).collect()
+    all(app)
+        .into_iter()
+        .filter(|c| offered(app, c))
+        .filter_map(|c| {
+            let description = if c.slash_description.is_empty() { c.description } else { c.slash_description };
+            Some(SlashCommand { id: c.id, name: c.slash?, title: c.title, description, args: c.slash_args })
+        })
+        .collect()
 }
 
 /// The plugins' commands with their optional palette order: the ones offered now (`only_offered`),

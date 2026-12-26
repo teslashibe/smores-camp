@@ -162,6 +162,11 @@ pub trait SubagentsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback 
     fn subagent_failed(&self, _id: &str) -> bool {
         false
     }
+    /// Whether running session `id` counts in the activity capsule and its list. Camp's squad
+    /// helpers don't (squad): the squad's line and pane show them.
+    fn in_activity(&self, _id: &str) -> bool {
+        true
+    }
     /// Untracked read of the host's live subagent step-failure tracker, used to skip no-op
     /// mutations without dirtying [`rune::Tracked`] state.
     fn subagent_failures_untracked(&self) -> Option<&SubagentFailures> {
@@ -770,4 +775,4 @@ pub(crate) fn panel_row() -> f32 {
 const PANEL_MAX_H: f32 = 270.0;
 
 /// The run time in the list: 11pt, tabular figures.
-pub(crate) const ELAPSED: rune::TextStyle = rune::TextStyle::new(11.0, 440.0).lh(16.0).features("\"tnum\"");
+pub(crate) const ELAPSED: rune::TextStyle = rune::TextStyle::new(11.0, 400.0).lh(16.0).features("\"tnum\"");

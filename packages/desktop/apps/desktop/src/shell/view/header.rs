@@ -1,6 +1,6 @@
+pub(crate) mod owner;
 pub(super) mod plugins;
 
-use crate::popup::MenuButton as _;
 use std::cell::Cell;
 
 use super::header_fit::{HeaderFit, Measured};
@@ -12,11 +12,11 @@ use opencode_ui::virtual_key::with_prefixed_key;
 
 /// A crumb's `/` (`Slash`): the neighbouring 13 pt text's size. Its `font-weight:
 /// var(--font-weight-normal)` names a variable Desktop never sets, so it inherits the page's 440.
-const SLASH: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const SLASH: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 /// A crumb title (`text-[13px] font-[530] leading-4 tracking-[-0.04px]`).
-const CRUMB: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
+const CRUMB: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 /// The title section's gap (`.session-header-title`).
-const TITLE_GAP: f32 = 2.0;
+const TITLE_GAP: f32 = 4.0;
 
 /// The key of what plugins' header popovers hang from (Desktop's `Popover.Anchor`, 12 from the
 /// header's end, 10 down, 28 tall): `session-header-anchor`.
@@ -262,7 +262,7 @@ pub(super) fn header_with_context(
         s.kernel.slots.version(&crate::new_worktree::NEW_WORKTREE),
         crate::servers::runtime::active_server_semantic_stamp(s),
         info_hash,
-        toggle_in_strip,
+        (toggle_in_strip, info.map(|i| owner::stamp(s, i))),
         (
             plugins::version(s),
             ctx_snap.map(|snap| snap.stamp),
@@ -320,8 +320,16 @@ fn header_in_with_toggle(
     let project = info.and_then(|i| s.project_for_session_in(i, dir.unwrap_or(&i.directory)));
     let proj = dir.filter(|d| !opencode_kit::path::is_scratch(d)).map(|d| super::project_or_dir(project, d));
     let worktree = info.filter(|i| i.parent.is_none()).and(dir).and_then(|d| super::location::worktree_name(s, project, d));
+    // The camp leader's and a team member's page have a header of their own.
+    if scope.is_empty()
+        && let Some(info) = info
+        && let Some(page) = owner::page(s, info)
+    {
+        return owner::bar(s, p, info, &page, t, status_el, find_el);
+    }
     let actions_ctx = header_actions_ctx(s, reserve_side, inset_end, status_el.is_some(), find_el.is_some());
-    let fit = fit(s, info, proj.as_deref().unwrap_or_default(), worktree.as_deref(), actions_ctx, scope);
+    // The location is the project's tile alone, so neither name takes room.
+    let fit = fit(s, info, "", None, actions_ctx, scope);
     let compact = fit.compact();
 
     let build_crumbs = || {
@@ -336,7 +344,7 @@ fn header_in_with_toggle(
             .min_w(0.0);
         if let Some(info) = info {
             let slash_beat = if proj.is_none() { 0 } else { 2 + usize::from(worktree.is_some()) };
-            let trigger = super::location::trigger(s, p, project, proj.as_deref(), worktree.as_deref(), fit.collapse(), launch);
+            let trigger = owner::tile_trigger(s, p, proj.as_deref(), worktree.as_deref(), launch);
             location = location.child(trigger);
             if proj.is_some() {
                 location = location.child(crumb(separator(p, !trail.is_empty()).key("session-slash"), launch, slash_beat));
@@ -429,23 +437,16 @@ fn header_in_with_toggle(
         .no_window_drag()
         .children(status_el)
         .children(find_el.map(|bar| bar.shrink().min_w(0.0)))
+        .children(info.and_then(|i| owner::working(s, p, &i.id)))
         .children(slots)
-        // Pulled back over its gap, so with the side region open it takes no room at all: the
-        // actions end 12 from the header's end, as Desktop's do.
-        .children(s.fixture_run.stage.is_none().then(|| {
-            let slot = el().key("header-side-slot").ml(-8.0).h(28.0);
-            if scope.is_empty() {
-                crate::panels::view::header_slot_width(s, reserve_side, slot)
-            } else {
-                slot.w(if reserve_side { 36.0 } else { 0.0 })
-            }
-        }));
+        // "N files changed" and the terminal button end the header, 16 from its end.
+        .children(info.map(|i| owner::buttons(s, p, &i.id)).unwrap_or_default());
     let bar = row()
         .key(header_key(scope))
         .w_full()
         .h(48.0)
         .pl(10.0)
-        .pr(inset_end)
+        .pr(16.0)
         .center_y()
         .motion(if session_view::style::settled_software() {
             Spring::NONE
@@ -480,18 +481,16 @@ pub(super) fn crumb(ink: El, launch: bool, beat: usize) -> El {
         .enter_delay(beat as f32 * 0.025)
 }
 
-/// `SessionHeaderSeparator`: a 13 pt `/` in `icon-faint`, `before` and `after` points of margin.
+/// `.oc-h-slash`: a 13/500 `/` in the faint ink, `before` and `after` points of margin.
 fn slash(p: &Pal, before: f32, after: f32) -> El {
-    text("/").font(SLASH).color(p.icon_faint).ml(before).mr(after)
+    text("/").font(SLASH).color(p.faint).ml(before).mr(after)
 }
 
 /// The separator between the header's crumbs. `pill` when a subagent's ancestor pill (6 in)
 /// follows rather than the title (4 in).
 fn separator(p: &Pal, pill: bool) -> El {
-    // 8 of space each side, less the trigger's 6 and the following item's padding and the
-    // text's 0.5 side bearing (`SessionHeaderSeparator`, `session-identity-header.tsx:439`),
-    // its glyph pulled in 0.25 and 0.34 at its sides (`slash.css`).
-    slash(p, 1.25, if pill { 1.16 } else { 3.16 })
+    // 8 of space each side, less the trigger's 6 and the following item's padding.
+    slash(p, 2.0, if pill { 2.0 } else { 4.0 })
 }
 
 /// Retains `key` in `layout_seen.rects` with a shared zero-sized `Same::Static` closure so raw
@@ -593,7 +592,7 @@ fn fit(
     let (title_w, project_w, worktree_w) = match cached.filter(|e| e.widths_key == widths_key) {
         Some(e) => (e.title_w, e.project_w, e.worktree_w),
         None => {
-            let label = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+            let label = TextStyle::new(13.0, 400.0).lh(16.0);
             let gap = 8.0;
             (title_width(info, subagent_running), if proj.is_empty() { 0.0 } else { text_w(proj, label) + gap }, worktree.map(|w| text_w(w, label) + gap))
         }
@@ -675,8 +674,8 @@ fn title_width(info: &SessionInfo, subagent_running: bool) -> f32 {
     let title_cow = opencode_ui::style::single_line_title(&info.title, t!("rune.session.untitled"));
     let title = text_w(title_cow.as_ref(), CRUMB) + 8.0;
     let root = info.parent.is_none();
-    // A root session's `•••` button, 28 wide.
-    let more = if root { 28.0 } else { 0.0 };
+    // A root session's `•••` button, 32 wide.
+    let more = if root { 32.0 } else { 0.0 };
     let working = if !root && subagent_running { 16.0 + 4.0 + 2.0 } else { 0.0 };
     let count = 2 + usize::from(root) + usize::from(working > 0.0);
     title + more + working + (count - 1) as f32 * TITLE_GAP
@@ -703,8 +702,6 @@ fn header_title(s: &App, p: &Pal, info: &SessionInfo, launch: bool, beat: usize)
         return vec![text(title_of(info)).key("title").role("heading").level(1).font(CRUMB).color(p.text).truncate_fade().px(4.0).py(6.0).shrink().min_w(0.0).dir(rune::Direction::Auto)];
     }
     let target = Target::on(s.checkout.active_untracked(), &info.id, Spot::Header);
-    let dots_target = target.clone();
-    let marked = s.kernel.slots.get(&crate::session_menu::MENUS).on.as_ref() == Some(&target);
     let title = match crate::session_menu_view::field(s, p, &target, CRUMB) {
         // Done or cancelled, the rename hands focus back to the title's button (`message-timeline.tsx`).
         Some(field) => row().key("title").h(28.0).px(4.0).center_y().min_w(0.0).shrink().child(field.focus_return("title-button")),
@@ -738,11 +735,6 @@ fn header_title(s: &App, p: &Pal, info: &SessionInfo, launch: bool, beat: usize)
             crate::session_menu::on(t, target)
         }
     };
-    // While its menu is open the `…` keeps its pressed wash and base ink (`[data-expanded]`,
-    // `icon-button.css`), dropping hover; the title takes none.
-    let dots = el().key("header-more").role("button").label_static(t!("common.moreOptions")).expanded(marked).size(28.0, 28.0).radius(6.0).center().focus_default(p)
-        .menu_button("header-more", move |s: &mut App, tx: &mut Tx| crate::session_menu::open(s, dots_target.clone(), "header-more", tx))
-        .child(crumb(icon(&ic::OUTLINE_DOTS, 16.0).color(if marked { p.icon } else { p.icon_muted }), launch, beat));
-    let dots = if marked { dots.fill(p.pressed) } else { dots.hover(p.hover).press(p.pressed) };
+    let dots = owner::dots(s, p, info, launch, beat);
     vec![title, dots]
 }

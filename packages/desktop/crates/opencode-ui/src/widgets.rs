@@ -3,31 +3,41 @@
 //! MCP status dot.
 
 use rune::{Color, El, Icon, MotionIntent, Shadow, Spring, TextStyle, Transition, col, el, icon, row, text};
-use rune_kit::{Badge, Button, ButtonVariant};
+use rune_kit::{Badge, Button, ButtonVariant, ControlSize};
 use crate::focus::FocusExt;
 use crate::palette::{Elevate as _, Pal, kit};
 use crate::virtual_key::with_prefixed_key;
 
 pub use crate::dialog::DialogSize;
 
-/// Desktop's body copy in its views: 13 on 20 at 440, tracking -0.04.
-pub const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-/// 13 on 20 at 530.
-pub const BODY_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
-/// 13 on 16 at 530 (`line-height-compact`).
-pub const LABEL: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
+/// Body copy: 13 on 20 at 400.
+pub const BODY: TextStyle = crate::kit_look::UI;
+/// 13 on 20 at 500.
+pub const BODY_MED: TextStyle = crate::kit_look::UI_MEDIUM;
+/// 13 on 16 at 500 (`line-height-compact`).
+pub const LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
 
-/// `button-v2` at size normal: 28 tall, 11 in from each side, 6 pt corners. rune-kit's older
-/// `Normal` size keeps exactly these metrics; its `ControlSize` ones are AppKit's. Its label sets
-/// figures at one width (`button.css:21`, `font-variant-numeric: tabular-nums`), which in Inter moves
-/// some letters too (`Check now` 69.375 against 69.281).
-#[allow(deprecated)]
+/// The app's button: 32 tall, 12 in from each side inside its 1 pt edge, 6 pt corners, its label
+/// 13/20 at 500 in every variant. Its label sets figures at one width (`tabular-nums`). In a theme
+/// with the flat look (`kit_look::Look`) it draws flat, a ghost one in the muted text colour.
 pub fn button(label: impl Into<String>, variant: ButtonVariant) -> Button {
     let label: String = label.into();
     Button::new(label.clone())
         .variant(variant)
-        .size(rune_kit::ButtonSize::Normal)
-        .label_with(move |font, ink| text(label).key("label").font(font.features("\"tnum\"")).color(ink))
+        .control_size(ControlSize::Large)
+        .skin_with(move |skin| crate::kit_look::button_skin(variant, skin))
+        .label_with(move |font, ink| text(label).key("label").font(TextStyle { weight: 500.0, ..font }.features("\"tnum\"")).color(ink))
+}
+
+/// [`button`] at the compact height a toolbar, a card or a callout keeps: 28 tall.
+pub fn button_compact(label: impl Into<String>, variant: ButtonVariant) -> Button {
+    button(label, variant).control_size(ControlSize::Regular)
+}
+
+/// [`button`] as a web-style page draws it: 36 tall, 16 in, 10 pt corners. Build it with
+/// `kit_look::variant(p, Variant::Web)`, whose label is Geist 14/20.
+pub fn button_web(label: impl Into<String>, variant: ButtonVariant) -> Button {
+    button(label, variant).control_size(ControlSize::ExtraLarge)
 }
 
 /// A disabled control under the pointer: official's `cursor: not-allowed` (`button.css:112-344`,
@@ -75,9 +85,14 @@ pub fn zoomable<S: 'static>(p: &Pal, card: El, open: impl Fn(&mut S, &mut rune::
         })
 }
 
+/// A badge: 16 tall, 6 in, 4 pt corners, 12/16 at 500; in the flat look on the ink tint with no edge.
 pub fn badge(p: &Pal, label: impl Into<String>) -> El {
-    // `badge.css:2-13` uses CSS `border: 0.5px` which snaps to 1 device px in layout (`+2 px` width).
-    Badge::new(label).build(&kit(p)).border_layout()
+    let b = Badge::new(label).font(crate::kit_look::SMALL_MEDIUM);
+    match p.look {
+        Some(look) => b.colors(look.tint, p.muted, None).build(&kit(p)),
+        // `badge.css:2-13` uses CSS `border: 0.5px` which snaps to 1 device px in layout (`+2 px` width).
+        None => b.build(&kit(p)).border_layout(),
+    }
 }
 
 /// Desktop's `Loader` beside muted words: a sign-in or a check under way.

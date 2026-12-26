@@ -18,6 +18,8 @@ use crate::host::{PluginSearchItem, SettingsHost};
 use crate::pages::{self, ExtensionsTab, Page};
 
 mod cache;
+pub(crate) mod lists;
+mod rows;
 mod view;
 
 pub(crate) use cache::Snapshot;
@@ -72,6 +74,16 @@ pub struct Find {
     reveal: Reveal,
     /// In narrow layouts, selecting a result collapses the results overlay until the query is edited or refocused.
     pub collapsed_narrow: bool,
+    /// Whether this visit has asked for the names the server lists, see [`ask_lists`].
+    lists: Lists,
+}
+
+/// The server's lists (MCPs, plugins, skills, worktrees) for a visit's search.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Lists {
+    #[default]
+    Unasked,
+    Asked,
 }
 
 /// Three-phase highlight-then-fade timer for the row opened from search or the command palette.
@@ -157,12 +169,33 @@ pub fn reveal_stamp(s: &dyn SettingsHost) -> Option<(&str, bool)> {
     }
 }
 
-/// Clears the search, as Escape or closing Settings does.
+/// Clears the search, as closing Settings does: the visit ends, and with it the revealed row.
 pub fn clear(s: &mut dyn SettingsHost) {
     let find = &mut s.settings_pages_mut().find;
     let focused = find.query.focused;
     *find = Find::default();
     find.query.focused = focused;
+}
+
+/// Clears the query, as Escape does. The visit goes on, so the row a result revealed stays
+/// revealed: a row the board leaves out that holds no choice yet (an experiment) stays drawn.
+fn clear_query(s: &mut dyn SettingsHost) {
+    let find = &mut s.settings_pages_mut().find;
+    let kept = (find.revealed_target.take(), std::mem::take(&mut find.reveal), find.lists);
+    let focused = find.query.focused;
+    *find = Find::default();
+    find.query.focused = focused;
+    (find.revealed_target, find.reveal, find.lists) = kept;
+}
+
+/// The visit's first words ask the server for what it lists by name, so a search finds an MCP,
+/// plugin, skill or worktree before its page has been opened.
+fn ask_lists(s: &mut dyn SettingsHost) {
+    if !active(s) || s.settings_pages().find.lists == Lists::Asked {
+        return;
+    }
+    s.settings_pages_mut().find.lists = Lists::Asked;
+    lists::ask(s);
 }
 
 /// A page opened from the rail ends the reveal, as another view does.
@@ -230,6 +263,7 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs<'_>) -> Vec<Ent
             Page::Models => "model picker visibility",
             Page::Roles => "subagents agents general explore title model",
             Page::Secrets => "env environment api key secret token",
+            Page::More => "more other extra hidden",
             _ => "",
         };
         let id = format!("{}::{label}", page.id());
@@ -239,14 +273,13 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs<'_>) -> Vec<Ent
         let text = |key: opencode_i18n::Key| opencode_i18n::I18N.text(key);
         let where_ = match (&page, section) {
             (Page::General, s) => format!("{} / {}", Page::General.label(), s.map_or(t!("settings.general.section.general"), text)),
+            (Page::More, s) => format!("{} / {}", Page::More.label(), s.map_or(t!("settings.general.section.general"), text)),
             (_, Some(s)) => text(s).to_owned(),
             _ => page.label().to_owned(),
         };
         let id = format!("{}:{target}", page.id());
         out.push(entry(id, &page, text(title), &where_, Some(target), keywords, description.map_or("", text), false));
     };
-    // A server's own rows are indexed only for the server its pages show, while they can load
-    // (`canIndexServerSettings`).
     // Single-source switch and choice rows share titles, descriptions, keywords, and visibility
     // predicates with their page renderers (`crate::preferences`).
     for row in crate::preferences::all() {
@@ -256,12 +289,13 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs<'_>) -> Vec<Ent
         }
         add(row.page.to_page(), row.key.target, row.title, row.section, row.search_description_key(), meta.keywords);
     }
-    for (page, target, title, section, description, keywords) in CUSTOM_ROWS {
-        if matches!(page, Page::Servers) && !selected.availability.can_index() {
-            continue;
-        }
+    // The static rows name nothing a server lists (Server's are This Mac, Other servers and the
+    // data lines), so they are found while the server isn't ready, as their pages draw them.
+    for (page, target, title, section, description, keywords) in [rows::main::ROWS, rows::work::ROWS, rows::system::ROWS].into_iter().flatten() {
         add(page.clone(), target, *title, *section, *description, keywords);
     }
+    // A server's own rows are indexed only for the server its pages show, while they can load
+    // (`canIndexServerSettings`).
     if selected.availability.can_index() {
         if s.settings().model_roles() {
             add(
@@ -295,11 +329,6 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs<'_>) -> Vec<Ent
             "title name thread regenerate ai model automatic small",
         );
     }
-    add(Page::General, "settings-navigation-mode", key!("navigation.setting.mode.title"), Some(key!("navigation.page.title")), Some(key!("navigation.setting.mode.description")), "tabs sessions navigation sidebar layout top side vertical horizontal");
-    if cfg!(windows) {
-        add(Page::General, "terminal-marks-pwsh", key!("rune.settings.general.row.terminalMarks.search"), None, None, "terminal shell integration prompt marks osc 133 powershell pwsh cmd git bash wsl");
-    }
-    add(Page::General, "terminal-placement", key!("rune.settings.general.row.terminalPlacement.title"), None, Some(key!("rune.settings.general.row.terminalPlacement.description")), "terminal dock side bottom");
     if pages::experimental::mcp_apps_visible(s) {
         add(
             Page::Experimental,
@@ -320,19 +349,22 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs<'_>) -> Vec<Ent
         e.subtab = Some(tab);
         out.push(e);
     }
+    lists::push(s, &mut out);
     append_shortcut_entries(s, &mut out);
     plugin_entries(s, inputs.plugin_search, inputs.resolved_pages, &mut out);
-    for e in out.iter_mut().filter(|e| e.page.per_server() || e.target.as_deref() == Some("settings-shell")) {
+    // Preferences' Terminal shell is the shell of the server Settings shows.
+    for e in out.iter_mut().filter(|e| e.page.per_server() || e.target.as_deref() == Some("settings-general-shell")) {
         if multiple {
-            e.owner = selected.name.clone();
+            e.owner = pages::servers::shown_name(selected);
             e.server = Some(selected.key.clone());
         }
     }
     for server in servers {
+        // Named as the Server page names it: this computer's own server is This Mac, not its host.
         let mut e = entry(
             format!("server:{}", server.key),
             &Page::Servers,
-            &server.name,
+            &pages::servers::shown_name(server),
             t!("settings.server.section.connection"),
             None,
             "",
@@ -359,7 +391,7 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs<'_>) -> Vec<Ent
                 "",
                 false,
             );
-            e.owner = selected.name.clone();
+            e.owner = pages::servers::shown_name(selected);
             e.entity = true;
             e.project = Some(project.directory.clone());
             e.server = multiple.then(|| selected.key.clone());
@@ -458,7 +490,8 @@ fn append_shortcut_entries(s: &dyn SettingsHost, out: &mut Vec<Entry>) {
 fn plugin_entries(s: &dyn SettingsHost, items: &[PluginSearchItem], resolved: &[cache::ResolvedPage<'_>], out: &mut Vec<Entry>) {
     for e in items {
         let (page, where_) = match e.page.as_str() {
-            "general" => (Page::General, format!("{} / {}", Page::General.label(), e.owner)),
+            // setprefsfix: Advanced draws the sections plugins put on Preferences (`general`).
+            "general" => (Page::More, format!("{} / {}", Page::More.label(), e.owner)),
             "plugins" => (Page::Extensions, Page::Extensions.label().to_owned()),
             "servers" => (Page::Servers, Page::Servers.label().to_owned()),
             id => {
@@ -477,24 +510,10 @@ fn plugin_entries(s: &dyn SettingsHost, items: &[PluginSearchItem], resolved: &[
 
 /// Handwritten rows whose controls are custom widgets rather than [`crate::PreferenceRow`]s
 /// (radio cards, scale sliders, font inputs, theme picker, server-scoped controls).
+/// A setting the search finds that no shared row table holds: its page, the key of the row to
+/// reveal, its title, its section, its description and its keywords. The tables stand in
+/// `rows/main.rs`, `rows/work.rs` and `rows/system.rs`, by the rail's group of pages.
 type Row = (Page, &'static str, opencode_i18n::Key, Option<opencode_i18n::Key>, Option<opencode_i18n::Key>, &'static str);
-
-const TIMELINE: Option<opencode_i18n::Key> = Some(key!("settings.timeline.title"));
-
-const CUSTOM_ROWS: &[Row] = &[
-    (Page::General, "settings-timeline-detail", key!("settings.timeline.detail"), TIMELINE, None, "thinking reasoning tools timeline summary detailed"),
-    (Page::Appearance, "settings-theme", key!("settings.general.row.theme.title"), None, None, ""),
-    (Page::Appearance, "settings-ui-font", key!("settings.general.row.uiFont.title"), None, None, "interface typeface"),
-    (Page::Appearance, "settings-code-font", key!("settings.general.row.font.title"), None, None, "code typeface"),
-    (Page::Appearance, "settings-terminal-font", key!("settings.general.row.terminalFont.title"), None, None, "terminal typeface"),
-    (Page::Appearance, "settings-zoom", key!("settings.appearance.row.zoom.title"), None, None, "scale size text font larger bigger accessibility"),
-    (Page::Appearance, "settings-text-renderer", key!("rune.textRendering.title"), None, Some(key!("rune.textRendering.description")), "font antialiasing smoothing windfoil directwrite cleartype retina"),
-    #[cfg(not(target_arch = "wasm32"))]
-    (Page::Appearance, "settings-renderer", key!("rune.renderer.title"), None, Some(key!("rune.renderer.description")), "graphics gpu cpu software hardware acceleration memory remote desktop rdp vm restart"),
-    #[cfg(target_arch = "wasm32")]
-    (Page::Appearance, "settings-renderer", key!("rune.renderer.title"), None, Some(key!("rune.renderer.description.web")), "graphics gpu cpu software hardware acceleration memory webgpu canvas reload"),
-    (Page::Servers, "settings-shell", key!("settings.general.row.shell.title"), None, Some(key!("settings.general.row.shell.description")), "bash zsh powershell"),
-];
 
 /// `rankSettings`: entries any of whose words the query names, the pages first, then the
 /// best match (the whole title, every word in it, in its keywords, anywhere), then by title.
@@ -697,7 +716,7 @@ pub fn key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if ev.key == Key::Escape && active(s) {
         tx.instant();
-        clear(s);
+        clear_query(s);
         s.settings_pages_mut().find.query.focused = focused;
         return true;
     }

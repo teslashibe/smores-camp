@@ -1,0 +1,17 @@
+{
+ "settings": {
+  "newNavigation": {
+   "teamMembers": false
+  }
+ },
+ "requests": [
+  {
+   "sessionID": "ses_camp0002aaaaaaaaaaaaaaaa",
+   "id": "per_camp0001"
+  },
+  {
+   "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+   "id": "frm_camp0001"
+  }
+ ]
+}

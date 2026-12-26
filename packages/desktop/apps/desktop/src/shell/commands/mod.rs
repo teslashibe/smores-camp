@@ -269,7 +269,9 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
     b.add_command(
         CommandEntry::<App>::from_key("session.new", opencode_i18n::key!("command.session.new"), order::NEW, |s, tx| s.new_session(tx))
             .slash("new")
-            .section("session"),
+            .section("session")
+            // Follows Sessions in the sidebar, as the sidebar's New session row does.
+            .when(crate::view::sidebar::camp::sessions_in_reach),
     );
     // `titlebar.tsx:428-434`: hidden from the palette; its key and Settings keep it.
     b.add_command(

@@ -33,10 +33,10 @@ use input::{
 const GAP: f32 = 8.0;
 const ELEMENT_EDITOR_W: f32 = 320.0;
 const PAGE_EDITOR_W: f32 = 400.0;
-const FIELD: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-const NOTE_FIELD: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-const META: TextStyle = TextStyle::new(11.0, 530.0).lh(14.0).tracking(0.05);
-const MONO: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).mono();
+const FIELD: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const NOTE_FIELD: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+const META: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
+const MONO: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).mono();
 
 pub enum Overlay {
     Idle,
@@ -339,13 +339,13 @@ pub fn view<H: BrowserSurfaceHost + 'static>(s: &H, p: &Pal, tab_id: u64) -> Opt
             let submit_disabled = empty || (alternate && !s.can_send_comment());
             #[allow(deprecated)]
             let cancel_btn = opencode_ui::widgets::button(opencode_i18n::t!("ui.lineComment.cancel"), rune_kit::ButtonVariant::Ghost)
-                .size(rune_kit::ButtonSize::Small)
+                .control_size(rune_kit::ControlSize::Regular)
                 .on_press(|app: &mut H| close_browser_overlay(app))
                 .build(k)
                 .key("browser-note-cancel");
             #[allow(deprecated)]
             let submit_btn = opencode_ui::widgets::button(submit_label, rune_kit::ButtonVariant::Contrast)
-                .size(rune_kit::ButtonSize::Small)
+                .control_size(rune_kit::ControlSize::Regular)
                 .disabled(submit_disabled)
                 .on_press(|app: &mut H, tx: &mut Tx| on_action_press(app, tx))
                 .build(k)

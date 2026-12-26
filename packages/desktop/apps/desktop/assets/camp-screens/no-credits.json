@@ -1,0 +1,168 @@
+{
+ "open": "ses_camp0002aaaaaaaaaaaaaaaa",
+ "tabs": [
+  "ses_camp0002aaaaaaaaaaaaaaaa"
+ ],
+ "running": [
+  "ses_camp0003aaaaaaaaaaaaaaaa",
+  "ses_camp0010aaaaaaaaaaaaaaaa",
+  "ses_camp0012aaaaaaaaaaaaaaaa",
+  "ses_camp0013aaaaaaaaaaaaaaaa"
+ ],
+ "requests": [
+  {
+   "sessionID": "ses_camp0012aaaaaaaaaaaaaaaa",
+   "id": "frm_camp0002"
+  }
+ ],
+ "status_events": [
+  {
+   "t": 0.1,
+   "type": "form.created",
+   "data": {
+    "id": "frm_camp0001",
+    "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+    "title": "",
+    "fields": [
+     {
+      "key": "q0",
+      "type": "string",
+      "title": "Yearly prices",
+      "description": "How should the yearly prices be set?",
+      "custom": true,
+      "options": [
+       {
+        "value": "20% off the monthly price (Recommended)",
+        "label": "20% off the monthly price (Recommended)"
+       },
+       {
+        "value": "Two months free",
+        "label": "Two months free"
+       },
+       {
+        "value": "The same as 12 monthly payments",
+        "label": "The same as 12 monthly payments"
+       }
+      ]
+     },
+     {
+      "key": "q1",
+      "type": "string",
+      "title": "Layout",
+      "description": "Where should the yearly prices go?",
+      "custom": true,
+      "options": [
+       {
+        "value": "Under each monthly price",
+        "label": "Under each monthly price"
+       },
+       {
+        "value": "Behind a Monthly / Yearly switch",
+        "label": "Behind a Monthly / Yearly switch"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "messages": {
+  "ses_camp0002aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0005user",
+    "type": "user",
+    "text": "Make the January invoices from the hours in timesheet.xlsx, one PDF for each client",
+    "time": {
+     "created": 1792705380000
+    }
+   },
+   {
+    "id": "msg_camp0006asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "grok-4.7",
+     "providerID": "venice",
+     "variant": "high"
+    },
+    "content": [
+     {
+      "type": "tool",
+      "id": "call_camp_8",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/S’mores/timesheet.xlsx"
+       }
+      },
+      "time": {
+       "created": 1792705381000,
+       "completed": 1792705381900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_9",
+      "name": "write",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/S’mores/make_invoices.py",
+        "content": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\nline 71\nline 72\nline 73\nline 74\nline 75\nline 76\nline 77\nline 78\nline 79\nline 80\nline 81\nline 82\nline 83\nline 84\nline 85\n"
+       }
+      },
+      "time": {
+       "created": 1792705382000,
+       "completed": 1792705382900
+      }
+     },
+     {
+      "type": "text",
+      "text": "I wrote a short script that turns each client’s January hours into a PDF invoice. It needs your OK to run."
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_20",
+      "name": "bash",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "command": "python3 make_invoices.py --month january",
+        "description": "Makes 14 PDF invoices in the invoices/january folder"
+       },
+       "metadata": {
+        "permission": "once"
+       },
+       "output": ""
+      },
+      "time": {
+       "created": 1792705383000,
+       "completed": 1792705383900
+      }
+     }
+    ],
+    "time": {
+     "created": 1792705380500,
+     "firstToken": 1792705381000,
+     "streamed": 1792705385500,
+     "completed": 1792705386500
+    },
+    "finish": "tool-calls",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+}

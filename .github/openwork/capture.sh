@@ -47,7 +47,7 @@ def ready():
         tree = json.dumps(call("tree", {}), ensure_ascii=False)
     except (OSError, ValueError):
         return False
-    return "Welcome to S’more Camp" in tree and all(os.path.isdir(os.path.join(sys.argv[4], name)) for name in os.listdir(sys.argv[3]))
+    return "Welcome to Camp" in tree and all(os.path.isdir(os.path.join(sys.argv[4], name)) for name in os.listdir(sys.argv[3]))
 
 end = time.time() + 180
 while time.time() < end and not ready():

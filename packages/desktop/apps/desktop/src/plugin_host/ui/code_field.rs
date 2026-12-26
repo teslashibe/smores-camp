@@ -147,7 +147,7 @@ pub(super) fn build(
         return built;
     }
 
-    let font = TextStyle::new(13.0, 440.0).mono().lh(line_height);
+    let font = TextStyle::new(13.0, 400.0).mono().lh(line_height);
     let is_aux = seed.is_some();
     let mut input = session_view::style::field(edit, font)
         .spellcheck(false)
@@ -215,7 +215,7 @@ pub(super) fn build(
         let lines = edit.text.bytes().filter(|&b| b == b'\n').count() + 1;
         let (nums, digits) = gutter_numbers(lines);
         let gutter_w = (digits as f32 * 8.0 + 16.0).max(36.0);
-        let gutter_font = TextStyle::new(13.0, 440.0).mono().lh(line_height).features("'tnum' 1");
+        let gutter_font = TextStyle::new(13.0, 400.0).mono().lh(line_height).features("'tnum' 1");
         let gutter = col()
             .key(gutter_key)
             .w(gutter_w)

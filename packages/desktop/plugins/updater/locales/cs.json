@@ -4,7 +4,7 @@
   "action.checking": "Kontrola…",
   "action.downloading": "Stahování…",
   "action.installRestart": "Nainstalujte a restartujte",
-  "action.download": "Stáhnout OpenCode",
+  "action.download": "Stáhnout Camp",
   "action.installing": "Instalace…",
   "toast.installed.description": "Verze {{version}} je nainstalována. Spustí se při příštím otevření OpenCode.",
   "toast.latest.title": "Jste aktuální",

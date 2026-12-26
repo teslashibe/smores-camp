@@ -103,6 +103,8 @@ pub struct Pal {
     pub dim: Color,
     /// The settings switch's thumb (Desktop's `grey-200`, a little darker in dark).
     pub switch_thumb: Color,
+    /// The control sheet's flat colours, in a theme that names them (S’more).
+    pub look: Option<crate::kit_look::Look>,
     /// The surface lift under a just-arrived prompt.
     pub lift: Color,
     /// A chosen theme's code colours (Desktop's `syntax-*`); None for the default, whose code
@@ -329,7 +331,7 @@ fn lock_map<K, V>(m: &Mutex<HashMap<K, V>>) -> std::sync::MutexGuard<'_, HashMap
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn is_contrast(theme: usize) -> bool {
+pub(crate) fn is_contrast(theme: usize) -> bool {
     if theme == 0 && crate::themes::generation() == 0 { return false; }
     crate::themes::all().get(theme).is_some_and(|i| i.id == crate::themes::CONTRAST)
 }
@@ -493,6 +495,7 @@ fn build(theme: usize, generation: u64, dark: bool, raised: bool, readable: bool
         operator: c("syntax-operator"),
         regexp: t.try_color("syntax-regexp").unwrap_or(code_text_base),
     };
+    let look = if themed { crate::kit_look::Look::read(&t) } else { None };
     Pal {
         dark, theme, readable, generation, on_fill: if 0.2126 * bg_accent.r + 0.7152 * bg_accent.g + 0.0722 * bg_accent.b > 0.22 { hex("#1e2a22") } else { Color::WHITE },
         // The contrast theme's highlights (edges where official has only a wash), also over any
@@ -542,7 +545,9 @@ fn build(theme: usize, generation: u64, dark: bool, raised: bool, readable: bool
         ring: pick("alpha-light-16", "alpha-dark-12"),
         shadow: pick("alpha-dark-30", "alpha-dark-8"),
         shadow_far: pick("alpha-dark-30", "alpha-dark-4"),
-        raised: elevation(&c, dark, 2.0), floating: elevation(&c, dark, 8.0), overlay: elevation(&c, dark, 16.0),
+        raised: elevation(&c, dark, 2.0),
+        floating: look.map_or_else(|| elevation(&c, dark, 8.0), |l| l.floating(c("border-border-muted"))),
+        overlay: look.map_or_else(|| elevation(&c, dark, 16.0), |l| l.overlay()), look,
         frost: t.alpha(c("background-bg-base"), 0.92), success, danger,
         warning: c("state-fg-warning"), bg_accent,
         interactive: c("icon-interactive-base"), search_bg: t.alpha(layer2, 0.6),
@@ -584,7 +589,7 @@ pub trait Elevate {
 impl Elevate for El {
     fn elevate(self, elevation: [Shadow; 4]) -> El {
         let soft = crate::style::settled_software();
-        elevation.into_iter().filter(|s| !soft || s.blur <= 0.0).fold(self, El::box_shadow)
+        elevation.into_iter().filter(|s| s.color.a > 0.0 && (!soft || s.blur <= 0.0)).fold(self, El::box_shadow)
     }
 }
 
@@ -755,13 +760,14 @@ pub fn pal(dark: bool) -> Arc<Pal> {
 /// colours taken from `p` in a chosen theme so it follows the theme (the default keeps it as is).
 /// Cached per theme generation and released when themes reload or unload.
 pub fn kit(p: &Pal) -> Arc<Kit> {
+    crate::kit_look::note(p);
     let srgb = rune::theme::blends_srgb();
     if p.theme == 0 {
-        return Arc::clone(DEFAULT_KITS[p.dark as usize][srgb as usize][p.readable as usize].get_or_init(|| Arc::new(kit_from(p))));
+        return Arc::clone(DEFAULT_KITS[p.dark as usize][srgb as usize][p.readable as usize].get_or_init(|| Arc::new(crate::kit_look::kit_from(p))));
     }
-    if p.generation != crate::themes::generation() { return Arc::new(kit_from(p)); }
+    if p.generation != crate::themes::generation() { return Arc::new(crate::kit_look::kit_from(p)); }
     let key = (p.theme, p.generation, p.dark, srgb, p.readable);
-    cached_by_generation(&LOCAL_KITS, &KITS, key, p.generation, |k| k.1, || kit_from(p))
+    cached_by_generation(&LOCAL_KITS, &KITS, key, p.generation, |k| k.1, || crate::kit_look::kit_from(p))
 }
 
 /// The timeline's and Settings' scroll bar thumb, as OpenCode Desktop's ScrollView draws it
@@ -769,31 +775,5 @@ pub fn kit(p: &Pal) -> Arc<Kit> {
 /// scrolls, a 4 point `border_muted` pill that turns `border_strong` under the pointer.
 pub fn scroll_bar(p: &Pal) -> ScrollBarStyle {
     ScrollBarStyle::scroll_view(&kit(p)).thumb(p.border_muted).thumb_hover(p.q.border_strong)
-}
-
-fn kit_from(p: &Pal) -> Kit {
-    let mut k = rune_theme_opencode::kit(p.dark).clone();
-    // The kit's controls ring in the app's `border-focus` (`assets/theme.json`), the same as
-    // `crate::focus`, in the default theme too.
-    k.c.border_focus = p.v2.border_focus;
-    if p.theme == 0 {
-        return k;
-    }
-    let c = &mut k.c;
-    (c.page, c.bg_base, c.bg_deep, c.layer_01, c.layer_02, c.layer_03, c.layer_04) = (p.bg_deep, p.bg_base, p.bg_deep, p.layer1, p.layer2, p.layer3, p.q.layer4);
-    (c.bg_contrast, c.bg_accent, c.bg_button_neutral, c.bg_icon_button_contrast) = (p.contrast, p.bg_accent, p.q.neutral, p.q.submit);
-    (c.text_base, c.text_muted, c.text_faint, c.text_accent, c.text_contrast, c.submit_fg) = (p.text, p.muted, p.faint, p.accent, p.q.contrast_text, p.q.submit_text);
-    (c.icon_base, c.icon_muted, c.icon_faint, c.icon_contrast, c.submit_icon) = (p.icon, p.icon_muted, p.icon_faint, p.icon_contrast, p.q.submit_text);
-    (c.border_base, c.border_muted, c.border_strong) = (p.border, p.border_muted, p.q.border_strong);
-    (c.hover, c.pressed, c.scrim, c.submit_highlight) = (p.hover, p.pressed, p.scrim, Color::TRANSPARENT);
-    let v = &p.v2;
-    (c.bg_inverse, c.text_inverse, c.icon_inverse, c.icon_accent) = (v.bg_inverse, v.text_inverse, v.icon_inverse, v.icon_accent);
-    for (state, theirs, fg) in [(&mut c.success, v.success, p.diff_add), (&mut c.danger, v.danger, p.diff_del), (&mut c.warning, v.warning, p.warning), (&mut c.info, v.info, p.info)] {
-        *state = rune_kit::StateColors { fg, icon: fg, ..theirs };
-    }
-    // The system contrast theme (`forced-colors: active`): fields draw a text-colour edge and
-    // focus as a ring in its highlight, the accent there (opencode#65100).
-    k.forced = is_contrast(p.theme).then_some(p.bg_accent);
-    k
 }
 

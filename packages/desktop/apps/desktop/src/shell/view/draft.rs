@@ -32,7 +32,7 @@ pub(super) fn composer_stamp(s: &App, p: &Pal) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     (
         super::shell_region_stamp(p),
-        session_view::style::dock_w().to_bits(),
+        session_view::composer::composer_w().to_bits(),
         (s.narrow(), s.layout.narrow.sm()),
         crate::speech::listening(s),
         super::project_servers_stamp(),
@@ -40,6 +40,7 @@ pub(super) fn composer_stamp(s: &App, p: &Pal) -> u64 {
             crate::plugin_host::composer_surfaces_version(s),
             crate::plugin_host::ui::tooltip::slot_version_any(s, &["pill:"]),
             crate::plugin_host::services::composer_state::ghost_version(s),
+            super::composer::composer_seat_version(s),
         ),
         (
             s.kernel.slots.version(&crate::egg::EGG),
@@ -92,63 +93,32 @@ fn draft_heading() -> El {
         .label_static(opencode_i18n::t!("command.session.new"))
 }
 
-static SMORE_FLAME: rune::Icon = rune::Icon {
-    name: "smore-draft-flame",
-    view: 24.0,
-    body: r#"<path d="M12 1.5C15.5 7.4 19 10.6 19 15.8A7 7 0 1 1 5 15.8C5 10.6 8.5 7.4 12 1.5Z" fill="currentColor"/>"#,
-};
-
-fn smore_draft_hero(s: &App, p: &Pal) -> El {
-    let dir_name = s
-        .draft_project()
-        .map(|proj| {
-            if !proj.name.trim().is_empty() {
-                return proj.name.clone();
-            }
-            let trimmed = proj.directory.trim_end_matches(['/', '\\']);
-            std::path::Path::new(trimmed)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|n| !n.is_empty())
-                .unwrap_or("Camp")
-                .to_owned()
-        })
-        .or_else(|| {
-            let def = s.default_dir.trim_end_matches(['/', '\\']);
-            (!def.is_empty())
-                .then(|| {
-                    std::path::Path::new(def)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .filter(|n| !n.is_empty())
-                        .map(str::to_owned)
-                })
-                .flatten()
-        })
-        .unwrap_or_else(|| "Camp".to_owned());
-    let flame_color = rune::color::hex("#FF6A2B").unwrap_or(p.bg_accent);
-    let flame = rune::icon(&SMORE_FLAME, 32.0).color(flame_color).key("smore-draft-flame");
+/// The landing page's composer once set-up was closed before it was finished: drawn as ever, but
+/// it takes no typing. A press on it, or Enter or Space while it has the keys, opens set-up again,
+/// as the sidebar's Finish set-up row does, and nothing is sent; a typed key does the same through
+/// typing to compose (`type_to_compose::lead_to_setup`). Assistive technology meets one button
+/// named by the placeholder and described as "Finish set-up to start", not the composer's own
+/// controls, which do nothing here.
+fn lead_to_setup(s: &App, composer: El) -> El {
+    if !super::composer::unfinished(s) {
+        return composer;
+    }
     col()
-        .key("smore-draft-hero")
+        .key("landing-setup")
         .w_full()
-        .items_center()
-        .gap(6.0)
-        .child(flame)
-        .child(
-            rune::text(format!("New session in {dir_name}"))
-                .font(rune::TextStyle::new(15.0, 530.0).lh(22.0))
-                .color(p.text),
-        )
-        .child(
-            rune::text("Ask for anything you’d do with the files in this folder")
-                .font(rune::TextStyle::new(13.0, 400.0).lh(20.0))
-                .color(p.muted),
-        )
+        .radius(session_view::composer::RADIUS)
+        .label_static(opencode_i18n::t!("rune.camp.composer.placeholder.leader"))
+        .description_static(opencode_i18n::t!("rune.camp.composer.setupFirst"))
+        .focusable(true)
+        .on_press(super::composer::reopen_setup)
+        .child(col().w_full().inert().a11y_hidden().child(composer))
 }
 
-/// The new-session page, as Desktop's `new-session/view.tsx`: the wordmark about a quarter of
-/// the way down, the composer 32 below it with where the session will start under that, and the
-/// wordmark's Easter egg (`egg`) about them while it's out.
+/// The New session page: an empty pane with the composer docked at its foot as on a session's
+/// page, 12 from the sides and the bottom, and where the session will start in a row over it.
+/// The landing page before a camp leader exists draws the composer alone. While the Easter egg
+/// (`egg`) is out the page is as Desktop's `new-session/view.tsx` has it, for the egg's own
+/// geometry: the wordmark about a quarter of the way down and the composer 32 below it.
 /// `panel_sz`: the panel's `(width, height)` last frame, so Frame 1 positions the wordmark at
 /// exact `25.375%` without waiting a frame for `layout_with("draft")` (preventing any mid-fade jump).
 pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
@@ -196,14 +166,18 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         }
     }
     let wrap = rune::region_with("draft-composer", (composer_stamp(s, p), show_folder), || {
-        let primary = if missing {
-            crate::location_missing::panel(s, p).max_w(880.0)
+        let max_w = if egg { 880.0 } else { session_view::composer::composer_w() };
+        let plugin_dock = (!missing && !egg).then(|| super::composer::draft_dock(s, p)).flatten();
+        let primary = if let Some(dock) = plugin_dock {
+            dock
+        } else if missing {
+            crate::location_missing::panel(s, p).max_w(max_w)
         } else if !egg
             && let Some(slot) = s.kernel.slots.try_untracked(&super::composer::COMPOSER_EDITOR_REGION)
         {
-            composer_retained(s, p, &slot.draft_region, &slot.draft_submit_region).max_w(880.0)
+            composer_retained(s, p, &slot.draft_region, &slot.draft_submit_region).max_w(max_w)
         } else {
-            composer(s, p).max_w(880.0)
+            composer(s, p).max_w(max_w)
         };
         let location_inputs = (
             super::shell_region_stamp(p),
@@ -215,61 +189,54 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         );
         // Sibling region keeps `has_retained` from propagating onto the location bar; the inner
         // wrapper preserves `"location"` as the row's layout key for `draft_location::folder`.
-        let location = rune::region_with("draft-location", location_inputs, || {
-            col()
-                .transition(rune::Transition::none())
-                .w_full()
-                .child(super::draft_location::location(s, p, show_folder))
+        // The landing page draws no folder row: nothing starts there before set-up is done.
+        let location = (!super::composer::landing_page(s)).then(|| {
+            rune::region_with("draft-location", location_inputs, || {
+                col()
+                    .transition(rune::Transition::none())
+                    .w_full()
+                    .child(super::draft_location::location(s, p, show_folder))
+            })
         });
+        // Docked, the folder row sits over the composer; with the egg out it hangs under it.
+        let wrap = col().key("draft-composer").w_full().gap(4.0);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let composer = crate::egg::view::composer_part(s, primary);
             let composer = if egg { composer.paint_order(1) } else { composer };
-            let tray = crate::egg::view::composer_part(s, location);
-            let wrap = col()
-                .key("draft-composer")
-                .w_full()
-                .mt(32.0)
-                .gap(4.0)
-                .child(composer)
-                .child(tray)
-                .children(crate::egg::view::front(s));
-            crate::egg::view::composer_wrap(s, wrap)
+            let tray = location.map(|location| crate::egg::view::composer_part(s, location));
+            let wrap = if egg { wrap.mt(32.0).child(composer).children(tray) } else { wrap.children(tray).child(composer) };
+            crate::egg::view::composer_wrap(s, wrap.children(crate::egg::view::front(s)))
         }
         #[cfg(target_arch = "wasm32")]
-        col()
-            .key("draft-composer")
-            .w_full()
-            .mt(32.0)
-            .gap(4.0)
-            .child(primary)
-            .child(location)
+        wrap.children(location).child(primary)
     });
     let draft_pills = match &*s.route {
         Route::Draft(id) => crate::plugin_host::draft_pill_views(s, p, id),
         _ => Vec::new(),
     };
     let after = crate::plugin_host::draft_composer_after_slots(s, p);
-    let hero = if egg {
-        crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark)
-    } else {
-        smore_draft_hero(s, p)
-    };
+    // The wordmark shows only while its egg is out: the docked page has no hero.
+    let hero = egg.then(|| crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark));
+    // What sits over the composer keeps the egg's old margins with the egg out, and stands 8
+    // clear of the composer docked, as on a session's page.
+    let (lane_mb, before_mb) = if egg { (-24.0, -20.0) } else { (8.0, 8.0) };
     let content = col()
         .key("draft-content")
         .w_full()
-        .max_w(880.0)
-        .child(hero)
+        .max_w(if egg { 880.0 } else { session_view::composer::composer_w() })
+        .children(hero)
         .children((!draft_pills.is_empty()).then(|| {
-            row().key("activity-lane").w_full().mt(16.0).mb(-24.0).gap(6.0).center_y().children(draft_pills)
+            row().key("activity-lane").w_full().mt(16.0).mb(lane_mb).gap(6.0).center_y().children(draft_pills)
         }))
         .children({
             let before = crate::plugin_host::composer_before_slots(s, p, true);
-            (!before.is_empty()).then(|| col().key("plugin-composer-before").w_full().mt(16.0).mb(-20.0).gap(6.0).children(before))
+            (!before.is_empty()).then(|| col().key("plugin-composer-before").w_full().mt(16.0).mb(before_mb).gap(6.0).children(before))
         })
-        .child(wrap)
+        .child(lead_to_setup(s, wrap))
         .children((!after.is_empty()).then(|| col().key("plugin-draft-composer-after").w_full().mt(12.0).gap(8.0).children(after)));
     let above = match above_h {
+        _ if !egg => el().key("above").grow(1.0),
         Some(h) => el().key("above").h(h).shrink(),
         None => el().key("above").grow(0.3),
     };
@@ -284,12 +251,16 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
     let root = root.children(crate::egg::view::under(s).into_iter().flatten());
     let header = row().key("header").h(48.0).pl(14.0).center_y().child(collapsed_slot(s));
     let header = if chrome().sidebar_header() { header.window_drag_thresholded() } else { header };
-    let root = root
-        .child(header)
-        .child(above)
-        .child(col().key("draft-column").w_full().px(24.0).center().child(content))
-        .child(el().key("below").grow(0.7))
-        .children(super::home::tip::new_session(s, p));
+    // Docked, the provider hint stands over the composer so the composer keeps the pane's foot.
+    let column = col().key("draft-column").w_full().center().child(content);
+    // The landing page draws the composer alone: no provider hint over it.
+    let tip = (!super::composer::landing_page(s)).then(|| super::home::tip::new_session(s, p)).flatten();
+    let root = root.child(header).child(above);
+    let root = if egg {
+        root.child(column.px(24.0)).child(el().key("below").grow(0.7)).children(tip)
+    } else {
+        root.children(tip).child(column.px(DOCK_SIDE).pb(DOCK_SIDE))
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let root = root.children(crate::egg::view::over(s, p));
     root

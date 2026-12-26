@@ -26,7 +26,7 @@ const MARGIN: f32 = 8.0;
 /// `dialog.right` (intentionally fixes official `select-dialog-machine.ts` `FLYOUT_GAP_PX = 6`).
 const GAP: f32 = pop::LIST.inset + 6.0;
 /// The model stats that close it: 11 on 16 (`select-dialog.css:238-244`).
-const STATS: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const STATS: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 /// The flyout's actions, for any [`PickerHost`].
 pub trait EffortFlyout: PickerHost + Sized + 'static {

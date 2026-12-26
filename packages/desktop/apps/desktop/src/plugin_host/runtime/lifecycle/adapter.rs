@@ -560,6 +560,7 @@ impl PluginLifecycleVmHost for App {
             VA::ClearTransientUi { index, only_prompts, tx } => {
                 let id = self.plugins.list[index].half.id.clone();
                 ui::tooltip::clear_plugin(self, &id);
+                ui::tips::clear_plugin(self, &id);
                 ui::dnd::clear_plugin(self, &id);
                 ui::split_pane::clear_plugin(self, &id);
                 cx::cancel_plugin_requests(self, &id, only_prompts);
@@ -569,7 +570,8 @@ impl PluginLifecycleVmHost for App {
             VA::CloseOverlay => self.plugins.overlay = Overlay::Closed,
             VA::CloseOverlayFor(id) => self.plugins.overlay.close_for(id),
             VA::ClearTitlebarPill(id) => ui::titlebar_pill::clear_plugin(self, id),
-            VA::ClearPluginScroll(id) => services::ui::clear_plugin_scroll(self, id),
+            // setshell: a stopped plugin's platform rows go with its scroll offsets.
+            VA::ClearPluginScroll(id) => { services::ui::clear_plugin_scroll(self, id); services::platforms::clear_plugin(self, id); }
             VA::ReapShaders { id, keep_vm } => services::shaders::reap_plugin(self, id, keep_vm),
             VA::ReapShadersAndSessionOwners { id, keep_vm } => { services::shaders::reap_plugin(self, id, keep_vm); services::session::owners::reap_plugin(self, id, keep_vm); }
         }
@@ -583,7 +585,8 @@ impl PluginLifecycleVmHost for App {
             VR::UnregisterPluginTheme(id) => {
                 opencode_ui::themes::unregister_plugin(id);
                 contrib::invalidate_themes();
-                if self.settings.theme.strip_prefix(id).is_some_and(|r| r.starts_with(':')) { opencode_ui::themes::set_active(opencode_ui::themes::DEFAULT); }
+                // setprefsfix: S’mores, as Appearance shows a saved theme no theme answers to.
+                if self.settings.theme.strip_prefix(id).is_some_and(|r| r.starts_with(':')) { opencode_ui::themes::set_active(opencode_ui::themes::DEFAULT_PREF); }
             }
             #[cfg(not(target_arch = "wasm32"))] VR::ReapServices(i) => services::reap(&self.plugins.list[i].half, None),
             #[cfg(not(target_arch = "wasm32"))] VR::RevokeBrowserContract(i) => services::browser_contract::revoke_half(&self.plugins.list[i].half.token, None),

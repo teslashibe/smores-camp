@@ -1,106 +1,49 @@
-//! Settings › Appearance (`settings/appearance/appearance.tsx`): Color scheme, Theme (with Learn
-//! more), the UI, Code and Terminal fonts as 220 pt fields in their own faces, Zoom, Reduce
-//! motion, Smooth timeline, Text rendering, and Renderer.
+//! Settings › Appearance, as DesktopSettingsLook draws it: Colour scheme, Theme (the design's
+//! two, S’mores and OpenCode, then any a plugin or a theme file adds), the Interface and Code
+//! fonts as 240 pt fields in their own faces, Zoom and Reduce motion.
+//!
+//! The rows the page had that the board leaves out are on Advanced (`more.rs`): Terminal font,
+//! Smooth timeline, Text rendering and Renderer.
 
 use opencode_i18n::{key, t};
 use opencode_ui::palette::Pal;
 use opencode_ui::popup::PopupHost;
-use opencode_ui::terminal_font::{
-    ResolveMode, TERMINAL_FALLBACK, is_live_resolvable, resolve_custom,
-};
-use rune::{El, Family, Link, LinkPaint, Span, TextEdit, TextStyle, Tx, col, el, text};
+use opencode_ui::terminal_font::is_live_resolvable;
+use rune::{El, Family, TextEdit, TextStyle, Tx};
 
-use super::{BODY, header, page, select, select_some, text_field, text_field_with_commit};
+use super::{header, page, select_wide, text_field};
 use crate::host::SettingsHost;
 use crate::preferences::{self, ChoiceCurrent, ChoiceWrite, PreferenceKey, PreferencePage, PreferenceRow, RowDescription, map_options};
-use crate::types::{CODE_FONTS, Font, ReduceMotion, Renderer, RendererOverride, Scheme, TERMINAL_FONTS, TextRenderer, UI_FONTS, ZOOM_LEVELS};
-use crate::{Settings, list, setting, setting_with};
+use crate::types::{CODE_FONTS, Font, ReduceMotion, Scheme, TERMINAL_FONTS, UI_FONTS, ZOOM_LEVELS};
+use crate::{Settings, list, setting};
 
-/// Desktop's defaults, shown as each field's placeholder (`sansDefault`, `monoDefault`,
-/// `terminalDefault`, `packages/app/src/settings/model.tsx:41-45`, `opencode#64797`).
+/// Desktop's defaults, each field's placeholder (`sansDefault`, `monoDefault`).
 const UI_DEFAULT: &str = "Inter";
 const CODE_DEFAULT: &str = "IBM Plex Mono";
-const TERMINAL_DEFAULT: &str = "IBM Plex Mono";
 
-fn terminal_preview_family(st: &Settings) -> Family {
-    let custom = st.terminal_font_name.trim();
-    if !custom.is_empty() {
-        return Family::Named(
-            resolve_custom(custom, ResolveMode::Live).unwrap_or(TERMINAL_FALLBACK),
-        );
-    }
-    match st.terminal_font {
-        0 => Family::Named("CommitMono, OpenMono, OpenMono Icons"),
-        1 => Family::Named("IBM Plex Mono, OpenMono, OpenMono Icons"),
-        2 => Family::SystemMono,
-        _ => Family::Named(TERMINAL_FALLBACK),
-    }
-}
+/// The zoom levels a forced screen lists: the board's three, in percent.
+const BOARD_ZOOM: &[&str] = &["100", "110", "125"];
 
-/// Edit synchronization state for the custom terminal font field.
-///
-/// Intermediate keystrokes that do not match a built-in preset or an installed system family stay
-/// in [`Self::Pending`] until the user either completes a live-resolvable name or commits the
-/// field (Enter, blur, leaving Appearance, or closing Settings), avoiding per-keystroke leaks,
-/// redundant registry probes, settings disk churn, and terminal flicker.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TerminalFontEdit {
-    #[default]
-    Synced,
-    Pending,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TerminalFontEvent {
-    Changed { live_ready: bool },
-    Commit,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TerminalFontEffect {
-    None,
-    Apply,
-}
-
-fn step_terminal_edit(
-    state: &mut TerminalFontEdit,
-    event: TerminalFontEvent,
-) -> TerminalFontEffect {
-    match (*state, event) {
-        (_, TerminalFontEvent::Changed { live_ready: true }) => {
-            *state = TerminalFontEdit::Synced;
-            TerminalFontEffect::Apply
-        }
-        (_, TerminalFontEvent::Changed { live_ready: false }) => {
-            *state = TerminalFontEdit::Pending;
-            TerminalFontEffect::None
-        }
-        (TerminalFontEdit::Pending, TerminalFontEvent::Commit) => {
-            *state = TerminalFontEdit::Synced;
-            TerminalFontEffect::Apply
-        }
-        (TerminalFontEdit::Synced, TerminalFontEvent::Commit) => TerminalFontEffect::None,
-    }
-}
-
-/// The three font fields as typed.
+/// The font fields as typed.
 #[derive(Default)]
 pub struct Fields {
     pub ui: TextEdit,
     pub code: TextEdit,
+    /// The terminal's, on Advanced (`more.rs`).
     pub terminal: TextEdit,
-    terminal_edit: TerminalFontEdit,
+    /// Whether the terminal's typed name waits to be applied (`more::TerminalFontEdit`).
+    pub(crate) terminal_edit: super::more::TerminalFontEdit,
 }
 
 impl Fields {
-    /// The fields for the saved fonts: empty for a default, its name otherwise.
+    /// The fields for the saved fonts: each font's name, a default's too, as the board shows it.
     pub fn from(s: &Settings) -> Fields {
-        let named = |custom: &str, name: &str, default: bool| TextEdit::new(if !custom.is_empty() { custom } else if default { "" } else { name });
+        let named = |custom: &str, name: &str| TextEdit::new(if custom.is_empty() { name } else { custom });
         Fields {
-            ui: named(&s.ui_font_name, UI_FONTS[s.ui_font.min(UI_FONTS.len() - 1)].name, s.ui_font == 0),
-            code: named(&s.code_font_name, CODE_FONTS[s.code_font.min(CODE_FONTS.len() - 1)].name, s.code_font == 0),
-            terminal: named(&s.terminal_font_name, TERMINAL_FONTS[s.terminal_font.min(TERMINAL_FONTS.len() - 1)], s.terminal_font == 3),
-            terminal_edit: TerminalFontEdit::Synced,
+            ui: named(&s.ui_font_name, UI_FONTS[s.ui_font.min(UI_FONTS.len() - 1)].name),
+            code: named(&s.code_font_name, CODE_FONTS[s.code_font.min(CODE_FONTS.len() - 1)].name),
+            terminal: named(&s.terminal_font_name, TERMINAL_FONTS[s.terminal_font.min(TERMINAL_FONTS.len() - 1)]),
+            terminal_edit: super::more::TerminalFontEdit::Synced,
         }
     }
 
@@ -112,7 +55,7 @@ impl Fields {
 }
 
 /// The bundled face a typed name is: matched without case or spaces.
-fn find(names: &[&str], typed: &str) -> Option<usize> {
+pub(super) fn find(names: &[&str], typed: &str) -> Option<usize> {
     let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
     let typed = squash(typed);
     names.iter().position(|n| squash(n) == typed)
@@ -132,65 +75,19 @@ fn ui_changed(s: &mut dyn SettingsHost, tx: &mut Tx) {
     s.set_ui_font(index, custom, tx);
 }
 
+/// The Code font, which the board says is used in code, files and the terminal, so the terminal
+/// takes the same face (Advanced's Terminal font sets it apart again). A typed name the system
+/// does not have changes only the code font: the terminal could not draw it.
 fn code_changed(s: &mut dyn SettingsHost, tx: &mut Tx) {
     let typed = s.settings_pages().fonts.code.text.trim().to_owned();
     let (index, custom) = resolve_bundled_font(&CODE_FONTS, &typed);
     s.set_code_font(index, custom, tx);
-}
-
-fn terminal_target(typed: &str) -> (usize, &str) {
-    let found = if typed.is_empty() {
-        Some(3)
-    } else {
-        find(&TERMINAL_FONTS, typed)
-            .or_else(|| find(&[TERMINAL_DEFAULT, "CommitMono"], typed).map(|i| [3, 0][i]))
-    };
-    match found {
-        Some(i) => (i, ""),
-        None => (3, typed),
-    }
-}
-
-fn terminal_matches_saved(st: &Settings, index: usize, custom: &str) -> bool {
-    st.terminal_font == index && st.terminal_font_name == custom
-}
-
-fn terminal_changed(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    let typed = s.settings_pages().fonts.terminal.text.trim().to_owned();
-    let (index, custom) = terminal_target(&typed);
-    let live_ready = custom.is_empty() || is_live_resolvable(custom);
-    let effect = step_terminal_edit(
-        &mut s.settings_pages_mut().fonts.terminal_edit,
-        TerminalFontEvent::Changed { live_ready },
-    );
-    if effect == TerminalFontEffect::Apply && !terminal_matches_saved(s.settings(), index, custom) {
-        s.set_terminal_font(index, custom, tx);
-    }
-}
-
-fn take_pending_terminal_font(s: &mut dyn SettingsHost) -> Option<(usize, String)> {
-    let effect = step_terminal_edit(
-        &mut s.settings_pages_mut().fonts.terminal_edit,
-        TerminalFontEvent::Commit,
-    );
-    if effect != TerminalFontEffect::Apply {
-        return None;
-    }
-    let typed = s.settings_pages().fonts.terminal.text.trim().to_owned();
-    let (index, custom) = terminal_target(&typed);
-    (!terminal_matches_saved(s.settings(), index, custom)).then(|| (index, custom.to_owned()))
-}
-
-fn terminal_commit(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    if let Some((index, custom)) = take_pending_terminal_font(s) {
-        s.set_terminal_font(index, &custom, tx);
-    }
-}
-
-/// Flushes an un-committed custom terminal font edit when leaving Appearance or closing Settings.
-pub(crate) fn commit_terminal_font_on_leave(s: &mut dyn SettingsHost) {
-    if let Some((index, custom)) = take_pending_terminal_font(s) {
-        s.apply_terminal_font(index, &custom);
+    let terminal = if custom.is_empty() { find(&TERMINAL_FONTS, CODE_FONTS[index].name).map(|i| (i, "")) } else { is_live_resolvable(custom).then_some((3, custom)) };
+    if let Some((i, name)) = terminal
+        && (s.settings().terminal_font != i || s.settings().terminal_font_name != name)
+    {
+        s.set_terminal_font(i, name, tx);
+        s.settings_pages_mut().fonts.terminal = TextEdit::new(if name.is_empty() { TERMINAL_FONTS[i] } else { name });
     }
 }
 
@@ -199,262 +96,125 @@ fn pick_zoom(s: &mut dyn SettingsHost, id: &str, tx: &mut Tx) {
     s.set_zoom_level(id.parse::<f32>().unwrap_or(100.0) / 100.0);
 }
 
+/// The themes the design lists, by id: S’mores, then OpenCode.
+const THEMES: [(&str, opencode_i18n::Key); 2] = [
+    (opencode_ui::themes::DEFAULT_PREF, key!("rune.camp.setprefs.theme.smores")),
+    (opencode_ui::themes::DEFAULT, key!("rune.camp.setprefs.theme.opencode")),
+];
+
+/// setprefsfix: a theme the select lists after the design's two: one a plugin (`AddTheme`) or a
+/// theme file added, or the saved theme when it is another the app has (an older profile's), so
+/// the select names the theme in use. A forced screen lists the design's two.
+fn listed_extra(s: &dyn SettingsHost, id: &str) -> bool {
+    use opencode_ui::themes::{CONTRAST, is_bundled};
+    !s.board_sample() && id != CONTRAST && !THEMES.iter().any(|(own, _)| *own == id) && (!is_bundled(id) || id == s.settings().theme)
+}
+
+fn theme_options(s: &dyn SettingsHost) -> Vec<(String, String)> {
+    let own = THEMES.iter().map(|(id, label)| ((*id).to_owned(), opencode_i18n::I18N.text(*label).to_owned()));
+    let extra: Vec<(String, String)> = opencode_ui::themes::all().iter().filter(|t| listed_extra(s, &t.id)).map(|t| (t.id.clone(), t.name.clone())).collect();
+    own.chain(extra).collect()
+}
+
+/// The theme the select shows: the saved one when it lists it, else S’mores, which is what an id
+/// no theme answers to paints (`themes::index`). The saved id stays as it is until a pick.
+fn shown_theme(s: &dyn SettingsHost) -> &str {
+    let saved = s.settings().theme.as_str();
+    let listed = THEMES.iter().any(|(id, _)| *id == saved) || (listed_extra(s, saved) && opencode_ui::themes::all().iter().any(|t| t.id == saved));
+    if listed { saved } else { opencode_ui::themes::DEFAULT_PREF }
+}
+
+fn theme_description(_: &Settings, s: &dyn SettingsHost) -> std::borrow::Cow<'static, str> {
+    std::borrow::Cow::Borrowed(match shown_theme(s) {
+        opencode_ui::themes::DEFAULT => t!("rune.camp.setprefs.theme.opencodeDescription"),
+        opencode_ui::themes::DEFAULT_PREF => t!("rune.camp.setprefs.theme.smoresDescription"),
+        id if opencode_ui::themes::is_bundled(id) => t!("rune.camp.setprefs.theme.keptDescription"),
+        _ => t!("rune.camp.setprefs.theme.addedDescription"),
+    })
+}
+
+/// The scheme in use. A forced screen shows its board's, System, while its window keeps the
+/// scheme it was started in (`--scheme`), which the setting would change.
+fn shown_scheme(s: &dyn SettingsHost) -> &str {
+    if s.board_sample() { Scheme::System.name() } else { s.settings().scheme.name() }
+}
+
 const COLOR_SCHEME: PreferenceRow = PreferenceRow::select(
     PreferencePage::Appearance,
     PreferenceKey::new("settings-color-scheme", "settings-color-scheme-select"),
-    key!("settings.general.row.colorScheme.title"),
-    RowDescription::Static(key!("settings.general.row.colorScheme.description")),
+    key!("rune.camp.setprefs.scheme.title"),
+    RowDescription::Static(key!("rune.camp.setprefs.scheme.description")),
     |_| map_options(&Scheme::ALL, Scheme::name, Scheme::label),
-    ChoiceCurrent::Static(|s| s.scheme.name()),
+    ChoiceCurrent::Borrowed(shown_scheme),
     ChoiceWrite::Host(|s, id, tx| s.set_scheme(Scheme::parse(id), tx)),
 )
-.keywords("dark mode light mode system")
-.omit_search_description();
+.keywords("dark mode light mode system color colour scheme");
+
+const THEME: PreferenceRow = PreferenceRow::select(
+    PreferencePage::Appearance,
+    PreferenceKey::new("settings-theme", "settings-theme-select"),
+    key!("settings.general.row.theme.title"),
+    RowDescription::Dynamic(theme_description),
+    theme_options,
+    ChoiceCurrent::Borrowed(shown_theme),
+    ChoiceWrite::Host(|s, id, tx| s.set_theme(id, tx)),
+)
+.search_description(key!("rune.camp.setprefs.theme.smoresDescription"))
+.keywords("theme colours colors smores opencode");
 
 const REDUCE_MOTION: PreferenceRow = PreferenceRow::select(
     PreferencePage::Appearance,
     PreferenceKey::new("settings-reduce-motion", "settings-reduce-motion-select"),
     key!("settings.appearance.row.reduceMotion.title"),
-    RowDescription::Static(key!("settings.appearance.row.reduceMotion.description")),
+    RowDescription::Static(key!("rune.camp.setprefs.reduceMotion.description")),
     |_| map_options(&ReduceMotion::ALL, ReduceMotion::name, ReduceMotion::label),
     ChoiceCurrent::Static(|s| s.reduce_motion.name()),
     ChoiceWrite::Host(|s, id, _| s.set_reduce_motion(ReduceMotion::parse(Some(id)))),
 )
-.keywords("animation accessibility")
-.omit_search_description();
+.keywords("animation accessibility");
 
-const SMOOTH_TIMELINE: PreferenceRow = PreferenceRow::switch(
-    PreferencePage::Appearance,
-    PreferenceKey::new("settings-smooth-timeline", "smooth-timeline-switch"),
-    key!("rune.settings.experimental.row.smoothTimeline.title"),
-    key!("rune.settings.experimental.row.smoothTimeline.description"),
-    Settings::smooth_timeline,
-    |x, on| x.smooth_timeline = Some(on),
-)
-.read_host(|host| host.settings().effective_smooth_timeline(host.is_settled_software()))
-.keywords("motion animation pending working queue steer tray delivery");
+pub(crate) const PREFERENCES: &[PreferenceRow] = &[COLOR_SCHEME, THEME, REDUCE_MOTION];
 
-pub(crate) const PREFERENCES: &[PreferenceRow] = &[COLOR_SCHEME, REDUCE_MOTION, SMOOTH_TIMELINE];
-
-fn pick_text_renderer(s: &mut dyn SettingsHost, id: &str, _tx: &mut Tx) {
-    s.set_text_renderer(TextRenderer::parse(Some(id)));
+/// Zoom's choices, the level in use among them; a forced screen lists the board's.
+fn zoom_levels(s: &dyn SettingsHost, current: &str) -> Vec<(String, String)> {
+    let mut levels: Vec<(String, String)> = ZOOM_LEVELS.iter().map(|l| (format!("{}", (l * 100.0).round() as i32), opencode_i18n::percent(f64::from(*l)))).collect();
+    if s.board_sample() {
+        levels.retain(|(id, _)| BOARD_ZOOM.contains(&id.as_str()));
+    }
+    if !levels.iter().any(|(id, _)| id == current) {
+        levels.push((current.to_owned(), opencode_i18n::percent(f64::from(s.zoom_level()))));
+        levels.sort_by_key(|(id, _)| id.parse::<i32>().unwrap_or(0));
+    }
+    levels
 }
 
-fn pick_renderer(s: &mut dyn SettingsHost, id: &str, _tx: &mut Tx) {
-    s.set_renderer(Renderer::parse(Some(id)));
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn restart_to_apply(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    s.relaunch(tx);
+fn face(family: Family) -> TextStyle {
+    let mut t = TextStyle::new(13.0, 400.0).lh(16.0);
+    t.family = family;
+    t
 }
 
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
-    let st = s.settings();
     let f = &s.settings_pages().fonts;
-    let themes = opencode_ui::themes::all();
-    let (current_theme, current_theme_name) = themes
-        .get(opencode_ui::themes::index(&st.theme))
-        .map_or((opencode_ui::themes::DEFAULT_PREF, "S’more"), |t| (t.id.as_str(), t.name.as_str()));
-    let desc = if current_theme == opencode_ui::themes::DEFAULT_PREF {
-        "S’more’s colours, light and dark"
-    } else {
-        t!("settings.general.row.theme.description")
-    };
-    let more = t!("common.learnMore");
-    let theme_text = format!("{desc} {more}");
-    let more_start = desc.len() + 1;
-    let theme_about = text(theme_text)
-        .key("settings-theme-docs")
-        .font(BODY)
-        .color(p.muted)
-        .wrap()
-        .spans(vec![Span::new(more_start, more_start + more.len()).color(p.accent)])
-        .link(Link::new(more_start..more_start + more.len(), "https://opencode.ai/docs/themes").role("link").label(more).hover(LinkPaint::new().color(p.accent_hover)))
-        .on_link(|s: &mut H, url: &str, tx: &mut Tx| crate::open_external(s, url, tx));
-    let current_zoom = s.zoom_level();
-    let zoom_pct = st.zoom_percent(current_zoom);
-    let mut levels: Vec<(String, String)> = ZOOM_LEVELS
-        .iter()
-        .map(|l| (format!("{}", (l * 100.0).round() as i32), opencode_i18n::percent(f64::from(*l))))
-        .collect();
-    if !levels.iter().any(|(id, _)| *id == zoom_pct) {
-        levels.push((zoom_pct.clone(), opencode_i18n::percent(f64::from(current_zoom))));
-        levels.sort_by_key(|(id, _)| id.parse::<i32>().unwrap_or(0));
-    }
-    let face = |family: Family| {
-        let mut t = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-        t.family = family;
-        t
-    };
+    let zoom = s.settings().zoom_percent(s.zoom_level());
+    let (ui, code, zoom_title) = (t!("rune.camp.setprefs.uiFont.title"), t!("rune.camp.setprefs.codeFont.title"), t!("settings.appearance.row.zoom.title"));
     let rows = vec![
         preferences::render_row(s, p, &COLOR_SCHEME),
-        (
-            "settings-theme",
-            setting_with(
-                p,
-                "settings-theme",
-                t!("settings.general.row.theme.title"),
-                theme_about,
-                super::theme_picker::trigger(s, p, current_theme, current_theme_name),
-                true,
-            ),
-        ),
+        preferences::render_row(s, p, &THEME),
         (
             "settings-ui-font",
-            setting(
-                p,
-                "settings-ui-font",
-                t!("settings.general.row.uiFont.title"),
-                t!("settings.general.row.uiFont.description"),
-                text_field::<H>(p, "settings-ui-font-input", t!("settings.general.row.uiFont.title"), UI_DEFAULT, &f.ui, face(Family::Sans), |st| &mut st.fonts.ui, ui_changed),
-            ),
+            setting(p, "settings-ui-font", ui, t!("rune.camp.setprefs.uiFont.description"), text_field::<H>(p, "settings-ui-font-input", ui, UI_DEFAULT, &f.ui, face(Family::Sans), |st| &mut st.fonts.ui, ui_changed, None)),
         ),
         (
             "settings-code-font",
-            setting(
-                p,
-                "settings-code-font",
-                t!("settings.general.row.font.title"),
-                t!("settings.general.row.font.description"),
-                text_field::<H>(p, "settings-code-font-input", t!("settings.general.row.font.title"), CODE_DEFAULT, &f.code, face(Family::Mono), |st| &mut st.fonts.code, code_changed),
-            ),
-        ),
-        (
-            "settings-terminal-font",
-            setting(
-                p,
-                "settings-terminal-font",
-                t!("settings.general.row.terminalFont.title"),
-                t!("settings.general.row.terminalFont.description"),
-                text_field_with_commit::<H>(
-                    p,
-                    "settings-terminal-font-input",
-                    t!("settings.general.row.terminalFont.title"),
-                    TERMINAL_DEFAULT,
-                    &f.terminal,
-                    face(terminal_preview_family(st)),
-                    |st| &mut st.fonts.terminal,
-                    terminal_changed,
-                    terminal_commit,
-                ),
-            ),
+            setting(p, "settings-code-font", code, t!("rune.camp.setprefs.codeFont.description"), text_field::<H>(p, "settings-code-font-input", code, CODE_DEFAULT, &f.code, face(Family::Mono), |st| &mut st.fonts.code, code_changed, None)),
         ),
         (
             "settings-zoom",
-            setting(
-                p,
-                "settings-zoom",
-                t!("settings.appearance.row.zoom.title"),
-                t!("settings.appearance.row.zoom.description"),
-                select(s, p, "settings-zoom-select", t!("settings.appearance.row.zoom.title"), levels, &zoom_pct, pick_zoom),
-            ),
+            setting(p, "settings-zoom", zoom_title, t!("rune.camp.setprefs.zoom.description"), select_wide(s, p, "settings-zoom-select", zoom_title, zoom_levels(s, &zoom), &zoom, pick_zoom)),
         ),
         preferences::render_row(s, p, &REDUCE_MOTION),
-        preferences::render_row(s, p, &SMOOTH_TIMELINE),
-        (
-            "settings-text-renderer",
-            setting(
-                p,
-                "settings-text-renderer",
-                t!("rune.textRendering.title"),
-                &text_rendering_note(s),
-                select_some(
-                    s,
-                    p,
-                    "settings-text-renderer-select",
-                    t!("rune.textRendering.title"),
-                    TextRenderer::ALL
-                        .iter()
-                        .map(|r| match r.support() {
-                            rune::SmoothingSupport::No(reason) => (r.name().to_owned(), format!("{} \u{2014} {reason}", r.label()), false),
-                            _ => (r.name().to_owned(), r.label().to_owned(), true),
-                        })
-                        .collect(),
-                    st.text_renderer.name(),
-                    pick_text_renderer,
-                ),
-            ),
-        ),
-        (
-            "settings-renderer",
-            setting_with(
-                p,
-                "settings-renderer",
-                t!("rune.renderer.title"),
-                renderer_about(s, p),
-                select(
-                    s,
-                    p,
-                    "settings-renderer-select",
-                    t!("rune.renderer.title"),
-                    Renderer::ALL.iter().map(|r| (r.name().to_owned(), r.label().to_owned())).collect(),
-                    st.renderer.name(),
-                    pick_renderer,
-                ),
-                false,
-            ),
-        ),
     ];
     let card = list(p, "appearance-list", super::rows(s, p, 20.0, rows));
-    page(p, "settings-appearance-page", header(p, t!("settings.general.section.appearance"), t!("settings.appearance.description")), card)
-}
-
-/// Text rendering's description, and what the choice falls back to here when it does.
-fn text_rendering_note(s: &dyn SettingsHost) -> String {
-    match s.text_rendering_fallback_reason() {
-        Some(reason) if !reason.is_empty() => format!("{} {reason}.", t!("rune.textRendering.description")),
-        _ => t!("rune.textRendering.description").to_owned(),
-    }
-}
-
-/// Renderer's description, live GPU/CPU status, optional override note, and inline `Restart to apply`
-/// button stacked below the status line so the right-hand select never shifts horizontally.
-fn renderer_about<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
-    let desc = if cfg!(target_arch = "wasm32") {
-        t!("rune.renderer.description.web")
-    } else {
-        t!("rune.renderer.description")
-    };
-    let effective_launch = s.renderer_override().map_or_else(|| s.launch_renderer(), RendererOverride::renderer);
-    let active = if s.active_renderer().is_cpu() {
-        t!("rune.renderer.active.cpu")
-    } else if effective_launch == Renderer::Cpu {
-        t!("rune.renderer.active.gpuForEffect")
-    } else {
-        t!("rune.renderer.active.gpu")
-    };
-    let status = match s.renderer_override() {
-        Some(RendererOverride::Env(mode)) => format!("{active} {}", t!("rune.renderer.override.env", mode = mode.label())),
-        Some(RendererOverride::Flag(mode)) => format!("{active} {}", t!("rune.renderer.override.flag", mode = mode.label())),
-        None => active.to_owned(),
-    };
-    let mut block = col()
-        .gap(6.0)
-        .child(text(desc).font(BODY).color(p.muted).wrap())
-        .child(text(status).key("setting-settings-renderer-status").font(BODY).color(p.muted).wrap());
-    if let Some(restart) = renderer_restart_button::<H>(s, p) {
-        block = block.child(el().pt(2.0).self_start().child(restart));
-    }
-    block
-}
-
-/// Inline `Restart to apply` button shown beneath the status line on desktop when the chosen
-/// renderer differs from the launch mode and no external CLI/env override is active.
-#[cfg(not(target_arch = "wasm32"))]
-fn renderer_restart_button<H: SettingsHost + 'static>(s: &H, p: &Pal) -> Option<El> {
-    if s.renderer_override().is_some() || s.settings().renderer == s.launch_renderer() {
-        return None;
-    }
-    Some(
-        opencode_ui::widgets::button(t!("rune.renderer.restart"), rune_kit::ButtonVariant::Neutral)
-            .on_press(|s: &mut H, tx: &mut Tx| restart_to_apply(s, tx))
-            .build(&opencode_ui::palette::kit(p))
-            .key("settings-renderer-restart"),
-    )
-}
-
-#[cfg(target_arch = "wasm32")]
-fn renderer_restart_button<H: SettingsHost + 'static>(_s: &H, _p: &Pal) -> Option<El> {
-    None
+    page(p, "settings-appearance-page", header(p, t!("settings.general.section.appearance"), t!("rune.camp.setprefs.look.description")), card)
 }

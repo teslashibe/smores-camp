@@ -6,6 +6,7 @@ use opencode_ui::virtual_key::with_prefixed_key;
 use rune::Tx;
 
 use super::super::list::CATALOG;
+use super::super::view::groups;
 use super::super::state::{
     Entry, Row, RowKind, SpeedEvent, ValidPreset, active_row_in, current_model_inner,
     current_preset_inner, entries_inner, is_favorite_model, listed_models, model_account_name,
@@ -26,6 +27,12 @@ pub(in super::super) trait PresetOps: 'static {
     fn close_picker_with(&mut self, reason: menu::CloseReason, tx: &mut Tx);
     fn recent_at_open(&self) -> Vec<String>;
     fn nudge_preset(&mut self, index: usize, delta: i32, tx: &mut Tx);
+    /// A model's `Models.SetBadges` label and whether it is critical.
+    fn model_badge(&self, key: &str) -> Option<(String, bool)>;
+    /// Whether an integration is connected with the person's own key.
+    fn own_key(&self, integration: &str) -> bool;
+    /// Whether a provider waits to be connected.
+    fn waiting(&self, provider: &str) -> bool;
 }
 
 const _: Option<&dyn PresetOps> = None;
@@ -58,6 +65,18 @@ impl<S: PickerHost> PresetOps for S {
     fn nudge_preset(&mut self, index: usize, delta: i32, tx: &mut Tx) {
         super::super::reorder::nudge(self, index, delta, tx);
     }
+
+    fn model_badge(&self, key: &str) -> Option<(String, bool)> {
+        <S as PickerHost>::model_budget(self, key)
+    }
+
+    fn own_key(&self, integration: &str) -> bool {
+        <S as PickerHost>::picker_own_key(self, integration)
+    }
+
+    fn waiting(&self, provider: &str) -> bool {
+        <S as PickerHost>::picker_waiting(self, provider)
+    }
 }
 
 #[inline(never)]
@@ -87,7 +106,14 @@ pub(in super::super) fn entries(s: &dyn PresetOps) -> Vec<Entry<'_>> {
     let pk = s.pickers();
     let sel = s.selection();
     let valid = valid_presets_inner(pk, &sel.agent);
-    entries_inner(pk, &sel.agent, &sel.model, valid)
+    let list = entries_inner(pk, &sel.agent, &sel.model, valid);
+    if !groups::on() {
+        return list;
+    }
+    let badge = |key: &str| s.model_badge(key);
+    let own_key = |provider: &str| s.own_key(pk.catalog.provider_integrations.get(provider).map_or(provider, String::as_str));
+    let waiting = |provider: &str| s.waiting(provider);
+    groups::arrange(pk, &groups::Reads { badge: &badge, own_key: &own_key, waiting: &waiting }, list)
 }
 
 #[inline(never)]
@@ -122,7 +148,10 @@ pub(super) fn init_open(s: &mut dyn PresetOps) {
         let ro: &dyn PresetOps = s;
         let cur = current_preset(ro);
         let list = rows(ro);
-        pick_initial_active(cur.as_ref(), &list)
+        // The S’more picker starts on the model in use, whatever effort it runs at.
+        let key = ro.selection().model.key();
+        let in_use = list.iter().find(|r| groups::on() && *r.model.key == *key).map(|r| r.id.clone());
+        in_use.unwrap_or_else(|| pick_initial_active(cur.as_ref(), &list))
     };
     s.pickers_mut().preset_menu.active = start;
 }

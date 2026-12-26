@@ -33,9 +33,9 @@ pub fn esc(host: &mut dyn SubagentsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// The bar's words (`subagent-bar.tsx`): 12 on 16 at 440, tabular, faint.
-const BAR: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.04).features("\"tnum\"");
+const BAR: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features("\"tnum\"");
 /// The back button's label (`Button size="small"`): 13 on 20 at 530.
-const BACK: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
+const BACK: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 /// Trailing linear fade when left metadata overflows a narrow bar (1.5 em at 12 pt `BAR`).
 const SUMMARY_FADE: f32 = 18.0;
 /// Minimum width the model name keeps while truncating so it never collapses to 0 pt and leaves

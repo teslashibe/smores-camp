@@ -2,6 +2,19 @@
 // wiring for Set-up Step 2 (`DesktopModels.dc.html`, `DesktopVenice.dc.html`, `DesktopConnect*.dc.html`).
 
 const config = require("./config");
+
+// The plugin's catalog (`locales/`), handed over once as the window half starts (`useCatalog`,
+// from the platforms step's `install`). Every sentence this file answers with is a catalog key.
+let I18n = null;
+
+function useCatalog(service) {
+    I18n = service;
+}
+
+function say(key, args) {
+    return I18n ? I18n.T(key, args) : key;
+}
+
 // The accounts in the order of `DesktopModels.dc.html`: the sign-ins already on this computer
 // first, then the ones that take a key, then the local ones. `mark` names the icon in `icons/`;
 // "this computer" in a line reads "this Mac" on macOS.
@@ -22,6 +35,27 @@ const MORE_ACCOUNTS = [
 
 const ALL_ACCOUNTS = PRIMARY_ACCOUNTS.concat(MORE_ACCOUNTS);
 
+// The cards of set-up's platforms step in the order of `DesktopModels.dc.html`: six cards, then
+// the five under "Other platforms". `key` is an account's key above, or "free" (the models that
+// need no account) or "smore" (the S’more sign-in). `mark` is a design mark of the kit, "flame"
+// the S’more flame. `text` and `line` are keys of the plugin's catalog (`locales/`).
+const SETUP_CARDS = [
+    { key: "free", mark: "openrouter", text: "platforms.card.free", line: "platforms.card.free.line" },
+    { key: "claude", mark: "claude", text: "platforms.card.claude" },
+    { key: "gpt", mark: "openai", text: "platforms.card.gpt" },
+    { key: "anti", mark: "antigravity", text: "platforms.card.anti" },
+    { key: "smore", mark: "flame", text: "platforms.card.smore" },
+    { key: "venice", mark: "venice", text: "platforms.card.venice" },
+];
+
+const SETUP_MORE_CARDS = [
+    { key: "or", mark: "openrouter", text: "platforms.card.or" },
+    { key: "ollama", mark: "ollama", text: "platforms.card.ollama" },
+    { key: "lm", mark: "lmstudio", text: "platforms.card.lm" },
+    { key: "ali", mark: "alibaba", text: "platforms.card.ali" },
+    { key: "own", mark: "key", text: "platforms.card.own" },
+];
+
 const REGIONS = [
     { value: "intl", label: "International (Singapore)", baseURL: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1" },
     { value: "us", label: "US (Virginia)", baseURL: "https://dashscope-intl.aliyuncs.com/apps/anthropic/v1" },
@@ -29,9 +63,13 @@ const REGIONS = [
 ];
 
 const FLOWS = {
+    venice: { ...PRIMARY_ACCOUNTS.find((account) => account.key === "venice"), kind: "key" },
     anti: {
         key: "anti",
         serverId: "google-agy",
+        // The npm plugin that adds this sign-in. Loading it runs the Antigravity program found on
+        // the PATH, so it goes in the config only once the person picks this platform.
+        plugin: "@anthonyhaussman/opencode-agy-auth",
         init: "G",
         mark: "google",
         name: "Antigravity",
@@ -179,8 +217,10 @@ if payload.get("package"):
     entry["package"] = payload["package"]
 settings = entry.setdefault("settings", {})
 if payload.get("baseURL"):
-    if pid == "custom" and entry.get("settings", {}).get("baseURL", payload["baseURL"]) != payload["baseURL"]:
-        raise ValueError("Existing custom provider uses another address")
+    # Your own platform saved at another address moves there, with only the models that address lists.
+    if pid == "custom" and settings.get("baseURL", payload["baseURL"]) != payload["baseURL"]:
+        listed = [mid for mid, _ in payload.get("models") or []]
+        entry["models"] = {mid: spec for mid, spec in (entry.get("models") or {}).items() if mid in listed}
     settings["baseURL"] = payload["baseURL"]
 if payload.get("models"):
     models = entry.setdefault("models", {})
@@ -197,9 +237,10 @@ function success(response) {
     return response && response.status >= 200 && response.status < 300;
 }
 
+// Asks Ollama or LM Studio for its models, at an address on this computer or another one.
 async function probeLocalServerAsync(Http, kind, rawAddr) {
     const base = String(rawAddr || "").trim().replace(/\/+$/, "");
-    if (!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/v1)?$/i.test(base) || !Http || typeof Http.FetchAsync !== "function") {
+    if (!/^https?:\/\/[^\s/?#]+(\/v1)?$/i.test(base) || !Http || typeof Http.FetchAsync !== "function") {
         return { running: false, models: 0, list: [] };
     }
     const root = base.replace(/\/v1$/, "");
@@ -233,10 +274,14 @@ async function saveProviderKeyAsync(services, providerId, apiKey, extraCfg) {
     const { Server, Process } = services;
     const trimmed = String(apiKey || "").trim();
     if (!trimmed) {
-        return { ok: false, error: "Paste an API key first" };
+        return { ok: false, error: say("platforms.error.key") };
     }
-    if (!Server || !Server.IsLive()) return { ok: false, error: "Connect to the OpenCode server first" };
-    if (!Server.IsLocal()) return { ok: false, error: "Select the local OpenCode server to save a key on this computer" };
+    const silent = { ok: false, error: say("platforms.error.server") };
+    if (!Server || !Server.IsLive()) return silent;
+    if (!Server.IsLocal()) return { ok: false, error: say("platforms.error.remote") };
+    // Nothing is written for a server that gives no answer. A timed request keeps its status,
+    // and 0 means nothing answered.
+    if (!(await answers(Server))) return silent;
     if (extraCfg) {
         const saved = await config.write(Process, PY_WRITE_PROVIDER_CFG, extraCfg);
         if (!saved.ok) return saved;
@@ -249,22 +294,40 @@ async function saveProviderKeyAsync(services, providerId, apiKey, extraCfg) {
             for (let i = 0; i < 10; i++) {
                 const info = await Server.RequestAsync("GET", `/api/integration/${Server.EncodeUri(providerId)}`, null, { timeout: 3 });
                 if (success(info)) break;
-                if ((info.status !== 404 && info.status !== 503) || i === 9) return { ok: false, error: "Provider isn’t available yet. Check the address and try again" };
+                if (!info.status) return silent;
+                // Only a platform the person typed an address for can have a wrong one.
+                if ((info.status !== 404 && info.status !== 503) || i === 9) return { ok: false, error: say(providerId === "custom" ? "platforms.error.address" : "platforms.error.loading") };
                 await task.wait(0.35);
             }
         }
-        if (!Server.IsLocal()) return { ok: false, error: "Return to the local OpenCode server to save this key" };
+        if (!Server.IsLocal()) return { ok: false, error: say("platforms.error.remote") };
+        // A key saved again replaces the one held: the new key takes its name, then the old one goes,
+        // so the platform keeps one connection.
+        const held = await Server.RequestAsync("GET", `/api/integration/${Server.EncodeUri(providerId)}`, null, { timeout: 3 });
+        const old = ((success(held) && held.json && held.json.data && held.json.data.connections) || [])
+            .filter((one) => one && one.type === "credential" && one.method === "key" && one.id);
         const result = await Server.RequestAsync(
-            "POST", `/api/integration/${Server.EncodeUri(providerId)}/connect/key`, { key: trimmed },
+            "POST", `/api/integration/${Server.EncodeUri(providerId)}/connect/key`, old.length ? { key: trimmed, label: old[0].label } : { key: trimmed },
         );
         if (success(result)) {
+            for (const one of old) await Server.RequestAsync("DELETE", `/api/credential/${Server.EncodeUri(one.id)}`);
             Server.Invalidate("/api/integration");
             return { ok: true };
         }
     } catch (_err) {
         // The runtime owns the credential. Never keep a second, unusable copy.
     }
-    return { ok: false, error: "The server couldn’t save this key. Check the provider and try again." };
+    return { ok: false, error: say("platforms.error.save") };
+}
+
+// Whether the server gives any answer at all, within 3 seconds.
+async function answers(Server) {
+    try {
+        const res = await Server.RequestAsync("GET", "/api/integration", null, { timeout: 3 });
+        return Boolean(res && res.status);
+    } catch (_err) {
+        return false;
+    }
 }
 
 async function saveLocalProviderAsync(services, kind, rawAddr, discoveredModels) {
@@ -273,7 +336,7 @@ async function saveLocalProviderAsync(services, kind, rawAddr, discoveredModels)
     const baseURL = base.endsWith("/v1") ? base : `${base}/v1`;
     const id = kind === "ollama" ? "ollama" : "lmstudio";
     const name = kind === "ollama" ? "Ollama" : "LM Studio";
-    if (!base || !discoveredModels || !discoveredModels.length) return { ok: false, error: "Load a model and check again" };
+    if (!base || !discoveredModels || !discoveredModels.length) return { ok: false, error: say("platforms.error.local") };
     const models = discoveredModels.map((m) => [m, m]);
     const result = await config.write(Process, PY_WRITE_PROVIDER_CFG, {
         id, name, package: "@opencode/ai/providers/openai-compatible", baseURL, models,
@@ -304,8 +367,19 @@ async function connectLocalClaudeAsync(services) {
             // Fall through
         }
     }
-    return { ok: false, error: "Couldn’t connect the local Claude account" };
+    return { ok: false, error: say("platforms.error.claude") };
 }
+
+// Puts `payload.plugin` in the global config's plugins unless a copy of it is there already.
+const PY_ADD_PLUGIN = `
+plugins = data.setdefault("plugins", [])
+name = payload["plugin"].rsplit("/", 1)[-1]
+if not any((isinstance(p, str) and name in p) or (isinstance(p, dict) and name in str(p.get("package", ""))) for p in plugins):
+    plugins.append(payload["plugin"])
+`;
+
+// How long a picked platform waits for the server to install and load its plugin.
+const PLUGIN_WAIT_SECONDS = 120;
 
 async function startBrowserOAuthAsync(services, flowKey) {
     const { Server } = services;
@@ -317,10 +391,8 @@ async function startBrowserOAuthAsync(services, flowKey) {
 
     if (Server && typeof Server.RequestAsync === "function" && Server.IsLive()) {
         try {
-            const info = await Server.RequestAsync("GET", `/api/integration/${Server.EncodeUri(serverId)}`);
-            const methods = (info && info.json && info.json.data && info.json.data.methods) || [];
-            const oauthMethod = methods.find((m) => m && m.type === "oauth");
-            if (success(info) && oauthMethod) {
+            const oauthMethod = await oauthMethodAsync(services, flow);
+            if (oauthMethod) {
                 const started = await Server.RequestAsync(
                     "POST",
                     `/api/integration/${Server.EncodeUri(serverId)}/connect/oauth`,
@@ -342,9 +414,27 @@ async function startBrowserOAuthAsync(services, flowKey) {
 
     if (!url || !attemptId || !attempt.time || !(attempt.time.expires > Date.now()) || !["auto", "code"].includes(attempt.mode)) {
         if (attemptId) await cancelBrowserOAuthAsync(Server, serverId, attemptId);
-        return { ok: false, error: `Couldn’t start ${flow.name} sign-in. Try again from Providers.`, url: "", attemptId: "", serverId };
+        return { ok: false, error: say("platforms.error.signin", { name: flow.name }), url: "", attemptId: "", serverId };
     }
     return { ok: true, url, attemptId, serverId, attempt };
+}
+
+// The OAuth method of `flow`'s integration, if the server has it. A platform whose sign-in comes
+// from an npm plugin (`flow.plugin`) gets it in the global config when it is picked; the server
+// installs and loads it by itself, so this waits for the integration while `services.wanted()`.
+async function oauthMethodAsync(services, flow) {
+    const { Server, Process } = services;
+    const path = `/api/integration/${Server.EncodeUri(flow.serverId)}`;
+    const oauth = (info) => success(info) && ((info.json && info.json.data && info.json.data.methods) || []).find((m) => m && m.type === "oauth");
+    const found = oauth(await Server.RequestAsync("GET", path));
+    if (found || !flow.plugin || !Server.IsLocal() || !(await config.write(Process, PY_ADD_PLUGIN, { plugin: flow.plugin })).ok) return found;
+    for (let waited = 0; waited < PLUGIN_WAIT_SECONDS; waited++) {
+        await task.wait(1);
+        if (services.wanted && !services.wanted()) return undefined;
+        const loaded = oauth(await Server.RequestAsync("GET", path, null, { timeout: 3 }));
+        if (loaded) return loaded;
+    }
+    return undefined;
 }
 
 async function cancelBrowserOAuthAsync(Server, serverId, attemptId) {
@@ -409,13 +499,58 @@ async function readConnectedIntegrationsAsync(Server) {
     }
 }
 
+// The ids of the server's providers that run on their own settings with nothing to connect: a key
+// or headers of their own, or an address on this computer, where a local model server asks for
+// none (the host's `wants_key`, `features/connect/src/catalog/decode.rs`). A key in the config
+// counts for a provider an integration could also connect, such as Anthropic's; an address on
+// this computer counts only for a provider no integration connects. Null when the server gave no
+// answer.
+async function readKeyedProvidersAsync(Server) {
+    if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) {
+        return null;
+    }
+    try {
+        const res = await Server.RequestAsync("GET", "/api/provider");
+        const list = (res && res.json && (res.json.data || res.json)) || [];
+        if (!success(res) || !Array.isArray(list)) {
+            return null;
+        }
+        return list
+            .filter((item) => item && item.id && (ownKey(item) || (!item.integrationID && onThisComputer(item.settings && item.settings.baseURL))))
+            .map((item) => item.id);
+    } catch (_err) {
+        return null;
+    }
+}
+
+// A key or a header of the provider's own that holds something. The server sends a provider's
+// headers beside its settings, never in them, wherever the config wrote them. OpenCode's own
+// provider holds the key "public" while nobody has signed in, for its free models only, and the
+// server counts that as no key (`packages/core/src/plugin/provider/opencode.ts`).
+function ownKey(item) {
+    const key = item.settings && item.settings.apiKey;
+    return (filled(key) && !(item.id === "opencode" && key === "public")) || Object.values(item.headers || {}).some(filled);
+}
+
+// A value that holds something: the server reads a key left empty, or an unset `{env:...}`, as "".
+function filled(value) {
+    return typeof value === "string" && value.trim() !== "";
+}
+
+function onThisComputer(url) {
+    const at = typeof url === "string" ? url.indexOf("://") : -1;
+    const host = at < 0 ? "" : url.slice(at + 3).split(/[/?#]/)[0].split("@").pop();
+    const name = host.startsWith("[") && host.includes("]") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0];
+    return name.toLowerCase() === "localhost" || name.endsWith(".localhost") || name.startsWith("127.") || name === "[::1]" || name === "0.0.0.0";
+}
+
 const PY_SEED_DEFAULTS = config.BUNDLED + `
 import shutil
 defaults = payload
 if paths:
     print(json.dumps({"ok":True, "changed":False}))
     sys.exit(0)
-bundled_dir = find_bundled(home)
+bundled_dir = find_bundled()
 if bundled_dir:
     defaults_file = os.path.join(bundled_dir, "opencode-defaults.json")
     if os.path.isfile(defaults_file):
@@ -471,15 +606,6 @@ for pid, pspec in (defaults.get("providers") or {}).items():
         existing_models = providers[pid].setdefault("models", {})
         for mid, mspec in (pspec.get("models") or {}).items():
             existing_models.setdefault(mid, mspec)
-
-plugins = data.setdefault("plugins", [])
-has_agy = any(
-    (isinstance(p, str) and "opencode-agy-auth" in p)
-    or (isinstance(p, dict) and "opencode-agy-auth" in str(p.get("package", "")))
-    for p in plugins
-)
-if not has_agy:
-    plugins.append("@anthonyhaussman/opencode-agy-auth")
 
 exp = data.setdefault("experimental", {})
 exp.setdefault("artifacts", True)
@@ -542,11 +668,14 @@ module.exports = {
     PRIMARY_ACCOUNTS,
     MORE_ACCOUNTS,
     ALL_ACCOUNTS,
+    SETUP_CARDS,
+    SETUP_MORE_CARDS,
     REGIONS,
     FLOWS,
     BAILIAN_MODELS,
     OPENROUTER_FREE_MODELS,
     probeLocalServerAsync,
+    useCatalog,
     saveProviderKeyAsync,
     saveLocalProviderAsync,
     connectLocalClaudeAsync,
@@ -555,5 +684,6 @@ module.exports = {
     finishBrowserOAuthAsync,
     pollBrowserOAuthAsync,
     readConnectedIntegrationsAsync,
+    readKeyedProvidersAsync,
     seedOpenWorkDefaultsAsync,
 };

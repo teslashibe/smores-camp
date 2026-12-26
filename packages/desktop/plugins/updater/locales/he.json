@@ -4,7 +4,7 @@
   "action.checking": "בודק…",
   "action.downloading": "מוריד…",
   "action.installRestart": "התקן והפעל מחדש",
-  "action.download": "הורדת OpenCode",
+  "action.download": "הורדת Camp",
   "action.installing": "מתקין…",
   "toast.installed.description": "גרסה ⁨{{version}}⁩ הותקנה. היא תופעל בפתיחה הבאה של OpenCode.",
   "toast.latest.title": "אתה מעודכן",

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use opencode_ui::kit_look::SMALL_MEDIUM;
 use opencode_ui::palette::kit;
 use opencode_ui::virtual_key::with_prefixed_key;
 use rune::{
@@ -18,24 +19,23 @@ const MAX_TABLE_ROWS: usize = 2_000;
 const MAX_TREE_DEPTH: usize = 32;
 const MAX_TREE_NODES: usize = 2_000;
 
-/// Desktop's compact `Badge` (`data-display/badge/badge.css:1-23`): a 16 pt tag, 4 in, radius 2,
-/// on `bg-layer-02` with a 0.5 hairline, its label 11/530 muted with tabular figures.
+/// The compact badge: a 16 pt tag, 6 in, radius 4, its label 12/16 at 500 muted with tabular
+/// figures. In the flat look it sits on the ink tint with no edge; elsewhere on `bg-layer-02`
+/// with a 0.5 hairline.
 pub(super) fn badge_widget(k: &rune_kit::Kit, label: &str) -> El {
     let c = &k.c;
-    row()
-        .key("badge")
-        .center()
-        .h(16.0)
-        .px(4.0)
-        .radius(2.0)
-        .fill(c.layer_02)
-        .border(0.5, c.border_base)
-        .border_layout()
-        .shrink()
+    let tag = row().key("badge").center().h(16.0).px(6.0).radius(4.0);
+    // The flat kit's badge has no edge (`kit_look`), and its neutral button fill is the tint.
+    let tag = if k.metrics.badge.is_some_and(|m| m.border_width <= 0.0) {
+        tag.fill(c.bg_button_neutral)
+    } else {
+        tag.fill(c.layer_02).border(0.5, c.border_base).border_layout()
+    };
+    tag.shrink()
         .min_w(0.0)
         .child(
             text(label.to_owned())
-                .font(TextStyle::new(11.0, 530.0).lh(11.0).tracking(0.05).features("\"tnum\""))
+                .font(SMALL_MEDIUM.features("\"tnum\""))
                 .color(c.text_muted)
                 .truncate()
                 .shrink()
@@ -63,7 +63,21 @@ pub(super) fn badge(a: &mut NodeArgs) -> Result<El, String> {
         Some("success") => BadgeVariant::Success,
         _ => BadgeVariant::Neutral,
     };
-    let mut b = Badge::new(label).variant(variant).truncate();
+    let mut b = Badge::new(label).variant(variant).truncate().font(SMALL_MEDIUM);
+    // The sheet's badges are flat: the ink tint, or a state's own fill and text, with no edge.
+    if let Some(look) = pal.look.filter(|_| !standard && !high_contrast) {
+        let state = |s: rune_kit::StateColors| (s.bg, s.fg);
+        let colors = match variant {
+            BadgeVariant::Neutral | BadgeVariant::Subtle => Some((look.tint, pal.muted)),
+            BadgeVariant::Success => Some(state(pal.v2.success)),
+            BadgeVariant::Warning => Some(state(pal.v2.warning)),
+            BadgeVariant::Danger => Some(state(pal.v2.danger)),
+            BadgeVariant::Accent => None,
+        };
+        if let Some((fill, ink)) = colors {
+            b = b.colors(fill, ink, None);
+        }
+    }
     if mono {
         b = b.mono();
     }
@@ -97,7 +111,7 @@ pub(super) fn progress_bar(a: &mut NodeArgs) -> Result<El, String> {
         Some("neutral") => pal.icon_muted,
         _ => pal.v2.icon_accent,
     };
-    let mut track = el().w_full().h(h).radius(r).fill(pal.layer2).clip_rounded(r).role("progressbar");
+    let mut track = el().w_full().h(h).radius(r).fill(pal.look.map_or(pal.layer2, |l| l.tint)).clip_rounded(r).role("progressbar");
     if let Some(label) = a.string("label").filter(|s| !s.is_empty()) {
         track = track.label(label.to_owned());
     }
@@ -230,7 +244,7 @@ pub(super) fn table(a: &mut NodeArgs) -> Result<El, String> {
         };
         let mut cell = apply_col_layout(row().role("columnheader").center_y().gap(4.0), c).child(
             text(label)
-                .font(TextStyle::new(11.0, 530.0).lh(14.0))
+                .font(TextStyle::new(11.0, 500.0).lh(14.0))
                 .color(if is_sorted { pal.text } else { pal.muted })
                 .truncate(),
         );
@@ -277,7 +291,7 @@ pub(super) fn table(a: &mut NodeArgs) -> Result<El, String> {
                 tr = tr.hover(pal.hover);
             }
             for c in &cols {
-                let mut font = TextStyle::new(12.0, 440.0).lh(16.0);
+                let mut font = TextStyle::new(12.0, 400.0).lh(16.0);
                 if c.mono {
                     font = font.mono();
                 }
@@ -389,7 +403,7 @@ fn collect_tree_rows(ctx: &TreeCtx<'_>, items: &[Data], depth: usize, count: &mu
         }
         r = r.child(
             text(label)
-                .font(TextStyle::new(12.0, if is_selected { 530.0 } else { 440.0 }).lh(16.0))
+                .font(TextStyle::new(12.0, if is_selected { 500.0 } else { 400.0 }).lh(16.0))
                 .color(ctx.pal.text)
                 .truncate()
                 .shrink()
@@ -398,7 +412,7 @@ fn collect_tree_rows(ctx: &TreeCtx<'_>, items: &[Data], depth: usize, count: &mu
         if let Some(d) = detail {
             r = r.child(
                 text(d.to_owned())
-                    .font(TextStyle::new(11.0, 440.0).lh(14.0))
+                    .font(TextStyle::new(11.0, 400.0).lh(14.0))
                     .color(ctx.pal.faint)
                     .truncate()
                     .shrink()

@@ -75,10 +75,10 @@ impl CodeLook {
         let d = &p.diff;
         // Pierre's number cell is the computed weight 440 of the page; IBM Plex Mono's Text cut
         // draws every weight below 600 (`app/src/index.css`).
-        let mono = TextStyle::new(13.0, 440.0).mono().lh(LINE_H);
+        let mono = TextStyle::new(13.0, 400.0).mono().lh(LINE_H);
         let mono_small = TextStyle::new(11.5, 400.0).mono().lh(16.0);
-        let label = TextStyle::new(12.5, 450.0).lh(18.0).tracking(-0.04);
-        let label_med = TextStyle::new(12.5, 530.0).lh(18.0).tracking(-0.04);
+        let label = TextStyle::new(12.5, 450.0).lh(18.0);
+        let label_med = TextStyle::new(12.5, 500.0).lh(18.0);
         let mut h = DefaultHasher::new();
         dark.hash(&mut h);
         for c in [bg, p.text, p.diff_add, p.diff_del, p.info, p.layer1] {

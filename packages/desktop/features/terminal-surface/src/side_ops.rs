@@ -33,7 +33,8 @@ pub fn tab_label<H: TerminalSurfaceHost + 'static>(
     let (drag_key, drag_title) = (panel_key(id), title.to_owned());
     let shown = active && s.is_side_focused();
     with_prefixed_key("terminal-label-", id, |k| row().key(k))
-        .gap(6.0)
+        // The design's tab (`.oc-tab`) sets its glyph 8 from its name. review: the strip measures 8.
+        .gap(8.0)
         .center_y()
         .min_w(0.0)
         .on_secondary_press(move |s: &mut H, press: PointerPress, tx: &mut Tx| rename::menu(s, &menu_id, press, tx))
@@ -44,7 +45,6 @@ pub fn tab_label<H: TerminalSurfaceHost + 'static>(
         .child(
             text(title.to_owned())
                 .key("terminal-tab-title")
-                // `terminal-tab-title` is tabular too (`tabs.css:313`).
                 .font(TAB_UI)
                 .color(if active { p.text } else { p.muted })
                 .truncate()

@@ -427,6 +427,9 @@ pub trait TimelineHost: Sized + 'static {
     fn tool_row_action(&self, _p: &palette::Pal, _session: &str, _call: &tools::Call) -> Option<El> {
         None
     }
+    /// What Camp's rows ask of the app (`activity::call_row::CampRows`): the plan's card, a camp
+    /// team member's face, the calls the reader allowed once. `None` draws those rows without.
+    fn camp_rows(&self) -> Option<&dyn activity::call_row::CampRows> { None }
     /// An optional 24 pt menu button for a non-deleted inline edit or Changed files row.
     fn changed_file_actions(&self, _p: &palette::Pal, _session: &str, _file: ChangedFile, _row: &str) -> Option<El> {
         None

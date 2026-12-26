@@ -18,6 +18,7 @@ pub mod focus;
 pub mod go_meter;
 pub mod inline;
 pub mod keycap;
+pub mod kit_look;
 pub mod keymap;
 pub mod metrics_cache;
 pub mod model_paint;

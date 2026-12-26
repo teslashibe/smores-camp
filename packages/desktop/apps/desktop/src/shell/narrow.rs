@@ -119,6 +119,10 @@ impl NarrowHost for App {
         App::home_shown(self)
     }
 
+    fn page_title(&self) -> Option<String> {
+        crate::plugin_host::ui::pages::title(self)
+    }
+
     fn active_server_key(&self) -> String {
         active(self).as_str().to_owned()
     }
@@ -261,6 +265,8 @@ impl NarrowHost for App {
             opencode_i18n::locale().id(),
         )
             .hash(&mut h);
+        // Whose page the session is: the camp leader's and a team member's bar shows the owner.
+        crate::view::header::owner::narrow_stamp(self, session_id).hash(&mut h);
         if let Some(info) = self.session_untracked(session_id) {
             let project = self.project_for_session(info);
             let name = (!opencode_kit::path::is_scratch(&info.directory)).then(|| crate::view::project_or_dir(project, &info.directory));
@@ -271,6 +277,7 @@ impl NarrowHost for App {
                 .flatten();
             (
                 true,
+                &*info.title,
                 info.directory.as_str(),
                 info.parent.is_some(),
                 info.project.as_str(),
@@ -296,6 +303,10 @@ impl NarrowHost for App {
 
     fn location_trigger(&self, p: &Pal, session_id: &str) -> Option<El> {
         let info = self.session_untracked(session_id)?;
+        // The wide header is hidden here, so this bar says whose page it is in its place.
+        if let Some(page) = crate::view::header::owner::page(self, info) {
+            return Some(crate::view::header::owner::narrow_head(p, &page));
+        }
         let project = self.project_for_session(info);
         let name = (!opencode_kit::path::is_scratch(&info.directory)).then(|| crate::view::project_or_dir(project, &info.directory));
         let worktree = info

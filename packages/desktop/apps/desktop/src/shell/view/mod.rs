@@ -20,7 +20,8 @@ mod chrome;
 mod composer;
 mod draft;
 pub(crate) mod draft_location;
-mod header;
+// pagekind: the narrow location bar draws `header::owner::narrow_head`.
+pub(crate) mod header;
 mod header_fit;
 pub(crate) mod home;
 pub(crate) mod location;
@@ -48,10 +49,7 @@ mod window_slots;
 
 pub(crate) use chrome::*;
 pub(crate) use palette_sync::{WindowPalette, sync_window_palette};
-use regions::{
-    automations_region, draft_region, home_region, pin_to_main, project_servers_stamp,
-    settings_region, shell_region_stamp, sidebar_region,
-};
+use regions::{main_region, pin_to_main, project_servers_stamp, settings_region, shell_region_stamp, sidebar_region};
 pub(crate) use settings_window::window_title as settings_window_title;
 pub(crate) use tab_strip::tab_strip;
 pub(super) use window_slots::resolve_window_slots;
@@ -183,8 +181,7 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
     session_view::style::set_safe_area(safe);
     opencode_ui::style::set_keyboard_inset(cx.keyboard_inset() / zoom);
     opencode_ui::style::set_keyboard_resizes_viewport(kb_resizes);
-    let reserve_row = crate::plugin_host::ui::slots::pills::has_persistent_titlebar_items(s);
-    set_chrome(cx.chrome_insets(), zoom, cx.env().scale, layout, narrow, s.settings.mobile_titlebar == crate::settings::TitlebarPosition::Bottom, safe[0] > 0.0, reserve_row);
+    set_chrome(window_insets(cx), zoom, cx.env().scale, layout, narrow, s.settings.mobile_titlebar == crate::settings::TitlebarPosition::Bottom, safe[0] > 0.0);
     if crate::plugin_host::has_running_slot(s, opencode_plugin_spec::SlotName::WindowTop)
         && let Some([_, h]) = cx.layout_size("plugin-window-top")
     {
@@ -193,16 +190,12 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
     session_view::style::set_narrow(narrow);
     // Timeline width sets the session column for everything this frame builds.
     session_view::style::set_content_w(session_view::TimelineHost::content_width(s));
-    // The caption buttons line up with the titlebar row at every zoom; on macOS the traffic
-    // lights move to the layout's titlebar (or the 42 pt Settings window bar, `opencode#67759`).
-    if cfg!(target_os = "macos") {
-        cx.set_titlebar(if s.window.is_settings() {
-            settings_mac_titlebar()
-        } else {
-            mac_titlebar(layout, zoom, chrome().bottom)
-        });
-    } else {
-        cx.titlebar_height(layout_titlebar_height(layout, zoom));
+    // The caption buttons line up with the titlebar row at every zoom. macOS places its traffic
+    // lights once the overlays are built (below): a whole-window page moves them.
+    if bare_window() && !cfg!(target_os = "macos") {
+        cx.set_titlebar(bare_titlebar(zoom));
+    } else if !cfg!(target_os = "macos") {
+        cx.titlebar_height(titlebar_height(zoom));
     }
     // A system contrast theme draws them in its text colour, as Desktop's `window-text` (opencode#65324).
     cx.caption_color(if p.forced { p.text } else { caption_color(p.bg_deep) });
@@ -253,8 +246,15 @@ pub fn app(s: &App, cx: &mut Cx<App>) -> El {
             )
         }
     };
+    set_page_cover(false);
+    let overlays = s.kernel.overlay_dispatcher.render_all(s, cx);
+    // On macOS the traffic lights sit centred in the titlebar row (or in the 42 pt Settings
+    // window bar, `opencode#67759`), and on a whole-window page's header line while one shows.
+    if cfg!(target_os = "macos") {
+        cx.set_titlebar(if s.window.is_settings() { settings_mac_titlebar() } else { mac_titlebar(zoom, chrome().bottom, page_cover()) });
+    }
     inner = inner
-        .children(s.kernel.overlay_dispatcher.render_all(s, cx))
+        .children(overlays)
         .children(crate::overlays::target::host_layers())
         .children(splash::view(s, p, cx, safe, reduced));
     // Every `view::app()` window is opaque (transparent aux windows use their own view in
@@ -415,7 +415,7 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     let sidebar_dragging = matches!(sidebar_drag, sidebar::Resize::Dragging(_));
     let side_tabs = s.shows_sidebar();
     // A narrow window's panel runs edge to edge, 1 pt clear for its outline (`--shell-inline-inset`).
-    let inset = if s.narrow() { 1.0 } else { 8.0 };
+    let inset = if s.narrow() { 1.0 } else { SHELL_INSET };
     let open = *s.sidebar_open && side_tabs;
     // The side region's width comes from the row's while it's open or sliding shut (it keeps the
     // last as the far end of a close's travel); shut, nothing reads it, so a resize runs no view.
@@ -454,7 +454,7 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
         0.0
     };
     let win_w = if side_mounted { measured_w } else { 0.0 };
-    let home_needs_panel = s.home_shown();
+    let home_needs_panel = *s.route == Route::Home && *s.gestures.home_open && !s.settings_open();
     let need_panel_sz = home_needs_panel
         || (!s.settings_open() && matches!(*s.route, Route::Draft(_) | Route::Automations))
         || s.composer_ext.attach.drop.present();
@@ -504,14 +504,14 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
         _ => s.sidebar_shown_w(),
     };
     let main = [main_x, chrome().main_top()];
-    // `session/screen.tsx`'s frame: bg-base, 10 pt corners, `--v2-elevation-raised`. Its edge rides
-    // the side region's flight by layout in Desktop too, on whole device pixels. Under a phone's
+    // The main pane (`Desktop.dc.html` `.oc-pane`): bg-base, 10 pt corners, a 1 pt outline. Its edge
+    // rides the side region's flight by layout in Desktop too, on whole device pixels. Under a phone's
     // side insets the frame reaches the screen's edge and the page (`panel`) sits inside them.
     let sw = opencode_ui::style::settled_software();
     let surface = |frame: El| {
         let frame = frame.grow(1.0).shrink().min_w(0.0).min_h(0.0).ml(sb.panel_inset_x).mt(chrome().top()).mr(sb.panel_inset_x).mb(sb.panel_mb)
-            .fill(p.bg_base).elevate(p.raised);
-        let frame = if sb.narrow_bleed_x { frame.corners([10.0, 10.0, 0.0, 0.0]) } else { frame.radius(10.0) };
+            .fill(p.bg_base).border(1.0, p.border_muted);
+        let frame = if sb.narrow_bleed_x { frame.corners([PANE_RADIUS, PANE_RADIUS, 0.0, 0.0]) } else { frame.radius(PANE_RADIUS) };
         if sw {
             let frame = frame.motion(Spring::NONE).motion_snaps();
             if switching { frame.raise() } else { frame }
@@ -549,21 +549,7 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     if s.settings_open() || !matches!(*s.route, Route::Session { .. }) {
         clear_rendered_dock(s);
     }
-    let panel_body = draft_handoff(s, panel_body)
-        .child(if s.settings_open() { settings_region(s, p, settings_sz) } else { match &*s.route {
-            Route::Home if home_needs_panel => home_region(
-                s,
-                p,
-                [panel_sz.0, panel_sz.1],
-                cx.layout_with("window-main", |r| home::quantize_window([r[2], r[3]]))
-                    .or_else(|| cx.layout_with("zoom", |r| home::quantize_window([r[2], r[3]])))
-                    .unwrap_or([0.0, 0.0]),
-            ),
-            Route::Home => home::connection(s, p),
-            Route::Automations => automations_region(s, p, [panel_sz.0, panel_sz.1]),
-            Route::Session { id, .. } => session_page(s, p, id),
-            Route::Draft(_) => draft_region(s, p, panel_sz),
-        } });
+    let panel_body = draft_handoff(s, panel_body).child(main_region(s, p, cx, home_needs_panel, panel_sz, settings_sz));
     let drop_overlay = crate::dropzone::overlay(s, p, panel_sz).clip_corners([10.0, 10.0, drop_bot_r, drop_bot_r]);
     let page = col()
         .key("panel")
@@ -578,9 +564,9 @@ fn shell(s: &App, p: &Pal, cx: &mut Cx<App>, zoom: f32) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     let page = crate::dropzone::page(page);
     let panel = if area.inset_l + area.inset_r + area.inset_b > 0.0 || sb.narrow_bleed_x {
-        surface(col().key("panel-frame").pl(area.inset_l).pr(area.inset_r).pb(sb.panel_pb)).child(page.grow(1.0).w_full().min_h(0.0))
+        surface(col().key("panel-frame").pt(1.0).pl(area.inset_l + 1.0).pr(area.inset_r + 1.0).pb(sb.panel_pb + 1.0)).child(page.grow(1.0).w_full().min_h(0.0))
     } else {
-        surface(page)
+        surface(page.px(1.0).py(1.0))
     };
     // Ground comes from `zoom`, leaving `root` transparent at `0..chrome().row_h` so the
     // full-width `titlebar-band` and `drag-inset` pinned on `window-body` stay visible above both

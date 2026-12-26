@@ -44,6 +44,15 @@ pub struct Manifest {
     /// An SPDX license expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// Since 1.24. The ids of this plugin's `window.overlay` slots that are whole pages: each covers the window, keeps presses and Tab among its own controls, and gets a band along its top edge that moves the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub window_pages: Vec<String>,
+    /// Since 1.24. The id of one of this plugin's `main.page` slots. A window with no tab to show lands on it and makes no draft. While the window's server does not answer, the app's connection card shows instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing_page: Option<String>,
+    /// Since 1.24. The id of one of this plugin's `main.page` slots. It shows wherever the app's own Home would: the Home button, the `home` command and closing the last tab. While the window's server does not answer, the app's own Home shows with its connection card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_page: Option<String>,
     /// The stores it uses, by name and scope. Every store of a plugin is in memory before its setup runs, declared or not; the list documents them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stores: Vec<ManifestStore>,

@@ -43,9 +43,9 @@ impl NarrowFiles {
 }
 
 /// `button-v2` small: 13 / 20 at 530.
-const BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0);
+const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 /// `tabs-v2-trigger`: 13 / 16 at 440, -0.04 tracking.
-const TAB: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+const TAB: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 fn on_all_files_press(host: &mut dyn FilesHost, sid: &str, tx: &mut Tx) {
     tx.instant();

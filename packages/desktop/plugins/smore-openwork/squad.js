@@ -1,5 +1,6 @@
-// Squad configuration, Settings › Squad page (`DesktopWork.dc.html`, `DesktopSettingsModels.dc.html`),
-// server/OpenUltraCode role sync, and the in-timeline `Squad` card (`DesktopSquad.dc.html`).
+// Squad configuration: the model choices of Settings, Models (`DesktopSettingsModels.dc.html`,
+// view_settings_models.js) and set-up's Squad step (`DesktopWork.dc.html`), the squad's entries in
+// OpenCode's global config, and the in-timeline `Squad` card (`DesktopSquad.dc.html`).
 
 const ui = require("@opencode/ui");
 const parts = require("./parts");
@@ -106,20 +107,27 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
     }
 
     // Merge live models from OpenCode's catalog so newly connected provider models show immediately.
+    // Camp's own free models (the catalog marks them `free`) need no account, so they are offered
+    // too, after the connected platforms' models.
     if (Models && typeof Models.List === "function") {
         try {
             const live = Models.List() || [];
+            const free = [];
             for (const entry of live) {
                 if (!entry || !entry.providerId || !entry.modelId) continue;
                 const fullId = `${entry.providerId}/${entry.modelId}`;
                 if (seen.has(fullId)) continue;
                 const match = providers.ALL_ACCOUNTS.find((a) => a.serverId === entry.providerId);
+                const mName = entry.name || entry.modelId;
                 if (match && conn[match.key] && !onboardingState.discovered) {
                     seen.add(fullId);
-                    const mName = entry.name || entry.modelId;
                     options.push({ value: fullId, label: `${mName} (${match.name})` });
+                } else if (entry.free) {
+                    seen.add(fullId);
+                    free.push({ value: fullId, label: t("squad.model.free", { name: mName }) });
                 }
             }
+            options.push(...free);
         } catch (_err) {
             // Safe fallback to curated catalog
         }
@@ -245,24 +253,64 @@ function renderSquadSection(opts) {
     ]);
 }
 
-const PY_SYNC_SQUAD = `
-if payload.get("defaultModel"):
-    data["model"] = payload["defaultModel"]
-if payload.get("crew") and payload.get("lead"):
-    count = int(payload["count"])
+// The squad's two entries in OpenCode's global config: the `camp-member` agent every helper runs as
+// and the `camp-team` command the lead runs. `team_text(count)` is the command's description and
+// template for a squad of `count` helpers.
+const PY_TEAM = `
+WORKER = "Complete one part of a S’more Camp squad task"
+def team_text(count):
     if count not in (2,3,4,6,8,12): raise ValueError("Unsupported team size")
+    return ("Run a squad with %d team members" % count,
+        "Act as the squad lead. Use the subagent tool with agent camp-member to delegate distinct parts to %d team members in parallel. Wait for their results and verify the combined work. Report any missing results. Task: $ARGUMENTS" % count)
+def squad_entries():
     # The squad's entries were named openwork-* before the app became S’more Camp. Drop those, so
     # the old command does not stay behind pointing at settings this save no longer updates.
     data.get("agents", {}).pop("openwork-member", None)
     data.get("commands", {}).pop("openwork-team", None)
-    worker = data.setdefault("agents", {}).setdefault("camp-member", {})
-    worker.update({"mode":"subagent", "model":payload["crew"], "description":"Complete one part of a S’more Camp squad task"})
-    command = data.setdefault("commands", {}).setdefault("camp-team", {})
-    command.update({
-        "model":payload["lead"],
-        "description": "Run a squad with %d team members" % count,
-        "template": "Act as the squad lead. Use the subagent tool with agent camp-member to delegate distinct parts to %d team members in parallel. Wait for their results and verify the combined work. Report any missing results. Task: $ARGUMENTS" % count,
-    })
+    return data.setdefault("agents", {}).setdefault("camp-member", {}), data.setdefault("commands", {}).setdefault("camp-team", {})
+`;
+
+const PY_SYNC_SQUAD = PY_TEAM + `
+if payload.get("defaultModel"):
+    data["model"] = payload["defaultModel"]
+if payload.get("crew") and payload.get("lead"):
+    description, template = team_text(int(payload["count"]))
+    worker, command = squad_entries()
+    worker.update({"mode":"subagent", "model":payload["crew"], "description":WORKER})
+    command.update({"model":payload["lead"], "description":description, "template":template})
+`;
+
+// One choice of Settings, Models, written alone (`saveChoiceAsync`): the Model row sets the default
+// model (`model`, with the effort as its variant: "provider/model#high"), the Effort row only that
+// variant, and the squad rows only their part of the squad's entries. A squad entry that is missing
+// is made from the values the page shows, so a squad can always run.
+const PY_SAVE_CHOICE = PY_TEAM + `
+field = payload["field"]
+effort = payload.get("effort")
+if effort not in (None, "low", "medium", "high"): raise ValueError("Unsupported effort")
+if field == "defaultModel":
+    if not payload.get("defaultModel"): raise ValueError("No model")
+    data["model"] = payload["defaultModel"] + ("#" + effort if effort else "")
+elif field == "effort":
+    if not effort: raise ValueError("No effort")
+    current = data.get("model")
+    if isinstance(current, str) and "/" in current:
+        data["model"] = current.split("#")[0] + "#" + effort
+    elif isinstance(current, dict) and current.get("providerID") and current.get("model"):
+        current["variant"] = effort
+elif field in ("lead", "count", "crew"):
+    description, template = team_text(int(payload["count"]))
+    worker, command = squad_entries()
+    if payload.get("crew") and (field == "crew" or not worker.get("model")):
+        worker["model"] = payload["crew"]
+    worker.setdefault("mode", "subagent")
+    worker.setdefault("description", WORKER)
+    if payload.get("lead") and (field == "lead" or not command.get("model")):
+        command["model"] = payload["lead"]
+    if field == "count" or not command.get("template"):
+        command.update({"description":description, "template":template})
+else:
+    raise ValueError("Unknown choice")
 `;
 
 async function syncSquadToServerAsync(Process, Composer, values) {
@@ -281,6 +329,14 @@ async function syncSquadToServerAsync(Process, Composer, values) {
         }
     }
     return saved;
+}
+
+// Writes one choice of Settings, Models (`PY_SAVE_CHOICE`) and nothing else: no other field and no
+// composer, so the session that is open keeps its model. `values` is what the page shows with the
+// choice in place: `{ defaultModel, effort, lead, count, crew }`. Answers config.write's result;
+// `changed` is false when there was nothing to write (an effort with no default model yet).
+function saveChoiceAsync(Process, field, values) {
+    return config.write(Process, PY_SAVE_CHOICE, Object.assign({}, values, { field }));
 }
 
 // Renders a ```squad JSON fenced block in the timeline matching `DesktopSquad.dc.html`.
@@ -365,5 +421,6 @@ module.exports = {
     resolveSquadValues,
     renderSquadSection,
     syncSquadToServerAsync,
+    saveChoiceAsync,
     renderSquadCodeBlock,
 };

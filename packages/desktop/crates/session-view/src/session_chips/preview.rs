@@ -23,13 +23,13 @@ const OPEN_DELAY: f64 = 0.35;
 const SKIP_WINDOW: f64 = 0.45;
 const CHIP_PREVIEW_WAKE: WakeKey = WakeKey::new(0x6368_6970_7072_6576);
 
-const EYEBROW: TextStyle = TextStyle::new(11.0, 440.0).lh(15.0).features("\"tnum\"");
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0)
+const EYEBROW: TextStyle = TextStyle::new(11.0, 400.0).lh(15.0).features("\"tnum\"");
+const TITLE: TextStyle = TextStyle::new(13.0, 500.0)
     .lh(18.5)
-    .tracking(-0.04)
+
     .features("\"tnum\"");
 const META: TextStyle = TextStyle::new(11.0, 480.0).lh(15.0).features("\"tnum\"");
-const SID: TextStyle = TextStyle::new(10.5, 440.0).mono().lh(15.0);
+const SID: TextStyle = TextStyle::new(10.5, 400.0).mono().lh(15.0);
 
 #[derive(Clone, Debug)]
 struct Target {

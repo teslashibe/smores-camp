@@ -111,6 +111,12 @@ const WASM_HOST_CHUNKS: &[HostChunkSpec] = &[
         out_file: "plugin_module.psbc",
     },
     HostChunkSpec {
+        rel_path: "../../crates/opencode-plugin-runtime/src/ui_nodes/family.rs",
+        source: HostChunkSource::Const("TEXT_FAMILY_JS"),
+        name: "=@opencode/ui.family",
+        out_file: "ui_family.psbc",
+    },
+    HostChunkSpec {
         rel_path: "../../crates/opencode-plugin-runtime/src/i18n.rs",
         source: HostChunkSource::Const("REMEMBERED"),
         name: "=I18n",

@@ -12,7 +12,7 @@ use crate::style::UI;
 use crate::virtual_key::with_prefixed_key;
 
 /// Tabular 11 pt match counter text style shared by Find bars and match previews.
-pub const COUNT_FONT: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0).features("\"tnum\"");
+pub const COUNT_FONT: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).features("\"tnum\"");
 
 /// Base single-line Find text field with accessible `placeholder` label.
 pub fn input_base(p: &Pal, prefix: &str, edit: &TextEdit, placeholder: &'static str, spellcheck: bool) -> El {

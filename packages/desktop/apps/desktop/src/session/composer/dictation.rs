@@ -46,6 +46,29 @@ pub(crate) fn has_error(s: &App) -> bool {
     }
 }
 
+/// The composer's own mic was pressed: a dictation starts, or the one that runs stops.
+pub(crate) fn press_mic(s: &mut App, tx: &mut rune::Tx) {
+    #[cfg(not(target_arch = "wasm32"))]
+    toggle(s, tx);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (s, tx);
+    }
+}
+
+/// The keys that start a dictation, for the mic's help.
+pub(crate) fn mic_keycaps(s: &App) -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        DictationHost::dictate_keycaps(s)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = s;
+        Vec::new()
+    }
+}
+
 /// Untracked check for whether `dictation.poll` has active recording, error, or presence work.
 pub(crate) fn needs_poll(s: &App) -> bool {
     #[cfg(not(target_arch = "wasm32"))]

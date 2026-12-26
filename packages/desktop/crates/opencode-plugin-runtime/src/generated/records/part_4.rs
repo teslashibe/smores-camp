@@ -273,6 +273,24 @@ impl EncodeVal for spec::WindowInfo {
     }
 }
 
+/// Static property keys for `WindowInsets` (zero dynamic key interning).
+pub mod window_insets {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_LEFT: Key = Key::new("left");
+    pub const KEY_RIGHT: Key = Key::new("right");
+}
+
+impl EncodeVal for spec::WindowInsets {
+    fn encode_val(self, ctx: &mut HostCtx<'_>) -> Val {
+        let v_left = self.left.encode_val(ctx);
+        let v_right = self.right.encode_val(ctx);
+        record(ctx, 2, |out| {
+            out.key_val(window_insets::KEY_LEFT, v_left);
+            out.key_val(window_insets::KEY_RIGHT, v_right);
+        })
+    }
+}
+
 /// Static property keys for `WriteFileResult` (zero dynamic key interning).
 pub mod write_file_result {
     use rune_psychoscript::bridge::Key;

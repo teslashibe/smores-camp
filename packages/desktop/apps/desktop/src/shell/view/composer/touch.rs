@@ -5,8 +5,8 @@ use super::*;
 use crate::add_menu::Item;
 use session_view::composer::{ready, stopping};
 
-const LABEL: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0);
-const SYMBOL: TextStyle = TextStyle::new(17.0, 440.0).mono().lh(20.0);
+const LABEL: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
+const SYMBOL: TextStyle = TextStyle::new(17.0, 400.0).mono().lh(20.0);
 
 pub(super) fn mounted(s: &App) -> bool {
     // Phones and tablets in the web app only (`packages/app/src/composer/editor/editor.tsx:121-124`):
@@ -60,7 +60,7 @@ pub(in crate::shell::view) fn bar(s: &App, p: &Pal) -> Option<El> {
             .child(text(t!("ui.promptInput.exitShell")).font(LABEL).color(p.muted)));
     } else {
         for (key, label, item, symbol) in [
-            ("attach", t!("ui.promptInput.add"), Item::Attach, None),
+            ("attach", t!("ui.promptInput.attachments"), Item::Attach, None),
             ("commands", t!("ui.promptInput.commands"), Item::Commands, Some("/")),
             ("context", t!("ui.promptInput.context"), Item::Context, Some("@")),
             ("shell", t!("ui.promptInput.shell"), Item::Shell, Some("!")),

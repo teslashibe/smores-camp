@@ -24,13 +24,15 @@ impl crate::App {
         if crate::start_location::poll_pending_new_session(self, tx) {
             return true;
         }
+        crate::plugin_host::ui::pages::sync(self, tx);
         if *self.route != Route::Home {
             if *self.gestures.home_open {
                 *self.gestures.home_open = false;
             }
             return false;
         }
-        if *self.gestures.home_open {
+        // Home is open, or a plugin's page fills the pane: there is nothing to land.
+        if *self.gestures.home_open || crate::plugin_host::ui::pages::current(self).is_some() {
             return false;
         }
         if self.settings_open() || self.window.is_settings()
@@ -44,8 +46,13 @@ impl crate::App {
             self.select_tab(&tab.uid(), tx);
             return true;
         }
+        // No server answers: Home's connection card keeps the pane, before any page or draft.
         if crate::view::home::connection_required(self) {
             return false;
+        }
+        // A plugin's `landing_page` takes the empty window, and no draft is made.
+        if crate::plugin_host::ui::pages::land(self, tx) {
+            return true;
         }
         if let Some(dir) = crate::start_location::resolve_landing(self) {
             *self.default_dir = dir;

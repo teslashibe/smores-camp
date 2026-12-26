@@ -15,9 +15,9 @@ use super::super::super::host::BrowserSurfaceHost;
 use super::super::super::openers::browser_tab_owner;
 
 /// Official's notice copy (`refusal-bar.tsx`): 13 px regular on 24 px lines.
-const NOTICE: rune::TextStyle = rune::TextStyle::new(13.0, 440.0).lh(24.0);
+const NOTICE: rune::TextStyle = rune::TextStyle::new(13.0, 400.0).lh(24.0);
 /// The notice's destination row (`text-12-regular`): 12 px on 20 px lines, muted.
-const NOTICE_TARGET: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(20.0);
+const NOTICE_TARGET: rune::TextStyle = rune::TextStyle::new(12.0, 400.0).lh(20.0);
 
 /// Top-of-viewport strips (blocked pop-up notice, site permission bar) rendered above the page.
 pub fn view_bars<H: BrowserSurfaceHost + 'static>(s: &H, p: &Pal, tab_id: u64) -> Vec<El> {
@@ -74,7 +74,7 @@ pub fn view_bars<H: BrowserSurfaceHost + 'static>(s: &H, p: &Pal, tab_id: u64) -
         if import_signin {
             #[allow(deprecated)]
             let import_btn = opencode_ui::widgets::button(t!("rune.browser.prompt.passkey.import"), ButtonVariant::Neutral)
-                .size(rune_kit::ButtonSize::Small)
+                .control_size(rune_kit::ControlSize::Regular)
                 // The import opens on the page's site, chosen already only in a tab of the person's;
                 // the notice stays until an import brings cookies (`panel.tsx:603-618`).
                 .on_press(move |app: &mut H, tx: &mut Tx| {
@@ -95,7 +95,7 @@ pub fn view_bars<H: BrowserSurfaceHost + 'static>(s: &H, p: &Pal, tab_id: u64) -
                 t!("rune.browser.prompt.controlled.openNewTab"),
                 ButtonVariant::Neutral,
             )
-            .size(rune_kit::ButtonSize::Small)
+            .control_size(rune_kit::ControlSize::Regular)
             .on_press(move |app: &mut H| {
                 if !app.browser().host.tab(tab_id)
                     .is_some_and(|t| t.prompts.blocked_guard_armed())
@@ -159,7 +159,7 @@ pub fn view_bars<H: BrowserSurfaceHost + 'static>(s: &H, p: &Pal, tab_id: u64) -
         let target = popup_target(p, url, isolated);
         #[allow(deprecated)]
         let open_btn = opencode_ui::widgets::button(t!("rune.browser.prompt.popup.open"), ButtonVariant::Neutral)
-            .size(rune_kit::ButtonSize::Small)
+            .control_size(rune_kit::ControlSize::Regular)
             .on_press(move |app: &mut H| {
                 // `take_blocked_popup_url` enforces the 500 ms activation delay.
                 if let Some(url) = app.browser_mut().host.take_blocked_popup_url(tab_id)
@@ -287,7 +287,7 @@ fn perm_btn<H: BrowserSurfaceHost + 'static>(
     decision: PermissionDecision,
 ) -> El {
     opencode_ui::widgets::button(label, variant)
-        .size(rune_kit::ButtonSize::Small)
+        .control_size(rune_kit::ControlSize::Regular)
         .on_press(move |app: &mut H| {
             if app.browser().host.tab(tab_id).is_some_and(|t| t.prompts.permission.armed()) {
                 app.browser_mut().host.answer_permission(tab_id, req_id, decision);

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use crate::App;
 
-pub use opencode_plugin_runtime::ui_nodes::{rendering, rendering_surface};
+pub use opencode_plugin_runtime::ui_nodes::{page_keys, rendering, rendering_surface};
 
 thread_local! {
     static APP: Cell<*const App> = const { Cell::new(std::ptr::null()) };
@@ -79,6 +79,9 @@ pub enum Request {
     LayoutScroll { key: String, offset: f64 },
     OpenPopover { id: String, anchor: String, point: Option<[f32; 2]>, offset: f32, trigger: Option<String>, side: rune::Side, align: rune::Align, gap: f32, data: rune_psychoscript::Data, toggle: bool },
     ClosePopover,
+    /// `Popover.Open` with `surface: "tip"`, and `Popover.Close(id)` (`ui::tips`).
+    OpenTip(Box<crate::plugin_host::ui::tips::Tip>),
+    CloseTip(String),
     /// `Layout:Focus`: the keyboard goes to the element with this key, with its ring.
     Focus(String),
     /// A step of the open popover's row list (`ui.flyoutRow`).
@@ -95,6 +98,12 @@ pub enum Request {
     /// Opens a path in one of the apps `Workspace:OpenInApps` lists.
     OpenIn { app: String, path: String },
     OpenSettings(Option<String>),
+    /// `Layout:OpenPage`: one of the plugin's `main.page` slots fills the main pane.
+    OpenPage { page: String, param: Option<String> },
+    /// `Layout:ClosePage`.
+    ClosePage,
+    /// `Layout:HideSidebar` (true) and `Layout:ReleaseSidebar` (false).
+    HoldSidebar(bool),
     NewDraft { directory: String, prompt: String },
     /// A draft on a listed server (`Layout:OpenDraft`); `server` None for the window's.
     OpenDraft { server: Option<String>, directory: String, prompt: String },
@@ -263,6 +272,8 @@ pub enum Dep {
     LayoutScroll(Rc<str>, String),
     SplitPane(String),
     Narrow,
+    /// The room the window keeps for its own buttons (`Layout.WindowInsets`).
+    WindowInsets,
     Locale,
     ReducedMotion,
     HostWindowCount,

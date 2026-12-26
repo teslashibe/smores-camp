@@ -1,6 +1,6 @@
 {
   "$comment": "The OpenCode plugin contract: the single source of truth for TypeScript plugin declarations (plugins/opencode.d.ts), plugin.toml schema, API docs and the host's Rust decoders. Edit this file, then run `cargo run -p opencode-plugin-spec -- --write`. Type strings use the canonical contract DSL; `integer` is a whole number (JS `number`), `buffer` maps to `Uint8Array`, and `*Async` methods return `Promise<T>`.",
-  "contract": "1.22",
+  "contract": "1.26",
   "versioning": {
     "format": "MAJOR.MINOR",
     "rules": [
@@ -149,6 +149,7 @@
       { "value": "home.main", "since": "1.14", "doc": "Rendered in the Home view above the session list. Receives `{ server?, directory? }`." },
       { "value": "new-session.composer.after", "since": "1.14", "doc": "Rendered directly below the new-session (draft) composer. Receives `{ server?, directory? }`." },
       { "value": "session.message.footer", "since": "1.14", "doc": "Rendered beneath each assistant turn in the session timeline. Receives `{ sessionId, messageId, model?, provider?, inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens, cost, steps, completed }`." },
+      { "value": "session.empty", "since": "1.25", "doc": "The body of a session with no messages, in place of the app's own empty state. While a render returns a node the app draws it in the pane above the composer and draws no session header; when every render returns `null` the header and the app's empty state show. Receives `{ sessionId, kind?, width, height }`: `kind` is the `SessionOwnerSpec.kind` of the session (`\"leader\"` or `\"member\"`, absent on a plain session), and `width` and `height` are the pane's inner area above the composer in points." },
       { "value": "session.message.menu", "since": "1.14", "doc": "Custom rows appended to a timeline message's action and context menu. Receives `{ sessionId, messageId, role, text }`." },
       { "value": "sidebar.section", "since": "1.14", "doc": "Rendered as a custom section in the left navigation sidebar. Receives `{ server?, directory? }`." },
       { "value": "sidebar.header", "since": "1.15", "doc": "Compact action area in the left navigation sidebar header. Receives `{ server?, directory? }`." },
@@ -156,8 +157,10 @@
       { "value": "window.overlay", "since": "1.14", "doc": "A full-window overlay layer drawn above window chrome and below modals/lightboxes (for splash screens, HUDs and visual effects). Receives `{ server?, directory?, sessionId?, width?, height? }`." },
       { "value": "window.top", "since": "1.22", "doc": "A full-width strip above the window body. Receives `{ server?, directory?, sessionId?, width?, height? }`." },
       { "value": "composer.before", "since": "1.22", "doc": "Rendered directly above the composer on session and draft routes. Receives `{ server?, directory?, sessionId?, draft }`." },
+      { "value": "composer.replace", "since": "1.25", "doc": "Rendered in the composer's place on session and draft routes: while the render returns a node the host draws it there and draws no composer, and when it returns nothing the composer is back with its text, attachments and caret. Receives `{ server?, directory?, sessionId?, draft }`." },
       { "value": "composer.toolbar", "since": "1.22", "doc": "Rendered inside the composer toolbar before its spacer. Receives `{ server?, directory?, sessionId?, compact }`." },
-      { "value": "titlebar.end", "since": "1.22", "doc": "Rendered in the titlebar trailing cluster across both Top-Tabs and Side-Tabs layouts. Receives `{ server?, directory?, sessionId? }`." }
+      { "value": "titlebar.end", "since": "1.22", "doc": "Rendered in the titlebar trailing cluster across both Top-Tabs and Side-Tabs layouts. Receives `{ server?, directory?, sessionId? }`." },
+      { "value": "main.page", "since": "1.24", "doc": "A whole page in the main pane, in place of Home, a draft or a session, while `Layout.OpenPage` has it open. The pane's frame, the top row and the sidebar stay the app's own. One page shows at a time, picked by its slot `id`. Receives `{ server?, directory?, width, height, param? }`." }
     ] },
     { "name": "HostSettingsPage", "rust": true, "doc": "A host settings page a settings page can add a section to.", "values": [
       { "value": "general", "doc": "Settings › General." },
@@ -233,6 +236,13 @@
     { "name": "FontFamily", "rust": true, "doc": "One of the user's font choices.", "values": [
       { "value": "sans", "doc": "The interface font." },
       { "value": "mono", "doc": "The code font." }
+    ] },
+    { "name": "TextFamily", "rust": true, "doc": "A typeface the app ships, by its family name. Geist, Geist Mono and Funnel Display cover Latin text, and other characters draw in the interface font.", "values": [
+      { "value": "Inter", "doc": "Inter, at any weight from 100 to 900." },
+      { "value": "Geist", "doc": "Geist, at any weight from 100 to 900." },
+      { "value": "Funnel Display", "doc": "Funnel Display, at any weight from 300 to 800." },
+      { "value": "Geist Mono", "doc": "Geist Mono, at any weight from 100 to 900." },
+      { "value": "IBM Plex Mono", "doc": "IBM Plex Mono: its Regular cut below weight 470, its Medium cut from there up." }
     ] },
     { "name": "ButtonVariant", "rust": true, "doc": "A button's look, as the app's own buttons.", "values": [
       { "value": "neutral", "doc": "A filled neutral button. The default." },
@@ -783,6 +793,14 @@
       { "name": "x", "type": "number?", "doc": "Horizontal component." },
       { "name": "y", "type": "number?", "doc": "Vertical component." }
     ] },
+    { "name": "UiShadowLayer", "kind": "record", "doc": "One layer of a frame's `shadow`, as one entry of CSS `box-shadow` reads: `{ x: 0, y: 0, blur: 0, spread: 1, color: \"border-weak\" }` is `0 0 0 1px`.", "fields": [
+      { "name": "x", "type": "number?", "since": "1.26", "doc": "Horizontal offset in points. Default 0." },
+      { "name": "y", "type": "number?", "since": "1.26", "doc": "Vertical offset in points. Default 0." },
+      { "name": "blur", "type": "number?", "since": "1.26", "doc": "Blur radius in points, as CSS writes it. Default 0, a hard edge." },
+      { "name": "spread", "type": "number?", "since": "1.26", "doc": "Grows the layer past the frame's edge, or with `inset` in from it, in points. Default 0." },
+      { "name": "color", "type": "Color", "since": "1.26", "doc": "A palette token or `#rrggbb` / `#rrggbbaa`." },
+      { "name": "inset", "type": "boolean?", "since": "1.26", "doc": "Draws inside the frame's border instead of outside its edge, as CSS `inset` does." }
+    ] },
     { "name": "UiRichSegment", "kind": "record", "doc": "A styled inline text segment for `ui.rich`.", "fields": [
       { "name": "text", "type": "string | number", "doc": "Segment text." },
       { "name": "color", "type": "Color?", "doc": "Text color override." },
@@ -790,6 +808,7 @@
       { "name": "weight", "type": "FontWeight?", "doc": "Explicit font weight (overrides `bold`)." },
       { "name": "italic", "type": "boolean?", "doc": "Renders in italic style." },
       { "name": "mono", "type": "boolean?", "doc": "Renders in the monospace code font." },
+      { "name": "family", "type": "TextFamily?", "since": "1.23", "doc": "The segment's typeface, by family name. It wins over `mono`. An unknown name draws in the interface font." },
       { "name": "size", "type": "number?", "doc": "Font size override in points." },
       { "name": "underline", "type": "(boolean | Color)?", "doc": "Underline: `true` uses the segment's color, or pass a `Color`." },
       { "name": "strike", "type": "(boolean | Color)?", "doc": "Strikethrough: `true` uses the segment's color, or pass a `Color`." },
@@ -857,9 +876,10 @@
     { "name": "UiFrameProps", "kind": "record", "extends": ["UiBoxProps"], "doc": "`ui.frame` props: a layout container whose border takes layout space snapped to device pixels (`box-sizing: border-box`).", "fields": [
       { "name": "direction", "type": "UiDirection?", "doc": "Stack direction: `\"col\"` (default), `\"row\"` or `\"box\"`." },
       { "name": "borderSides", "type": "{ number }?", "doc": "Per-side border widths in points: `{ top, right, bottom, left }`. Overrides `borderWidth`." },
+      { "name": "shadow", "type": "(Elevation | { UiShadowLayer })?", "doc": "A shadow from the app's elevation scale, or since 1.26 its layers listed front to back as CSS `box-shadow` lists them. The app draws them as its own shadows, following the frame's corner radii. Frames, `ui.listbox` and `ui.option` take layers; other nodes take an elevation name." },
       { "name": "focusReturn", "type": "string?", "since": "1.7", "doc": "The key of the element that takes focus when this frame leaves while focus is on it or inside it: one view of a popover handing focus to the control that leads back to it. That element, or its first focusable child; nothing happens when none shows." },
       { "name": "focusGroup", "type": "boolean?", "since": "1.7", "doc": "One Tab stop for the focusable controls inside, which the arrow keys move between, as a roving `tabindex` does: Up and Down with `role` `list`, `listbox`, `menu` or `tree`, Left and Right as well otherwise. Home and End go to the ends; a `list` or `tree` stops at its ends, the others wrap. In a `list`, `listbox`, `menu`, `tree` or `tablist`, typing moves to the first control whose label starts with it. Space presses the focused control, and in a list Return does too." },
-      { "name": "keys", "type": "{ string }?", "since": "1.7", "doc": "Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there." },
+      { "name": "keys", "type": "{ string }?", "since": "1.7", "doc": "Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there. Since 1.26, on a whole page (`window_pages` in plugin.toml) the frame also takes them while focus sits on the page itself rather than on one of its controls, as it does when the page opens and after a press on an empty part of it, so `Escape` reaches the page from the first key. A control of the page keeps its own keys, Tab included. With several keyed frames on the page, an outer frame tries before the frames inside it; which of two frames side by side tries first is not set." },
       { "name": "onKey", "type": "UiHandler?", "since": "1.7", "doc": "Runs as a key or chord `keys` names is pressed, with its name in `event.keyName`." },
       { "name": "onContextMenu", "type": "UiHandler?", "since": "1.15", "doc": "Runs on secondary click (right-click) with window coordinates `{ x, y }`." },
       { "name": "stickyTop", "type": "number?", "since": "1.22", "doc": "Pins this frame to the top of its scroll viewport at the given point inset. Applies an opaque `bg-base` fill when `bg` is omitted." },
@@ -872,6 +892,7 @@
       { "name": "tracking", "type": "number?", "doc": "Letter spacing in points." },
       { "name": "color", "type": "Color?", "doc": "Text color. Defaults to `text-base`." },
       { "name": "mono", "type": "boolean?", "doc": "The code font." },
+      { "name": "family", "type": "TextFamily?", "since": "1.23", "doc": "The typeface, by family name. It wins over `mono`. An unknown name draws in the interface font. Pass `weight` as a number (400, 500, 600) to get that weight of the typeface." },
       { "name": "tabular", "type": "boolean?", "doc": "Tabular figures." },
       { "name": "wrap", "type": "boolean?", "doc": "Wraps onto more lines. The default for text in a column." },
       { "name": "noWrap", "type": "boolean?", "doc": "Keeps to one line." },
@@ -1444,6 +1465,10 @@
       { "name": "maxWidth", "type": "number?", "doc": "The widest it gets. Defaults to 480; give 60% of the panel's width when that is less." },
       { "name": "locked", "type": "boolean?", "doc": "Shows the sidebar however the user left it, its toggle disabled (Files' Open file launcher)." }
     ] },
+    { "name": "WindowInsets", "kind": "record", "rust": true, "doc": "The room the window keeps for its own buttons at the two ends of its top edge, in points. A whole-window page keeps its own top-left and top-right controls clear of them.", "fields": [
+      { "name": "left", "type": "number", "since": "1.23", "doc": "From the window's left edge to the end of its buttons there: the macOS traffic lights, or caption buttons mirrored to the left. 0 without any, in full screen, and where the system draws the window's frame." },
+      { "name": "right", "type": "number", "since": "1.23", "doc": "From the window's right edge to the start of its buttons there: the Windows caption buttons, or a Linux frame's. 0 without any, in full screen, and where the system draws the window's frame." }
+    ] },
     { "name": "PanelSidebarInfo", "kind": "record", "rust": true, "doc": "The panels' shared file sidebar.", "fields": [
       { "name": "opened", "type": "boolean", "doc": "It shows." },
       { "name": "width", "type": "number", "doc": "Its width in points." },
@@ -1764,7 +1789,9 @@
       { "name": "align", "type": "Align?", "doc": "Alignment along that side. Defaults to start." },
       { "name": "gap", "type": "number?", "doc": "Points between the anchor and the popover." },
       { "name": "data", "type": "{ [string]: any }?", "doc": "Passed to the popover's render as `props.data`." },
-      { "name": "transition", "type": "Transition?", "doc": "How it appears." }
+      { "name": "transition", "type": "Transition?", "doc": "How it appears." },
+      { "name": "nativeKey", "type": "string?", "since": "1.25", "doc": "The tree key of an element of the app itself to open beside, such as `composer`, in place of `anchorKey`." },
+      { "name": "surface", "type": "string?", "since": "1.25", "doc": "`\"tip\"` opens it as a tip: the host draws the dark frame and the pointer that touches the target, and the popover's render draws only the inside. A tip takes no focus, stays open through presses and typing elsewhere, follows its target and closes when the target leaves the screen. Each plugin shows one tip at a time, beside its ordinary popover. `anchorKey` may then name a keyed element of this plugin in any slot. `align: \"center\"` points at the middle of the target." }
     ] },
     { "name": "MenuEntry", "kind": "record", "rust": true, "doc": "One entry of a menu.", "fields": [
       { "name": "kind", "type": "MenuEntryKind?", "doc": "Defaults to `item`." },
@@ -2136,7 +2163,8 @@
     { "name": "CommandSlash", "kind": "record", "rust": true, "doc": "A command's slash form in the composer.", "fields": [
       { "name": "name", "type": "string", "doc": "The name after the slash, such as `open` for `/open`." },
       { "name": "arguments", "type": "boolean?", "doc": "The text after the name goes to `run`." },
-      { "name": "after", "type": "string?", "doc": "Lists the entry right after the slash entry with this name." }
+      { "name": "after", "type": "string?", "doc": "Lists the entry right after the slash entry with this name." },
+      { "name": "description", "type": "string?", "since": "1.26", "doc": "The slash list's line after the title, in place of the command's `description`." }
     ] },
     { "name": "CommandSpec", "kind": "record", "rust": true, "official": "Command", "doc": "A command in the palette, with an optional keybind and slash command. Published as `<plugin>.<id>`.", "fields": [
       { "name": "id", "type": "string", "doc": "Its id within the plugin." },
@@ -2252,7 +2280,8 @@
       { "name": "about", "type": "boolean?", "doc": "Lists the page in the About group, such as release notes." },
       { "name": "entries", "type": "{ SettingEntry }?", "doc": "Search entries." },
       { "name": "render", "type": "(view: View, props: SettingsPageProps) -> UiNode?", "doc": "Draws the page or section." },
-      { "name": "renderActions", "type": "((view: View) -> UiNode?)?", "doc": "Draws controls at the end of the page's header, such as a link out." }
+      { "name": "renderActions", "type": "((view: View) -> UiNode?)?", "doc": "Draws controls at the end of the page's header, such as a link out." },
+      { "name": "replaces", "type": "string?", "since": "1.25", "doc": "The id of a host settings page, such as `models`, whose row in the Settings rail opens this page instead. The host page stays what `Layout.OpenSettings` opens under its own id, so this page can link to it. A section on a host page ignores it, and the first plugin to name a host page keeps it." }
     ] },
     { "name": "MessageMenuContext", "kind": "record", "doc": "Message context passed as the second argument to `session.message` menu item callbacks (`when`, `enabled`, `run`).", "fields": [
       { "name": "sessionId", "type": "string", "since": "1.14", "doc": "The session id." },
@@ -2301,16 +2330,24 @@
       { "name": "pressed", "type": "boolean?", "doc": "Shows it pressed." }
     ] },
     { "name": "RouteInfo", "kind": "record", "rust": true, "doc": "Current window route reported by `App.Route()` and `App.RouteChanged`.", "fields": [
-      { "name": "kind", "type": "string", "since": "1.22", "doc": "One of `\"home\"`, `\"draft\"`, `\"session\"`, `\"automations\"`, or `\"settings\"`." },
+      { "name": "kind", "type": "string", "since": "1.22", "doc": "One of `\"home\"`, `\"draft\"`, `\"session\"`, `\"automations\"`, `\"settings\"`, or (1.24) `\"page\"` while a plugin's `main.page` shows." },
       { "name": "server", "type": "string?", "since": "1.22", "doc": "Active server key, when applicable." },
       { "name": "sessionId", "type": "string?", "since": "1.22", "doc": "Active session id on `\"session\"` route." },
       { "name": "directory", "type": "string?", "since": "1.22", "doc": "Workspace directory, when applicable." },
-      { "name": "settingsPage", "type": "string?", "since": "1.22", "doc": "Active settings page id when `kind` is `\"settings\"`." }
+      { "name": "settingsPage", "type": "string?", "since": "1.22", "doc": "Active settings page id when `kind` is `\"settings\"`." },
+      { "name": "page", "type": "string?", "since": "1.24", "doc": "The `main.page` slot id that shows when `kind` is `\"page\"`." },
+      { "name": "pagePlugin", "type": "string?", "since": "1.24", "doc": "The id of the plugin that page belongs to." },
+      { "name": "pageParam", "type": "string?", "since": "1.24", "doc": "The `param` the page was opened with, when it has one." }
     ] },
     { "name": "SessionOwnerSpec", "kind": "record", "rust": true, "doc": "Ownership annotation set via `Sessions.SetOwner(sessionId, spec)`.", "fields": [
       { "name": "hideFromList", "type": "boolean?", "since": "1.22", "doc": "Hide this session from the sidebar session/tab list while owned." },
       { "name": "icon", "type": "IconName?", "since": "1.22", "doc": "Optional custom icon name stored with ownership metadata for future sidebar icon rendering." },
-      { "name": "badge", "type": "string?", "since": "1.22", "doc": "Optional short badge label for owned session rows." }
+      { "name": "badge", "type": "string?", "since": "1.22", "doc": "Optional short badge label for owned session rows." },
+      { "name": "kind", "type": "(\"leader\" | \"member\")?", "since": "1.25", "doc": "Whose page the session is: `\"leader\"` for the camp leader's or `\"member\"` for a team member's. The app then draws that page's header and empty state in place of a plain session's. Absent on a plain session. With `kind` set, `icon` is the face in the header and the empty state (`face:fox`, `face:hare`, `face:beaver`, `face:owl`, `face:deer` or `face:bird` for the app's own team faces; any other value draws the name's first letter on a tile) and `badge` is the role beside the name." },
+      { "name": "name", "type": "string?", "since": "1.25", "doc": "With `kind`: the name in the page's header, such as a team member's. Defaults to the app's own name for a leader's page and to the session's title for a member's." },
+      { "name": "note", "type": "string?", "since": "1.25", "doc": "With `kind`: a short line at the end of the page's header, such as when a team member's next job runs." },
+      { "name": "emptyTitle", "type": "string?", "since": "1.25", "doc": "With `kind`: the first line of the page's empty state while the session has no messages. Defaults to the app's own line. On a member's page a second line under it then says to ask for anything before then." },
+      { "name": "folder", "type": "string?", "since": "1.25", "doc": "With `kind`: the folder a new session started from this page opens in, the person's own work folder and not the page's. Defaults to the folder a new session from Home starts in." }
     ] },
     { "name": "ComposerSubmittedEvent", "kind": "record", "rust": true, "doc": "Payload fired by `Composer.Submitted` when a prompt is submitted.", "fields": [
       { "name": "sessionId", "type": "string?", "since": "1.22", "doc": "Target session id, if submitting inside a session." },
@@ -2410,7 +2447,8 @@
       { "name": "completed", "type": "boolean?", "since": "1.14", "doc": "`session.message.footer`: true when the turn has finished." },
       { "name": "role", "type": "string?", "since": "1.14", "doc": "`session.message.menu`: the message role (`\"user\"` or `\"assistant\"`)." },
       { "name": "text", "type": "string?", "since": "1.14", "doc": "`session.message.menu`: the message's plain text body." },
-      { "name": "draft", "type": "boolean?", "since": "1.22", "doc": "`composer.before`: true when rendered on the draft (new-session) route." }
+      { "name": "draft", "type": "boolean?", "since": "1.22", "doc": "`composer.before`: true when rendered on the draft (new-session) route." },
+      { "name": "param", "type": "string?", "since": "1.24", "doc": "`main.page`: the `param` passed to `Layout.OpenPage`, when it has one." }
     ] },
     { "name": "SlotSpec", "kind": "record", "rust": true, "official": "Slot", "doc": "Content for one of the shell's slots.", "fields": [
       { "name": "id", "type": "string", "doc": "Its id within the plugin." },
@@ -2501,6 +2539,7 @@
       { "name": "layer", "type": "DialogLayer?", "since": "1.5", "doc": "Which modal overlay layer the dialog draws in (`\"standard\"` beneath elevated recovery/server dialogs, or `\"elevated\"` above them). Defaults to `\"elevated\"`." },
       { "name": "radius", "type": "number?", "since": "1.5", "doc": "Corner radius in points. Defaults to 6 for `normal` dialogs and 12 for `tall`, `large` and `x-large`." },
       { "name": "hideScrollbar", "type": "boolean?", "since": "1.5", "doc": "Hides the scroll bar when a `normal` dialog's content overflows, as Desktop's `dialog-content` does. Defaults to false." },
+      { "name": "fit", "type": "boolean?", "since": "1.23", "doc": "Makes a `large` or `x-large` dialog as tall as its content, up to its size's height, and keeps it centred. Defaults to false: those sizes take their full height." },
       { "name": "render", "type": "(view: View, props: DialogProps) -> UiNode?", "doc": "Draws its body inside the host's dialog frame: Desktop's dialog with the overlay elevation. A normal one is as tall as its content on layer-01 with 6-point corners; a tall one is as tall as its content up to its size's height on bg-base with 12-point corners, and what in it may shrink (`shrink: true`, `minH: 0`) gives way once it is that tall; a large or x-large one is its size's height on bg-base with 12-point corners, so its body can fill it (`h: \"full\"`)." },
       { "name": "onDismiss", "type": "(() -> ())?", "doc": "Runs when Esc or a click outside closes it." }
     ] },
@@ -2511,7 +2550,8 @@
       { "name": "id", "type": "string", "doc": "Its id within the plugin." },
       { "name": "title", "type": "string?", "doc": "Its heading and accessible name." },
       { "name": "width", "type": "number?", "doc": "Its width in points." },
-      { "name": "render", "type": "(view: View, props: PopoverProps) -> UiNode?", "doc": "Draws its content." }
+      { "name": "render", "type": "(view: View, props: PopoverProps) -> UiNode?", "doc": "Draws its content." },
+      { "name": "onClose", "type": "((reason: string) -> ())?", "since": "1.25", "doc": "Runs when the host closes it as a tip: `\"escape\"` for the Escape key, `\"target\"` when its target left the screen, `\"replaced\"` when this plugin opened another tip. `Popover.Close` does not run it." }
     ] },
     { "name": "McpToolSpec", "kind": "record", "rust": true, "official": "McpTool", "doc": "A tool on the app's client MCP server, named `<plugin>_<name>`.", "fields": [
       { "name": "name", "type": "string", "doc": "Its name within the plugin." },
@@ -3082,10 +3122,10 @@
       { "name": "Error", "kind": "method", "sig": "(title: string, description: string?) -> ToastHandle", "doc": "Shows an `error` toast that stays until dismissed." }
     ] },
     { "name": "Popover", "halves": ["window"], "rust": true, "doc": "This plugin's popovers. The host places them, moves focus and closes them.", "members": [
-      { "name": "Open", "kind": "method", "sig": "(spec: PopoverOpenSpec) -> ()", "doc": "Opens a popover beside an element, closing any other of this plugin's." },
+      { "name": "Open", "kind": "method", "sig": "(spec: PopoverOpenSpec) -> boolean", "doc": "Opens a popover beside an element, closing any other of this plugin's. Answers `true`. With `surface: \"tip\"` it opens a tip, closing this plugin's other tip and no popover. A tip answers `false` and draws nothing when the plugin has no popover of that id, or when its target was not on screen at the last draw: one of the app's own targets, or a key a plugin asked about before. A key asked about for the first time answers `true`: if it then proves not to be on screen, the tip never draws and its `onClose(\"target\")` says so." },
       { "name": "Toggle", "kind": "method", "sig": "(spec: PopoverOpenSpec) -> ()", "doc": "Opens it, or closes it when it is open." },
-      { "name": "Close", "kind": "method", "sig": "() -> ()", "doc": "Closes this plugin's open popover." },
-      { "name": "IsOpen", "kind": "method", "sig": "(id: string) -> boolean", "doc": "Whether a popover is open." }
+      { "name": "Close", "kind": "method", "sig": "(id: string?) -> ()", "doc": "Closes this plugin's open popover and leaves its tip open. With the id of an open tip, closes that tip and nothing else." },
+      { "name": "IsOpen", "kind": "method", "sig": "(id: string) -> boolean", "doc": "Whether a popover or a tip is open." }
     ] },
     { "name": "Dialog", "halves": ["window"], "rust": true, "doc": "This plugin's modal dialogs and host prompt helpers.", "members": [
       { "name": "Open", "kind": "method", "sig": "(id: string, data: { [string]: any }?) -> ()", "doc": "Opens a dialog, closing any other of this plugin's." },
@@ -3125,13 +3165,21 @@
       { "name": "OpenDraft", "kind": "method", "sig": "(spec: DraftSpec) -> ()", "doc": "Opens a new session's draft in a folder on a listed server, with a prompt typed in. Does nothing while the server is not listed." },
       { "name": "OpenProject", "kind": "method", "sig": "(serverKey: string, title: string?) -> ()", "doc": "Asks for a folder on a server and opens a draft there, as Add project does: the system's folder picker for this machine's server, the server's own folder browser for another. A server that is not listed yet (one the plugin just started) gets 30 seconds to be listed; a newer request replaces a waiting one." },
       { "name": "Narrow", "kind": "method", "sig": "() -> boolean", "doc": "The window is narrow-screen sized." },
+      { "name": "WindowInsets", "kind": "method", "sig": "() -> WindowInsets", "since": "1.23", "doc": "The room the window keeps for its own buttons at the left and right ends of its top edge. A render that reads it runs again when it changes: entering or leaving full screen, a zoom, a change of reading direction." },
+      { "name": "OpenPage", "kind": "method", "sig": "(pageId: string, param: string?) -> ()", "since": "1.24", "doc": "Shows one of this plugin's `main.page` slots in the main pane, or another plugin's via `<pluginId>:<pageId>`. The page replaces Home, the draft or the session in the pane. Opened with the keyboard driving, it takes focus on its first control. `param` reaches the render as `props.param` and `App.Route()` as `pageParam`, so one slot can show many things. Opening a session, a draft or Automations closes the page. Settings covers it and gives it back when it closes. Back and Forward step through pages like any other place. A page whose render fails closes, and stays closed until the plugin reloads." },
+      { "name": "ClosePage", "kind": "method", "sig": "() -> ()", "since": "1.24", "doc": "Closes the `main.page` that shows. The window then lands as it does with nothing open: its last tab, the `landing_page` of plugin.toml, or a new draft. Does nothing while no page shows." },
+      { "name": "HideSidebar", "kind": "method", "sig": "() -> ()", "since": "1.24", "doc": "Closes the main sidebar and holds it closed for this plugin. The layout stays the same: the pane takes the room and the top row gains New session. The person can still open it, which ends the hold." },
+      { "name": "ReleaseSidebar", "kind": "method", "sig": "() -> ()", "since": "1.24", "doc": "Ends this plugin's `HideSidebar` hold and puts the sidebar back as the person had it. Does nothing without a hold." },
       { "name": "PanelSidebar", "kind": "method", "sig": "() -> PanelSidebarInfo", "doc": "The file sidebar `ui.panelSidebar` draws." },
       { "name": "TogglePanelSidebar", "kind": "method", "sig": "() -> ()", "doc": "Shows or hides it." },
       { "name": "MovePanelSidebar", "kind": "method", "rust": false, "rustReason": "leniently accepts any string via Side::parse instead of rejecting unknown PanelSidebarSide", "sig": "(side: PanelSidebarSide) -> ()", "since": "1.9", "doc": "Puts it on an edge of the panel, for every side panel." },
       { "name": "OpenDrawerView", "kind": "method", "sig": "(title: string, data: { [string]: any }?) -> ()", "doc": "From a `drawer` kind panel's view in a narrow window's More drawer: shows a nested view in the drawer in its place (Desktop's `useDrawer().open`), with a back button named after the panel's view. The panel's render draws it, with `props.drawer` set to `data`. Does nothing elsewhere." },
       { "name": "RegionOpen", "kind": "method", "sig": "(sessionId: string?) -> boolean", "doc": "A session's side region is open. Defaults to the routed session." },
       { "name": "RegionFocused", "kind": "method", "sig": "() -> boolean", "doc": "The side region has the keyboard: the last focus, click or key was in it, as Desktop's side focus reads (`#review-panel[data-focused]`). Read it when a command runs: Desktop's Open browser shortcut focuses the new tab's address only from inside the region." },
-      { "name": "Focus", "kind": "method", "sig": "(key: string) -> ()", "since": "1.7", "doc": "Moves the keyboard to the element with `key`, or to its first focusable control, and draws its focus ring: where a shortcut leaves the keyboard. Official's Toggle browser toolbar shortcut leaves it on the Options button." }
+      { "name": "Focus", "kind": "method", "sig": "(key: string) -> ()", "since": "1.7", "doc": "Moves the keyboard to the element with `key`, or to its first focusable control, and draws its focus ring: where a shortcut leaves the keyboard. Official's Toggle browser toolbar shortcut leaves it on the Options button." },
+      { "name": "SessionsSidebar", "kind": "method", "sig": "() -> boolean?", "since": "1.24", "doc": "The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list shows only for a profile that already has sessions. A render that reads it runs again when the choice changes." },
+      { "name": "SetSessionsSidebar", "kind": "method", "sig": "(on: boolean) -> ()", "since": "1.24", "doc": "Chooses Sessions in the sidebar, as the switch on Settings, General does, and saves it with the app's own settings. Turning it off hides the list, New session and the folders, and deletes nothing: an open session stays open." },
+      { "name": "SetPlatforms", "kind": "method", "rust": false, "sig": "(rows: { { [string]: any } }?) -> ()", "since": "1.25", "doc": "Replaces the platforms this plugin lists on Settings, Platforms. A row has an `id`, a `name`, a `line` under the name, a `mark` (an icon name, none for the app's own flame), `connected`, a `group` (the heading it stands under while not connected, none for the page's own), and the ids of this plugin's commands for `connect` and `disconnect`. Connect runs the row's `connect`; Disconnect asks first, then runs `disconnect`, and a connected row without one has no Disconnect. An empty list shows one plain line, and `null | undefined` withdraws the list: while no plugin lists any, the page shows the server's own providers." }
     ] },
     { "name": "Links", "halves": ["window"], "rust": true, "doc": "Routes local links to the plugins that handle them.", "members": [
       { "name": "Open", "kind": "method", "sig": "(link: Link) -> boolean", "doc": "Opens a link with the best handler. False when no handler matches." },
@@ -3550,6 +3598,9 @@
       { "name": "authors", "type": "string[]", "doc": "Its authors." },
       { "name": "homepage", "type": "string", "format": "uri", "doc": "Its homepage." },
       { "name": "license", "type": "string", "doc": "An SPDX license expression." },
+      { "name": "window_pages", "type": "string[]", "doc": "Since 1.24. The ids of this plugin's `window.overlay` slots that are whole pages: each covers the window, keeps presses and Tab among its own controls, and gets a band along its top edge that moves the window." },
+      { "name": "landing_page", "type": "string", "doc": "Since 1.24. The id of one of this plugin's `main.page` slots. A window with no tab to show lands on it and makes no draft. While the window's server does not answer, the app's connection card shows instead." },
+      { "name": "home_page", "type": "string", "doc": "Since 1.24. The id of one of this plugin's `main.page` slots. It shows wherever the app's own Home would: the Home button, the `home` command and closing the last tab. While the window's server does not answer, the app's own Home shows with its connection card." },
       { "name": "stores", "type": "table[]", "doc": "The stores it uses, by name and scope. Every store of a plugin is in memory before its setup runs, declared or not; the list documents them.", "fields": [
         { "name": "name", "type": "string", "required": true, "doc": "The name passed to `Store.Value` or `Store.SessionValue`." },
         { "name": "scope", "type": "enum", "enum": "StoreScope", "default": "global", "doc": "One value for the app, or one per session." }

@@ -55,7 +55,7 @@ fn stacked(s: &dyn SwitcherHost, e: &Entry) -> bool {
 
 /// `command-palette-meta` (`packages/app/src/shell/commands/dialog.css:62-76`): 11/16 at 440,
 /// +0.05 tracking, tabular figures.
-const META: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0).tracking(0.05).features("\"tnum\"");
+const META: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).features("\"tnum\"");
 
 /// `s`'s width as a text that inherits `dir` draws it, so the measure and the drawn text share
 /// one shaped layout.

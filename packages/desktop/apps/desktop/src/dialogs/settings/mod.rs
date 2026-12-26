@@ -3,6 +3,7 @@
 pub use opencode_feature_settings::*;
 
 mod feature;
+mod prefs_host;
 pub(crate) mod split;
 mod updater_fallback;
 #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
@@ -171,6 +172,12 @@ impl SettingsHost for App {
         fn project_has_unread(&self, project: &Project) -> bool;
         fn clear_project_notifications(&mut self, project: &Project, tx: &mut Tx);
     }
+    fn sessions_in_sidebar(&self) -> bool { crate::view::sidebar::camp::sessions_on(self) }
+    // setprefs: Preferences › Permissions and the forced screens' samples.
+    fn board_sample(&self) -> bool { prefs_host::board_sample() }
+    fn permission_modes(&self) -> Vec<(String, String)> { prefs_host::permission_modes() }
+    fn permission_mode(&self) -> &str { prefs_host::permission_mode(self) }
+    fn set_permission_mode(&mut self, id: &str) { prefs_host::set_permission_mode(self, id); }
     fn is_copied(&self, key: &str) -> bool { App::copied(self, key) }
     fn mark_copied(&mut self, key: &str, tx: &mut Tx) { App::mark_copied(self, key, tx); }
     crate::kernel::forward_self_to!(crate::servers::registry =>
@@ -189,6 +196,15 @@ impl SettingsHost for App {
 
     fn server_directory(&self) -> Option<&str> {
         crate::start_location::server_directory(self)
+    }
+
+    // setextfix: a folder from its server's real home, for Folders, Worktrees and Extensions.
+    fn home_short(&self, server: &ServerKey, dir: &str) -> String {
+        // A run over a fixture has no server to ask: its folders sit in the fixture's home.
+        if !self.live() {
+            return opencode_kit::path::tilde(dir, &self.home);
+        }
+        self.tilde(server, dir)
     }
 
     fn env_secrets_flag(&self, server: &ServerKey) -> Option<bool> {
@@ -318,7 +334,7 @@ impl SettingsHost for App {
         self.provider_infos(dir)
             .unwrap_or_default()
             .iter()
-            .map(|pi| ProviderRow { id: pi.id.clone(), name: pi.name.clone(), integration: pi.integration.clone() })
+            .map(|pi| ProviderRow { id: pi.id.clone(), name: pi.name.clone(), integration: pi.integration.clone(), wants_key: pi.wants_key })
             .collect()
     }
 
@@ -347,9 +363,22 @@ impl SettingsHost for App {
                 let title = crate::plugin_host::settings_page_title(self, &id).unwrap_or_else(|| id.clone());
                 let icon = crate::plugin_host::settings_page_icon(self, &id).unwrap_or_else(|| (&rune_theme_opencode::icons::EXTENSIONS).into());
                 let in_server_group = !in_about_group && id == pairing;
-                PluginPageMeta { id, title, icon, in_about_group, in_server_group }
+                let replaces = crate::plugin_host::ui::page_replace::settings_page_replaces(self, &id);
+                PluginPageMeta { id, title, icon, in_about_group, in_server_group, replaces }
             })
             .collect()
+    }
+
+    fn platform_rows(&self) -> Option<Vec<PlatformRow>> {
+        crate::plugin_host::services::platforms::rows(self)
+    }
+
+    fn has_platform_rows(&self) -> bool {
+        crate::plugin_host::services::platforms::listed(self)
+    }
+
+    fn run_platform_command(&mut self, command: &str, tx: &mut Tx) -> bool {
+        crate::plugin_host::run_command(self, command, tx)
     }
 
     fn plugin_page_view(&self, p: &Pal, id: &str) -> Option<(String, String, El, Option<El>)> {

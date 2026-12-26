@@ -42,7 +42,7 @@ pub use viewer::{Strip, Viewing, opens, poll, shown, view_image, viewer};
 /// Newest message window checked by `transcript_ready` (matches `session_pages::LATEST`).
 pub const LATEST: usize = 12;
 
-const SMALL: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// `outline-photo` (`icons/catalog.ts`), shown inside a failed image tile
 /// (`packages/session-ui/src/tools/tool-result-images.tsx:86-93`, `message-content.tsx`).

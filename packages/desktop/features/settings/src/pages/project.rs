@@ -16,7 +16,7 @@ use opencode_ui::popup::PopupHost;
 use rune::{Color, Cursor, Drag, El, Icon, Phase, Span, TextEdit, TextStyle, Tx, col, el, icon, rich, row, text};
 use rune_theme_opencode::icons as ic;
 use serde_json::{Value, json};
-use opencode_ui::palette::{Elevate as _, Pal, kit};
+use opencode_ui::palette::{Elevate as _, Pal};
 
 use super::{Page, header, page, select};
 use crate::host::SettingsHost;
@@ -157,11 +157,11 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, dir: &str, ta
     }
 }
 
-const STARTUP: TextStyle = TextStyle::new(13.0, 440.0).lh(17.55).tracking(-0.04).mono();
-const COPY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
-const TITLE: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
-const FAILED: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
-const HINT_CODE: TextStyle = TextStyle::new(12.0, 440.0).lh(20.0).mono();
+const STARTUP: TextStyle = TextStyle::new(13.0, 400.0).lh(17.55).mono();
+const COPY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+const FAILED: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+const HINT_CODE: TextStyle = TextStyle::new(12.0, 400.0).lh(20.0).mono();
 /// Narrow no-break spaces flanking an inline `<code>` span, matching `rune_kit::markdown`
 /// (`inline_code_pad = 4.0` for `project.css:382` `padding-inline: 4px`).
 const INLINE_CODE_PAD: &str = "\u{202f}\u{202f}";
@@ -254,17 +254,15 @@ fn general<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, x: &Project) -
         // `[data-slot="settings-row-control"]` resolves to the `<input>`'s intrinsic width (195 px at 1x).
         .width(if crate::rows_wrap() { None } else { Some(195.0) })
         .spellcheck(s.settings().spellcheck)
-        .text_style(super::NAME_REGULAR)
-        .height(28.0)
+        .text_style(super::NAME_REGULAR.lh(20.0))
         .selection_style(p.field_selection)
         .invalid(name_failed)
         .on_edit(|s: &mut H| &mut s.settings_pages_mut().project.name);
     if name_failed {
         name_builder = name_builder.description(t!("common.requestFailed"));
     }
-    let mut name_input = name_builder
-        .build(&kit(p))
-        .key("settings-project-name-input");
+    let name_field = name_builder.build(&opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Field));
+    let mut name_input = opencode_ui::kit_look::field_edge(p, name_field, false).key("settings-project-name-input");
     if name_failed {
         name_input = name_input.described_by("project-settings-save-failed");
     }
@@ -302,7 +300,7 @@ fn auto_accept_options(default_on: bool) -> Vec<(String, String)> {
 }
 
 fn auto_accept<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, x: &Project) -> El {
-    let options = auto_accept_options(s.settings().auto_accept);
+    let options = auto_accept_options(s.settings().effective_auto_accept());
     let current = match s.project_auto_accept(&x.id) { Some(true) => "on", Some(false) => "off", None => "default" };
     select(s, p, "settings-project-auto-accept-permissions-select", t!("command.permissions.autoaccept.enable"), options, current, pick_project_auto_accept)
 }

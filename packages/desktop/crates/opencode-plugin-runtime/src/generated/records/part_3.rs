@@ -40,6 +40,9 @@ pub mod route_info {
     pub const KEY_SESSION_ID: Key = Key::new("sessionId");
     pub const KEY_DIRECTORY: Key = Key::new("directory");
     pub const KEY_SETTINGS_PAGE: Key = Key::new("settingsPage");
+    pub const KEY_PAGE: Key = Key::new("page");
+    pub const KEY_PAGE_PLUGIN: Key = Key::new("pagePlugin");
+    pub const KEY_PAGE_PARAM: Key = Key::new("pageParam");
 }
 
 impl EncodeVal for spec::RouteInfo {
@@ -49,12 +52,18 @@ impl EncodeVal for spec::RouteInfo {
         let v_session_id = self.session_id.map(|v| v.encode_val(ctx));
         let v_directory = self.directory.map(|v| v.encode_val(ctx));
         let v_settings_page = self.settings_page.map(|v| v.encode_val(ctx));
-        record(ctx, 5, |out| {
+        let v_page = self.page.map(|v| v.encode_val(ctx));
+        let v_page_plugin = self.page_plugin.map(|v| v.encode_val(ctx));
+        let v_page_param = self.page_param.map(|v| v.encode_val(ctx));
+        record(ctx, 8, |out| {
             out.key_val(route_info::KEY_KIND, v_kind);
             if let Some(v) = v_server { out.key_val(route_info::KEY_SERVER, v); }
             if let Some(v) = v_session_id { out.key_val(route_info::KEY_SESSION_ID, v); }
             if let Some(v) = v_directory { out.key_val(route_info::KEY_DIRECTORY, v); }
             if let Some(v) = v_settings_page { out.key_val(route_info::KEY_SETTINGS_PAGE, v); }
+            if let Some(v) = v_page { out.key_val(route_info::KEY_PAGE, v); }
+            if let Some(v) = v_page_plugin { out.key_val(route_info::KEY_PAGE_PLUGIN, v); }
+            if let Some(v) = v_page_param { out.key_val(route_info::KEY_PAGE_PARAM, v); }
         })
     }
 }

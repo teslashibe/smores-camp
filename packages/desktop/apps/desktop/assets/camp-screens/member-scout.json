@@ -1,0 +1,104 @@
+{
+ "utc_offset": -25200,
+ "open": "ses_camp0031aaaaaaaaaaaaaaaa",
+ "tabs": [
+  "ses_camp0031aaaaaaaaaaaaaaaa"
+ ],
+ "running": [
+  "ses_camp0032aaaaaaaaaaaaaaaa"
+ ],
+ "messages": {
+  "ses_camp0031aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0045user",
+    "type": "user",
+    "text": "<camp-run/>\nGive me my morning brief",
+    "time": {
+     "created": 1792679400000
+    }
+   },
+   {
+    "id": "msg_camp0046asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "grok-4.7",
+     "providerID": "venice",
+     "variant": "high"
+    },
+    "content": [
+     {
+      "type": "tool",
+      "id": "call_camp_31",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "today’s calendar"
+       }
+      },
+      "time": {
+       "created": 1792679401000,
+       "completed": 1792679401900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_32",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "23 new emails"
+       }
+      },
+      "time": {
+       "created": 1792679402000,
+       "completed": 1792679402900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_33",
+      "name": "write",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/S’mores/briefs/today.md",
+        "content": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\n"
+       }
+      },
+      "time": {
+       "created": 1792679403000,
+       "completed": 1792679403900
+      }
+     },
+     {
+      "type": "text",
+      "text": "Morning! Two things need you today. The Larkfield call moved to 2:00 pm, and Priya is waiting on the signed quote, so I drafted a reply for you to send. The other 21 emails can wait, I checked."
+     }
+    ],
+    "time": {
+     "created": 1792679400500,
+     "firstToken": 1792679401000,
+     "streamed": 1792679405500,
+     "completed": 1792679406500
+    },
+    "finish": "stop",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+}

@@ -13,7 +13,7 @@ use crate::virtual_key::with_u64_key;
 use crate::widgets::submit_button;
 
 /// `line-comment-v2-mention-path`: 12/16.
-const PATH: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+const PATH: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// `quote-check.svg`, the compact action's tick.
 pub static CHECK: Icon = Icon {

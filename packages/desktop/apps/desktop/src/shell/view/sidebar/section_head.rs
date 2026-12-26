@@ -9,16 +9,11 @@ use super::*;
 pub(crate) const LABEL: TextStyle = UI;
 pub(crate) const H: f32 = 28.0;
 pub(crate) const RADIUS: f32 = 6.0;
-/// Whitespace separating global nav actions from `Sessions` (wider than `GROUP_GAP`).
-pub(crate) const NAV_GAP: f32 = 20.0;
 /// Space below `list_header` (`Sessions` / `Projects`), matching `ROW_GAP` and Recent's
 /// `Projects` header gap so Manual and Recent lay out identically.
 pub(crate) const LIST_HEADER_GAP: f32 = 3.0;
 /// Space above every section after the first (matching `opencode_runtime::sections::model::SECTION_GAP`).
 pub(crate) const GROUP_GAP: f32 = 18.0;
-/// Gap between a project header and its first session (matches `ROW_GAP` so toggling grouping
-/// keeps row spacing steady).
-pub(crate) const GROUP_BODY_GAP: f32 = 3.0;
 /// The label's start, on the rows' own.
 pub(crate) const PAD_START: f32 = 8.0;
 /// Indent for rows nested under a leading-icon group header (project/server): aligns row text
@@ -27,7 +22,7 @@ pub(crate) const GROUP_INDENT: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
 /// How wide text in the sidebar fades out where it doesn't fit (side tabs' titles), instead of an ellipsis.
 pub(crate) const FADE: f32 = 16.0;
-const COUNT: TextStyle = TextStyle::new(10.0, 440.0).lh(10.0);
+const COUNT: TextStyle = TextStyle::new(10.0, 400.0).lh(10.0);
 const COUNT_H: f32 = 14.0;
 
 /// Session row font: uniform `UI` (`13 pt / 440`) across active and inactive rows so selecting
@@ -111,7 +106,7 @@ pub(crate) const PAD_END: f32 = 4.0;
 /// while the header is hovered or its menu is open.
 pub(crate) fn end(s: &App, p: &Pal, head: El, end: El, marked: bool, options: bool, collapsed: bool) -> (El, f32) {
     use crate::shell::navigation::customize;
-    let on_hover = options && collapsed && !session_view::style::hover_none() && !s.popup.open_at(customize::ANCHOR);
+    let on_hover = options && collapsed && !session_view::style::hover_none() && !customize::menu_open(s);
     let btn = options.then(|| if on_hover { customize::revealed_button(s, p).group_opacity(0.0, 1.0) } else { customize::button(s, p) });
     let (lead_end, options, trail_end, pad_end) = match btn {
         Some(btn) if marked => (None, Some(btn), Some(end), PAD_END),

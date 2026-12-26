@@ -570,17 +570,18 @@ impl Icons {
             return Some(el().size(size_pt, size_pt).pixels_fit(img.pixels(), SurfaceFit::Stretch).a11y_hidden());
         }
         // Light mode bakes the soft `lift` drop shadow into a symmetric `pad_px` apron centred in
-        // the `size_pt × size_pt` box so layout stays exact without fractional-scale drift while
-        // emitting one `Kind::Image` leaf (`InlineCutout` + 1:1 texel alignment).
+        // the `size_pt × size_pt` box, one `Kind::Image` leaf (`InlineCutout` + 1:1 texels). The
+        // tile keeps the box's size in layout and draws the apron by a uniform scale about its
+        // centre, so it lands where it always did without reaching past its parent in layout.
         let canvas_pt = canvas as f32 / scale;
-        let offset_pt = (size_pt - canvas_pt) * 0.5;
         Some(
             el().size(size_pt, size_pt)
                 .a11y_hidden()
                 .child(
                     el().key("tile")
-                        .absolute(offset_pt, offset_pt)
-                        .size(canvas_pt, canvas_pt)
+                        .absolute(0.0, 0.0)
+                        .size(size_pt, size_pt)
+                        .scale(canvas_pt / size_pt)
                         .pixels_fit(img.pixels(), SurfaceFit::Stretch),
                 ),
         )
@@ -643,7 +644,7 @@ impl Icons {
         let mut content = Vec::new();
         if look.style.lettered() {
             let letter = initial_letter(seed.chars().find(|c| c.is_alphanumeric()));
-            content.push(text(letter.as_str()).key("avatar-initial").font(TextStyle::new(size_pt * 11.0 / 16.0, 530.0).lh(size_pt)).color(pal.fg));
+            content.push(text(letter.as_str()).key("avatar-initial").font(TextStyle::new(size_pt * 11.0 / 16.0, 500.0).lh(size_pt)).color(pal.fg));
         }
         if look.style == Style::Pop {
             let letter = initial_letter(seed.chars().find(|c| c.is_alphanumeric()));

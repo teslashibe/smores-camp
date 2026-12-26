@@ -489,6 +489,7 @@ pub static UI_FLYOUT_ROW_PROPS: PropsSpec = PropsSpec::new("UiFlyoutRowProps", S
 pub static UI_FRAME_PROPS: PropsSpec = PropsSpec::new("UiFrameProps", Some(&UI_BOX_PROPS), &[
     PropSpec::new("direction", PropType::Enum("UiDirection"), false),
     PropSpec::new("borderSides", PropType::List("number"), false),
+    PropSpec::new("shadow", PropType::Any, false),
     PropSpec::new("focusReturn", PropType::String, false),
     PropSpec::new("focusGroup", PropType::Bool, false),
     PropSpec::new("keys", PropType::List("string"), false),
@@ -847,6 +848,7 @@ pub static UI_TEXT_PROPS: PropsSpec = PropsSpec::new("UiTextProps", Some(&UI_LAY
     PropSpec::new("tracking", PropType::Number, false),
     PropSpec::new("color", PropType::Color, false),
     PropSpec::new("mono", PropType::Bool, false),
+    PropSpec::new("family", PropType::Enum("TextFamily"), false),
     PropSpec::new("tabular", PropType::Bool, false),
     PropSpec::new("wrap", PropType::Bool, false),
     PropSpec::new("noWrap", PropType::Bool, false),

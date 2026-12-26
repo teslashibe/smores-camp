@@ -29,6 +29,9 @@ pub struct ProviderInfo {
     pub name: String,
     /// The integration that connects it, where that isn't its own id (Console's providers).
     pub integration: Option<String>,
+    /// Its settings hold no key or headers and its address is not on this computer, so it
+    /// answers nothing until someone connects it. False when the server gave no settings.
+    pub wants_key: bool,
 }
 
 struct SlotEntry<T> {

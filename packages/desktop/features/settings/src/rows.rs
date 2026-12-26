@@ -2,46 +2,54 @@
 
 use opencode_i18n::t;
 use opencode_ui::focus::FocusExt;
-use opencode_ui::palette::{Pal, kit};
+use opencode_ui::palette::Pal;
 use opencode_ui::popup::{MenuButton as _, PopupHost};
 use opencode_ui::virtual_key::{with_prefixed_key, with_stack_key_parts};
 use opencode_ui::widgets;
-use rune::{Color, Direction, El, Shadow, TextStyle, Tx, col, el, icon, row, rule, text};
+use rune::{Color, El, Shadow, TextStyle, Tx, col, el, icon, row, rule, text};
 use rune_kit::Switch;
 use rune_theme_opencode::icons as ic;
 
 use crate::host::SettingsHost;
 use crate::shell;
 /// `.settings-section-title`: 13 on 16 at 530.
-const SECTION: TextStyle = opencode_ui::style::UI_MED;
-/// `settings-row-description`: 13 on 18 at 440 so multi-line descriptions wrap cleanly without negative margin pull.
-const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(18.0).tracking(-0.04);
-/// `settings-row-title`: 13 on 16 at 530, -0.04 tracking.
-const ROW_TITLE: TextStyle = opencode_ui::style::UI_MED;
+const SECTION: TextStyle = opencode_ui::kit_look::UI_MEDIUM;
+/// A row's second line: 13 on 20 at 400.
+const BODY: TextStyle = opencode_ui::kit_look::UI;
+/// A row's title: 13 on 20 at 500.
+const ROW_TITLE: TextStyle = opencode_ui::kit_look::UI_MEDIUM;
 
 /// The Settings screen in a panel `size` points large (0 when not measured yet).
 pub fn page<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, size: (f32, f32)) -> El {
     shell::view(s, p, size)
 }
 
-/// `.settings-section`: its title, 16 above its list.
+/// A section: its title 8 above its list, in the muted text colour in the flat look.
 pub fn section(p: &Pal, title: &str, list: El) -> El {
-    col().w_full().gap(16.0).child(text(title.to_owned()).font(SECTION).color(p.text)).child(list)
+    let ink = if p.look.is_some() { p.muted } else { p.text };
+    col().w_full().gap(8.0).child(text(title.to_owned()).font(SECTION).color(ink)).child(list)
 }
 
 pub fn settings_card<'a, K: AsRef<str>, D: AsRef<str>>(p: &Pal, key: &str, items: impl IntoIterator<Item = (K, &'a str, D, El)>) -> El {
     list(p, key, items.into_iter().map(|(k, title, description, control)| setting(p, k.as_ref(), title, description.as_ref(), control)).collect())
 }
 
-/// `[data-component="settings-list"]`: a `layer-01` card with 8 pt corners, 20 pt in from each
-/// side and a 0.5 pt `border-muted` ring inside; its rows split by `settings-row`'s 0.5 px
-/// `border-base` bottom border, which takes a device pixel.
+/// A list: a `layer-01` card with 10 pt corners whose rows sit 16 in from each side. The flat look
+/// gives it a 1 pt `border-muted` edge and 1 pt `border-muted` dividers between rows; other
+/// themes keep the 0.5 pt ring inside and 0.5 pt `border-base` dividers.
 #[inline(never)]
 pub fn list(p: &Pal, key: &str, rows: Vec<El>) -> El {
     let n = rows.len();
+    let flat = p.look.is_some();
+    let card = col().key(key).w_full().radius(10.0).fill(p.layer1);
     rows.into_iter().enumerate().fold(
-        col().key(key).w_full().px(20.0).radius(8.0).fill(p.layer1).box_shadow(Pal::ring_in(p.border_muted)),
-        |l, (i, r)| l.child(r).children((i + 1 < n).then(|| rule(0.5, p.border))),
+        if flat {
+            // A border takes no room of its own, so the rows start 1 further in.
+            card.px(17.0).py(1.0).border(1.0, p.border_muted)
+        } else {
+            card.px(16.0).box_shadow(Pal::ring_in(p.border_muted))
+        },
+        |l, (i, r)| l.child(r).children((i + 1 < n).then(|| if flat { rule(1.0, p.border_muted) } else { rule(0.5, p.border) })),
     )
 }
 
@@ -106,16 +114,39 @@ pub fn setting_with(p: &Pal, key: &str, title: &str, about: El, control: El, cen
 #[inline(never)]
 fn setting_row(p: &Pal, key: &str, title: &str, about: Option<El>, control: El, centred: bool) -> El {
     let heading = text(title.to_owned()).key("title").font(ROW_TITLE).color(p.text).wrap();
-    let copy = col().grow(1.0).shrink().min_w(0.0).gap(4.0).child(heading).children(about.map(|a| a.key("about")));
+    let copy = col().grow(1.0).shrink().min_w(0.0).child(heading).children(about.map(|a| a.key("about")));
     if ROWS_WRAP.get() {
         let control = row().key("control").w_full().justify_end().child(control);
-        return with_prefixed_key("setting-", key, |k| col().key(k)).w_full().gap(16.0).py(20.0).child(copy.w_full()).child(control);
+        return with_prefixed_key("setting-", key, |k| col().key(k)).w_full().gap(8.0).py(12.0).child(copy.w_full()).child(control);
     }
-    let r = with_prefixed_key("setting-", key, |k| row().key(k)).w_full().gap(16.0).py(20.0);
+    let r = with_prefixed_key("setting-", key, |k| row().key(k)).w_full().min_h(56.0).gap(12.0).py(12.0);
     // `data-align="start"` is `align-items: flex-start` (`settings.css:819`): the control keeps
     // its own height beside a taller description rather than stretching to it.
     let r = if centred { r.center_y() } else { r.items_start() };
     r.child(copy).child(row().key("control").justify_end().child(control))
+}
+
+/// `.oc-tile.l`: a row's 28 pt tile with 6 pt corners on the ink tint, what it holds in its middle.
+pub fn tile(p: &Pal, inner: El) -> El {
+    el().key("tile").size(28.0, 28.0).radius(6.0).fill(p.look.map_or(p.q.neutral, |look| look.tint)).center().child(inner)
+}
+
+/// A row that leads with a [`tile`]: the tile, 12, its title over one line, then what trails it
+/// 12 apart (a badge, a button). The row is 64 tall with both lines, as [`setting`] is.
+#[inline(never)]
+pub fn tiled(p: &Pal, key: &str, tile: El, title: &str, line: &str, trailing: Vec<El>) -> El {
+    let copy = col()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .child(text(title.to_owned()).key("title").font(ROW_TITLE).color(p.text).wrap())
+        .children((!line.is_empty()).then(|| text(line.to_owned()).key("about").font(BODY).color(p.muted).wrap()));
+    let lead = row().grow(1.0).shrink().min_w(0.0).gap(12.0).center_y().child(tile).child(copy);
+    let end = row().key("control").gap(12.0).center_y().justify_end().children(trailing);
+    if ROWS_WRAP.get() {
+        return with_prefixed_key("setting-", key, |k| col().key(k)).w_full().gap(8.0).py(12.0).child(lead.w_full()).child(end.w_full());
+    }
+    with_prefixed_key("setting-", key, |k| row().key(k)).w_full().min_h(56.0).gap(12.0).py(12.0).center_y().child(lead).child(end)
 }
 
 /// `settings-row-description` text, for a description built apart.
@@ -144,7 +175,7 @@ pub(crate) fn open_external(host: &mut dyn SettingsHost, url: &str, tx: &mut Tx)
 /// Desktop's switch in a settings row (`switch.css`, compact, as the web draws it), with the 4 pt
 /// padding a row gives it, named by the row's `title` and described by `about`.
 pub fn switch(p: &Pal, key: &str, on: bool) -> El {
-    Switch::new(on).web().build(&kit(p)).key(key).padding(4.0).labelled_by("title").described_by("about")
+    Switch::new(on).build(&opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Switch)).key(key).padding(4.0).labelled_by("title").described_by("about")
 }
 
 /// `--v2-elevation-button-neutral`: a drop and the 0.5px ring outside the button, and in dark the
@@ -167,13 +198,6 @@ pub(crate) fn input_lift(p: &Pal) -> [Shadow; 4] {
         Shadow { y: -0.5, color: Color::WHITE.alpha(0x0f as f32 / 255.0), ..Shadow::default() },
         Shadow::default(),
     ]
-}
-
-pub(crate) fn ui_direction() -> Direction {
-    match opencode_i18n::direction() {
-        opencode_i18n::Direction::Ltr => Direction::Ltr,
-        opencode_i18n::Direction::Rtl => Direction::Rtl,
-    }
 }
 
 #[inline(never)]
@@ -199,7 +223,7 @@ pub(crate) fn dialog_close_button<H: SettingsHost + 'static>(p: &Pal, key: &'sta
 
 #[inline(never)]
 fn count_fold_trigger_face(p: &Pal, key: &'static str, title: &'static str, count: usize, open: bool) -> El {
-    const COUNT: TextStyle = TextStyle::new(11.0, 530.0).lh(16.0);
+    const COUNT: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0);
     let turn = if open { 0.0 } else { -std::f32::consts::FRAC_PI_2 };
     let triangle = el().size(20.0, 20.0).center().child(opencode_ui::style::turn_icon(icon(&ic::FILL_TRIANGLE_DOWN, 16.0).color(p.icon_muted), turn).mirror_in_rtl());
     let pill = row().h(16.0).min_w(16.0).px(4.0).center().radius(3.0).fill(p.layer2).child(text(count.to_string()).font(COUNT).color(p.muted));

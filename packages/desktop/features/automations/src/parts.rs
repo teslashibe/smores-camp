@@ -16,14 +16,14 @@ use session_view::focus::FocusExt as _;
 use super::AutomationsHost;
 use super::fold::{self, Fold};
 
-pub(super) const TITLE: TextStyle = TextStyle::new(15.0, 560.0).lh(20.0).tracking(-0.13);
-pub(super) const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
-pub(super) const BODY_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
-pub(super) const META: TextStyle = TextStyle::new(12.0, 440.0).lh(20.0);
-pub(super) const META_MED: TextStyle = TextStyle::new(12.0, 530.0).lh(20.0);
-pub(super) const CODE: TextStyle = TextStyle::new(12.0, 440.0).lh(20.0).mono();
-pub(super) const SHELL_CODE: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04).mono();
-pub(super) const TOKEN_CODE: TextStyle = TextStyle::new(11.5, 440.0).lh(16.0).mono();
+pub(super) const TITLE: TextStyle = TextStyle::new(15.0, 560.0).lh(20.0);
+pub(super) const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+pub(super) const BODY_MED: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
+pub(super) const META: TextStyle = TextStyle::new(12.0, 400.0).lh(20.0);
+pub(super) const META_MED: TextStyle = TextStyle::new(12.0, 500.0).lh(20.0);
+pub(super) const CODE: TextStyle = TextStyle::new(12.0, 400.0).lh(20.0).mono();
+pub(super) const SHELL_CODE: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0).mono();
+pub(super) const TOKEN_CODE: TextStyle = TextStyle::new(11.5, 400.0).lh(16.0).mono();
 
 pub(super) fn rule(p: &Pal) -> El {
     el().w_full().h(0.5).fill(p.border).a11y_hidden()

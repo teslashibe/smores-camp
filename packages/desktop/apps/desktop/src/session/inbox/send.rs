@@ -401,6 +401,8 @@ impl App {
             agent,
             model,
             secrets: attached_secrets.clone(),
+            // The session's permission rules: the composer's mode (`composer/permissions.rs`).
+            session_permissions: crate::session::composer::permissions::session_rules(self),
         };
         // The person's prompt goes out from this window, so its session's browser is this
         // window's (`packages/gui-plugins/src/browser/model.ts` `ready`).

@@ -78,7 +78,7 @@ fn reading_surface_focused(tx: &Tx) -> bool {
 /// Runs last in `keys::on_key`; true when the key went to the composer.
 pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.takes_stray_keys() {
-        return false;
+        return lead_to_setup(s, ev, tx);
     }
     if is_paste_key(ev, tx) {
         s.focus_for_stray_key(tx);
@@ -110,6 +110,31 @@ pub(crate) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     s.composer.key(ev, None);
     edited(s, tx);
     true
+}
+
+/// The landing page's composer once set-up was closed before it was finished takes no typing: a
+/// key that would start a prompt or paste into it opens set-up again instead, from any focus that
+/// is not a text field, under the same guards type-to-compose uses. Nothing typed is kept and
+/// nothing is sent.
+fn lead_to_setup(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let text = match &ev.key {
+        Key::Text(t) if !t.is_empty() && t != " " && !t.chars().any(char::is_control) => Some(t.as_str()),
+        _ => None,
+    };
+    let typed = text.is_some() && !(ev.mods.cmd || ev.mods.ctrl || ev.mods.logo);
+    // The same assistive-technology exception as `key`: printable keys stay on a reading surface.
+    let reading = cfg!(not(target_arch = "wasm32"))
+        && text.is_some_and(|t| t != "/")
+        && tx.assistive_technology()
+        && reading_surface_focused(tx);
+    let leads = crate::view::unfinished(s)
+        && ((typed && !reading) || is_paste_key(ev, tx))
+        && s.composer_unblocked()
+        && !s.other_editor_active();
+    if leads {
+        crate::view::reopen_setup(s, tx);
+    }
+    leads
 }
 
 /// Reads the system clipboard for a focused native composer keyboard paste (`#2502`).
@@ -350,9 +375,14 @@ impl App {
     /// An explicit mic click and the original editor's pending words only need
     /// the composer to be visible. Focus flags may still describe the previous frame.
     pub(crate) fn composer_uncovered(&self) -> bool {
+        self.composer_mounted() && self.composer_unblocked()
+    }
+
+    /// No modal, switcher, fork, jump list, menu, picker, popup or dialog sits over the page's
+    /// composer, wherever that composer is drawn.
+    fn composer_unblocked(&self) -> bool {
         let menus = self.kernel.slots.get(&crate::session_menu::MENUS);
-        self.composer_mounted()
-            && !modal_or_narrow_blocks_composer(self)
+        !modal_or_narrow_blocks_composer(self)
             && !self.kernel.slots.get(&crate::switcher::SWITCHER).is_open()
             && !self.kernel.slots.get(&crate::project_switcher::PROJECT_SWITCHER).is_open()
             && !self.kernel.slots.get(&crate::fork::FORK).is_open()
@@ -372,6 +402,7 @@ impl App {
             && !crate::deep_links::asking(self)
             && !self.question_shown()
             && !self.dock_shown()
+            && !crate::view::composer_seat_replaced(self)
     }
 
     /// Whether the active route renders the composer instead of a server/session cover panel or

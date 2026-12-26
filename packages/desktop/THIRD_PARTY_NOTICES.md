@@ -45,6 +45,22 @@ Standalone license files also ship alongside the font assets in `apps/desktop/as
 - **CommitMono** (`https://github.com/eigilnikolajsen/commit-mono`) — SIL Open Font License 1.1
   - `apps/desktop/assets/fonts/CommitMono-LICENSE.txt`
   - `Copyright (c) 2023 Eigil Nikolajsen (eigi0088@gmail.com)`
+- **Geist** (`https://github.com/vercel/geist-font`) — SIL Open Font License 1.1
+  - The Latin subset of the variable font, weights 100 to 900.
+  - `apps/desktop/assets/fonts/Geist-LICENSE.txt`
+  - `Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)`
+- **Geist Mono** (`https://github.com/vercel/geist-font`) — SIL Open Font License 1.1
+  - The Latin subset of the variable font, weights 100 to 900.
+  - `apps/desktop/assets/fonts/GeistMono-LICENSE.txt`
+  - `Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)`
+- **Funnel Display** (`https://github.com/Dicotype/Funnel`) — SIL Open Font License 1.1
+  - The Latin subset of the variable font, weights 300 to 800, with the family name `Funnel Display` restored in its name table.
+  - `apps/desktop/assets/fonts/FunnelDisplay-LICENSE.txt`
+  - `Copyright 2023 The Funnel Project Authors (https://github.com/Dicotype/Funnel)`
+- **IBM Plex Mono** (`https://github.com/IBM/plex`) — SIL Open Font License 1.1
+  - The Regular and Medium cuts, unmodified.
+  - `apps/desktop/assets/fonts/IBMPlexMono-LICENSE.txt`
+  - `Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"`
 
 ### Nerd Fonts Icon Set Licenses
 

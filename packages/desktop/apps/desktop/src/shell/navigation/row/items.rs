@@ -1,47 +1,31 @@
-//! What a session row draws from its session: the status mark, the project and the server's name.
+//! What a session row draws from its session: what it says at its end and the server's name.
 
 use std::borrow::Cow;
 
-use opencode_ui::palette::Pal;
-use rune::{El, TextStyle};
+use opencode_i18n::{plural, t};
+use rune::TextStyle;
 
 use super::super::view_model::{NavServer, SessionRow, Status};
 use crate::App;
 
-pub(super) const SUB_META: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+pub(super) const SUB_META: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
-/// The sidebar's status dots (`status_dot`), so switching layouts keeps them.
-pub(super) fn status_mark(p: &Pal, st: Status) -> Option<El> {
-    use session_view::style::{DOT, Dot, status_dot};
-    match st {
-        // `ActivityRing`'s 14 (`navigation/row.tsx`).
-        Status::Working => Some(session_view::style::activity_ring_sized(p, 14.0)),
-        Status::Approval | Status::Question => Some(status_dot(p, Dot::Attention, DOT)),
-        Status::Failed => Some(status_dot(p, Dot::Failed, DOT)),
-        Status::Unread => Some(status_dot(p, Dot::Unread, DOT)),
-        Status::Idle => None,
+/// What a single-line row says before its mark: a helper's state, how many of a session's
+/// helpers run, or otherwise its age, which a working session leaves to its ring.
+pub(super) fn end_label(sr: &SessionRow, age: Option<super::AgeBucket>) -> Option<String> {
+    if sr.depth > 0 {
+        return match sr.status {
+            Status::Working => None,
+            Status::Question => Some(t!("sidebar.inbox.status.input").to_owned()),
+            Status::Approval => Some(t!("sidebar.inbox.status.approval").to_owned()),
+            Status::Failed => Some(t!("sidebar.inbox.status.failed").to_owned()),
+            Status::Unread | Status::Idle => Some(t!("sidebar.inbox.status.done").to_owned()),
+        };
     }
-}
-
-pub(super) fn session_project<'a>(s: &'a App, sr: &SessionRow) -> Option<std::borrow::Cow<'a, opencode_kit::model::Project>> {
-    if sr.session.server != *crate::servers::runtime::active(s) {
-        return s
-            .checkout
-            .parked_project_for_dir(&sr.session.server, sr.session.project_id.as_deref(), &sr.session.directory)
-            .map(std::borrow::Cow::Owned);
+    if sr.session.running_children > 0 {
+        return Some(plural!("navigation.running", sr.session.running_children));
     }
-    if let Some(pid) = sr.session.project_id.as_deref().filter(|id| *id != "global")
-        && let Some(proj) = s.project(pid)
-    {
-        return Some(std::borrow::Cow::Borrowed(proj));
-    }
-    if let Some(si) = s.session_untracked(&sr.session.id) {
-        return s.project_for_session(si).map(std::borrow::Cow::Borrowed);
-    }
-    if let Some(si) = s.inbox_archived().iter().find(|a| a.id == sr.session.id) {
-        return s.project_for_session(si).map(std::borrow::Cow::Borrowed);
-    }
-    None
+    age.filter(|_| sr.status != Status::Working).map(super::AgeBucket::format)
 }
 
 /// Resolves a session's server display label from the collected `NavServer` list, falling back to

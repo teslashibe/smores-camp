@@ -10,12 +10,15 @@ pub mod extensions;
 pub mod general;
 pub mod go_usage;
 pub mod models;
+pub mod more;
 pub mod notifications;
+pub mod platforms;
 pub mod plugin_update;
 pub mod project;
 pub mod project_extensions;
 pub mod projects;
 pub mod providers;
+pub(crate) mod replace;
 pub mod roles;
 mod route;
 pub mod secrets;
@@ -80,6 +83,8 @@ pub struct State {
     pub projects: projects::State,
     pub worktrees: worktrees::State,
     pub servers: servers::State,
+    /// Preferences asking Settings' server again for its shells ([`general::poll`]).
+    pub shells: general::ShellAsk,
     /// The server the per-server pages show, and their Retry while it can't be reached.
     pub server: servers::Scope,
     /// Preferences' Timeline section.
@@ -88,6 +93,8 @@ pub struct State {
     pub project: project::State,
     /// Explicit save state machine for the server-backed Settings › Experimental › MCP Apps toggle.
     pub mcp_apps: experimental::McpAppsState,
+    /// Whether Experimental keeps the Developer section drawn for the visit.
+    pub developer: experimental::Developer,
 }
 
 impl State {
@@ -115,15 +122,15 @@ impl State {
     }
 }
 
-/// `.settings-tab-title`: 15 on 20 at 640.
-pub const TITLE: TextStyle = TextStyle::new(15.0, 640.0).lh(20.0);
-/// The page's description, on the base 24 line.
-pub const DESCRIPTION: TextStyle = TextStyle::new(13.0, 440.0).lh(24.0);
+/// `.oc-set-h`: a page's title, 20 on 28 at 500, in the 14 pt cut of the face as the boards draw it.
+pub const TITLE: TextStyle = TextStyle::new(20.0, 500.0).lh(28.0).variations("'opsz' 14");
+/// `.oc-set-d`: the page's description 4 under it, 13 on 20.
+pub const DESCRIPTION: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 /// `.settings-section-title` and a list's names: 13 on 16 at 530.
-pub const NAME: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
-pub const NAME_REGULAR: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-pub const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
-pub const LINE: TextStyle = TextStyle::new(13.0, 440.0).lh(24.0);
+pub const NAME: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+pub const NAME_REGULAR: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+pub const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+pub const LINE: TextStyle = TextStyle::new(13.0, 400.0).lh(24.0);
 
 /// Shows `page` (Desktop's `surface.select`): resets ephemeral page UI state and kicks off loads
 /// for pages that read from the server.
@@ -136,8 +143,9 @@ pub fn show_page(host: &mut dyn SettingsHost, page: Page) {
     } else {
         page
     };
-    if host.settings_pages().page == Page::Appearance {
-        appearance::commit_terminal_font_on_leave(host);
+    // setprefsfix: a Terminal font typed on Advanced and not yet applied is applied on leaving.
+    if host.settings_pages().page == Page::More {
+        more::commit_terminal_font_on_leave(host);
     }
     let was_confirm = matches!(host.settings_pages().accounts, providers::Accounts::Confirm(_));
     let _ = host.settings_pages_mut().accounts.step(providers::Event::Close);
@@ -172,6 +180,10 @@ pub fn show_page(host: &mut dyn SettingsHost, page: Page) {
         Page::Extensions => {
             extensions::load(host);
         }
+        Page::Experimental => {
+            let rewind = host.settings().record_glitches;
+            experimental::step_developer(host, experimental::DeveloperEvent::Shown { rewind });
+        }
         Page::Appearance => {
             let fields = appearance::Fields::from(host.settings());
             host.settings_pages_mut().fonts = fields;
@@ -179,9 +191,19 @@ pub fn show_page(host: &mut dyn SettingsHost, page: Page) {
             #[cfg(target_arch = "wasm32")]
             opencode_ui::themes::retry_load();
         }
+        // setprefsfix: Advanced's Terminal font field starts from the saved font.
+        Page::More => {
+            let fields = appearance::Fields::from(host.settings());
+            host.settings_pages_mut().fonts = fields;
+        }
         #[cfg(target_arch = "wasm32")]
         Page::About => about::request_brush_on_open(host.waker()),
         Page::Servers => servers::load(host),
+        // Preferences' Terminal shell reads the shells of Settings' server, as Server does.
+        Page::General => {
+            host.settings_pages_mut().shells = general::ShellAsk::Idle;
+            servers::load(host);
+        }
         Page::Worktrees => {
             host.settings_pages_mut().worktrees.filter = worktrees::Filter::All;
             worktrees::load(host);
@@ -253,7 +275,7 @@ pub fn header_with(p: &Pal, title: &str, description: &str, actions: Option<El>)
                 // `SettingsLayout` draws no description line for a page without one (a plugin's).
                 .children((!description.is_empty()).then(|| text(description.to_owned()).font(DESCRIPTION).color(p.muted).w_full().wrap())),
         )
-        .children(actions.map(|a| row().key("settings-tab-header-actions").h(20.0).gap(8.0).center_y().self_start().child(a)))
+        .children(actions.map(|a| row().key("settings-tab-header-actions").h(28.0).gap(8.0).center_y().self_start().child(a)))
 }
 
 /// [`header`] with an action centred on the title and description (`settings-tab-header--stacked`).
@@ -261,13 +283,14 @@ pub fn header_beside(p: &Pal, title: &str, description: &str, action: El) -> El 
     header(p, title, description).center_y().child(action)
 }
 
-/// `.settings-section`: its title over its content, 16 pt apart.
+/// A section: its title 8 above its content, 13 on 20 at 500, in the muted text colour in the flat look.
 pub fn section(p: &Pal, key: &str, title: Option<&str>, content: El) -> El {
+    let ink = if p.look.is_some() { p.muted } else { p.text };
     col()
         .key(key.to_owned())
         .w_full()
-        .gap(16.0)
-        .children(title.map(|t| text(t.to_owned()).role("heading").level(2).font(NAME).color(p.text)))
+        .gap(8.0)
+        .children(title.map(|t| text(t.to_owned()).role("heading").level(2).font(opencode_ui::kit_look::UI_MEDIUM).color(ink)))
         .child(content)
 }
 
@@ -292,34 +315,29 @@ pub fn catalog_with(p: &Pal, key: &str, rows: Vec<El>, rules: bool) -> El {
     list
 }
 
-/// A page: its sticky header over its body (`.settings-panel`, 4 pt in for the cards' rings).
-pub fn page(p: &Pal, key: &str, header: El, body: El) -> El {
-    page_with(p, key, header, body, false)
-}
-
-/// [`page`]; `sectioned` gives the body Desktop's `settings-tab-body--sectioned` 32 pt top.
+/// A page (`.oc-set-page`): its sticky header 40 from the top, its body's parts 16 under it and
+/// apart. The boards space a sectioned body as any other, so there is one frame.
 #[inline(never)]
-pub fn page_with(p: &Pal, key: &str, header: El, body: El, sectioned: bool) -> El {
+pub fn page(p: &Pal, key: &str, header: El, body: El) -> El {
     let fade = el()
         .key("settings-tab-header-fade")
-        .pin(Some(0.0), None, Some(0.0), Some(-24.0))
-        .h(24.0)
+        .pin(Some(0.0), None, Some(0.0), Some(-16.0))
+        .h(16.0)
         .gradient(p.bg_base, p.bg_base.alpha(0.0));
     col()
         .key(key.to_owned())
         .w_full()
-        .px(4.0)
         .child(
             col()
                 .key("settings-tab-header-band")
                 .w_full()
-                .pt(if crate::compact() { 12.0 } else { 48.0 })
+                .pt(if crate::compact() { 12.0 } else { 40.0 })
                 .fill(p.bg_base)
                 .sticky_top(0.0)
                 .child(header)
                 .child(fade),
         )
-        .child(col().key(format!("{key}-body")).w_full().gap(32.0).pt(if sectioned { 32.0 } else { 24.0 }).pb(80.0).child(body))
+        .child(col().key(format!("{key}-body")).w_full().gap(16.0).pt(16.0).pb(40.0).child(body))
 }
 
 type SelectPick = std::rc::Rc<dyn Fn(&mut dyn SettingsHost, &str, &mut Tx)>;
@@ -331,6 +349,8 @@ struct SelectSpec<'a> {
     current: &'a str,
     pick: SelectPick,
     highlight: Option<fn(&mut dyn SettingsHost, &str)>,
+    /// As wide as its longest choice, as the boards' selects are, not its current one.
+    widest: bool,
 }
 
 #[inline(never)]
@@ -339,9 +359,14 @@ fn enable_all_options(options: Vec<(String, String)>) -> Vec<(String, String, bo
 }
 
 #[inline(never)]
-fn select_trigger_face(p: &Pal, key: &str, label: &str, options: &[(String, String, bool)], current: &str, open: bool) -> El {
+fn select_trigger_face(p: &Pal, key: &str, label: &str, options: &[(String, String, bool)], current: &str, open: bool, widest: bool) -> El {
     let shown = options.iter().find(|(id, _, _)| id == current).map_or_else(String::new, |(_, l, _)| l.clone());
-    Select::new(key.to_owned(), &[shown.as_str()]).current(Some(&shown)).label(label.to_owned()).open(open).trigger(&kit(p))
+    let select = Select::new(key.to_owned(), &[shown.as_str()]).current(Some(&shown)).label(label.to_owned()).open(open);
+    // setprefs: the room the longest choice needs (up to a font field's 240), after the current one.
+    let width = |words: &str| rune::text::measure(words, &[], opencode_ui::kit_look::UI_MEDIUM, None).0;
+    let room = if widest { options.iter().map(|(_, l, _)| width(l)).fold(0.0, f32::max).min(240.0) - width(&shown) } else { 0.0 };
+    let select = if room > 0.5 { select.trailing(el().w(0.0).ml(room - 6.0)) } else { select };
+    opencode_ui::kit_look::select_trigger(select, &kit(p))
 }
 
 /// Desktop's `Select` in a settings row.
@@ -367,20 +392,12 @@ pub fn select_some<H: SettingsHost + PopupHost + 'static>(
     current: &str,
     pick: fn(&mut dyn SettingsHost, &str, &mut Tx),
 ) -> El {
-    select_with_highlight(s, p, SelectSpec { key, label, options, current, pick: std::rc::Rc::new(pick), highlight: None })
+    select_with_highlight(s, p, SelectSpec { key, label, options, current, pick: std::rc::Rc::new(pick), highlight: None, widest: false })
 }
 
-/// [`select`] with a capturing callback (e.g. bound to a specific server key).
-pub(crate) fn select_cb<H: SettingsHost + PopupHost + 'static>(
-    s: &H,
-    p: &Pal,
-    key: &str,
-    label: &str,
-    options: Vec<(String, String)>,
-    current: &str,
-    pick: impl Fn(&mut dyn SettingsHost, &str, &mut Tx) + Clone + 'static,
-) -> El {
-    select_with_highlight(s, p, SelectSpec { key, label, options: enable_all_options(options), current, pick: std::rc::Rc::new(pick), highlight: None })
+/// setprefs: [`select`] as wide as its longest choice.
+pub(crate) fn select_wide<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, key: &str, label: &str, options: Vec<(String, String)>, current: &str, pick: fn(&mut dyn SettingsHost, &str, &mut Tx)) -> El {
+    select_with_highlight(s, p, SelectSpec { key, label, options: enable_all_options(options), current, pick: std::rc::Rc::new(pick), highlight: None, widest: true })
 }
 
 pub(crate) fn select_choice<H: SettingsHost + PopupHost + 'static>(
@@ -402,6 +419,7 @@ pub(crate) fn select_choice<H: SettingsHost + PopupHost + 'static>(
             current: ch.current(s),
             pick: std::rc::Rc::new(move |host, id, tx| write.apply(host, id, tx)),
             highlight: ch.preview,
+            widest: true,
         },
     )
 }
@@ -415,7 +433,7 @@ fn build_select_menu(label: &str, options: &[(String, String, bool)], current: &
 fn select_with_highlight<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, spec: SelectSpec<'_>) -> El {
     let anchor = format!("{}-trigger", spec.key);
     let open = s.popup().open_at(&anchor);
-    let trigger = select_trigger_face(p, spec.key, spec.label, &spec.options, spec.current, open);
+    let trigger = select_trigger_face(p, spec.key, spec.label, &spec.options, spec.current, open, spec.widest);
     let (label, options, current, pick, highlight, anchor_key) =
         (spec.label.to_owned(), spec.options, spec.current.to_owned(), spec.pick, spec.highlight, anchor.clone());
     trigger.menu_button(anchor_key, move |s: &mut H, tx: &mut Tx| {
@@ -489,27 +507,22 @@ pub(crate) fn filter_clear_face(p: &Pal, inset_right: bool) -> El {
 
 #[inline(never)]
 fn filter_input_face(p: &Pal, key: &str, placeholder: &str, edit: &TextEdit) -> El {
-    opencode_ui::style::field(edit, NAME_REGULAR).key(format!("{key}-input")).single_line().grow(1.0).shrink().min_w(0.0)
+    opencode_ui::style::field(edit, BODY).key(format!("{key}-input")).single_line().grow(1.0).shrink().min_w(0.0)
         .color(p.text).placeholder(placeholder.to_owned(), p.faint).caret(p.text, p.selection)
         .selection_style(p.field_selection).label(placeholder.to_owned())
 }
 
 #[inline(never)]
-pub(crate) fn filter_box(p: &Pal, key: &str, focused: bool, typed: bool, input: El, clear: Option<El>, trailing: Option<El>) -> El {
-    let (pr, gap) = if trailing.is_some() { (6.0, 6.0) } else { (8.0, 8.0) };
-    let mut box_el = row().key(key.to_owned()).w_full().h(36.0).pr(pr).gap(gap).center_y().radius(6.0)
-        .fill(if focused || typed { p.layer2 } else { p.search_bg }).hover(p.layer2)
-        .child(el().pl(16.0).child(icon(&ic::MAGNIFYING_GLASS, 16.0).color(p.icon_muted)))
-        .child(input).children(clear).children(trailing);
-    if focused {
-        box_el = box_el.box_shadow(rune::Shadow { spread: 1.0, color: p.v2.border_focus, inset: true, ..rune::Shadow::default() });
-    }
-    el().w_full().px(1.0).child(box_el)
+pub(crate) fn filter_box(p: &Pal, key: &str, focused: bool, input: El, clear: Option<El>, trailing: Option<El>) -> El {
+    // `.oc-search`: 32 tall, a 1 pt `border-base` edge on `bg-base`, its glass 10 in and its words 10 past it.
+    row().key(key.to_owned()).w_full().h(32.0).pl(11.0).pr(if trailing.is_some() { 6.0 } else { 9.0 }).gap(10.0).center_y().radius(6.0)
+        .fill(p.bg_base).border(1.0, if focused { p.v2.border_focus } else { p.border })
+        .child(icon(&ic::MAGNIFYING_GLASS, 16.0).color(p.icon_muted))
+        .child(input).children(clear).children(trailing)
 }
 
-/// `.settings-tab-search.settings-filter-search` (`SettingsSearchField`, `settings.css:2092-2120`,
-/// `text-input.css:101-175`): 1 pt side inset, 36 pt tall, `layer-02` at 60%, glass 16 pt in,
-/// 1 pt focus border, clear button once typed, Escape clears then blurs (`search-field.tsx:66-86`).
+/// A page's own search field (`.oc-search`, as the rail's): 32 pt tall with a 1 pt edge, glass 10
+/// in, the focus colour on its edge, clear button once typed, Escape clears then blurs.
 #[inline(never)]
 pub fn filter_field<H: SettingsHost + 'static>(p: &Pal, key: &str, placeholder: &str, edit: &TextEdit, field: fn(&mut State) -> &mut TextEdit) -> El {
     filter_field_with::<H>(p, key, placeholder, edit, field, None)
@@ -517,17 +530,18 @@ pub fn filter_field<H: SettingsHost + 'static>(p: &Pal, key: &str, placeholder: 
 
 #[inline(never)]
 pub(crate) fn filter_field_with<H: SettingsHost + 'static>(p: &Pal, key: &str, placeholder: &str, edit: &TextEdit, field: fn(&mut State) -> &mut TextEdit, trailing: Option<El>) -> El {
-    let typed = !edit.text.is_empty();
-    let clear = typed.then(|| filter_clear_face(p, trailing.is_none()).on_press(move |s: &mut H, tx: &mut Tx| clear_filter_field(s, field, tx)));
+    let clear = (!edit.text.is_empty()).then(|| filter_clear_face(p, trailing.is_none()).on_press(move |s: &mut H, tx: &mut Tx| clear_filter_field(s, field, tx)));
     let input = filter_input_face(p, key, placeholder, edit)
         .on_edit(move |s: &mut H| field(s.settings_pages_mut()))
         .on_input_change(|_: &mut H, tx: &mut Tx| tx.instant())
         .on_input_key(move |s: &mut H, ev, tx| filter_field_escape(s, field, ev, tx))
         .on_focus_change(|s: &mut H, focused, tx| { if focused { shortcuts::cancel_on_input_focus(s, tx); } });
-    filter_box(p, key, edit.focused, typed, input, clear, trailing)
+    filter_box(p, key, edit.focused, input, clear, trailing)
 }
 
-/// `TextInput appearance="base"` at 220 pt, in its own font, as Appearance's font rows have it.
+/// `.oc-field` at 240 pt, in its own font, as Appearance's font rows have it. `commit` runs on
+/// Enter and when the field loses focus (Advanced's Terminal font).
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub fn text_field<H: SettingsHost + 'static>(
     p: &Pal,
@@ -538,55 +552,22 @@ pub fn text_field<H: SettingsHost + 'static>(
     style: TextStyle,
     field: fn(&mut State) -> &mut TextEdit,
     change: fn(&mut dyn SettingsHost, &mut Tx),
-) -> El {
-    text_field_inner::<H>(p, key, label, placeholder, edit, style, field, change, None)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn text_field_with_commit<H: SettingsHost + 'static>(
-    p: &Pal,
-    key: &str,
-    label: &str,
-    placeholder: &str,
-    edit: &TextEdit,
-    style: TextStyle,
-    field: fn(&mut State) -> &mut TextEdit,
-    change: fn(&mut dyn SettingsHost, &mut Tx),
-    commit: fn(&mut dyn SettingsHost, &mut Tx),
-) -> El {
-    text_field_inner::<H>(p, key, label, placeholder, edit, style, field, change, Some(commit))
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn text_field_inner<H: SettingsHost + 'static>(
-    p: &Pal,
-    key: &str,
-    label: &str,
-    placeholder: &str,
-    edit: &TextEdit,
-    style: TextStyle,
-    field: fn(&mut State) -> &mut TextEdit,
-    change: fn(&mut dyn SettingsHost, &mut Tx),
     commit: Option<fn(&mut dyn SettingsHost, &mut Tx)>,
 ) -> El {
+    let field_kit = opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Field);
     let input = TextInput::new(edit)
         .placeholder(placeholder.to_owned())
         .label(label.to_owned())
-        .width(if crate::rows_wrap() { None } else { Some(220.0) })
-        .text_style(style)
-        .height(28.0)
+        .width(if crate::rows_wrap() { None } else { Some(240.0) })
+        .text_style(style.lh(20.0))
         .selection_style(p.field_selection)
         .on_edit(move |s: &mut H| field(s.settings_pages_mut()))
         .on_change(move |s: &mut H, tx: &mut Tx| change(s, tx));
     let built = match commit {
-        Some(commit) => input
-            .on_submit(move |s: &mut H, tx: &mut Tx| commit(s, tx))
-            .on_blur(move |s: &mut H, tx: &mut Tx| commit(s, tx))
-            .build(&kit(p)),
-        None => input.build(&kit(p)),
+        Some(commit) => input.on_submit(move |s: &mut H, tx: &mut Tx| commit(s, tx)).on_blur(move |s: &mut H, tx: &mut Tx| commit(s, tx)).build(&field_kit),
+        None => input.build(&field_kit),
     };
-    built.key(key.to_owned())
+    opencode_ui::kit_look::field_edge(p, built, false).key(key.to_owned())
 }
 
 type GhostPress = Box<dyn Fn(&mut dyn SettingsHost, &mut Tx)>;
@@ -708,12 +689,13 @@ pub(crate) fn resolved_page(s: &dyn SettingsHost) -> Page {
 /// Whether `page` embeds plugin-contributed surfaces whose internal revisions live outside
 /// `SettingsHost`'s tracked cells (`General`, `Servers`, `Extensions`, `Plugin`).
 pub(crate) fn page_uses_plugin_surfaces(page: &Page) -> bool {
-    matches!(page, Page::General | Page::Servers | Page::Extensions | Page::Plugin(_))
+    matches!(page, Page::General | Page::More | Page::Servers | Page::Extensions | Page::Plugin(_))
 }
 
 #[inline(never)]
 fn unavailable_page_meta(s: &dyn SettingsHost, page: &Page) -> Option<(&'static str, &'static str, &'static str)> {
-    if !page.per_server() || servers::inventory::selected(s).availability.pages_connection().is_some() {
+    // A plugin's own platforms show whatever the server's state.
+    if !page.per_server() || servers::inventory::selected(s).availability.pages_connection().is_some() || (*page == Page::Providers && s.has_platform_rows()) {
         return None;
     }
     Some(match page {
@@ -721,7 +703,7 @@ fn unavailable_page_meta(s: &dyn SettingsHost, page: &Page) -> Option<(&'static 
         Page::Models => ("settings-models-page", t!("settings.models.title"), t!("settings.models.description")),
         Page::Roles => ("settings-roles-page", t!("settings.roles.title"), t!("settings.roles.description")),
         Page::Secrets => ("settings-secrets-page", t!("settings.secrets.title"), t!("settings.secrets.description")),
-        Page::Extensions => ("settings-extensions-page", t!("settings.tab.extensions"), t!("settings.extensions.description")),
+        Page::Extensions => ("settings-extensions-page", t!("settings.tab.extensions"), extensions::description()),
         Page::Worktrees => ("settings-workspaces-page", t!("settings.tab.workspaces"), t!("settings.workspaces.description")),
         _ => ("settings-projects-page", t!("settings.projects.title"), t!("settings.projects.description")),
     })
@@ -749,6 +731,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         Page::Servers => servers::view(s, p),
         Page::Experimental => experimental::view(s, p),
         Page::About => about::view(s, p),
+        Page::More => more::view(s, p),
         Page::Plugin(id) => plugin_page(s, p, id),
         Page::Project(dir, tab) => project::view(s, p, dir, *tab),
     }
@@ -757,7 +740,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
 /// A plugin's own page: its title, description, optional header actions, and body.
 fn plugin_page(s: &dyn SettingsHost, p: &Pal, id: &str) -> El {
     let (title, description, body, actions) = s.plugin_page_view(p, id).unwrap_or_else(|| (id.to_owned(), String::new(), el(), None));
-    page_with(p, &format!("settings-{}-page", id.rsplit('.').next().unwrap_or(id)), header_with(p, &title, &description, actions), body, true)
+    page(p, &format!("settings-{}-page", id.rsplit('.').next().unwrap_or(id)), header_with(p, &title, &description, actions), body)
 }
 
 /// `row` with the settings search's highlight behind it once a result revealed `target`.
@@ -765,17 +748,27 @@ pub fn revealable(s: &dyn SettingsHost, p: &Pal, target: &str, inset: f32, row: 
     revealed(p, crate::search::reveal_of(s, target), inset, row)
 }
 
-/// [`revealable`] given the search's highlight on the row (`None` when it has none).
+/// The most the search's highlight runs past its row: the card's own padding less its edge, so
+/// the highlight ends inside the card.
+const REVEAL_INSET: f32 = 16.0;
+
+/// [`revealable`] given the search's highlight on the row (`None` when it has none). The row's
+/// box widens `inset` into its parent's padding and holds the highlight whole, so nothing stands
+/// past a parent; the row itself keeps its place and width.
 pub fn revealed(p: &Pal, lit: Option<bool>, inset: f32, row: El) -> El {
     let fade = rune::Curve::tween(1.8, rune::Easing::cubic(0.0, 0.0, 0.58, 1.0));
+    let inset = inset.min(REVEAL_INSET);
     let mark = el()
         .key("search-reveal")
-        .pin(Some(-inset), Some(0.0), Some(-inset), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .radius(6.0)
         .fill(p.layer3)
         .opacity(if lit == Some(true) { 1.0 } else { 0.0 })
         .opacity_motion(if lit == Some(true) { rune::Anim::INSTANT } else { fade.into() });
-    col().w_full().child(mark).child(row)
+    if inset <= 0.0 {
+        return col().w_full().child(mark).child(row);
+    }
+    col().mx(-inset).px(inset).child(mark).child(row)
 }
 
 /// Rows keyed by their search target, each able to show the search's highlight.

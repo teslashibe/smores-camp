@@ -4,7 +4,7 @@
   "action.checking": "Ստուգում…",
   "action.downloading": "Ներբեռնվում է…",
   "action.installRestart": "Տեղադրել և վերագործարկել",
-  "action.download": "Ներբեռնել OpenCode-ը",
+  "action.download": "Ներբեռնել Camp-ը",
   "action.installing": "Տեղադրվում է…",
   "toast.installed.description": "{{version}} տարբերակը տեղադրված է։ Երբ հաջորդ անգամ բացեք OpenCode-ը, կգործարկվի այս տարբերակը։",
   "toast.latest.title": "Դուք արդի եք",

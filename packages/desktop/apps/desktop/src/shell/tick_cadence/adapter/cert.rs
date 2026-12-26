@@ -230,7 +230,8 @@ pub(super) fn sync_preamble(
     // Raw snapshots: a timer/worker wake alone must not invalidate every clock reader.
     *s.clock = now;
     let hkey = HistoryKey {
-        route_ver: Tracked::version(&s.route),
+        // A plugin's page is part of where the window is.
+        route_ver: Tracked::version(&s.route).wrapping_add(crate::plugin_host::ui::pages::version(s)),
         settings_open: s.settings_open(),
         settings_pages_ver: s
             .kernel

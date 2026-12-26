@@ -18,6 +18,8 @@ pub mod motion;
 pub mod nav;
 mod pin;
 mod slide;
+pub mod tip;
+pub mod board;
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -73,10 +75,10 @@ pub const SEARCH_H: f32 = 28.0;
 pub const SLOT: f32 = 16.0;
 
 /// A group's title: Desktop's list header, 12 pt on 18, faint.
-pub const HEADER: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0);
+pub const HEADER: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
 /// A shortcut at a row's end: Desktop's `menu-v2` shortcut, 11 pt at 530, faint.
-pub const HINT: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0);
-const BADGE: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0);
+pub const HINT: TextStyle = TextStyle::new(11.0, 500.0).lh(11.0);
+const BADGE: TextStyle = TextStyle::new(11.0, 500.0).lh(11.0);
 
 impl Look {
     /// From a row's highlight edge to its label.
@@ -465,7 +467,7 @@ fn group_header_inner(p: &Pal, look: Look, key: String, label: &str, top: f32) -
 
 /// `composer-suggestions` inherits the page's 13/24 regular face with normal letter spacing.
 /// The compact menu label (13/16 with negative tracking) pulls long descriptions to the left.
-const COMPOSER_WORDS: TextStyle = TextStyle::new(13.0, 440.0).lh(24.0);
+const COMPOSER_WORDS: TextStyle = TextStyle::new(13.0, 400.0).lh(24.0);
 /// Desktop's composer suggestions (`composer/editor/editor.tsx:72-82`): 28 pt rows in 6 pt of
 /// padding, at most 320 pt tall less some of the timeline kept in view.
 const COMPOSER_ROW_H: f32 = 28.0;

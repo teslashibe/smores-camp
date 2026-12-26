@@ -28,8 +28,8 @@ pub fn fit(width: f32, zoom: f32, page_width: f64) -> f32 {
     ((width - SCROLLBAR - gutter(width) * 2.0).max(0.0) / page_width.max(1.0) as f32) * zoom
 }
 
-const NOTE: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const BADGE: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const NOTE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const BADGE: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 /// The words a view shows, in the plugin's language.
 #[derive(Clone, Default)]

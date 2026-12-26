@@ -567,7 +567,8 @@ impl PluginDormancyHost for App {
     fn active_settings_page(&self) -> Option<SettingsPage<'_>> {
         let page = &self.kernel.slots.try_untracked(&crate::settings::SETTINGS_PAGES)?.page;
         Some(match page {
-            Page::General => SettingsPage::General,
+            // setprefsfix: Advanced draws the sections plugins put on Preferences (`general`).
+            Page::General | Page::More => SettingsPage::General,
             Page::Extensions => SettingsPage::Extensions,
             Page::Shortcuts => SettingsPage::Shortcuts,
             Page::Servers => SettingsPage::Servers,

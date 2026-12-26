@@ -1,13 +1,10 @@
-//! What the popovers and palettes share: the list popover, the highlight that follows a query,
+//! What the popovers and palettes share: the search field, the highlight that follows a query,
 //! arrow-key stepping, and the server's `{ data: [..] }` lists.
 
 use opencode_kit::model::SessionInfo;
 use opencode_search::query::upsert_latest;
 use opencode_ui::palette::Pal;
-use opencode_ui::popover::{
-    ComposerPopupRowRef, ComposerPopupSpec, ComposerPopupStyle, composer_popup_with,
-    composer_search_row, composer_search_shell,
-};
+use opencode_ui::popover::{composer_search_row, composer_search_shell};
 use rune::{El, TextEdit, Tx};
 
 use crate::MentionsHost;
@@ -30,59 +27,4 @@ pub fn suggest_search<H: MentionsHost + 'static>(p: &Pal, edit: &TextEdit, label
 /// Merges `incoming` sessions into `into` in place, replacing matching ids.
 pub fn upsert_sessions(into: &mut Vec<SessionInfo>, incoming: Vec<SessionInfo>) {
     upsert_latest(into, incoming, |s| s.id.clone(), |s| s.updated);
-}
-
-/// One popover's keys and wording.
-pub struct Spec {
-    /// The popover's key; its list and scroll are `<key>-list` and `<key>-scroll`.
-    pub key: &'static str,
-    pub label: &'static str,
-    pub empty: &'static str,
-    pub width: f32,
-    /// The timeline's height above the composer, which the popover leaves some of in view;
-    /// none where there is no timeline (a new session).
-    pub boundary: Option<f32>,
-    /// The commands menu's own search field, over its rows and scrolling with them.
-    pub search: Option<El>,
-    /// Optional leading section header and divider after the first `count` rows (used for the
-    /// `Attached` section in the `@` mentions popover, `opencode#68157`).
-    pub section: Option<(String, usize)>,
-}
-
-/// The popover over the composer via [`composer_popup_with`]: evaluates `row` only for active rows
-/// and rows inside the active viewport window, focusing the composer on pick when auto-focus
-/// applies.
-pub(crate) fn popup_with<'a, H: MentionsHost + 'static>(
-    p: &Pal,
-    spec: Spec,
-    count: usize,
-    is_active: impl Fn(usize) -> bool,
-    row: impl FnMut(usize) -> ComposerPopupRowRef<'a>,
-    hover: impl Fn(&mut H, &str, &mut Tx) + 'static,
-    pick: impl Fn(&mut H, &str, &mut Tx) + 'static,
-) -> El {
-    let spec = ComposerPopupSpec {
-        key: spec.key,
-        label: spec.label,
-        empty: spec.empty,
-        width: spec.width,
-        boundary: spec.boundary,
-        search: spec.search,
-        section: spec.section,
-        style: ComposerPopupStyle::ComposerRaised,
-    };
-    composer_popup_with(
-        p,
-        spec,
-        count,
-        is_active,
-        row,
-        hover,
-        move |s: &mut H, id: &str, tx: &mut Tx| {
-            if s.auto_focus_composer(tx) {
-                s.composer_mut().focused = true;
-            }
-            pick(s, id, tx);
-        },
-    )
 }

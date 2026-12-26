@@ -171,7 +171,7 @@ fn read_property(head: &str, rest: &[&str]) -> Option<Property> {
 /// `[data-slot="artifact-properties"]`'s 13 px text on 20 px lines (`artifact-view.css:257-287`).
 const PROP: TextStyle = UI.lh(20.0);
 /// `dd[data-code]`: a nested map or list in the monospace font at 12 px.
-const PROP_CODE: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(20.0);
+const PROP_CODE: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(20.0);
 /// The keys' column at its widest.
 const KEY_MAX: f32 = 240.0;
 

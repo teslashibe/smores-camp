@@ -58,9 +58,9 @@ const DASH_H: f32 = 4.0;
 const BAR_H: f32 = DASH_H + 4.0; // 8px
 const POPOVER_MIN_W: f32 = 288.0;
 
-const TRIGGER_TEXT: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).features("\"tnum\", \"lnum\"");
-const RESET_TEXT: TextStyle = TextStyle::new(11.0, 530.0).lh(16.0).tracking(0.05);
-const PERCENT_TEXT: TextStyle = TextStyle::new(11.0, 530.0).lh(11.0).features("\"tnum\", \"lnum\"");
+const TRIGGER_TEXT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features("\"tnum\", \"lnum\"");
+const RESET_TEXT: TextStyle = TextStyle::new(11.0, 500.0).lh(16.0);
+const PERCENT_TEXT: TextStyle = TextStyle::new(11.0, 500.0).lh(11.0).features("\"tnum\", \"lnum\"");
 
 struct WireGoWindow(Option<GoWindow>);
 

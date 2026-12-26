@@ -73,13 +73,15 @@ pub const MAX_TERMINAL_WORKSPACES: usize = 20;
 /// Default workspace key used by Storybook terminal stages.
 pub const STORY_WORKSPACE_KEY: &str = "story\0/workspace/lumen";
 
-/// Tab title style matching Desktop's tabular panel strip (`tabs.css:313`).
-pub const TAB_UI: TextStyle = opencode_ui::style::UI.features("\"tnum\"");
+/// The design's tab label (`.oc-tab`): 13, medium, on a 20 point line. review: the side pane's
+/// strip measures a terminal tab in this style (`features/panels` `strip/widths.rs` `TAB_UI`).
+pub const TAB_UI: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 
 pub const TERM_FONT: Knob = Knob::choice(
     "Terminal font",
     &["Commit Mono", "IBM Plex Mono", "SF Mono", "OpenMono"],
-    3,
+    // The design's terminal face (`.oc-term`), as Settings › Appearance defaults to.
+    1,
 )
 .about("Monospace font family in the terminal")
 .hints(&[
@@ -89,7 +91,8 @@ pub const TERM_FONT: Knob = Knob::choice(
     "Desktop's bundled OpenMono with Nerd Fonts icons",
 ]);
 
-pub const TERM_SIZE: Knob = Knob::new("Font size", 11.0, 18.0, 14.0)
+/// The design's terminal text is 13 (`.oc-term`).
+pub const TERM_SIZE: Knob = Knob::new("Font size", 11.0, 18.0, 13.0)
     .step(0.5)
     .about("Terminal font size in points");
 

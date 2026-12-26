@@ -20,7 +20,7 @@ use rune::{Align, Color, Cursor, Drag, DragHandler, El, Phase, PointerButton, Tx
 use rune_kit::Switch;
 use rune_theme_opencode::icons as ic;
 use serde_json::{Value, json};
-use opencode_ui::palette::{Pal, kit};
+use opencode_ui::palette::Pal;
 use opencode_kit::model::Model;
 
 use super::{NAME, NAME_REGULAR, catalog, filter_field, header_with, page, tab_no_results};
@@ -763,9 +763,9 @@ fn build_model_row<H: SettingsHost + 'static>(p: &Pal, m: &Model, shown: bool) -
     // Rune delivers the drag to the innermost press target. Cover the switch itself as
     // well as its row, like the delegated pointerdown in packages/app/src/providers/models/paint.ts.
     let drag = DragHandler::new(move |s: &mut H, d, tx| paint_model_drag(s, &drag_key, shown, d, tx));
-    let switch = Switch::new(shown).web().label(m.name.to_string()).hide_label()
+    let switch = Switch::new(shown).label(m.name.to_string()).hide_label()
         .on_toggle_tx(move |s: &mut H, tx: &mut Tx| toggle_model_visibility(s, &key, !shown, tx))
-        .build(&kit(p))
+        .build(&opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Switch))
         .on_drag_handler(drag.clone());
     model_row_frame(p, &m.name, switch)
         .on_layout_tx(move |s: &mut H, rect, tx: &mut Tx| record_model_rect(s, &layout_key, rect, tx))

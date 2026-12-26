@@ -163,10 +163,10 @@ fn seed_free_group_catalog(s: &mut App) {
             Integration { id: "anthropic".into(), name: "Anthropic".into(), ..Default::default() },
         ],
         vec![
-            ProviderInfo { id: "opencode-go".into(), name: "NVIDIA / OpenCode Go".into(), integration: Some("opencode".into()) },
-            ProviderInfo { id: "opencode".into(), name: "NVIDIA / OpenCode".into(), integration: Some("opencode".into()) },
-            ProviderInfo { id: "anthropic".into(), name: "Anthropic".into(), integration: Some("anthropic".into()) },
-            ProviderInfo { id: "console-google".into(), name: "NVIDIA / Google".into(), integration: Some("opencode".into()) },
+            ProviderInfo { id: "opencode-go".into(), name: "NVIDIA / OpenCode Go".into(), integration: Some("opencode".into()), wants_key: false },
+            ProviderInfo { id: "opencode".into(), name: "NVIDIA / OpenCode".into(), integration: Some("opencode".into()), wants_key: false },
+            ProviderInfo { id: "anthropic".into(), name: "Anthropic".into(), integration: Some("anthropic".into()), wants_key: false },
+            ProviderInfo { id: "console-google".into(), name: "NVIDIA / Google".into(), integration: Some("opencode".into()), wants_key: false },
         ],
     );
 }

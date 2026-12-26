@@ -92,7 +92,7 @@ pub(super) fn search_field<S: PopupHost + 'static>(s: &S, p: &Pal, placeholder: 
 }
 
 /// The search field's text: 13/440, the compact line height.
-const INPUT: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const INPUT: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 /// [`super::open_with_field`]'s field: Desktop's bare `TextInput` in the group menu
 /// (`pinned-group-name`: 28 tall, transparent, no shadow and no ring, the full width), its lead

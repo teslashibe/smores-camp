@@ -11,8 +11,8 @@ use super::{OUTLINE_QUOTE, QuoteHost, add, comment};
 const SHORT_LINES: f32 = 3.0;
 const GAP: f32 = 8.0;
 
-const BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
-const TOO_LONG: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
+const TOO_LONG: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 struct ToolbarMeasure {
     origin: [f32; 2],

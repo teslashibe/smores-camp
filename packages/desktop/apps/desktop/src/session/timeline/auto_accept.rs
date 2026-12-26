@@ -18,7 +18,7 @@ fn active_scope_str(s: &App) -> &str {
 
 impl AutoAcceptHost for App {
     fn auto_accept_default(&self) -> bool {
-        self.settings.auto_accept
+        crate::session::composer::permissions::stored_mode(self) == crate::session::composer::permissions::PermissionMode::FullAccess
     }
 
     fn project_auto_accept(&self, scope: &str, project_id: &str) -> Option<bool> {
@@ -26,7 +26,8 @@ impl AutoAcceptHost for App {
     }
 
     fn set_auto_accept_default(&mut self, on: bool) {
-        self.change_settings(|s| s.auto_accept = on);
+        use crate::session::composer::permissions::{PermissionMode, store_mode};
+        store_mode(self, if on { PermissionMode::FullAccess } else { PermissionMode::AskFirst });
     }
 
     fn set_project_auto_accept_override(&mut self, scope: &str, project_id: &str, on: Option<bool>) {

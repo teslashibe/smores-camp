@@ -573,11 +573,11 @@ impl Server {
     }
 
     /// Desktop's `applySelection`: a prompt that runs now (a steer, or any prompt to an idle
-    /// session) switches the session's agent, then its model, before it's admitted. A queued one
-    /// mustn't reconfigure the turn it waits behind, so it only records its choice.
+    /// session) switches the session's agent, then its model, and adds its `session_permissions`
+    /// before admission. Queued prompts apply their permissions without switching agent or model.
     pub(crate) async fn apply_choice(&self, session: &str, prompt: &Prompt) -> Result<(), WireError> {
         if prompt.delivery == Some(Delivery::Queue) {
-            return Ok(());
+            return self.apply_session_permissions(session, prompt).await;
         }
         if let Some(agent) = &prompt.agent {
             self.switch_agent(session, agent).await?;
@@ -585,7 +585,7 @@ impl Server {
         if let Some(m) = &prompt.model {
             self.switch_model(session, m).await?;
         }
-        Ok(())
+        self.apply_session_permissions(session, prompt).await
     }
 
     /// `session.switchAgent`: `{"agent": …}`.
@@ -639,10 +639,11 @@ impl Server {
         self.create(serde_json::json!({ "location": { "directory": directory } })).await
     }
 
-    /// `create_session` under `id`, running `agent` and `model` from the start (Desktop's
-    /// `session.create` from the new-session page), so its first prompt needs no switches.
-    pub async fn create_session_as(&self, id: &str, directory: &str, agent: Option<&str>, model: Option<&model::ModelRef>) -> Result<SessionInfo, WireError> {
+    /// `create_session` under `id`, running `agent`, `model` and any `permissions` rules from the
+    /// start (Desktop's `session.create` from the new-session page): its first prompt needs no switches.
+    pub async fn create_session_as(&self, id: &str, directory: &str, agent: Option<&str>, model: Option<&model::ModelRef>, permissions: Option<&Value>) -> Result<SessionInfo, WireError> {
         let mut body = serde_json::json!({ "id": id, "location": { "directory": directory } });
+        if let Some(rules) = permissions { body["permissions"] = rules.clone(); }
         if let Some(agent) = agent {
             body["agent"] = agent.into();
         }
@@ -664,7 +665,7 @@ impl Server {
     /// Create and admit the first prompt, calling `after_create` between `POST /api/session` and
     /// `POST /prompt` (used by the fail-open `<= 1 s` new-session browser-attach gate).
     pub async fn start_as(&self, id: &str, directory: &str, prompt: &Prompt, after_create: impl FnOnce(&SessionInfo)) -> Result<SessionInfo, WireError> {
-        let info = self.create_session_as(id, directory, prompt.agent.as_deref(), prompt.model.as_ref()).await?;
+        let info = self.create_session_as(id, directory, prompt.agent.as_deref(), prompt.model.as_ref(), prompt.session_permissions.as_ref()).await?;
         // The create already chose the agent and model, so no switches before the prompt.
         after_create(&info);
         let prompt = self.with_mentions(Some(directory), id, prompt).await;

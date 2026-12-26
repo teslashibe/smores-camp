@@ -16,10 +16,10 @@ use crate::focus::FocusExt as _;
 use crate::palette::Pal;
 
 /// `attachment-card.css`: 11/14, with room for Inter's descenders where it truncates.
-pub const CARD_TITLE: TextStyle = TextStyle::new(11.0, 530.0).lh(14.0).tracking(0.05);
-pub const CARD_SUBTITLE: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0).tracking(0.05);
+pub const CARD_TITLE: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
+pub const CARD_SUBTITLE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
-const BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
+const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 const PREVIEW: usize = 200;
 const TOOLTIP: usize = 600;
 const BOUNDED: usize = 5;

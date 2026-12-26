@@ -103,6 +103,11 @@ fn side_toggle_shell(host: &dyn PanelsHost, p: &Pal) -> Option<El> {
     let open = side_open(host);
     let laid_w = host.side().laid_w.get();
     let in_strip = open && !crate::width::side_bar_hidden(host) && session_row_available(host, laid_w) > 0.0;
+    // review: DesktopReview, DesktopTerminal and DesktopSquad draw no panel toggle over the open
+    // pane's strip: the header's own buttons, the tab's close mark and the keybind close it.
+    if in_strip {
+        return None;
+    }
     // On the session header's and strip's centre line, 12 pt inside the card's end edge (`8 + 12 = 20`).
     // When the side region is open without a tab bar (sole-tab compact strip), slide inward on
     // `SIDE_SPRING` along the chat panel's end edge.

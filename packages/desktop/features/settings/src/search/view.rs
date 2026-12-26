@@ -6,14 +6,16 @@ use opencode_ui::palette::Pal;
 use rune::{El, Key, TextStyle, Tx, col, el, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
-use super::{Entry, Snapshot, active_index, category, category_label, clear, open, shown, shown_with};
+use super::{Entry, Snapshot, active_index, ask_lists, category, category_label, clear, open, shown, shown_with};
 use crate::host::SettingsHost;
 use crate::pages;
 
 /// The results' labels and rows: 13 on 16 at 440, -0.04 tracking.
-const ROW: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
+const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+/// The field's own words: 13 on 20.
+const INPUT: TextStyle = opencode_ui::kit_look::UI;
 /// The field's text below 800 pt: 16 on `line-height-compact`'s 16.
-const NARROW_INPUT: TextStyle = TextStyle::new(16.0, 440.0).lh(16.0).tracking(-0.04);
+const NARROW_INPUT: TextStyle = TextStyle::new(16.0, 400.0).lh(16.0);
 
 fn clear_and_focus(s: &mut dyn SettingsHost, tx: &mut Tx) {
     tx.instant();
@@ -31,6 +33,7 @@ fn submit_search(s: &mut dyn SettingsHost, tx: &mut Tx) {
 
 fn input_changed(s: &mut dyn SettingsHost, tx: &mut Tx) {
     tx.instant();
+    ask_lists(s);
     let find = &mut s.settings_pages_mut().find;
     find.highlighted = None;
     find.collapsed_narrow = false;
@@ -44,10 +47,10 @@ fn hover_result(s: &mut dyn SettingsHost, id: &str, inside: bool, tx: &mut Tx) {
     }
 }
 
-/// The rail's field (`.settings-search`): 28 pt, transparent until hovered, focused or typed in.
+/// The rail's field (`.oc-search`): 32 pt on `bg-base` with a 1 pt `border-base` edge, its glass
+/// 10 in and its words 10 past it; the edge takes the focus colour while it has the keyboard.
 pub fn field<H: SettingsHost + 'static>(s: &H, p: &Pal, narrow: bool) -> El {
     let q = &s.settings_pages().find.query;
-    let lit = q.focused || !q.text.is_empty();
     let clear_button = (!q.text.is_empty()).then(|| {
         row()
             .key("settings-search-clear")
@@ -64,43 +67,47 @@ pub fn field<H: SettingsHost + 'static>(s: &H, p: &Pal, narrow: bool) -> El {
     let field = row()
         .key("settings-search")
         .w_full()
-        .h(28.0)
-        .pr(8.0)
-        .gap(6.0)
+        .h(32.0)
+        // A border takes no room of its own, so the glass sits 1 further in.
+        .pl(11.0)
+        .pr(9.0)
+        .gap(10.0)
         .center_y()
         .radius(6.0)
-        .fill(if lit { p.hover } else { rune::Color::TRANSPARENT })
-        .hover(p.hover);
-    let field = if q.focused { field.border(1.0, p.v2.border_focus) } else { field };
+        .fill(p.bg_base)
+        .border(1.0, if q.focused { p.v2.border_focus } else { p.border });
+    let font = if narrow && !opencode_ui::style::touch_controls() { NARROW_INPUT } else { INPUT };
+    // The word an empty field shows is drawn as words of its own under the input, so that it is
+    // part of what the page reports it draws; the input carries the same word as its label.
+    let hint = (q.text.is_empty() && !q.is_composing())
+        .then(|| text(t!("settings.search.placeholder")).key("settings-search-hint").font(font).color(p.faint).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).truncate().a11y_hidden());
     field
-        // `search.css`: the page rows below inset their icons 6; the other 2 goes after the icon,
-        // so the text still starts where it did.
-        .child(el().pl(6.0).pr(2.0).child(icon(&ic::MAGNIFYING_GLASS, 16.0).color(p.icon_muted)))
+        .child(icon(&ic::MAGNIFYING_GLASS, 16.0).color(p.icon_muted))
         .child(
-            opencode_ui::style::field(q, if narrow { NARROW_INPUT } else { ROW })
-                .key("settings-search-input")
-                .single_line()
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .color(p.text)
-                .placeholder(t!("settings.search.placeholder"), p.faint)
-                .placeholder_font(if narrow && !opencode_ui::style::touch_controls() { NARROW_INPUT } else { ROW })
-                .caret(p.text, p.selection)
-                .selection_style(p.field_selection)
-                .label_static(t!("settings.search.placeholder"))
-                .on_edit(|s: &mut H| &mut s.settings_pages_mut().find.query)
-                .on_input_key(|s: &mut H, ev, tx| {
-                    (ev.key == Key::Escape || opencode_ui::popover::nav_step_tx(ev, false, tx).is_some())
-                        && crate::settings_key(s, ev, tx)
-                })
-                .on_submit(|s: &mut H, tx: &mut Tx| submit_search(s, tx))
-                .on_input_change(|s: &mut H, tx: &mut Tx| input_changed(s, tx))
-                .on_focus_change(|s: &mut H, focused, tx| {
-                    if focused {
-                        pages::shortcuts::cancel_on_input_focus(s, tx);
-                    }
-                }),
+            row().key("settings-search-words").grow(1.0).shrink().min_w(0.0).center_y().children(hint).child(
+                opencode_ui::style::field(q, if narrow { NARROW_INPUT } else { INPUT })
+                    .key("settings-search-input")
+                    .single_line()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .color(p.text)
+                    .caret(p.text, p.selection)
+                    .selection_style(p.field_selection)
+                    .label_static(t!("settings.search.placeholder"))
+                    .on_edit(|s: &mut H| &mut s.settings_pages_mut().find.query)
+                    .on_input_key(|s: &mut H, ev, tx| {
+                        (ev.key == Key::Escape || opencode_ui::popover::nav_step_tx(ev, false, tx).is_some())
+                            && crate::settings_key(s, ev, tx)
+                    })
+                    .on_submit(|s: &mut H, tx: &mut Tx| submit_search(s, tx))
+                    .on_input_change(|s: &mut H, tx: &mut Tx| input_changed(s, tx))
+                    .on_focus_change(|s: &mut H, focused, tx| {
+                        if focused {
+                            pages::shortcuts::cancel_on_input_focus(s, tx);
+                        }
+                    }),
+            ),
         )
         .children(clear_button)
 }

@@ -9,26 +9,29 @@ use crate::pickers::PickerHost as _;
 use rune::{KeyEvent, MenuItem, Tx};
 
 use crate::keymap::Bind;
+use crate::plugin_host::ui::pages::PageRef;
 use crate::settings::pages::Page;
 use crate::{App, Route};
 
 const MAX: usize = 100;
 
-/// One entry: the page, and the Settings page over it, if any.
+/// One entry: the page, the plugin's page that fills it (on Home's route), and the Settings
+/// page over it, if any.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub route: Route,
     pub settings: Option<Page>,
+    pub page: Option<PageRef>,
 }
 
 impl Place {
     /// The same entry, whichever Settings page it shows.
     fn same(&self, other: &Place) -> bool {
-        self.settings.is_some() && other.settings.is_some() || (self.route == other.route && self.settings == other.settings)
+        self.settings.is_some() && other.settings.is_some() || self == other
     }
 
     fn is_home(&self) -> bool {
-        self.route == Route::Home && self.settings.is_none()
+        self.route == Route::Home && self.settings.is_none() && self.page.is_none()
     }
 }
 
@@ -78,8 +81,8 @@ impl History {
     }
 
     /// Whether `observe` would leave the history as it is: the app is where the current entry says.
-    fn holds(&self, route: &Route, settings: &Option<Page>) -> bool {
-        matches!(self.cursor, Cursor::Idle(i) if self.stack.get(i).is_some_and(|cur| cur.route == *route && cur.settings == *settings))
+    fn holds(&self, route: &Route, settings: &Option<Page>, page: Option<&PageRef>) -> bool {
+        matches!(self.cursor, Cursor::Idle(i) if self.stack.get(i).is_some_and(|cur| cur.route == *route && cur.settings == *settings && cur.page.as_ref() == page))
     }
 
     /// Whether `Route::Home` with Settings closed must still be observed (leaving a Settings
@@ -196,13 +199,14 @@ pub fn bracket(ev: &KeyEvent, tx: &Tx) -> Option<bool> {
 impl App {
     /// Notes where the app is, so a move made since the last look joins the history.
     pub fn sync_history(&mut self) {
-        if *self.route == Route::Home && !self.settings_open() && !self.nav.tracks_home() {
+        let plugin_page = crate::plugin_host::ui::pages::current(self);
+        if *self.route == Route::Home && plugin_page.is_none() && !self.settings_open() && !self.nav.tracks_home() {
             return;
         }
         let page = self.settings_open().then(|| self.kernel.slots.get(&crate::settings::SETTINGS_PAGES).page.clone());
         // Every poll comes here: the history is written only when the app moved.
-        if !self.nav.holds(&self.route, &page) && (self.opening.is_none() || matches!(self.nav.cursor, Cursor::Idle(_))) {
-            let now = Place { route: (*self.route).clone(), settings: page };
+        if !self.nav.holds(&self.route, &page, plugin_page) && (self.opening.is_none() || matches!(self.nav.cursor, Cursor::Idle(_))) {
+            let now = Place { route: (*self.route).clone(), settings: page, page: plugin_page.cloned() };
             self.nav.step(Event::Location(now));
         }
     }
@@ -212,7 +216,7 @@ impl App {
         self.sync_history();
         let dest = if !forward && self.settings_open() {
             (self.nav.index() == 0 && *self.route == Route::Home)
-                .then_some(Place { route: Route::Home, settings: None })
+                .then(|| Place { route: Route::Home, settings: None, page: crate::plugin_host::ui::pages::current(self).cloned() })
         } else {
             None
         };
@@ -228,6 +232,7 @@ impl App {
             }
             route => { *self.route = route; crate::surfaces::split::on_navigation(self); }
         }
+        crate::plugin_host::ui::pages::travel(self, to.page, tx);
         match (to.settings, self.settings_open()) {
             (Some(page), _) => {
                 tx.scroll_to_instant("settings", 0.0, 0.0);

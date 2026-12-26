@@ -269,6 +269,22 @@ impl Feature<App> for SettingsFeature {
             .bind_id(Bind::SettingsWindow.id())
             .when(|s: &App| s.can_pop_out_settings()),
         );
+        // setprefsfix: Advanced has no row in the rail, as the boards draw none. Inside Settings
+        // this moves to it as a rail row does; over the app it opens Settings there, which
+        // `open_settings_page` alone does only before Settings' code has loaded.
+        builder.add_command(CommandEntry::<App>::from_key(
+            "settings.advanced",
+            opencode_i18n::key!("rune.camp.setprefs.more.command"),
+            crate::commands::order::SETTINGS_ADVANCED,
+            |s, tx| {
+                if s.settings_open() {
+                    s.open_settings_page(pages::Page::More, tx);
+                    return;
+                }
+                tx.scroll_to_instant("settings", 0.0, 0.0);
+                s.open_settings_at(pages::Page::More);
+            },
+        ));
         // Flips Text rendering from the palette, to compare renderers on the same screen.
         builder.add_command(CommandEntry::<App>::from_key(
             "text-rendering.cycle",
@@ -354,6 +370,12 @@ impl Feature<App> for SettingsFeature {
         builder.schedule(stage::REACT_STATUS, "settings.projects", |s, _, _| {
             split::poll_with(s, |m, s| (m.poll_projects)(s))
         }).after("settings.project");
+        builder.schedule(stage::REACT_STATUS, "settings.general_shells", |s, now, tx| {
+            split::poll_with(s, |m, s| {
+                (m.poll_general_shells)(s, now, tx);
+                false
+            })
+        });
         #[cfg(target_arch = "wasm32")]
         {
             builder.add_setup("settings.themes_waker", |_, w| {

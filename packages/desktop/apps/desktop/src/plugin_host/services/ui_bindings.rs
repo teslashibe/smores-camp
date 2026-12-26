@@ -18,7 +18,7 @@ struct PopoverHost(Rc<str>);
 
 impl PopoverHost {
     fn open_or_toggle(&self, s: spec::PopoverOpenSpec, toggle: bool) -> JsResult<()> {
-        let anchor_key = s.anchor_key.filter(|k| !k.is_empty());
+        let anchor_key = s.anchor_key.or(s.native_key).filter(|k| !k.is_empty());
         let point = match (s.x, s.y) {
             (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some([x as f32, y as f32]),
             (Some(_), Some(_)) => {
@@ -60,22 +60,33 @@ impl PopoverHost {
 }
 
 impl svc_bindings::popover::Service for PopoverHost {
-    fn open(&self, _ctx: &mut HostCtx<'_>, spec: spec::PopoverOpenSpec) -> JsResult<()> {
-        self.open_or_toggle(spec, false)
+    fn open(&self, _ctx: &mut HostCtx<'_>, spec: spec::PopoverOpenSpec) -> JsResult<bool> {
+        if crate::plugin_host::ui::tips::wanted(&spec) {
+            return crate::plugin_host::ui::tips::ask_open(&self.0, spec);
+        }
+        self.open_or_toggle(spec, false).map(|()| true)
     }
 
     fn toggle(&self, _ctx: &mut HostCtx<'_>, spec: spec::PopoverOpenSpec) -> JsResult<()> {
+        // A tip toggles as a tip: open, it closes, and closed it opens beside its target.
+        if crate::plugin_host::ui::tips::wanted(&spec) {
+            if with_app("Popover.Toggle", |app| Ok(crate::plugin_host::ui::tips::is_open(app, &self.0, &spec.id)))? {
+                cx::ask(&self.0, Request::CloseTip(spec.id));
+                return Ok(());
+            }
+            return crate::plugin_host::ui::tips::ask_open(&self.0, spec).map(|_| ());
+        }
         self.open_or_toggle(spec, true)
     }
 
-    fn close(&self, _ctx: &mut HostCtx<'_>) -> JsResult<()> {
-        cx::ask(&self.0, Request::ClosePopover);
+    fn close(&self, _ctx: &mut HostCtx<'_>, id: Option<String>) -> JsResult<()> {
+        cx::ask(&self.0, id.map_or(Request::ClosePopover, Request::CloseTip));
         Ok(())
     }
 
     fn is_open(&self, _ctx: &mut HostCtx<'_>, id: String) -> JsResult<bool> {
         cx::read(Dep::Popover(self.0.clone(), id.clone()));
-        with_app("Popover.IsOpen", |app| Ok(app.plugins.overlay.popover_open(&self.0, &id)))
+        with_app("Popover.IsOpen", |app| Ok(app.plugins.overlay.popover_open(&self.0, &id) || crate::plugin_host::ui::tips::is_open(app, &self.0, &id)))
     }
 }
 
@@ -339,6 +350,29 @@ impl svc_bindings::layout::Service for LayoutHost {
         with_app("Layout.Narrow", |app| Ok(super::ui::narrow(app)))
     }
 
+    fn window_insets(&self, _ctx: &mut HostCtx<'_>) -> JsResult<Encoded<spec::WindowInsets>> {
+        cx::read(Dep::WindowInsets);
+        // The window's chrome as its view noted it this frame; nothing at either edge under `--bare-window`.
+        let (left, right) = crate::view::chrome().physical_chrome_insets();
+        Ok(spec::WindowInsets { left: f64::from(left), right: f64::from(right) }.into())
+    }
+
+    fn open_page(&self, _ctx: &mut HostCtx<'_>, page_id: String, param: Option<String>) -> JsResult<()> {
+        self.ask(Request::OpenPage { page: page_id, param })
+    }
+
+    fn close_page(&self, _ctx: &mut HostCtx<'_>) -> JsResult<()> {
+        self.ask(Request::ClosePage)
+    }
+
+    fn hide_sidebar(&self, _ctx: &mut HostCtx<'_>) -> JsResult<()> {
+        self.ask(Request::HoldSidebar(true))
+    }
+
+    fn release_sidebar(&self, _ctx: &mut HostCtx<'_>) -> JsResult<()> {
+        self.ask(Request::HoldSidebar(false))
+    }
+
     fn panel_sidebar(&self, _ctx: &mut HostCtx<'_>) -> JsResult<Encoded<spec::PanelSidebarInfo>> {
         cx::read(Dep::Sidebar);
         with_app("Layout.PanelSidebar", |app| {
@@ -362,6 +396,21 @@ impl svc_bindings::layout::Service for LayoutHost {
                 let pane_w = crate::plugin_host::native::sidebar::current_panel_width(s);
                 s.workspace_panes.panel_sidebar.toggle_for(tree, pane_w);
                 crate::plugin_host::bump_scope(crate::plugin_host::SurfaceScope::Panels);
+            }));
+            Ok(())
+        })
+    }
+
+    fn sessions_sidebar(&self, _ctx: &mut HostCtx<'_>) -> JsResult<Option<bool>> {
+        cx::read(Dep::Sidebar);
+        with_app("Layout.SessionsSidebar", |app| Ok(app.settings.sessions_sidebar.chosen()))
+    }
+
+    fn set_sessions_sidebar(&self, _ctx: &mut HostCtx<'_>, on: bool) -> JsResult<()> {
+        with_app("Layout.SetSessionsSidebar", |app| {
+            app.later(Box::new(move |s: &mut App, _: &mut rune::Tx| {
+                // Saved only where the app saves its settings at all (`App::persists`).
+                s.change_settings(|x| x.sessions_sidebar = x.sessions_sidebar.choose(on));
             }));
             Ok(())
         })
@@ -549,7 +598,7 @@ pub(super) fn register_menu(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half, p
 }
 
 pub(super) fn register_layout(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half, plugin: Rc<str>) -> JsResult<()> {
-    svc_bindings::layout::register(ctx, obj, half, Rc::new(LayoutHost(plugin)))?;
+    svc_bindings::layout::register(ctx, obj, half, Rc::new(LayoutHost(plugin.clone())))?;
     // Handwritten opt-out (`rust: false`): `PanelSidebar.move` (`packages/plugin/src/gui/solid.ts`)
     // leniently delegates any string to `Side::parse`.
     method(ctx, obj, svc_bindings::layout::KEY_MOVE_PANEL_SIDEBAR.as_str(), |ctx, args| {
@@ -563,6 +612,8 @@ pub(super) fn register_layout(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half,
             Ok(Val::UNDEFINED)
         })
     });
+    // setshell: `Layout.SetPlatforms` is handwritten in `platforms.rs`.
+    super::platforms::register(ctx, obj, plugin);
     Ok(())
 }
 

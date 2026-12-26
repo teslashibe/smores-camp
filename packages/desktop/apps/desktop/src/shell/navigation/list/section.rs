@@ -11,21 +11,21 @@ use rune::{El, Tx, el, icon, row, spacer, text};
 use rune_kit::shell::TabItemStatus;
 use rune_theme_opencode::icons as ic;
 
-use super::super::view_model::{DateSection, HiddenMark, Section, SectionHeading, StatusBucket};
+use super::super::view_model::{DateSection, HiddenMark, Row, Section, SectionHeading, StatusBucket};
 use super::super::state_mut;
 use crate::App;
 use crate::view::sidebar::project_head::{self, Place};
-use crate::view::sidebar::section_head;
+use crate::view::sidebar::{camp, section_head};
 
 fn section_title(heading: &SectionHeading) -> String {
     match heading {
-        SectionHeading::Status(StatusBucket::NeedsYou) => t!("navigation.status.unread").to_owned(),
-        SectionHeading::Status(StatusBucket::Running) => t!("navigation.section.running").to_owned(),
+        SectionHeading::Status(StatusBucket::NeedsYou) => t!("navigation.section.attention").to_owned(),
+        SectionHeading::Status(StatusBucket::Running) => t!("sidebar.inbox.section.working").to_owned(),
         SectionHeading::Status(StatusBucket::Idle) => t!("navigation.section.recent").to_owned(),
         SectionHeading::Date(date) => date_title(*date).to_owned(),
         SectionHeading::Project { name, .. } if name.is_empty() => t!("navigation.section.noProject").to_owned(),
         SectionHeading::Project { name, .. } | SectionHeading::Server { name } | SectionHeading::User { name, .. } => name.clone(),
-        SectionHeading::Running => t!("navigation.section.running").to_owned(),
+        SectionHeading::Running => t!("sidebar.inbox.section.working").to_owned(),
         SectionHeading::Hidden => t!("rune.navigation.section.hidden").to_owned(),
     }
 }
@@ -71,6 +71,8 @@ pub(super) fn render_section_header(s: &App, p: &Pal, sec: &Section, options: bo
         SectionHeading::Project { server: Some(srv), .. } => srv,
         _ => crate::servers::runtime::active(s),
     });
+    // A group counts its sessions, not the helpers listed under them.
+    let count = sec.hidden_sessions.len() + sec.rows.iter().filter(|r| !matches!(r, Row::Session(sr) if sr.depth > 0)).count();
     let hdr_ver = {
         use std::hash::{DefaultHasher, Hash, Hasher};
         fn hash_proj(h: &mut DefaultHasher, pr: Option<&Project>) {
@@ -86,12 +88,12 @@ pub(super) fn render_section_header(s: &App, p: &Pal, sec: &Section, options: bo
             opencode_ui::scroller::device_scale().to_bits(),
             icons_ver,
             (sec.id.as_str(), sec.collapsible, sec.collapsed, sec.running, sec.hidden_mark.map(|m| m as u8)),
-            (sec.hidden_sessions.len(), sec.rows.len()),
+            (sec.hidden_sessions.len(), sec.rows.len(), count),
             projectless,
             menu_server.map(ServerKey::as_str),
             s.settings.new_navigation.show_count,
             session_view::style::hover_none(),
-            (options, options && s.popup.open_at(super::super::customize::ANCHOR)),
+            (options, options && super::super::customize::menu_open(s)),
         )
             .hash(&mut h);
         if let Some((srv, pid)) = parked_proj {
@@ -149,9 +151,10 @@ pub(super) fn render_section_header(s: &App, p: &Pal, sec: &Section, options: bo
             _ => None,
         };
         let label = title;
-        let has_leading = leading.is_some();
         let running_group = tray || matches!(heading, SectionHeading::Status(StatusBucket::Running));
-        let title_el = section_head::heading(label.clone(), section_head::heading_ink(p), (sec.collapsible && !tray).then_some(p.muted), has_leading);
+        // `.oc-gh`: the group's name and its count, 6 apart, in one quiet style.
+        let title_el = text(label.clone()).key("name").font(camp::HEAD).color(p.faint).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto);
+        let count_el = (s.settings.new_navigation.show_count && !tray).then(|| text(count.to_string()).key("count").font(camp::HEAD).color(p.faint));
         // Collapsed sections show their count badge after their name, and their rolled-up status
         // in the end slot, matching Manual's headers (`sections::header`).
         // Collapsed, Group by Status's Running keeps its name with only a spinner on the right.
@@ -168,18 +171,17 @@ pub(super) fn render_section_header(s: &App, p: &Pal, sec: &Section, options: bo
             Some((server, place)) => crate::view::sidebar::sections::project_end_slot(p, status, server.clone(), place.clone()),
             None => crate::view::sidebar::sections::head_end_slot(p, status, false),
         });
-        let collapsed_count = section_head::folded_count(s, p, sec.collapsible && sec.collapsed, sec.hidden_sessions.len() + sec.rows.len());
         let mut hdr = section_head::motion(
             row()
                 .key(hdr_key)
                 .label(label.clone())
                 .w_full()
-                .h(if tray { 32.0 } else { section_head::H })
+                .h(if tray { 32.0 } else { camp::GROUP_H })
                 // The tray spans the sidebar's full width, so its header adds back the sidebar's insets.
                 .pl(section_head::PAD_START + if tray { crate::view::sidebar::INSET_START } else { 0.0 })
-                .gap(section_head::GAP)
+                .gap(6.0)
                 .center_y()
-                .radius(if tray { 0.0 } else { section_head::RADIUS }),
+                .radius(if tray { 0.0 } else { camp::RADIUS }),
         );
         // A header that can't fold (Group by Date's Today) is only its name (`SectionHeader`'s
         // fallback, `list.tsx`, `opencode#69418`).
@@ -206,7 +208,7 @@ pub(super) fn render_section_header(s: &App, p: &Pal, sec: &Section, options: bo
                 .children(leading)
                 .child(title_el)
                 .child(spacer())
-                .child(text(running).font(section_head::LABEL).color(p.faint))
+                .child(text(running).font(camp::HEAD).color(p.faint))
                 .child(icon(&ic::ARROW_DOWN_TO_LINE, 12.0).color(p.icon_muted));
             (hdr, hdr_end) = section_head::end(s, p, hdr, end, marked, options, sec.collapsed);
         } else {
@@ -226,7 +228,7 @@ pub(super) fn render_section_header(s: &App, p: &Pal, sec: &Section, options: bo
             hdr = if tray {
                 hdr.child(title_el).child(section_head::count_badge(p, sec.hidden_sessions.len() + sec.rows.len())).child(spacer())
             } else {
-                hdr.children(leading).child(title_el).children(collapsed_count).child(spacer())
+                hdr.children(leading).child(title_el).children(count_el).child(spacer())
             };
             (hdr, hdr_end) = section_head::end(s, p, hdr, end, marked, options && !tray, sec.collapsed);
         }

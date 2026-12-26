@@ -113,27 +113,64 @@ function iconTile(iconName, darkFill) {
     );
 }
 
-// Top-left S’more flame + wordmark from Desktop.dc.html.
-function flameWordmark() {
+// Top-left S’more flame + wordmark from Desktop.dc.html. With `word` it is the design's `.brand`:
+// the board's own flame (`icons/flame-mark.svg`, view box 20x26) whole in a 14x18 box, 8 pt, then
+// that word in Funnel Display 20 at weight 500, line height 24, tracking -0.6. The flame is an
+// image because an icon is fitted to a square: in a 14x18 box it would draw at 14, not 18.
+// The board sets the flame 1 pt above the row's middle (y 22 in the 64 pt header), hence `mt`.
+function flameWordmark(word) {
     return ui.row({ gap: 8, align: "center" }, [
-        ui.icon("smore-openwork:flame", { size: 20, color: "#FF6A2B" }),
-        ui.text("S’more", {
-            size: 16,
-            weight: "semibold",
-            lineHeight: 22,
-            tracking: -0.2,
-            color: "text-strong",
-            noWrap: true,
-        }),
+        word
+            ? ui.image({ src: "icons/flame-mark.svg", w: 14, h: 18, mt: -2, fit: "contain", shrink: false })
+            : ui.icon("smore-openwork:flame", { size: 20, color: "#FF6A2B" }),
+        word
+            ? ui.text(word, {
+                family: "Funnel Display",
+                size: 20,
+                weight: 500,
+                lineHeight: 24,
+                tracking: -0.6,
+                color: "text-strong",
+                noWrap: true,
+            })
+            : ui.text("S’more", {
+                size: 16,
+                weight: "semibold",
+                lineHeight: 22,
+                tracking: -0.2,
+                color: "text-strong",
+                noWrap: true,
+            }),
     ]);
 }
 
-// Left padding for a full-window header that opens with the wordmark. macOS draws its window
-// buttons over that corner: three 14 pt buttons on a 23 pt pitch from x = 20
-// (`Titlebar::traffic_lights(20, 25)`), so they end 80 pt in. The design's 24 pt padding
-// (`Desktop.dc.html` `.oc-splash-top`) starts after them there, and from the edge elsewhere.
-function wordmarkInset(platform) {
-    return platform === "macos" ? 80 + 24 : 24;
+// The room the window keeps at the two ends of its top edge for its own buttons, in points:
+// macOS's traffic lights, Windows' caption buttons, nothing where the system draws the frame
+// (`Layout.WindowInsets()`, contract 1.23). `left` and `right` are the window's own sides;
+// `start` and `end` follow the reading direction, as a row's `pl` and `pr` do. A host from
+// before the member kept 80 pt at the start on macOS.
+// `env`: { Layout, I18n, App }.
+function windowInsets(env) {
+    const Layout = env && env.Layout;
+    const rtl = !!(env && env.I18n && env.I18n.Direction() === "rtl");
+    if (Layout && typeof Layout.WindowInsets === "function") {
+        const { left, right } = Layout.WindowInsets();
+        return { left, right, start: rtl ? right : left, end: rtl ? left : right };
+    }
+    const start = env && env.App && env.App.Platform === "macos" ? 80 : 0;
+    return { left: rtl ? 0 : start, right: rtl ? start : 0, start, end: 0 };
+}
+
+// Start padding for a full-window header that opens with the wordmark: the wordmark's flame
+// starts 32 pt past the window's own buttons (`Desktop.dc.html`: `.oc-splash-top` 24 pt and
+// `.brand` 8 pt), so 32 pt from the window's edge where it has none there.
+function wordmarkInset(env) {
+    return windowInsets(env).start + 32;
+}
+
+// End padding for that header: its last control ends 24 pt before the window's own buttons.
+function headerEndInset(env) {
+    return windowInsets(env).end + 24;
 }
 
 function section(title, children) {
@@ -257,6 +294,8 @@ module.exports = {
     iconTile,
     flameWordmark,
     wordmarkInset,
+    headerEndInset,
+    windowInsets,
     section,
     listCard,
     listRow,

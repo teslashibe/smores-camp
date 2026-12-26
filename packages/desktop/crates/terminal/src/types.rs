@@ -48,9 +48,9 @@ impl Default for CursorSnapshot {
             row: 0,
             wide_tail: false,
             visible: true,
-            blinking: true,
+            blinking: false,
             password_input: false,
-            shape: CursorShape::Bar,
+            shape: CursorShape::Block,
         }
     }
 }

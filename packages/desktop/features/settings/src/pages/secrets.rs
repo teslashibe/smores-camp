@@ -15,16 +15,16 @@ use rune::{El, TextStyle, Tx, col, icon, row, text};
 use rune_kit::ButtonVariant;
 use rune_theme_opencode::icons as ic;
 
-use super::{Page, ghost_button, header_with, page_with, projects};
+use super::{Page, ghost_button, header_with, page, projects};
 use crate::host::SettingsHost;
 use crate::jobs::{SettingsJob, SettingsRequest};
 
 const KEY_PREFIX: &str = "settings-secret";
-const SECRET_NAME: TextStyle = TextStyle::new(13.0, 530.0).mono().lh(18.0);
-const SECRET_MASK: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0).tracking(1.2);
-const SECRET_META: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const SECTION_HEAD: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
-const EMPTY_TEXT: TextStyle = TextStyle::new(13.0, 440.0).lh(18.0);
+const SECRET_NAME: TextStyle = TextStyle::new(13.0, 500.0).mono().lh(18.0);
+const SECRET_MASK: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(16.0).tracking(1.2);
+const SECRET_META: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const SECTION_HEAD: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+const EMPTY_TEXT: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 
 /// Page state held under `pages::State::secrets` while Settings is open.
 pub struct State {
@@ -358,7 +358,7 @@ fn secrets_section(p: &Pal, key: &'static str, title: &'static str, list: El) ->
 #[inline(never)]
 fn secrets_page_frame(p: &Pal, header: El, editor: Option<El>, sections: Vec<El>) -> El {
     let body = col().key("settings-secrets").w_full().gap(24.0).children(editor).children(sections);
-    page_with(p, "settings-secrets-page", header, body, true)
+    page(p, "settings-secrets-page", header, body)
 }
 
 /// Settings > Secrets (`SettingsSecrets`, `settings/secrets/secrets.tsx`).

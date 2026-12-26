@@ -27,6 +27,10 @@ fn listed_in_settings(lp: &Plugin, dev: bool) -> bool {
     if lp.manifest.id == "smore-openwork" || dev || lp.tier != Tier::Bundled {
         return true;
     }
+    // setext: a built-in made for another system (WSL on a Mac) is not broken, so it stays out.
+    if !opencode_plugin_runtime::boot::runs_here(&lp.manifest, crate::plugin_host::services::app::channel()) {
+        return false;
+    }
     // Keep broken built-ins visible for recovery and previously-disabled built-ins restorable.
     matches!(lp.life, Life::Errored { .. } | Life::Refused(_) | Life::Disabled)
 }
@@ -134,31 +138,38 @@ pub fn settings_section(s: &App, p: &Pal) -> Option<El> {
     }
     let mut root = col().key("plugins-settings").w_full().gap(32.0);
     if !visible.is_empty() {
-        let titles: Vec<String> = visible
+        // setext: Settings › Extensions' rows as its board draws them (`DesktopSettingsExt`): the
+        // plugin's initial on its tile, its name over its line, then Built in or its controls,
+        // in one card with no heading, as the Plugins tab above it names it.
+        // setextfix: the name and line break a long word anywhere, as Settings › Folders' rows do.
+        use crate::settings::pages::projects::{letter_tile, row_line, row_name, tiled_row};
+        let rows = visible
             .iter()
             .map(|lp| {
-                if !dev && lp.manifest.id == "smore-openwork" {
+                let title = if !dev && lp.manifest.id == "smore-openwork" {
                     lp.manifest.name.clone()
                 } else {
                     format!("{} {}", lp.manifest.name, lp.manifest.version)
-                }
+                };
+                let line = status(lp, dev, rune::Tracked::untracked(&s.home));
+                let line = (!line.is_empty()).then(|| row_line(p, &line));
+                tiled_row(&format!("plugin-{}", lp.manifest.id), letter_tile(&lp.manifest.name), row_name(p, &title), None, line, vec![controls(p, lp, dev)])
             })
             .collect();
-        let rows = visible.iter().zip(&titles).map(|(lp, title)| {
-            (format!("plugin-{}", lp.manifest.id), title.as_str(), status(lp, dev), controls(p, lp, dev))
-        });
-        let list = crate::settings::settings_card(p, "plugins-list", rows);
-        root = root.child(crate::settings::section(p, "Plugins", list));
+        root = root.child(crate::settings::list(p, "plugins-list", rows));
     }
     Some(root.children(own))
 }
 
-fn status(lp: &Plugin, dev: bool) -> String {
+fn status(lp: &Plugin, dev: bool, home: &str) -> String {
     if !dev && lp.manifest.id == "smore-openwork" && lp.running() {
         return lp.manifest.description.clone().unwrap_or_default();
     }
+    // setextfix: a folder in the line is shown from this Mac's home folder (`~/…`), isolated
+    // left to right so it reads in order inside a right-to-left line.
+    let home_short = |dir: &str| format!("\u{2066}{}\u{2069}", opencode_kit::path::tilde(dir, home));
     let source = match lp.half.provenance.borrow().as_deref().filter(|s| !s.is_empty()) {
-        Some(prov) => format!("{} ({prov})", lp.tier.label()),
+        Some(prov) => format!("{} ({})", lp.tier.label(), home_short(prov)),
         None => lp.tier.label().to_owned(),
     };
     let mut meta = if dev {
@@ -186,7 +197,7 @@ fn status(lp: &Plugin, dev: bool) -> String {
     }
     parts.extend(lp.life.why().map(str::to_owned));
     if dev || lp.tier != Tier::Bundled {
-        parts.push(lp.origin.describe());
+        parts.push(home_short(&lp.origin.describe()));
     }
     parts.join("\n")
 }
@@ -202,14 +213,8 @@ fn format_memory(bytes: usize) -> String {
 
 fn controls(p: &Pal, lp: &Plugin, dev: bool) -> El {
     if !dev && lp.manifest.id == "smore-openwork" && lp.running() {
-        return row()
-            .key("plugin-builtin-smore-openwork")
-            .h(18.0)
-            .px(6.0)
-            .center()
-            .radius(4.0)
-            .fill(p.v2.success.bg)
-            .child(text("Built in").font(UI_MED).color(p.v2.success.fg));
+        // setext: the board's `.oc-badge.success`, in the catalog's words.
+        return crate::settings::pages::extensions::built_in_badge(p).key("plugin-builtin-smore-openwork");
     }
     let id = lp.manifest.id.clone();
     // On stable outside dev mode, built-ins cannot be disabled, but a previously-disabled one keeps

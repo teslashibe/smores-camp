@@ -35,11 +35,12 @@ pub static CLOCK_ICON: Icon = Icon {
     body: r#"<path d="M14.5 8C14.5 11.5899 11.5899 14.5 8 14.5C4.41015 14.5 1.5 11.5899 1.5 8C1.5 4.41015 4.41015 1.5 8 1.5C11.5899 1.5 14.5 4.41015 14.5 8Z" stroke="currentColor"/><path d="M8 4.5V8L10.5 9.75" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 
-/// Desktop's `terminal` icon (`additional-icons.ts`): a prompt in a box.
+/// The design's terminal glyph (`icons/terminal.svg`): a window with a prompt, in the design's 1.6
+/// stroke of a 24 box, as terminal-surface's own tab draws it.
 pub static TERMINAL_ICON: Icon = Icon {
     name: "terminal-tab",
-    view: 20.0,
-    body: r#"<path d="M6.5 8L8.64286 10L6.5 12M10.9286 12H13.5M2 18H18V2H2V18Z" stroke="currentColor" stroke-linecap="square" fill="none"/>"#,
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></g>"#,
 };
 
 /// Hard cap on distinct icon files one plugin may register.

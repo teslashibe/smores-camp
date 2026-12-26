@@ -21,9 +21,9 @@ use crate::{TerminalSurfaceHost, input, ops};
 pub const CTRL_DOUBLE_TAP_WINDOW: Duration = Duration::from_millis(350);
 
 /// Mono keycap label for word and chord pills (`Esc`, `Tab`, `Ctrl`, `^C`).
-const KEY_LABEL: TextStyle = TextStyle::new(13.0, 530.0).mono().lh(20.0).tracking(-0.02);
+const KEY_LABEL: TextStyle = TextStyle::new(13.0, 500.0).mono().lh(20.0);
 /// Mono keycap glyph for arrow and punctuation pills (`↑`, `↓`, `←`, `→`, `/`, `-`, `|`, `~`).
-const KEY_SYMBOL: TextStyle = TextStyle::new(15.0, 440.0).mono().lh(20.0);
+const KEY_SYMBOL: TextStyle = TextStyle::new(15.0, 400.0).mono().lh(20.0);
 
 /// Strip outer height: 1 pt top divider + 4 pt top + 44 pt touch target + 4 pt bottom.
 const STRIP_H: f32 = 53.0;

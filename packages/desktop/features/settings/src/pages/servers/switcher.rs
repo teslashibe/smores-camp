@@ -35,7 +35,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> Option<El>
     let name = selected.name.clone();
     let open = s.popup().open_at("settings-server-switcher");
     let trigger = widgets::button(format!("{} {name}", t!("settings.server.switcher.label")), ButtonVariant::Ghost)
-        .size(rune_kit::ButtonSize::Small)
+        .control_size(rune_kit::ControlSize::Regular)
         .expanded(open)
         .label_with(move |font, color| {
             row()
@@ -44,7 +44,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> Option<El>
                 .shrink()
                 .min_w(0.0)
                 .child(row().size(16.0, 16.0).center().child(mark))
-                .child(text(t!("settings.server.switcher.label")).font(rune::TextStyle { weight: 440.0, ..font }).color(ink))
+                .child(text(t!("settings.server.switcher.label")).font(rune::TextStyle { weight: 400.0, ..font }).color(ink))
                 .child(text(name).font(font).color(color).truncate().shrink().min_w(0.0))
                 .child(rune::icon(&ic::CHEVRON_DOWN, 16.0).color(chevron))
         })

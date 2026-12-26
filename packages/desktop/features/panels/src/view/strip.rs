@@ -131,7 +131,7 @@ struct TabBarPrep {
     scroll_key: &'static str,
     at: Rc<[StripScroll; 3]>,
     menu_open: bool,
-    toggle_in_strip: bool,
+    add: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -146,18 +146,17 @@ fn prepare_tab_bar(
     pane_active: Option<&str>,
     shown_new_id: Option<&str>,
     live_new_len: usize,
-    reserve_toggle: bool,
-    in_strip: bool,
     focused: bool,
 ) -> TabBarPrep {
-    // Desktop's panel strip (`tabs.css`, `#review-panel` / `#bottom-panel`): 28 tall tabs 8 apart
-    // from a 12 inset, the "+" after the last. The tabs share the room evenly, none wider than
+    // The Camp boards' strip (`.oc-rtabs`): 28 tall tabs 4 apart from an 8 inset, a terminal's
+    // 32 pt "+" after the last, no panel toggle. The tabs share the room evenly, none wider than
     // its content nor narrower than 72 (`tabs.css:501`); past that the strip scrolls, the "+"
     // staying at its end, and each edge feathers by as much as is scrolled past it, up to 24
     // (`tab-strip-scroll.ts`).
     let keys = pane_keys(pane);
-    let controls = pane == SessionPane::Bottom || reserve_toggle;
-    let room = pane_w - 24.0 - if controls { 36.0 } else { 0.0 } - 36.0;
+    let add = add_shown(pane, pane_active, shown_new_id);
+    let controls = pane == SessionPane::Bottom;
+    let room = pane_w - 16.0 - if controls { 32.0 } else { 0.0 } - if add { 36.0 } else { 0.0 };
     let new_natural = new_tab_natural();
     let active_of =
         |e: &ResolvedEntry| shown_new_id.is_none() && pane_active == Some(e.key.as_str());
@@ -175,7 +174,7 @@ fn prepare_tab_bar(
     let total_tabs = naturals.len();
     let slot = pane as usize;
     let hold = host.side().width_holds[slot].active(session_id, pane_w, total_tabs);
-    let gaps = 8.0 * total_tabs.saturating_sub(1) as f32;
+    let gaps = 4.0 * total_tabs.saturating_sub(1) as f32;
     let widths = strip_widths(&naturals, (room - hold).max(0.0) - gaps);
     let total_drawn_w: f32 = widths.iter().sum::<f32>() + gaps;
     let overflowing = total_drawn_w > room + 0.5;
@@ -186,7 +185,6 @@ fn prepare_tab_bar(
     let scroll_key = keys.scroll;
     let at = host.side().strips.clone();
     let menu_open = matches!(host.side().menu, SideMenu::Add { pane: mp, .. } if mp == pane);
-    let toggle_in_strip = reserve_toggle && pane != SessionPane::Bottom && in_strip;
     TabBarPrep {
         keys,
         slot,
@@ -199,13 +197,28 @@ fn prepare_tab_bar(
         scroll_key,
         at,
         menu_open,
-        toggle_in_strip,
+        add,
     }
+}
+
+/// Whether a pane's strip ends in a "+": the bottom pane's, for its launchers, and a side pane's
+/// (a new terminal on a terminal tab, DesktopTerminal; else the Add tab menu), except on the
+/// review and squad tabs, whose boards (DesktopReview, DesktopSquad) draw none. Their pane keeps
+/// the menu on the "+" shortcut and on the other tabs.
+fn add_shown(pane: SessionPane, pane_active: Option<&str>, shown_new_id: Option<&str>) -> bool {
+    pane == SessionPane::Bottom || shown_new_id.is_some() || !pane_active.is_some_and(|key| BOARD_TABS.contains(&key))
+}
+
+/// The tabs whose boards end the strip without a "+".
+const BOARD_TABS: [&str; 2] = ["review:changes", "smore-openwork:squad"];
+
+fn terminal_shown(entries: &[&ResolvedEntry], pane_active: Option<&str>) -> bool {
+    entries.iter().any(|e| pane_active == Some(e.key.as_str()) && e.plugin == crate::TERMINAL_PLUGIN)
 }
 
 #[inline(never)]
 fn tab_list_base(keys: &'static PaneKeys) -> El {
-    row().key(keys.tab_list).role("tablist").gap(8.0).center_y()
+    row().key(keys.tab_list).role("tablist").gap(4.0).center_y()
 }
 
 #[inline(never)]
@@ -248,15 +261,23 @@ fn tab_strip_base(keys: &'static PaneKeys) -> El {
     // the list's sticky last child).
     row()
         .key(keys.tabs)
-        .gap(8.0)
+        .gap(4.0)
         .center_y()
         .grow(1.0)
         .min_w(0.0)
 }
 
 #[inline(never)]
-fn add_tab_button_face(p: &Pal, keys: &'static PaneKeys, menu_open: bool) -> El {
-    let mut add = strip_icon_btn(p, keys.add, opencode_i18n::t!("session.tab.add"), 28.0, 6.0)
+fn add_tab_button_face(p: &Pal, keys: &'static PaneKeys, menu_open: bool, terminal: bool) -> El {
+    if terminal {
+        // DesktopTerminal's `.oc-ib` "New terminal": 32 pt, its 16 pt plus in the weak ink.
+        let label = opencode_i18n::t!("plugin.terminal.command.new");
+        return strip_icon_btn(p, keys.add, label, 32.0, 6.0)
+            .help(label)
+            .focus_inset(p)
+            .child(icon(&ic::PLUS, 16.0).color(p.icon_muted));
+    }
+    let mut add = strip_icon_btn(p, keys.add, opencode_i18n::t!("session.tab.add"), 32.0, 6.0)
         .has_popup(rune::HasPopup::Menu)
         .expanded(menu_open)
         .focus_inset(p)
@@ -287,25 +308,6 @@ fn bottom_hide_button_face(p: &Pal) -> El {
     .child(icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted))
 }
 
-#[inline(never)]
-fn side_toggle_slot_face(in_strip: bool) -> El {
-    // Reserves space at the end of the top tab bar for the persistent floating `side-toggle` button (`size-7`).
-    // While open, this slot owns the button's Tab stop right after `+` (`opencode#65213`, `UP-131`)
-    // while `side-toggle` paints unclipped above it and draws its `focus_ring_for` keyboard ring.
-    let slot = el().key("side-toggle-slot").size(28.0, 28.0);
-    if in_strip {
-        slot.role("button")
-            .label_static(opencode_i18n::t!("command.review.toggle"))
-            .expanded(true)
-            .help(opencode_i18n::t!("command.review.toggle"))
-            .help_keys(opencode_ui::keymap::Bind::SideToggle.keycaps())
-            .radius(6.0)
-            .no_focus_ring()
-    } else {
-        slot
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn assemble_tab_bar(
@@ -314,7 +316,7 @@ fn assemble_tab_bar(
     viewport: El,
     [start_fade, end_fade]: [Live<f32>; 2],
     strip: El,
-    add_btn: El,
+    add_btn: Option<El>,
     compact: bool,
     end_slots: Vec<El>,
     trailing: Option<El>,
@@ -358,15 +360,15 @@ fn assemble_tab_bar(
         .child(viewport)
         .child(start_scrim)
         .child(end_scrim);
-    let strip = strip.child(viewport_frame).child(add_btn);
+    let strip = strip.child(viewport_frame).children(add_btn);
     // Every pane's strip is `--tabs-bar-height` tall (or compact 28 pt for Bottom tape).
     let bar_h = if compact {
         crate::width::COMPACT_BOTTOM_BAR_H
     } else {
         48.0
     };
-    let pad_x = if compact { 8.0 } else { 12.0 };
-    let gap = if compact { 4.0 } else { 8.0 };
+    let pad_x = 8.0;
+    let gap = 4.0;
     let controls = (!end_slots.is_empty() || trailing.is_some()).then(|| {
         row()
             .gap(gap)
@@ -375,13 +377,16 @@ fn assemble_tab_bar(
             .children(end_slots)
             .children(trailing)
     });
+    // Its 1 pt `border-weak` rule is the last of its 48 pt (`.oc-rtabs`), its tabs centred above.
     row()
         .w_full()
         .h(bar_h)
         .pl(pad_x)
         .pr(pad_x)
+        .pb(1.0)
         .gap(gap)
         .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.border_muted)
         .child(strip)
         .children(controls)
 }
@@ -397,9 +402,7 @@ pub(super) fn tab_bar<H: PanelsHost + 'static>(
     _preview_key: Option<&str>,
     shown_new_id: Option<&str>,
     live_new: &[&NewTabEntry],
-    reserve_toggle: bool,
     compact: bool,
-    in_strip: bool,
     focused: bool,
 ) -> El {
     let prep = prepare_tab_bar(
@@ -412,8 +415,6 @@ pub(super) fn tab_bar<H: PanelsHost + 'static>(
         pane_active,
         shown_new_id,
         live_new.len(),
-        reserve_toggle,
-        in_strip,
         focused,
     );
     let slot = prep.slot;
@@ -493,27 +494,23 @@ pub(super) fn tab_bar<H: PanelsHost + 'static>(
                 tx.live_only();
             }
         });
-    let add_btn = add_tab_button_face(p, prep.keys, prep.menu_open)
-        .on_press(move |s: &mut H, tx: &mut Tx| on_toggle_add_menu(s, pane, tx))
-        .on_secondary_press(move |s: &mut H, _: PointerPress, tx: &mut Tx| {
-            on_open_add_menu(s, pane, tx)
-        });
+    let terminal = pane != SessionPane::Bottom && shown_new_id.is_none() && terminal_shown(entries, pane_active);
+    let add_btn = prep.add.then(|| {
+        let face = add_tab_button_face(p, prep.keys, prep.menu_open, terminal);
+        // A terminal's "+" opens a new one; its secondary press still offers every launcher.
+        if terminal {
+            return face
+                .on_press(move |s: &mut H, tx: &mut Tx| crate::Launch(crate::TERMINAL_PLUGIN).run(s, "new", pane, tx))
+                .on_secondary_press(move |s: &mut H, _: PointerPress, tx: &mut Tx| on_open_add_menu(s, pane, tx));
+        }
+        face.on_press(move |s: &mut H, tx: &mut Tx| on_toggle_add_menu(s, pane, tx))
+            .on_secondary_press(move |s: &mut H, _: PointerPress, tx: &mut Tx| on_open_add_menu(s, pane, tx))
+    });
 
-    let trailing = if pane == SessionPane::Bottom {
-        Some(
-            bottom_hide_button_face(p)
-                .on_press(|s: &mut H, tx: &mut Tx| toggle_bottom_region(s, tx)),
-        )
-    } else if reserve_toggle {
-        let slot = side_toggle_slot_face(prep.toggle_in_strip);
-        Some(if prep.toggle_in_strip {
-            slot.on_press(|s: &mut H, tx: &mut Tx| crate::state::press_side_toggle(s, tx))
-        } else {
-            slot
-        })
-    } else {
-        None
-    };
+    // DesktopReview, DesktopTerminal and DesktopSquad draw no panel toggle at the strip's end.
+    let trailing = (pane == SessionPane::Bottom).then(|| {
+        bottom_hide_button_face(p).on_press(|s: &mut H, tx: &mut Tx| toggle_bottom_region(s, tx))
+    });
 
     let end_slots = host.panel_end_slots(p, session_id, pane);
     let bar = assemble_tab_bar(

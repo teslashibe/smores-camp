@@ -4,7 +4,7 @@
   "action.checking": "กำลังตรวจสอบ…",
   "action.downloading": "กำลังดาวน์โหลด…",
   "action.installRestart": "ติดตั้งและรีสตาร์ท",
-  "action.download": "ดาวน์โหลด OpenCode",
+  "action.download": "ดาวน์โหลด Camp",
   "action.installing": "กำลังติดตั้ง…",
   "toast.installed.description": "ติดตั้งเวอร์ชัน {{version}} แล้ว เวอร์ชันนี้จะทำงานเมื่อคุณเปิด OpenCode ครั้งถัดไป",
   "toast.latest.title": "คุณเป็นเวอร์ชันล่าสุดแล้ว",

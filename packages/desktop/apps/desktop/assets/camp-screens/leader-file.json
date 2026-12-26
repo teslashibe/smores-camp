@@ -1,0 +1,69 @@
+{
+ "running": [
+  "ses_camp0032aaaaaaaaaaaaaaaa"
+ ],
+ "messages": {
+  "ses_camp0030aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0044user",
+    "type": "user",
+    "text": "Plan a birthday party for Saturday",
+    "time": {
+     "created": 1792658980000
+    }
+   },
+   {
+    "id": "msg_camp0045asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "smores-max",
+     "providerID": "smore"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "Here’s the plan as a PDF."
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_30",
+      "name": "write",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/S’mores/Birthday party/party-plan.pdf",
+        "content": ""
+       },
+       "metadata": {
+        "card": true
+       }
+      },
+      "time": {
+       "created": 1792658981000,
+       "completed": 1792658981900
+      }
+     }
+    ],
+    "time": {
+     "created": 1792658980500,
+     "firstToken": 1792658981000,
+     "streamed": 1792658985500,
+     "completed": 1792658986500
+    },
+    "finish": "stop",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ }
+}

@@ -4,7 +4,7 @@
   "action.checking": "Tjekker…",
   "action.downloading": "Downloader…",
   "action.installRestart": "Installer og genstart",
-  "action.download": "Hent OpenCode",
+  "action.download": "Hent Camp",
   "action.installing": "Installerer…",
   "toast.installed.description": "Version {{version}} er installeret. Den starter, næste gang du åbner OpenCode.",
   "toast.latest.title": "Du er opdateret",

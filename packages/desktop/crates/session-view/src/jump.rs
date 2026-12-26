@@ -688,7 +688,8 @@ pub fn scroll_area<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll_fade: El, t
 /// `"jump-latest"` overlay (`"jump-centre"` / `"jump-dock-tab"`).
 pub fn controls_counted<S: TimelineHost>(s: &S, p: &Pal, id: &str, pill_count: usize, pills: Vec<El>) -> (El, Option<El>) {
     let (ends, knobs, quiet) = (s.ends(), s.knobs(), quiet(s));
-    let shown = ends.is_far_untracked(id);
+    // A session with no messages has no latest to jump to, whatever its scroll reports.
+    let shown = ends.is_far_untracked(id) && s.with_transcript(id, |t| !t.messages.is_empty()) == Some(true);
     let init_rise = if quiet { 0.0 } else { knobs.get(&crate::knobs::JUMP_RISE) };
     let look = {
         let mut looks = ends.looks.borrow_mut();

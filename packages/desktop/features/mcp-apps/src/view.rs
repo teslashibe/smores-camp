@@ -12,7 +12,6 @@ use opencode_ui::style::{UI, UI_MED};
 use opencode_ui::widgets::button;
 use rune::{Align, El, Icon, Tx, col, icon, row, text};
 #[allow(deprecated)]
-use rune_kit::ButtonSize;
 use rune_kit::{ButtonVariant, Loader};
 use rune_theme_opencode::icons as ic;
 
@@ -49,7 +48,7 @@ fn small_ghost(
     label: &str,
     glyph: Option<&'static Icon>,
 ) -> rune_kit::Button {
-    let mut btn = button(label, ButtonVariant::Ghost).size(ButtonSize::Small);
+    let mut btn = button(label, ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Regular);
     if let Some(g) = glyph {
         btn = btn.leading_with(move |ink| icon(g, 14.0).color(ink));
     }

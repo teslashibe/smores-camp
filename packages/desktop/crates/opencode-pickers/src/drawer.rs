@@ -18,13 +18,13 @@ use rune_theme_opencode::icons as ic;
 use super::{FAVORITES, FREE, Item, Kind, ModelAction, PickerHost, RECENT};
 
 /// A row's name (`settings-row-title`): 13 / 16 at 440.
-const ROW: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 /// A provider's name (`settings-models-group-title`): 13 / 16 at 530.
-const GROUP: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
+const GROUP: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
 /// `button-v2` normal: 13 / 20 at 530.
-const BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0);
+const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 /// A menu drawer's rows (`text-[13px] font-[440] leading-[var(--line-height-base)]`).
-const MENU: TextStyle = TextStyle::new(13.0, 440.0).lh(24.0);
+const MENU: TextStyle = TextStyle::new(13.0, 400.0).lh(24.0);
 
 pub const SHEET: &str = "picker-drawer";
 

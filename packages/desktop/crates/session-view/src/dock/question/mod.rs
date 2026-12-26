@@ -19,13 +19,11 @@ mod composer;
 mod composer_fold;
 
 use shared::{
-    answered_in, editing_key, ensure_dock, has_typed_text_in, initial_focus_for, option_value,
+    editing_key, ensure_dock, has_typed_text_in, initial_focus_for, option_value,
     pick_focus_in, place_for, place_in, problem_in, resting_option_in,
 };
 
-pub use composer_fold::{
-    ActiveForm, Effect, Event, FoldPhase, HeaderPointer, InputModality, State, step,
-};
+pub use composer_fold::{ActiveForm, Effect, Event, FoldPhase, InputModality, State, step};
 
 /// Newly arrived questions ignore submit keys (`Enter`, `⌘↵` / `Ctrl+↵`, and single-choice `1–9`
 /// auto-submit) for 800 ms unless the user first navigates or clicks inside the
@@ -84,7 +82,7 @@ impl ArrivalGuard {
     }
 }
 
-/// The question's face, composer-integrated (`opencode#66825`).
+/// The question's face, in the composer's card (DesktopQuestion).
 pub fn face<S: DockHost>(s: &S, p: &crate::palette::Pal) -> Option<Vec<rune::El>> {
     let Some(f) = asking(s) else {
         s.dock()
@@ -120,6 +118,9 @@ pub struct Dock {
     rendered: RefCell<Option<RenderedDock>>,
     rendered_region: Cell<Option<u64>>,
     rendered_epoch: Cell<u64>,
+    /// The keyboard was in the dock when its reply went out. The reply dims the dock's buttons,
+    /// which hands focus out of it, so the request that takes the dock's place next takes it back.
+    reply_keys: Cell<bool>,
     pub secret: super::secret::State,
 }
 
@@ -171,6 +172,14 @@ impl Dock {
     /// Records that the dock region closure for `region` just built its current face.
     pub fn mark_region_built(&self, region: Option<u64>) {
         self.rendered_region.set(region);
+    }
+
+    pub(super) fn note_reply_keys(&self, in_dock: bool) {
+        self.reply_keys.set(in_dock);
+    }
+
+    pub(super) fn take_reply_keys(&self) -> bool {
+        self.reply_keys.take()
     }
 
     pub(super) fn note_interacted(&self, form: &str) {
@@ -565,11 +574,6 @@ pub(super) fn digit_option(ev: &KeyEvent) -> Option<usize> {
 }
 
 #[inline]
-pub(super) fn try_submit_key<S: DockHost>(s: &mut S, f: &Form, tx: &mut Tx, run: impl FnOnce(&mut S, &Form, &mut Tx)) {
-    if ops::question_begin_submit_key(s, f, tx) { run(s, f, tx); }
-}
-
-#[inline]
 pub fn type_text<S: DockHost>(s: &mut S, text: &str) { ops::question_type_text(s, text); }
 
 #[inline]
@@ -578,7 +582,6 @@ pub fn go_last<S: DockHost>(s: &mut S) { ops::question_go_last(s); }
 #[inline]
 pub fn leave_field<S: DockHost>(s: &mut S) { ops::question_leave_field(s); }
 
-pub(super) fn answered<S: DockHost>(s: &S, f: &Form, tab: usize) -> bool { answered_in(s.dock(), f, tab) }
 
 #[inline(never)]
 fn commit_typing_in(d: &mut Dock, f: &Form, tab: usize) {
@@ -660,9 +663,6 @@ pub(super) fn decide_next_in(d: &mut Dock, f: &Form) -> NextStep {
 /// Advances or validates/submits (`session-question-dock-classic.tsx:677-700`, `opencode#67999`).
 #[inline]
 pub(super) fn next<S: DockHost>(s: &mut S, f: &Form, tx: &mut Tx) { ops::question_next(s, f, tx); }
-
-#[inline]
-pub(super) fn dismiss<S: DockHost>(s: &mut S, f: &Form, tx: &mut Tx) { ops::question_dismiss(s, f, tx); }
 
 #[inline]
 pub fn key<S: DockHost>(s: &mut S, ev: &KeyEvent, tx: &mut Tx) -> bool { composer::key(s, ev, tx) }

@@ -34,6 +34,18 @@ pub(crate) fn current_route_info(app: &crate::App) -> spec::RouteInfo {
             session_id: None,
             directory: None,
             settings_page: page,
+            ..Default::default()
+        };
+    }
+    if let Some(page) = crate::plugin_host::ui::pages::current(app) {
+        return spec::RouteInfo {
+            kind: "page".to_owned(),
+            server: Some(crate::servers::runtime::active(app).as_str().to_owned()),
+            directory: app.home_selected().map(|p| p.directory.clone()),
+            page: Some(page.id.clone()),
+            page_plugin: Some(page.plugin.clone()),
+            page_param: page.param.clone(),
+            ..Default::default()
         };
     }
     match &*app.route {
@@ -43,6 +55,7 @@ pub(crate) fn current_route_info(app: &crate::App) -> spec::RouteInfo {
             session_id: None,
             directory: app.home_selected().map(|p| p.directory.clone()),
             settings_page: None,
+            ..Default::default()
         },
         crate::Route::Automations => spec::RouteInfo {
             kind: "automations".to_owned(),
@@ -50,6 +63,7 @@ pub(crate) fn current_route_info(app: &crate::App) -> spec::RouteInfo {
             session_id: None,
             directory: None,
             settings_page: None,
+            ..Default::default()
         },
         crate::Route::Draft(id) => {
             let (server, dir) = app.tabs.iter().find(|t| t.is_draft() && t.id == *id).map_or_else(
@@ -62,6 +76,7 @@ pub(crate) fn current_route_info(app: &crate::App) -> spec::RouteInfo {
                 session_id: None,
                 directory: (!dir.is_empty()).then_some(dir),
                 settings_page: None,
+                ..Default::default()
             }
         }
         crate::Route::Session { server, id } => spec::RouteInfo {
@@ -70,6 +85,7 @@ pub(crate) fn current_route_info(app: &crate::App) -> spec::RouteInfo {
             session_id: Some(id.clone()),
             directory: app.route_session_dir(server, id).map(str::to_owned),
             settings_page: None,
+            ..Default::default()
         },
     }
 }
@@ -78,8 +94,26 @@ pub(crate) fn route_hash(app: &crate::App) -> u64 {
     use std::hash::{Hash, Hasher};
     let r = current_route_info(app);
     let mut h = std::hash::DefaultHasher::new();
-    (r.kind, r.server, r.session_id, r.directory, r.settings_page).hash(&mut h);
+    (r.kind, r.server, r.session_id, r.directory, r.settings_page, r.page, r.page_plugin, r.page_param).hash(&mut h);
     h.finish()
+}
+
+/// What `App.RouteChanged` carries: every field `App.Route()` answers with. The record is taken
+/// apart by name, so a field added to it does not build until it is carried here too.
+pub(crate) fn route_data(app: &crate::App) -> Data {
+    let spec::RouteInfo { kind, server, session_id, directory, settings_page, page, page_plugin, page_param } =
+        current_route_info(app);
+    let opt = |v: Option<String>| v.map_or(Data::Nil, Data::String);
+    super::map([
+        ("kind", Data::String(kind)),
+        ("server", opt(server)),
+        ("sessionId", opt(session_id)),
+        ("directory", opt(directory)),
+        ("settingsPage", opt(settings_page)),
+        ("page", opt(page)),
+        ("pagePlugin", opt(page_plugin)),
+        ("pageParam", opt(page_param)),
+    ])
 }
 
 pub(crate) fn channel() -> opencode_plugin_spec::Channel {
@@ -163,6 +197,11 @@ impl sys_binding::Service for SystemHost {
     }
 }
 
+/// A launch option's value, written `--name value` or `--name=value`.
+pub(crate) fn launch_arg(name: &str) -> Option<String> {
+    crate::arg(name).or_else(|| rune::extra_args().iter().find_map(|a| a.strip_prefix(name)?.strip_prefix('=').map(str::to_owned)))
+}
+
 struct AppHost {
     vmx: Rc<Vmx>,
     badge_token: usize,
@@ -175,7 +214,7 @@ impl app_binding::Service for AppHost {
     }
 
     fn arg(&self, _ctx: &mut HostCtx<'_>, name: String) -> JsResult<Option<String>> {
-        Ok(crate::arg(&format!("--{name}")))
+        Ok(launch_arg(&format!("--{name}")))
     }
 
     fn logs_dir(&self, _ctx: &mut HostCtx<'_>) -> JsResult<Option<String>> {

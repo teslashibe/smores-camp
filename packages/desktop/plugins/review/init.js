@@ -41,7 +41,8 @@ module.exports = plugin.defineWindow((ctx) => {
         cache: {},
         filter: ctx.CreateEditor(""),
         // Desktop's `layout` review style (split) and `review-panel-v2` expand mode (collapse).
-        style: Store.Value("diff", { diffStyle: "split" }),
+        // DesktopReview draws unified diffs, and the pane offers no other layout.
+        style: Store.Value("diff", { diffStyle: "unified" }),
         expand: Store.Value("panel", { expandMode: "collapse" }),
         source: Store.SessionValue("session", {}),
     };
@@ -93,11 +94,6 @@ module.exports = plugin.defineWindow((ctx) => {
         tabTitle(sid) {
             const n = count(sid);
             return n > 0 ? I18n.T("tab.count", { count: n }) : I18n.T("tab.title");
-        },
-        // The split diff needs the wider session minimum while the side region is open: as the diffs
-        // draw, so the region resizes in the frame they change.
-        isWide() {
-            return env.Diff.Mode() === "split";
         },
         // Closed, it lists as "Review" rather than its count.
         closed: { title: I18n.T("tab.title"), icon: "review" },
@@ -158,7 +154,7 @@ module.exports = plugin.defineWindow((ctx) => {
             properties: {
                 path: { type: "string", description: "Optional file path in Changes to reveal and scroll to." },
                 mode: { type: "string", enum: ["uncommitted", "branch", "turn"], description: "Which changes to show (defaults to the session's current mode)." },
-                view: { type: "string", enum: ["unified", "split"], description: "Unified or split diff layout." },
+                view: { type: "string", enum: ["unified", "split"], description: "Unified or split diff layout in the narrow window's Changes list; the side panel always draws unified." },
                 line: { type: "integer", minimum: 1, description: "Optional 1-based line number in the new file to scroll near when 'path' is set." },
             },
             additionalProperties: false,

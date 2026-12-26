@@ -88,13 +88,13 @@ pub trait PartsResolver {
 pub struct Plain;
 impl PartsResolver for Plain {}
 
-const BODY: TextStyle = TextStyle::new(14.0, 420.0).lh(21.0).tracking(-0.1);
-const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(21.0).tracking(-0.1);
+const BODY: TextStyle = TextStyle::new(14.0, 420.0).lh(21.0);
+const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(21.0);
 const WHO: TextStyle = TextStyle::new(12.5, 560.0).lh(18.0);
-const QUIET: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0);
+const QUIET: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
 /// A frame's label: sentence case as written, faint, no tracking.
 const LABEL: TextStyle = TextStyle::new(12.5, 500.0).lh(18.0);
-const CHIP: TextStyle = TextStyle::new(11.5, 440.0).mono().lh(16.0);
+const CHIP: TextStyle = TextStyle::new(11.5, 400.0).mono().lh(16.0);
 const MARK: f32 = 7.0;
 const BULLET: f32 = 4.0;
 /// Between words and their quiet ` · detail`.

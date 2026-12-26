@@ -47,6 +47,8 @@ pub(super) struct RowShell<'a> {
     pub(super) shaped: bool,
     pub(super) mark_id: u64,
     pub(super) focus_key: &'a str,
+    /// The tree key the newest reply's row and the newest hand-off line's carry (`call_row`).
+    pub(super) latest: Option<&'static str>,
 }
 
 impl RowSpec {
@@ -76,6 +78,7 @@ impl RowSpec {
     pub(super) fn apply_shell(&self, p: &Pal, shell: Option<RowShell<'_>>, el: El) -> El {
         let Some(sh) = shell else { return el };
         let el = if sh.highlighted { el.fill(p.accent.alpha(0.12)).radius(8.0) } else { el };
+        let el = el.children(sh.latest.map(|key| rune::el().key(key).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden()));
         sh.marks.attach_row(&self.key, el, sh.shaped).focus_return(sh.focus_key)
     }
 

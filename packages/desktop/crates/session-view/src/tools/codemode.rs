@@ -22,8 +22,8 @@ use crate::palette::Pal;
 use crate::style::{HOVER_FADE, INSTANT, UI, arrow, readable};
 use crate::turns::codemode::split_tool_namespace;
 
-const CHIP_FONT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
-const BADGE_FONT: TextStyle = TextStyle::new(11.0, 530.0)
+const CHIP_FONT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(16.0);
+const BADGE_FONT: TextStyle = TextStyle::new(11.0, 500.0)
     .mono()
     .lh(11.0)
     .features("\"tnum\", \"lnum\"");

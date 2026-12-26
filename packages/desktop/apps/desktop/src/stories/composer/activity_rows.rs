@@ -136,7 +136,7 @@ fn open(s: &mut App, play: &mut Play<App>) {
             input: Vec::new(),
             save: Box::new(["cargo bench -p scanner".into()]),
             automation: None,
-            required: true,
+            required: true, call: Box::default(),
         });
         let mut failed = Assistant {
             id: "msg_story_rows_failed".into(),

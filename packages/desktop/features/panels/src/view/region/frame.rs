@@ -6,7 +6,7 @@ use std::rc::Rc;
 use opencode_ui::palette::{Elevate as _, Pal};
 use rune::{Anim, Curve, Easing, El, col, el};
 
-use super::super::{SIDE_SPRING, toggle_in_strip, toggle_in_strip_when_open};
+use super::super::SIDE_SPRING;
 use super::slot::SLOT_EPS;
 use super::{side_needs_bucket_commits, visible_side_panes};
 use crate::drag::note_zones;
@@ -55,6 +55,11 @@ const OPEN_FADE: Anim = Anim::new(Curve::tween(
 ));
 /// How far the open side card's elevation shows past the side region's start edge.
 const SIDE_BLEED: f32 = 4.0;
+
+/// [`SIDE_BLEED`], or none for the S’more look's card, which has no shadow to show (review).
+fn side_bleed(p: &Pal) -> f32 {
+    if p.look.is_some() { 0.0 } else { SIDE_BLEED }
+}
 /// Corner radius of the raised side card and its fade scrim.
 const CARD_RADIUS: f32 = 10.0;
 
@@ -62,7 +67,6 @@ pub(super) struct SideFramePrep {
     pub on_session: bool,
     pub w: f32,
     pub col_open: bool,
-    pub in_strip: bool,
     pub slot_w: f32,
     pub resizing_w: bool,
     pub resizing_split: bool,
@@ -96,7 +100,6 @@ pub(super) fn prepare_side_frame(
     let on_session = host.active_session_id().is_some() && !host.settings_open();
     let w = side_width(host, laid_w);
     let col_open = on_session && side_open(host) && w > 0.0;
-    let in_strip = toggle_in_strip(host);
     let chrome = host.panel_chrome();
     let slot_w = if col_open { side_slot_width(w) } else { 0.0 };
     let side = host.side();
@@ -136,7 +139,6 @@ pub(super) fn prepare_side_frame(
         on_session,
         w,
         col_open,
-        in_strip,
         slot_w,
         resizing_w,
         resizing_split,
@@ -220,7 +222,6 @@ pub(super) struct OpenSideBodyPrep<'a> {
     pub body_col_h: f32,
     pub ratio: f32,
     pub pane_visible: bool,
-    pub body_in_strip: bool,
     pub unlisted: bool,
     pub bottom_corners: Option<[f32; 2]>,
     pub body_inputs: u64,
@@ -362,11 +363,6 @@ pub(super) fn prepare_open_side_body<'a>(
     } else {
         true
     };
-    let body_in_strip = if active_follows_open || prep.col_open {
-        prep.in_strip
-    } else {
-        toggle_in_strip_when_open(host)
-    };
     let bottom_corners = side_bottom_corners(panes, pose_target);
     if prep.resizing_bottom && panes.len() > 1 {
         // Keep the lower split pane's live height synced to exact `col_h` when `side-body-{id}`
@@ -416,7 +412,6 @@ pub(super) fn prepare_open_side_body<'a>(
         ),
         (
             pane_visible,
-            body_in_strip,
             compact_bar,
             prep.resizing_w,
             prep.resizing_split,
@@ -443,7 +438,6 @@ pub(super) fn prepare_open_side_body<'a>(
         body_col_h,
         ratio,
         pane_visible,
-        body_in_strip,
         unlisted,
         bottom_corners,
         body_inputs: h.finish(),
@@ -472,7 +466,7 @@ pub(super) fn finish_side_region(
     let column = col()
         .key("side-column")
         .pin(
-            Some(SIDE_BLEED),
+            Some(side_bleed(p)),
             Some(prep.layer_top),
             prep.follow_sidebar.then_some(prep.slot_w - prep.w),
             Some(prep.col_bottom - (prep.layer_top - prep.top)),
@@ -533,7 +527,7 @@ pub(super) fn finish_side_region(
     }
     let clip = col()
         .key("side-region-clip")
-        .pin(Some(-SIDE_BLEED), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(-side_bleed(p)), Some(0.0), Some(0.0), Some(0.0))
         .clip_soft(0.0)
         .child(col_area)
         .child(bottom_spacer);
@@ -551,7 +545,7 @@ pub(super) struct StoryCardPrep<'a> {
     pub held: (Option<&'a ResolvedEntry>, Option<&'a ResolvedEntry>),
     pub cs_key: Option<String>,
     pub csp_key: Option<String>,
-    pub flags: (bool, bool, bool),
+    pub flags: (bool, bool),
 }
 
 #[inline(never)]
@@ -577,11 +571,7 @@ pub(super) fn prepare_story_card<'a>(
     let csp_key = crate::width::active_compact_in_pane(host, SessionPane::Split)
         .filter(|(sid, _)| sid == &reg.session_id)
         .map(|(_, k)| k);
-    let flags = (
-        side_open(host) || host.stage_active(),
-        toggle_in_strip(host),
-        crate::state::routed_unlisted(host),
-    );
+    let flags = (side_open(host) || host.stage_active(), crate::state::routed_unlisted(host));
     Some(StoryCardPrep {
         reg,
         panes,
@@ -610,11 +600,13 @@ pub(super) fn finish_story_card(
 
 #[inline(never)]
 fn card_frame(p: &Pal) -> El {
-    col()
-        .w_full()
-        .radius(CARD_RADIUS)
-        .fill(p.bg_base)
-        .elevate(p.raised)
+    let card = col().w_full().radius(CARD_RADIUS).fill(p.bg_base);
+    // review: the Camp boards draw the side pane as the chat pane, inside a 1 pt `border-weak`
+    // ring with no shadow (`.oc-pane`).
+    if p.look.is_some() {
+        return card.border(1.0, p.border_muted).border_layout();
+    }
+    card.elevate(p.raised)
 }
 
 pub(super) fn side_bottom_corners(

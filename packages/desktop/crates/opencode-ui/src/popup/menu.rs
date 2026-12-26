@@ -702,7 +702,7 @@ pub(super) fn hug_width(menu: &Menu) -> f32 {
     let sub_look = menu.sub_look();
     let ui = crate::style::UI;
     let ui_med = crate::style::UI_MED;
-    let diff_count = TextStyle::new(14.0, 440.0).mono().lh(21.0);
+    let diff_count = TextStyle::new(14.0, 400.0).mono().lh(21.0);
     let w = |s: &str, st| rune::text::measure(s, &[], st, None).0;
     let rows = menu.entries.iter().map(|e| match e {
         Entry::Item(i) => {

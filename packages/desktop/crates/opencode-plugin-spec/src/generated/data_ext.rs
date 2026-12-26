@@ -169,7 +169,7 @@ impl_record!(TitlebarItemView, ["label", "title", "icon", "busy", "pressed"], []
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteInfo {
-    /// One of `"home"`, `"draft"`, `"session"`, `"automations"`, or `"settings"`.
+    /// One of `"home"`, `"draft"`, `"session"`, `"automations"`, `"settings"`, or (1.24) `"page"` while a plugin's `main.page` shows.
     pub kind: String,
     /// Active server key, when applicable.
     pub server: Option<String>,
@@ -179,8 +179,14 @@ pub struct RouteInfo {
     pub directory: Option<String>,
     /// Active settings page id when `kind` is `"settings"`.
     pub settings_page: Option<String>,
+    /// The `main.page` slot id that shows when `kind` is `"page"`.
+    pub page: Option<String>,
+    /// The id of the plugin that page belongs to.
+    pub page_plugin: Option<String>,
+    /// The `param` the page was opened with, when it has one.
+    pub page_param: Option<String>,
 }
-impl_record!(RouteInfo, ["kind", "server", "sessionId", "directory", "settingsPage"], [], []);
+impl_record!(RouteInfo, ["kind", "server", "sessionId", "directory", "settingsPage", "page", "pagePlugin", "pageParam"], [], []);
 
 /// Ownership annotation set via `Sessions.SetOwner(sessionId, spec)`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -192,8 +198,18 @@ pub struct SessionOwnerSpec {
     pub icon: Option<String>,
     /// Optional short badge label for owned session rows.
     pub badge: Option<String>,
+    /// Whose page the session is: `"leader"` for the camp leader's or `"member"` for a team member's. The app then draws that page's header and empty state in place of a plain session's. Absent on a plain session. With `kind` set, `icon` is the face in the header and the empty state (`face:fox`, `face:hare`, `face:beaver`, `face:owl`, `face:deer` or `face:bird` for the app's own team faces; any other value draws the name's first letter on a tile) and `badge` is the role beside the name.
+    pub kind: Option<String>,
+    /// With `kind`: the name in the page's header, such as a team member's. Defaults to the app's own name for a leader's page and to the session's title for a member's.
+    pub name: Option<String>,
+    /// With `kind`: a short line at the end of the page's header, such as when a team member's next job runs.
+    pub note: Option<String>,
+    /// With `kind`: the first line of the page's empty state while the session has no messages. Defaults to the app's own line. On a member's page a second line under it then says to ask for anything before then.
+    pub empty_title: Option<String>,
+    /// With `kind`: the folder a new session started from this page opens in, the person's own work folder and not the page's. Defaults to the folder a new session from Home starts in.
+    pub folder: Option<String>,
 }
-impl_record!(SessionOwnerSpec, ["hideFromList", "icon", "badge"], [], []);
+impl_record!(SessionOwnerSpec, ["hideFromList", "icon", "badge", "kind", "name", "note", "emptyTitle", "folder"], [], []);
 
 /// Payload fired by `Composer.Submitted` when a prompt is submitted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -233,61 +233,25 @@ panel.title = function (env, view, sid, key) {
     );
 };
 
-// `DiffChanges` compact: `+N` and `-M`, 8 apart, in 11 / 11 at 440 with 0.05 tracking; nothing
-// without changes.
-function counts(added, removed) {
+// `+N` and `−M` in 12 / 500 mono, `good` and `bad`, `gap` apart (`.oc-tree-h`, `.oc-diff-h`),
+// left to right in every language; nothing without changes.
+function counts(added, removed, gap) {
     const parts = [];
     function style(color) {
-        return { size: 11, weight: "regular", lineHeight: 11, tracking: 0.05, color, noWrap: true };
+        return { size: 12, weight: "medium", mono: true, lineHeight: 16, color, noWrap: true, shrink: false };
     }
     if (added + removed > 0) {
         parts.push(ui.text(`+${added}`, style("status-success")));
-        parts.push(ui.text(`-${removed}`, style("status-danger")));
+        parts.push(ui.text(`\u2212${removed}`, style("status-danger")));
     }
-    return ui.row({ key: "stats", gap: 8, align: "center", shrink: false }, parts);
+    return ui.row({ key: "stats", dir: "ltr", gap, align: "center", shrink: false }, parts);
 }
 
-// Pre-blends `icon-base` at 35% alpha for disabled arrows instead of promoting the button row
-// into an offscreen opacity layer.
-function disabledArrowColor(env, themeKey) {
-    if (env._disabledArrowKey === themeKey && env._disabledArrowHex) {
-        return env._disabledArrowHex;
-    }
-    const raw = String(env.Theme.Resolve("icon-base") || "");
-    const hex = raw.startsWith("#") ? raw.slice(1) : raw;
-    if (hex.length >= 6) {
-        const baseA = hex.length >= 8 ? parseInt(hex.slice(6, 8), 16) : 255;
-        const a = Math.max(0, Math.min(255, Math.round((Number.isFinite(baseA) ? baseA : 255) * 0.35)));
-        const h = a.toString(16).padStart(2, "0");
-        env._disabledArrowKey = themeKey;
-        env._disabledArrowHex = `#${hex.slice(0, 6)}${h}`;
-        return env._disabledArrowHex;
-    }
-    return "icon-weaker";
-}
-
-// A file arrow: 36 × 28, 6 round, its 16 pt arrow; quiet and inert without changes.
-function arrow(env, view, key, icon, help, go, themeKey) {
-    const props = {
-        key,
-        w: 36,
-        h: 28,
-        radius: 6,
-        center: true,
-        shrink: false,
-        role: "button",
-        label: help,
-        help,
-        hoverTransition: "instant",
-        disabled: go == null,
-    };
-    if (go) {
-        props.hover = "surface-hover";
-        props.onPress = () => {
-            go();
-        };
-    }
-    return ui.row(props, [ui.icon(icon, { size: 16, color: go ? "icon-base" : disabledArrowColor(env, themeKey) })]);
+// A changed file's letter (`.mod`): M, A, D or R in 12 mono, the weak ink. The boards ask 600,
+// which ships no file; Medium (500) is the nearest weight the app has.
+const LETTERS = { modified: "M", added: "A", deleted: "D", renamed: "R" };
+function letter(status) {
+    return ui.text(LETTERS[status] || "M", { size: 12, weight: "medium", mono: true, lineHeight: 16, color: "text-muted", noWrap: true, shrink: false });
 }
 
 // Desktop's empty Review (`SessionReviewEmptyChangesV2`): the review icon, "No file changes yet"
@@ -302,7 +266,7 @@ function emptyChanges(env) {
                 weight: "medium",
                 lineHeight: 16,
                 tracking: -0.04,
-                color: "text-base",
+                color: "text-strong",
                 wrap: true,
                 textAlign: "center",
             }),
@@ -338,7 +302,7 @@ function failed(env, view, doc, why) {
                 weight: "medium",
                 lineHeight: 16,
                 tracking: -0.04,
-                color: "text-base",
+                color: "text-strong",
                 wrap: true,
                 textAlign: "center",
             }),
@@ -370,7 +334,7 @@ function failed(env, view, doc, why) {
                         doc.Retry();
                     },
                 },
-                [ui.text(env.I18n.T("common.retry"), { size: 13, weight: "medium", lineHeight: 20, color: "text-base" })]
+                [ui.text(env.I18n.T("common.retry"), { size: 13, weight: "medium", lineHeight: 20, color: "text-strong" })]
             ),
         ]
     );
@@ -387,7 +351,7 @@ function noGit(env) {
                 weight: "medium",
                 lineHeight: 16,
                 tracking: -0.04,
-                color: "text-base",
+                color: "text-strong",
                 wrap: true,
                 textAlign: "center",
             }),
@@ -406,316 +370,120 @@ function noGit(env) {
     );
 }
 
-// The sidebar: its header (source, totals, Open in without changes), the filter and the tree.
-function sidebar(env, view, sid, doc, marks, active, treeVer, side, compact) {
+// The changed files beside the diff (`.oc-tree`, 188 wide): "Changes" with the totals, the
+// filter, the session's folder and the change tree (`ui.fileTree`; `tree_board.rs` draws its rows
+// in the Camp look), the shown file on the third layer. With `stackedH` above 0 it sits above the
+// diff instead, that tall, its rule under it.
+function tree(env, view, sid, doc, cur, active, folder, stackedH) {
     const totals = doc.Totals();
     const status = doc.Status();
     const query = env.filter.Text();
     const look = `${env.I18n.Locale().id}:${String(view.dark)}`;
-    const titleNode = view.Memo("review-title-sidebar-slot", `${sid}:${doc.Source()}:${doc.Sources().length}:${look}`, () =>
-        ui.row({ align: "center", shrink: true, minW: 0 }, [panel.title(env, view, sid, "review-mode-btn")])
-    );
-    const headerEnd = [];
-    if (totals.added + totals.removed > 0) {
-        headerEnd.push(counts(totals.added, totals.removed));
-    }
-    if (totals.files === 0) {
-        headerEnd.push(ui.openInButton({ key: "review-open-in", path: "" }));
-    }
-    const headerItems = [titleNode];
-    if (headerEnd.length > 0) {
-        headerItems.push(ui.row({ gap: 8, align: "center" }, headerEnd));
-    }
-    // `session-review-v2-sidebar-header`: 48 tall, 46 in past the toggle, 16 from the end; with the
-    // sidebar on the end edge the toggle is at its end (`data-sidebar-side="end"`: `8px 46px`).
-    const atEnd = side === "end";
-    const header = ui.row(
-        {
-            key: "review-sidebar-header",
-            w: "full",
-            h: 48,
-            pl: atEnd ? 8 : 46,
-            pr: atEnd ? 46 : 16,
-            gap: 8,
-            align: "center",
-            justify: "between",
-        },
-        headerItems
-    );
-    const filter = view.Memo("review-filter-slot", `${env.filter.Version()}:${look}`, () =>
-        ui.col({ w: "full" }, [
-            ui.field({
-                key: "review-filter",
-                editor: env.filter,
-                variant: "filter",
-                placeholder: env.I18n.T("ui.sessionReviewV2.filterFiles"),
-            }),
-        ])
-    );
-    const listVer = query === "" ? treeVer : doc.Version();
+    // "Changes" names the working tree's changes. Another source (the narrow view's picker or the
+    // agent's `open_diff` chose it) shows the picker in its place, so the pane says what it shows
+    // and offers the way back.
+    const named =
+        doc.Source() !== "git" && doc.Sources().length > 1
+            ? panel.title(env, view, sid, "review-scope")
+            : ui.text(env.I18n.T("mobile.title.other"), { size: 13, weight: "medium", lineHeight: 20, color: "text-strong", truncate: true, shrink: true, minW: 0 });
+    const head = ui.row({ key: "review-tree-head", w: "full", h: 28, gap: 6, align: "center", shrink: false }, [
+        named,
+        ui.spacer(),
+        counts(totals.added, totals.removed, 6),
+    ]);
+    // `.oc-search`: 32 tall, `border-base` round 6 on the page, its glass 10 in and the words 8
+    // past it. The field spans the whole box, so a press anywhere in it lands in the field; the
+    // glass and an empty filter's "Filter files" draw under it, where the input's placeholder sits.
+    const filter = view.Memo("review-filter-slot", `${env.filter.Version()}:${look}`, () => {
+        const hint = env.I18n.T("ui.sessionReviewV2.filterFiles");
+        const parts = [ui.icon("smore-openwork:kit-search", { size: 16, color: "icon-weak", pin: { left: 10, top: 7 } })];
+        if (query === "") {
+            parts.push(ui.text(hint, { key: "review-filter-hint", size: 13, lineHeight: 20, color: "text-faint", noWrap: true, pin: { left: 36, top: 5 }, role: "presentation" }));
+        }
+        // 36 on both sides: the field starts its words on the side their own language reads from,
+        // so an Arabic query in an English window, or an English one in Arabic, ends at the glass.
+        parts.push(ui.field({ key: "review-filter", editor: env.filter, variant: "bare", grow: 1, minW: 0, pl: 36, pr: 36, pt: 7, pb: 7, label: hint }));
+        return ui.frame(
+            { key: "review-filter-box", direction: "row", w: "full", h: 32, align: "center", radius: 6, fill: "bg-base", border: "border-base", borderWidth: 1, shrink: false },
+            parts
+        );
+    });
     const list = view.Memo(
         "review-tree-slot",
-        `${sid}:${status}:${totals.files}:${query}:${active || ""}:${listVer}:${String(compact)}:${look}`,
+        `${sid}:${status}:${totals.files}:${query}:${active || ""}:${query === "" ? cur.treeVersion : doc.Version()}:${folder}:${look}`,
         () => {
-            // `session-review-v2-sidebar-viewport` (`padding: 4px 8px 12px`) + `px-2 py-2 text-12-regular text-text-weak`
-            // (`panel.tsx:448-462`; `.text-12-regular` resolves via `utilities.css:21-28` + `theme.css:8,16` to `--font-size-small: 13px`, `--line-height-large: 150%` = `19.5px`).
-            function sidebarMessage(key, words, isStatus) {
-                const colProps = { key, w: "full", grow: 1, px: 16, pt: 12, pb: 20 };
-                if (isStatus) {
-                    colProps.role = "status";
-                }
-                return ui.col(colProps, [
-                    ui.text(words, { size: 13, weight: "regular", lineHeight: 19.5, color: "text-weak", wrap: true }),
+            function message(key, words) {
+                return ui.row({ key, w: "full", h: 28, px: 8, align: "center", role: "status" }, [
+                    ui.text(words, { size: 13, lineHeight: 20, color: "text-muted", truncate: true, shrink: true, minW: 0 }),
                 ]);
             }
-            // Keep the loaded file tree during background refreshes and transient disconnects/errors,
-            // matching the main pane and official `review/machine.ts:150-153, 171-172, 220-225, 238-240`.
             if (totals.files === 0) {
                 if (status === "loading") {
-                    return sidebarMessage("review-tree-loading", env.I18n.T("ui.sessionReview.image.loading"), false);
+                    return message("review-tree-loading", env.I18n.T("loadingChanges"));
                 }
-                if (status === "offline") {
-                    return sidebarMessage("review-tree-offline", env.I18n.T("offline"), false);
+                if (status === "error" || status === "offline") {
+                    return message("review-tree-error", env.I18n.T("load.failed"));
                 }
-                if (status === "error") {
-                    return sidebarMessage("review-tree-error", env.I18n.T("load.failed"), false);
-                }
-                return sidebarMessage("review-tree-empty", env.I18n.T("sidebar.noChanges"), true);
+                return message("review-tree-empty", env.I18n.T("noChanges"));
             }
             const treeProps = {
                 tree: doc.Tree(),
                 filter: query,
-                kinds: marks,
-                pt: 4,
+                kinds: cur.marks,
                 grow: 1,
                 onSelect: (event) => {
                     if (event.path) {
                         panel.focus(env, sid, event.path);
-                        if (compact && env.Layout.PanelSidebar().opened) {
-                            env.Layout.TogglePanelSidebar();
-                        }
                     }
                 },
             };
             if (active != null) {
                 treeProps.selectedPath = active;
             }
-            return ui.col({ w: "full", grow: 1, minH: 0 }, [ui.fileTree(treeProps)]);
+            // The session's folder over its files (`.oc-tree-row.dir`); a filter lists what matches alone.
+            const rows = [];
+            if (query === "") {
+                rows.push(
+                    ui.row({ key: "review-folder", w: "full", h: 28, px: 8, radius: 6, align: "center", shrink: false }, [
+                        ui.text(folder, { size: 13, lineHeight: 20, color: "text-muted", truncate: true, shrink: true, minW: 0 }),
+                    ])
+                );
+            }
+            rows.push(ui.fileTree(treeProps));
+            return ui.col({ key: "review-tree-list", w: "full", gap: 6, grow: 1, minH: 0 }, rows);
         }
     );
-    return ui.col({ w: "full", h: "full" }, [header, filter, list]);
+    const stacked = stackedH > 0;
+    return ui.frame(
+        {
+            key: "review-tree",
+            direction: "col",
+            w: stacked ? "full" : 188,
+            h: stacked ? stackedH : "full",
+            pad: 12,
+            gap: 6,
+            shrink: false,
+            borderSides: stacked ? [0, 0, 1, 0] : [0, 1, 0, 0],
+            border: "border-weak",
+        },
+        [head, filter, list]
+    );
 }
 
-// The toolbar: with the sidebar shut its title, totals and the file's place; the file arrows;
-// then Open in, the line folding and the layout, 12 apart.
-function toolbar(env, view, sid, doc, order, active, opened, treeVer, side, mainWidth) {
-    const index = active != null ? order.indexOf(active) : -1;
-    const expandMode = env.expand.Get().expandMode;
-    const diffStyle = env.style.Get().diffStyle;
-    const themeKey = `${env.Theme.Current().id}:${String(view.dark)}`;
-    const look = `${env.I18n.Locale().id}:${themeKey}`;
-    // Single-row layout minimums inside the main pane (pt):
-    //   pad: opened 8+12=20, shut 46+12=58 (46 clears the pinned sidebar toggle)
-    //   gaps: 2*8=16 (flanking spacer) | arrows: 2*36=72
-    //   segments: 2*80=160 (two 2x40 segmented controls) + 12 gap = 172; +48 Open in (28+20) + 12 = 232
-    //   meta (shut): 220 (~118 title+chevron + 50 counts + 28 counter + 2*8 gaps + 8 pr)
-    // Totals: 340 pt open / 598 pt shut with Open in; 280 pt open / 538 pt shut without.
-    const minSingleRowW = (opened ? 20 : 58) + 16 + 72 + (active ? 232 : 172) + (opened ? 0 : 220);
-    const stacked = mainWidth > 0 && mainWidth < minSingleRowW;
-    let shutMeta = "";
-    if (!opened) {
-        const totals = doc.Totals();
-        shutMeta = `${doc.Source()}:${doc.Sources().length}:${totals.added}:${totals.removed}`;
-    }
-    return view.Memo(
-        "review-toolbar-slot",
-        `${sid}:${active || ""}:${order.length}:${index}:${treeVer}:${String(opened)}:${side}:${String(stacked)}:${expandMode}:${diffStyle}:${shutMeta}:${look}`,
-        () => {
-            const start = [];
-            let metaRow = null;
-            if (!opened) {
-                const totals = doc.Totals();
-                const meta = [panel.title(env, view, sid, "review-mode-btn"), counts(totals.added, totals.removed)];
-                if (order.length > 0) {
-                    const displayIndex = index === -1 ? 1 : index + 1;
-                    meta.push(
-                        ui.text(`${displayIndex}/${order.length}`, {
-                            size: 11,
-                            lineHeight: 13,
-                            tracking: 0.05,
-                            tabular: true,
-                            color: "text-faint",
-                            noWrap: true,
-                            shrink: false,
-                        })
-                    );
-                }
-                metaRow = ui.row(
-                    stacked
-                        ? { key: "review-collapsed-meta", h: 24, gap: 6, align: "center", grow: 1, shrink: true, minW: 0, clip: true }
-                        : { key: "review-collapsed-meta", h: 24, gap: 8, pr: 8, align: "center", shrink: true, minW: 0, clip: true },
-                    meta
-                );
-                if (!stacked) {
-                    start.push(metaRow);
-                }
-            }
-            function step(by) {
-                if (order.length === 0) {
-                    return null;
-                }
-                return () => {
-                    const at = index === -1 ? 0 : index;
-                    const next = (((at + by) % order.length) + order.length) % order.length;
-                    panel.focus(env, sid, order[next]);
-                };
-            }
-            start.push(
-                arrow(
-                    env,
-                    view,
-                    "review-prev-file",
-                    "review-arrow-left",
-                    `${env.I18n.T("ui.sessionReviewV2.previousFile")} \u2190`,
-                    step(-1),
-                    themeKey
-                )
-            );
-            start.push(
-                arrow(
-                    env,
-                    view,
-                    "review-next-file",
-                    "review-arrow-right",
-                    `${env.I18n.T("ui.sessionReviewV2.nextFile")} \u2192`,
-                    step(1),
-                    themeKey
-                )
-            );
-            const segments = [];
-            if (active) {
-                segments.push(ui.openInButton({ key: "review-open-in", path: active, shrink: false }));
-            }
-            segments.push(
-                ui.segmented({
-                    key: "review-expand-seg",
-                    shrink: false,
-                    value: expandMode,
-                    items: [
-                        {
-                            id: "expand",
-                            icon: "review-expand-lines",
-                            label: env.I18n.T("ui.sessionReviewV2.showAllLines"),
-                            key: "review-expand-all",
-                        },
-                        {
-                            id: "collapse",
-                            icon: "review-collapse-lines",
-                            label: env.I18n.T("ui.sessionReviewV2.hideNonDiffLines"),
-                            key: "review-collapse-unchanged",
-                        },
-                    ],
-                    onChange: (event) => {
-                        env.expand.Set({ expandMode: event.value || "collapse" });
-                    },
-                })
-            );
-            segments.push(
-                ui.segmented({
-                    key: "review-style-seg",
-                    shrink: false,
-                    value: diffStyle,
-                    items: [
-                        {
-                            id: "unified",
-                            icon: "review-unified",
-                            label: env.I18n.T("ui.sessionReviewV2.unifiedDiff"),
-                            key: "review-style-unified",
-                        },
-                        {
-                            id: "split",
-                            icon: "review-split",
-                            label: env.I18n.T("ui.sessionReviewV2.splitDiff"),
-                            key: "review-style-split",
-                        },
-                    ],
-                    onChange: (event) => {
-                        panel.setStyle(env, event.value || "split");
-                    },
-                })
-            );
-            // 48 tall with its rule inside (`session-review-v2-toolbar`: `h-12`, border-box). Shut, it
-            // leaves the toggle 46: at its start, or at its end with the sidebar on the end edge.
-            // When `mainWidth` cannot fit one row (`minSingleRowW` above), stack onto two rows with
-            // `wrap: true` on the action row so totals, counters, arrows, and Open in stay visible and
-            // clickable; `clip: true` remains a last-resort guard on ultra-tiny panes (< 144 pt). The
-            // action row's `pt: 1` keeps the segmented controls' 0.5 pt outer ring inside that clip.
-            const shutEnd = !opened && side === "end";
-            if (stacked) {
-                const startRow = ui.row({ key: "review-toolbar-start", align: "center", shrink: false }, start);
-                const segRow = ui.row(
-                    metaRow != null
-                        ? { key: "review-toolbar-segments", gap: 6, align: "center", shrink: true, minW: 0, wrap: true }
-                        : { key: "review-toolbar-segments", w: "full", gap: 6, align: "center", shrink: true, minW: 0, wrap: true },
-                    segments
-                );
-                return ui.col({ w: "full", shrink: false }, [
-                    ui.row(
-                        {
-                            key: "review-toolbar",
-                            w: "full",
-                            h: 48,
-                            pl: opened || shutEnd ? 8 : 46,
-                            pr: shutEnd ? 46 : 8,
-                            gap: 4,
-                            align: "center",
-                            fill: "bg-base",
-                            clip: true,
-                        },
-                        metaRow != null ? [metaRow] : [startRow]
-                    ),
-                    ui.row(
-                        {
-                            key: "review-toolbar-actions",
-                            w: "full",
-                            px: 8,
-                            pt: 1,
-                            pb: 8,
-                            gap: 6,
-                            align: "center",
-                            justify: "between",
-                            wrap: true,
-                            fill: "bg-base",
-                            clip: true,
-                        },
-                        metaRow != null ? [startRow, segRow] : [segRow]
-                    ),
-                    ui.divider({ color: "border-base" }),
-                ]);
-            }
-            return ui.col({ w: "full", h: 48, shrink: false }, [
-                ui.row(
-                    {
-                        key: "review-toolbar",
-                        w: "full",
-                        grow: 1,
-                        minH: 0,
-                        pl: opened || shutEnd ? 8 : 46,
-                        pr: shutEnd ? 46 : 12,
-                        gap: 8,
-                        align: "center",
-                        fill: "bg-base",
-                        clip: true,
-                    },
-                    [
-                        ui.row({ key: "review-toolbar-start", align: "center", shrink: true, minW: 0, clip: true }, start),
-                        ui.spacer(),
-                        ui.row({ key: "review-toolbar-segments", gap: 12, align: "center", shrink: false }, segments),
-                    ]
-                ),
-                ui.divider({ color: "border-base" }),
-            ]);
-        }
+// Narrower than this, the 188 tree and a readable diff don't fit side by side (a small window).
+const STACK_BELOW = 460;
+
+// The shown file's header (`.oc-diff-h`): 40 tall, 16 in, its letter, its path in 13 / 500 mono
+// and its totals at the end, over a `border-weak` rule.
+function diffHead(env, file) {
+    return ui.frame(
+        { key: "review-diff-head", direction: "row", w: "full", h: 40, px: 16, gap: 8, align: "center", shrink: false, borderSides: [0, 0, 1, 0], border: "border-weak" },
+        [
+            letter(file.status),
+            ui.text(file.path, { size: 13, weight: "medium", mono: true, lineHeight: 20, color: "text-strong", dir: "ltr", truncate: true, shrink: true, minW: 0 }),
+            ui.spacer(),
+            counts(file.added, file.removed, 8),
+        ]
     );
 }
 
@@ -726,43 +494,40 @@ panel.wide = function (env, view, props) {
     const status = doc.Status();
     const cur = panel.cachedTree(env, sid);
     const order = cur.order;
-    const active = doc.Active();
-    const bar = env.Layout.PanelSidebar();
-    const compact = props.width > 0 && props.width < 420;
-    const maxW = Math.min(480, Math.max(200, props.width * 0.6));
-    const sidebarW = bar.opened && !compact
-        ? Math.min(maxW, Math.max(200, Number.isFinite(bar.width) ? bar.width : 240))
-        : 0;
-    const mainWidth = props.width > 0 ? Math.max(0, props.width - sidebarW) : 0;
+    const files = panel.cached(env, sid).files || [];
+    const picked = doc.Active();
+    const active = picked != null && order.includes(picked) ? picked : order[0] || null;
+    const directory = String(props.directory || "");
+    const folder = directory.split(/[\\/]/).filter((part) => part !== "").pop() || directory;
     const main = [];
-    const hasRows = doc.Totals().files > 0;
-    if (hasRows || !bar.opened) {
-        main.push(toolbar(env, view, sid, doc, order, active, bar.opened, cur.treeVersion, bar.side, mainWidth));
-    }
     if (status === "loading" && order.length === 0) {
         main.push(loading(env));
     } else if ((status === "error" || status === "offline") && order.length === 0) {
         main.push(failed(env, view, doc, doc.Error() || ""));
     } else if (status === "no-vcs") {
         main.push(noGit(env));
-    } else if (!hasRows) {
+    } else if (active == null) {
         main.push(emptyChanges(env));
     } else {
-        const diffProps = {
-            diff: doc,
-            mode: env.style.Get().diffStyle,
-            expand: env.expand.Get().expandMode === "expand",
-            grow: 1,
-        };
-        if (active != null) {
-            diffProps.file = active;
-        }
-        main.push(ui.diffView(diffProps));
+        const file = files.find((f) => f.path === active) || { path: active, status: "modified", added: 0, removed: 0 };
+        main.push(diffHead(env, file));
+        main.push(
+            ui.col({ key: "review-diff-body", w: "full", grow: 1, minH: 0 }, [
+                ui.diffView({ diff: doc, mode: "unified", expand: env.expand.Get().expandMode === "expand", file: active, grow: 1 }),
+            ])
+        );
     }
-    return ui.panelSidebar({ id: "review", maxWidth: maxW }, [
-        bar.opened ? sidebar(env, view, sid, doc, cur.marks, active, cur.treeVersion, bar.side, compact) : ui.col({}, []),
-        ui.col({ w: "full", h: "full" }, main),
-    ]);
+    // In a narrow pane the tree goes above the diff, tall enough for the folder and three files;
+    // its rows scroll past that. Each tree row is 28 with the 6 under it.
+    const width = Number(props.width) || 0;
+    const stacked = width > 0 && width < STACK_BELOW;
+    const rows = Math.max(1, Math.min(order.length, 3));
+    const stackedH = stacked ? 24 + 28 + 6 + 32 + 6 + 28 + 6 + rows * 34 : 0;
+    const board = [
+        tree(env, view, sid, doc, cur, active, folder, stackedH),
+        ui.col(stacked ? { key: "review-main", w: "full", grow: 1, minW: 0, minH: 0 } : { key: "review-main", h: "full", grow: 1, minW: 0 }, main),
+    ];
+    return stacked ? ui.col({ key: "review-board", w: "full", h: "full" }, board) : ui.row({ key: "review-board", w: "full", h: "full" }, board);
 };
 
 // The narrow Changes view: every file in one list, its source picker at the header's start.

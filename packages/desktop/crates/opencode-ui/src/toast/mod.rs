@@ -64,6 +64,8 @@ pub enum ComposerClearance {
     /// Draft view: lift 8 pt above `"composer"` only when both horizontally and vertically
     /// overlapping.
     Draft,
+    /// A question, permission or plugin dock: clear its buttons at every window width.
+    Dock,
 }
 
 /// Structured failure text for [`fail_details`]: what happened, why, an optional server quote and

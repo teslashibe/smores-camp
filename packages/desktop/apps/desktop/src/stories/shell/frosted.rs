@@ -15,7 +15,7 @@ pub const KEYS: &[Trigger] = &[replay(open), Trigger { key: 'd', label: "Drag a 
 
 const W: f32 = 310.0;
 const H: f32 = 200.0;
-const BODY: TextStyle = TextStyle::new(14.0, 440.0).lh(22.0);
+const BODY: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
 const WORDS: &str = "The server sends a heartbeat every 10 seconds, but stream.ts only reconnects on an error event. When the machine sleeps, the TCP connection goes half-open: the browser never sees an error, so the client waits forever. Treat silence as failure: if no event or heartbeat arrives for 25 seconds, close the stream and reconnect with backoff.";
 
 thread_local! {

@@ -52,7 +52,7 @@ fn providers_with_accounts(s: &mut App) {
     use opencode_kit::integration::{Connection, Integration};
     let account = |id: &str, label: &str| Connection { credential: true, id: id.into(), label: label.into(), method: "oauth".into(), status: None, identity: None };
     let integration = |id: &str, name: &str, connections| Integration { id: id.into(), name: name.into(), connections, ..Default::default() };
-    let provider = |id: &str, name: &str, via: Option<&str>| ProviderInfo { id: id.into(), name: name.into(), integration: via.map(str::to_owned) };
+    let provider = |id: &str, name: &str, via: Option<&str>| ProviderInfo { id: id.into(), name: name.into(), integration: via.map(str::to_owned), wants_key: false };
     s.seed_catalogs(
         vec![
             integration("opencode", "OpenCode", vec![account("cred-console", "Anomaly")]),

@@ -51,11 +51,12 @@ pub use tabs::{ClosedSideTab, SessionTabState, SessionTabs, panel_key, split_pan
 /// Namespace of the built-in terminal plugin (`terminal:{pty id}`).
 pub const TERMINAL_PLUGIN: &str = "terminal";
 
-/// Desktop's `terminal` icon (`additional-icons.ts`): a prompt in a box.
+/// The design's terminal glyph (`icons/terminal.svg`): a window with a prompt, in the design's 1.6
+/// stroke of a 24 box, as terminal-surface's own tab draws it.
 pub static TERMINAL_ICON: Icon = Icon {
     name: "terminal-tab",
-    view: 20.0,
-    body: r#"<path d="M6.5 8L8.64286 10L6.5 12M10.9286 12H13.5M2 18H18V2H2V18Z" stroke="currentColor" stroke-linecap="square" fill="none"/>"#,
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></g>"#,
 };
 
 /// Physical pane inside a session where a tab currently lives (`session-tabs.ts`).

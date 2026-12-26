@@ -375,6 +375,7 @@ pub(crate) fn extend_loading_commands(app: &App, out: &mut Vec<Cmd>) {
                 description: intern(s.description.as_deref().unwrap_or_default()),
                 slash: s.slash.as_ref().map(|sl| intern(sl.name.trim_start_matches('/'))),
                 slash_args: s.slash.as_ref().is_some_and(|sl| sl.arguments == Some(true)),
+                slash_description: intern(s.slash.as_ref().and_then(|sl| sl.description.as_deref()).unwrap_or_default()),
                 keybind: s
                     .bind
                     .as_deref()

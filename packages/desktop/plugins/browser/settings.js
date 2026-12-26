@@ -872,7 +872,6 @@ function siteList(i18n, view, chooser, busy, onImport) {
         placeholder: i18n.T("sites.search"),
         icon: "magnifying-glass",
         clearable: searching,
-        size: "large",
         w: "full",
         mt: 4,
     };

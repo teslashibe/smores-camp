@@ -119,6 +119,22 @@ strict_map!('de, PermissionMeta, PermissionMeta::default(), |map| {
     Ok(out)
 });
 
+/// The call a request holds up: `source.id` (`Permission.Source`), or `tool.callID` as an older
+/// server names it.
+struct CallRef(Option<String>);
+
+strict_map!('de, CallRef, CallRef(None), |map| {
+    let mut id = None;
+    while let Some(k) = map.next_key::<KeyStr<'de>>()? {
+        if matches!(&*k, "id" | "callID") {
+            id = map.next_value::<StrictLenientString>()?.0;
+        } else {
+            map.next_value::<StrictIgnored>()?;
+        }
+    }
+    Ok(CallRef(id))
+});
+
 struct WirePermission(Option<Pending>);
 
 impl SeqItem for WirePermission {
@@ -137,10 +153,16 @@ strict_map!('de, WirePermission, WirePermission(None), |map| {
     let mut message = String::new();
     let mut meta = PermissionMeta::default();
     let mut save = Vec::new();
+    let mut call = String::new();
 
     while let Some(k) = map.next_key::<KeyStr<'de>>()? {
         match &*k {
             "id" => id = map.next_value::<StrictLenientString>()?.0.unwrap_or_default(),
+            "source" | "tool" => {
+                if let Some(named) = map.next_value::<CallRef>()?.0.filter(|c| !c.is_empty()) {
+                    call = named;
+                }
+            }
             "sessionID" => session = map.next_value::<StrictLenientString>()?.0.unwrap_or_default(),
             "action" => action = map.next_value::<StrictLenientString>()?.0.unwrap_or_default(),
             "permission" => legacy_permission = map.next_value::<StrictLenientString>()?.0,
@@ -182,6 +204,7 @@ strict_map!('de, WirePermission, WirePermission(None), |map| {
             .into()
         }),
         required: meta.required,
+        call: call.into_boxed_str(),
     })))
 });
 

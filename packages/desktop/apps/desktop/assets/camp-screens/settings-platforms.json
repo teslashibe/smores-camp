@@ -1,0 +1,83 @@
+{
+  "platforms": [
+    {
+      "id": "smore",
+      "name": "S’mores",
+      "line": "Comes with your S’mores account",
+      "connected": true
+    },
+    {
+      "id": "venice",
+      "name": "Venice",
+      "line": "API key, private open-weight models",
+      "mark": "venice",
+      "connected": true,
+      "disconnect": "platform.disconnect.venice"
+    },
+    {
+      "id": "openrouter-free",
+      "name": "Free models",
+      "line": "OpenRouter’s free models, 12 of 50 free requests used today",
+      "mark": "openrouter",
+      "connected": true,
+      "disconnect": "platform.disconnect.openrouter-free"
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "line": "Claude Code on this Mac, out of usage until 6:00 pm",
+      "mark": "claude",
+      "connected": true,
+      "disconnect": "platform.disconnect.claude"
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "line": "Sign in with ChatGPT, also runs Codex",
+      "mark": "openai",
+      "connect": "platform.connect.chatgpt"
+    },
+    {
+      "id": "google",
+      "name": "Google",
+      "line": "Sign in with Antigravity",
+      "mark": "mark-antigravity",
+      "connect": "platform.connect.google"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter paid",
+      "line": "Paid models with your own key",
+      "mark": "openrouter",
+      "connect": "platform.connect.openrouter"
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "line": "Local models that run on this Mac",
+      "mark": "ollama",
+      "connect": "platform.connect.ollama"
+    },
+    {
+      "id": "alibaba",
+      "name": "Alibaba Model Studio",
+      "line": "API key",
+      "mark": "alibaba",
+      "connect": "platform.connect.alibaba"
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio",
+      "line": "Local models that run on this Mac",
+      "mark": "lmstudio",
+      "connect": "platform.connect.lmstudio"
+    },
+    {
+      "id": "own",
+      "name": "Your own API key",
+      "line": "Any other platform",
+      "mark": "mark-key",
+      "connect": "platform.connect.own"
+    }
+  ]
+}

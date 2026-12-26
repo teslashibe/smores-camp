@@ -153,6 +153,20 @@ pub(crate) fn pane_add_key(pane: SessionPane) -> &'static str {
     }
 }
 
+/// What the `+` menu opens under and hands focus back to: the pane's "+", or its tabs while the
+/// strip draws none (the review and squad tabs, whose boards end the strip without one).
+pub(crate) fn add_menu_anchor(pane: SessionPane) -> &'static str {
+    let tabs = match pane {
+        SessionPane::Side => ["side-tab-list-side", "side-compact-tab-list-side"],
+        SessionPane::Split => ["side-tab-list-split", "side-compact-tab-list-split"],
+        SessionPane::Bottom => ["side-tab-list-bottom", "side-compact-tab-list-bottom"],
+    };
+    std::iter::once(pane_add_key(pane))
+        .chain(tabs)
+        .find(|key| rune::memo::layout(key).is_some_and(|r| r[2] > 0.0 && r[3] > 0.0))
+        .unwrap_or(pane_add_key(pane))
+}
+
 /// Launchers shown in the `+` dropdown: hides items already opened (e.g. Review), falling back to
 /// every registered launcher if all are opened.
 pub(crate) fn add_menu_entries(reg: &ResolvedRegion) -> Vec<(&'static str, PanelLauncherDesc, Launch)> {
@@ -173,7 +187,7 @@ pub(crate) fn add_menu_key(host: &mut dyn PanelsHost, ev: &KeyEvent, tx: &mut Tx
     if ev.key == Key::Escape || ev.key == Key::Tab || Bind::PaneTabNew.matches_tx(ev, tx) {
         tx.instant();
         host.side_mut().menu = SideMenu::Closed;
-        tx.focus(pane_add_key(pane), ev.key != Key::Tab && tx.focus_visible());
+        tx.focus(add_menu_anchor(pane), ev.key != Key::Tab && tx.focus_visible());
         return true;
     }
     if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
@@ -580,7 +594,7 @@ pub fn context_menus<H: PanelsHost + 'static>(host: &H, p: &Pal) -> Vec<El> {
                 })
                 .on_key(|s: &mut H, ev, tx: &mut Tx| add_menu_key(s, ev, tx))
                 .child(rows);
-            anchored_layer(host, pane_add_key(pane), menu, clear_menu)
+            anchored_layer(host, add_menu_anchor(pane), menu, clear_menu)
         }
     }
 }

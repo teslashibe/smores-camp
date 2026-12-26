@@ -1,5 +1,6 @@
 pub(crate) mod host;
 pub(crate) mod pose;
+mod empty;
 mod regions;
 pub(crate) mod stamps;
 
@@ -315,8 +316,10 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         opencode_plugin_spec::ShaderTarget::Timeline,
         content,
     );
+    // A narrow window has no header here, yet a page with no message draws its body all the same.
+    let empty = empty::overlay(s, p, displayed.filter(|_| !loading && opening_err.is_none()), with_header);
     // Keep the header first in Tab order and above the independently cached timeline.
-    let header_overlay = with_header.then(|| {
+    let header_overlay = (with_header && !empty.as_ref().is_some_and(|e| e.fills)).then(|| {
         let mut wrap = col()
             .key("session-header-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), None)
@@ -339,7 +342,10 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
     });
     // Let the transcript and composer share the toggle's animated layout. Holding the old
     // column until settle sends the text past its destination, then snaps it back.
-    let transcript_wrap = col().key("timeline-width-frame").grow(1.0).shrink().min_h(0.0).w_full();
+    // The header is opaque and paints over the timeline, so the timeline is cut at the header's
+    // foot and pulled back up under it: it lies where it did and draws only what could be seen.
+    let lift = if header_overlay.is_some() { session_view::style::HEADER_H } else { 0.0 };
+    let transcript_wrap = col().key("timeline-width-frame").grow(1.0).shrink().min_h(0.0).w_full().mt(lift).clip_y();
     let timeline_stack = col()
         .key("timeline-stack")
         .grow(1.0)
@@ -348,7 +354,9 @@ pub(super) fn session_body(s: &App, p: &Pal, id: &str, page_key: &'static str, w
         .min_h(0.0)
         .w_full()
         .children(header_overlay)
-        .child(transcript_wrap.child(content));
+        .child(transcript_wrap.child(content.mt(-lift)))
+        // Pinned over the timeline's backdrop, so it takes no room.
+        .children(empty.map(|e| e.el));
     // In the narrow layout the wide sticky header (which hosts `find-bar`) is hidden, so mount
     // the Find bar as a full-width strip directly above the timeline (#2792).
     let narrow_find = (s.narrow() && !with_header)

@@ -66,8 +66,10 @@ try {
     # Record the real guest flow in an empty profile before rendering the named screens.
     $env:RUNE_DIRS_ROOT = Join-Path $env:USERPROFILE 'OpenWork Guest René'
     $script = Join-Path $env:RUNNER_TEMP 'guest.json'
-    '{"events":[{"type":"tap","x":720,"y":313,"t":1.5},{"type":"tap","x":442,"y":724,"t":4.0}]}' | Set-Content $script
-    Run $exe "--live --no-local-server --scheme light --size 1440x900 --script `"$script`" --realtime --at 6 --snap `"$review\guest.png`""
+    # Three presses, each found by its key wherever it sits: the welcome page's Get started for free,
+    # set-up's first step, then the models step's Continue, which finishes set-up and opens the first page.
+    '{"events":[{"type":"tap","key":"welcome-start-free","t":1.5},{"type":"tap","key":"setup-open-camp","t":4.0,"wait_s":10},{"type":"tap","key":"platforms-continue","t":6.5,"wait_s":10}]}' | Set-Content $script
+    Run $exe "--live --no-local-server --scheme light --size 1440x900 --script `"$script`" --realtime --at 10 --snap `"$review\guest.png`""
     $files = Join-Path $env:RUNE_DIRS_ROOT '.config/opencode'
     Get-ChildItem $files -Force | Select-Object Name,Length | ConvertTo-Json -AsArray | Set-Content "$review/guest-files.json"
     (Get-Content "$files/opencode.json" -Raw | ConvertFrom-Json).providers.PSObject.Properties.Name | Set-Content "$review/providers.txt"

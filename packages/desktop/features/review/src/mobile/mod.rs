@@ -435,7 +435,7 @@ pub(super) fn summary_height(touch: bool) -> f32 {
 }
 
 /// `DiffChanges` standard: the mono face at 14 / 21, regular.
-const COUNT: TextStyle = TextStyle::new(14.0, 440.0).mono().lh(21.0);
+const COUNT: TextStyle = TextStyle::new(14.0, 400.0).mono().lh(21.0);
 /// `button-v2` small: 13 / 20 at 530.
 const BUTTON: TextStyle = UI_MED.lh(20.0);
 /// An accordion trigger: `font-size-small` at 440 on `line-height-large`.

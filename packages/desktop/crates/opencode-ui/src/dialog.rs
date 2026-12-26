@@ -5,12 +5,15 @@
 //!
 //! - `Normal`: 480 wide, 368 tall, for confirmations, sign-ins and small forms.
 //! - `Tall`: 480 × 600, for a short form that reveals a list under a choice (`dialog.css:163-180`).
-//! - `Large`: 680 × 600, for palettes, pickers and lists.
+//! - `Large`: 680 × 704, for palettes, pickers and lists.
 //! - `XLarge`: 880 × 680, for long documents and settings-like panels.
 //!
 //! Each clamps to the window. A dialog that fits its content grows up to its size's height; a
 //! tall or larger one, or an anchored normal one, keeps its top edge where the full height would
 //! put it, so only its bottom edge moves as the content changes.
+//!
+//! A dialog centres in the whole window and stays out of the titlebar row while the window's
+//! own buttons sit in it ([`set_clear_band`]): in a short window it gets shorter, not covered.
 
 use std::cell::Cell;
 
@@ -45,27 +48,48 @@ impl DialogSize {
         (win_w - 32.0).min(w).max(0.0)
     }
 
-    /// `--dialog-height`: the fixed height, and the most a fitting dialog grows to.
+    /// `--dialog-height`: the fixed height, and the most a fitting dialog grows to. Each size
+    /// keeps a gap clear at the window's top and as much at its foot, and never less than the
+    /// titlebar row that holds the window's own buttons ([`set_clear_band`]).
     pub fn height(self, win_h: f32) -> f32 {
+        let band = CLEAR_BAND.get();
+        let fit = |gap: f32, most: f32| (win_h - 2.0 * gap.max(band)).min(most);
         match self {
-            DialogSize::Normal => (win_h - 32.0).min(368.0),
-            DialogSize::Tall | DialogSize::Large => (win_h - 96.0).min(600.0),
-            DialogSize::XLarge => (win_h - 96.0).min(680.0),
-            DialogSize::Fullscreen => win_h - 32.0,
+            DialogSize::Normal => fit(16.0, 368.0),
+            DialogSize::Tall => fit(48.0, 600.0),
+            // The design's large dialog: 704 tall, 16 clear of the window's edges (`.oc-scrim`).
+            DialogSize::Large => fit(16.0, 704.0),
+            DialogSize::XLarge => fit(48.0, 680.0),
+            DialogSize::Fullscreen => fit(16.0, f32::INFINITY),
         }
         .max(0.0)
     }
 
     /// The most a fitting dialog grows to: its height when it keeps its top edge, else the
-    /// window less 32 (`max-height: calc(100vh - 32px)`).
+    /// window less 16 at its top and foot (`max-height: calc(100vh - 32px)`), or less the
+    /// titlebar row at both ([`set_clear_band`]).
     pub fn max_height(self, win_h: f32, anchored: bool) -> f32 {
-        if anchored || self != DialogSize::Normal { self.height(win_h) } else { (win_h - 32.0).max(0.0) }
+        if anchored || self != DialogSize::Normal { self.height(win_h) } else { DialogSize::Fullscreen.height(win_h) }
     }
 
     /// The kept top edge (`margin-top: calc((100vh - var(--dialog-height)) / 2)`).
     pub fn top(self, win_h: f32) -> f32 {
         ((win_h - self.height(win_h)) / 2.0).max(0.0)
     }
+}
+
+thread_local! {
+    /// The titlebar row a dialog stays out of, in zoomed points ([`set_clear_band`]).
+    static CLEAR_BAND: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// Sets the height, in zoomed points, of the titlebar row a dialog stays out of: the row's,
+/// while the window's own buttons sit in it and dialogs centre in the whole window (the macOS
+/// traffic lights, the buttons of a Linux frame Rune draws). 0 where the window shows no buttons
+/// over its content, and where the dialogs' window already leaves the row out
+/// (`style::set_dialog_top_inset`). Non-finite and negative values clamp to `0.0`.
+pub fn set_clear_band(v: f32) {
+    CLEAR_BAND.set(if v.is_finite() { v.max(0.0) } else { 0.0 });
 }
 
 /// Dialog presence: a small centred scale with its scrim. Rune reduces this to a short
@@ -86,7 +110,7 @@ pub fn scrim_transition() -> Transition {
 }
 
 /// Shared dialog heading: the calibrated medium Inter face.
-pub const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+pub const TITLE: TextStyle = crate::kit_look::TITLE;
 
 /// Shared `.command-palette-compact` search-list layout metrics and typography.
 pub const COMPACT_HEAD_H: f32 = 6.0 + 28.0 + 6.0 + 1.0 + 2.0;
@@ -94,8 +118,8 @@ pub const COMPACT_SECTION_H: f32 = 10.0 + 18.0 + 2.0;
 pub const COMPACT_ROW_H: f32 = 32.0;
 pub const COMPACT_ROW_GAP: f32 = 2.0;
 pub const COMPACT_EMPTY_H: f32 = 120.0;
-pub const COMPACT_SECTION_STYLE: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05);
-pub const COMPACT_TIME_STYLE: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0).tracking(0.05).features("'tnum' 1");
+pub const COMPACT_SECTION_STYLE: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
+pub const COMPACT_TIME_STYLE: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0).features("'tnum' 1");
 
 /// Height, horizontal insets, and gap for [`compact_search_row`].
 #[derive(Clone, Copy)]

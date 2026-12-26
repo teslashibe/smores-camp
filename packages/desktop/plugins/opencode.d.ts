@@ -1,4 +1,4 @@
-// OpenCode plugin contract 1.22: TypeScript ambient declarations for Psychoscript JS plugins.
+// OpenCode plugin contract 1.26: TypeScript ambient declarations for Psychoscript JS plugins.
 // Generated from crates/opencode-plugin-spec/contract.json by `cargo run -p opencode-plugin-spec -- --write`. Do not edit.
 // Type-check plugins with `tsc --noEmit -p plugins/tsconfig.json`.
 
@@ -100,7 +100,7 @@ type MenuName = "session.panel" | "server.add" | "server.row" | "session.message
 type MenubarMenu = "app" | "file" | "edit" | "view" | "go" | "window" | "help";
 
 /** A fixed place in the app's shell that a slot fills. */
-type SlotName = "window.bottom" | "window.right" | "session.header" | "session.location.menu" | "session.panel.end" | "session.panel.new" | "session.panel.new.list" | "home.main" | "new-session.composer.after" | "session.message.footer" | "session.message.menu" | "sidebar.section" | "sidebar.header" | "sidebar.footer" | "window.overlay" | "window.top" | "composer.before" | "composer.toolbar" | "titlebar.end";
+type SlotName = "window.bottom" | "window.right" | "session.header" | "session.location.menu" | "session.panel.end" | "session.panel.new" | "session.panel.new.list" | "home.main" | "new-session.composer.after" | "session.message.footer" | "session.empty" | "session.message.menu" | "sidebar.section" | "sidebar.header" | "sidebar.footer" | "window.overlay" | "window.top" | "composer.before" | "composer.replace" | "composer.toolbar" | "titlebar.end" | "main.page";
 
 /** A host settings page a settings page can add a section to. */
 type HostSettingsPage = "general" | "servers";
@@ -143,6 +143,9 @@ type FontWeight = "regular" | "medium" | "semibold" | "bold" | number;
 
 /** One of the user's font choices. */
 type FontFamily = "sans" | "mono";
+
+/** A typeface the app ships, by its family name. Geist, Geist Mono and Funnel Display cover Latin text, and other characters draw in the interface font. */
+type TextFamily = "Inter" | "Geist" | "Funnel Display" | "Geist Mono" | "IBM Plex Mono";
 
 /** A button's look, as the app's own buttons. */
 type ButtonVariant = "neutral" | "contrast" | "primary" | "ghost" | "ghost-muted" | "outline" | "danger" | "submit";
@@ -995,6 +998,40 @@ interface UiPoint {
     y?: number;
 }
 
+/** One layer of a frame's `shadow`, as one entry of CSS `box-shadow` reads: `{ x: 0, y: 0, blur: 0, spread: 1, color: "border-weak" }` is `0 0 0 1px`. */
+interface UiShadowLayer {
+    /**
+     * Horizontal offset in points. Default 0.
+     * @since 1.26
+     */
+    x?: number;
+    /**
+     * Vertical offset in points. Default 0.
+     * @since 1.26
+     */
+    y?: number;
+    /**
+     * Blur radius in points, as CSS writes it. Default 0, a hard edge.
+     * @since 1.26
+     */
+    blur?: number;
+    /**
+     * Grows the layer past the frame's edge, or with `inset` in from it, in points. Default 0.
+     * @since 1.26
+     */
+    spread?: number;
+    /**
+     * A palette token or `#rrggbb` / `#rrggbbaa`.
+     * @since 1.26
+     */
+    color: Color;
+    /**
+     * Draws inside the frame's border instead of outside its edge, as CSS `inset` does.
+     * @since 1.26
+     */
+    inset?: boolean;
+}
+
 /** A styled inline text segment for `ui.rich`. */
 interface UiRichSegment {
     /** Segment text. */
@@ -1009,6 +1046,11 @@ interface UiRichSegment {
     italic?: boolean;
     /** Renders in the monospace code font. */
     mono?: boolean;
+    /**
+     * The segment's typeface, by family name. It wins over `mono`. An unknown name draws in the interface font.
+     * @since 1.23
+     */
+    family?: TextFamily;
     /** Font size override in points. */
     size?: number;
     /** Underline: `true` uses the segment's color, or pass a `Color`. */
@@ -1432,8 +1474,8 @@ interface UiFrameProps {
     radius?: number;
     /** Per-corner radii: top-left, top-right, bottom-right, bottom-left. */
     corners?: number[];
-    /** A shadow from the app's elevation scale. */
-    shadow?: Elevation;
+    /** A shadow from the app's elevation scale, or since 1.26 its layers listed front to back as CSS `box-shadow` lists them. The app draws them as its own shadows, following the frame's corner radii. Frames, `ui.listbox` and `ui.option` take layers; other nodes take an elevation name. */
+    shadow?: Elevation | UiShadowLayer[];
     /**
      * Raises the element above siblings during paint.
      * @since 1.15
@@ -1569,7 +1611,7 @@ interface UiFrameProps {
      */
     focusGroup?: boolean;
     /**
-     * Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there.
+     * Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there. Since 1.26, on a whole page (`window_pages` in plugin.toml) the frame also takes them while focus sits on the page itself rather than on one of its controls, as it does when the page opens and after a press on an empty part of it, so `Escape` reaches the page from the first key. A control of the page keeps its own keys, Tab included. With several keyed frames on the page, an outer frame tries before the frames inside it; which of two frames side by side tries first is not set.
      * @since 1.7
      */
     keys?: string[];
@@ -1679,6 +1721,11 @@ interface UiTextProps {
     color?: Color;
     /** The code font. */
     mono?: boolean;
+    /**
+     * The typeface, by family name. It wins over `mono`. An unknown name draws in the interface font. Pass `weight` as a number (400, 500, 600) to get that weight of the typeface.
+     * @since 1.23
+     */
+    family?: TextFamily;
     /** Tabular figures. */
     tabular?: boolean;
     /** Wraps onto more lines. The default for text in a column. */
@@ -4013,8 +4060,8 @@ interface UiListboxProps {
     radius?: number;
     /** Per-corner radii: top-left, top-right, bottom-right, bottom-left. */
     corners?: number[];
-    /** A shadow from the app's elevation scale. */
-    shadow?: Elevation;
+    /** A shadow from the app's elevation scale, or since 1.26 its layers listed front to back as CSS `box-shadow` lists them. The app draws them as its own shadows, following the frame's corner radii. Frames, `ui.listbox` and `ui.option` take layers; other nodes take an elevation name. */
+    shadow?: Elevation | UiShadowLayer[];
     /**
      * Raises the element above siblings during paint.
      * @since 1.15
@@ -4150,7 +4197,7 @@ interface UiListboxProps {
      */
     focusGroup?: boolean;
     /**
-     * Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there.
+     * Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there. Since 1.26, on a whole page (`window_pages` in plugin.toml) the frame also takes them while focus sits on the page itself rather than on one of its controls, as it does when the page opens and after a press on an empty part of it, so `Escape` reaches the page from the first key. A control of the page keeps its own keys, Tab included. With several keyed frames on the page, an outer frame tries before the frames inside it; which of two frames side by side tries first is not set.
      * @since 1.7
      */
     keys?: string[];
@@ -4322,8 +4369,8 @@ interface UiOptionProps {
     radius?: number;
     /** Per-corner radii: top-left, top-right, bottom-right, bottom-left. */
     corners?: number[];
-    /** A shadow from the app's elevation scale. */
-    shadow?: Elevation;
+    /** A shadow from the app's elevation scale, or since 1.26 its layers listed front to back as CSS `box-shadow` lists them. The app draws them as its own shadows, following the frame's corner radii. Frames, `ui.listbox` and `ui.option` take layers; other nodes take an elevation name. */
+    shadow?: Elevation | UiShadowLayer[];
     /**
      * Raises the element above siblings during paint.
      * @since 1.15
@@ -4459,7 +4506,7 @@ interface UiOptionProps {
      */
     focusGroup?: boolean;
     /**
-     * Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there.
+     * Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there. Since 1.26, on a whole page (`window_pages` in plugin.toml) the frame also takes them while focus sits on the page itself rather than on one of its controls, as it does when the page opens and after a press on an empty part of it, so `Escape` reaches the page from the first key. A control of the page keeps its own keys, Tab included. With several keyed frames on the page, an outer frame tries before the frames inside it; which of two frames side by side tries first is not set.
      * @since 1.7
      */
     keys?: string[];
@@ -7575,6 +7622,20 @@ interface UiPanelSidebarProps {
     locked?: boolean;
 }
 
+/** The room the window keeps for its own buttons at the two ends of its top edge, in points. A whole-window page keeps its own top-left and top-right controls clear of them. */
+interface WindowInsets {
+    /**
+     * From the window's left edge to the end of its buttons there: the macOS traffic lights, or caption buttons mirrored to the left. 0 without any, in full screen, and where the system draws the window's frame.
+     * @since 1.23
+     */
+    left: number;
+    /**
+     * From the window's right edge to the start of its buttons there: the Windows caption buttons, or a Linux frame's. 0 without any, in full screen, and where the system draws the window's frame.
+     * @since 1.23
+     */
+    right: number;
+}
+
 /** The panels' shared file sidebar. */
 interface PanelSidebarInfo {
     /** It shows. */
@@ -8714,6 +8775,16 @@ interface PopoverOpenSpec<TData = Record<string, any>> {
     data?: TData;
     /** How it appears. */
     transition?: Transition;
+    /**
+     * The tree key of an element of the app itself to open beside, such as `composer`, in place of `anchorKey`.
+     * @since 1.25
+     */
+    nativeKey?: string;
+    /**
+     * `"tip"` opens it as a tip: the host draws the dark frame and the pointer that touches the target, and the popover's render draws only the inside. A tip takes no focus, stays open through presses and typing elsewhere, follows its target and closes when the target leaves the screen. Each plugin shows one tip at a time, beside its ordinary popover. `anchorKey` may then name a keyed element of this plugin in any slot. `align: "center"` points at the middle of the target.
+     * @since 1.25
+     */
+    surface?: string;
 }
 
 /** One entry of a menu. */
@@ -9570,6 +9641,11 @@ interface CommandSlash {
     arguments?: boolean;
     /** Lists the entry right after the slash entry with this name. */
     after?: string;
+    /**
+     * The slash list's line after the title, in place of the command's `description`.
+     * @since 1.26
+     */
+    description?: string;
 }
 
 /** A command in the palette, with an optional keybind and slash command. Published as `<plugin>.<id>`. Desktop's plugin API calls it `Command`. */
@@ -9814,6 +9890,11 @@ interface SettingsPageSpec {
     render: (view: View, props: SettingsPageProps) => UiNode | null | undefined;
     /** Draws controls at the end of the page's header, such as a link out. */
     renderActions?: (view: View) => UiNode | null | undefined;
+    /**
+     * The id of a host settings page, such as `models`, whose row in the Settings rail opens this page instead. The host page stays what `Layout.OpenSettings` opens under its own id, so this page can link to it. A section on a host page ignores it, and the first plugin to name a host page keeps it.
+     * @since 1.25
+     */
+    replaces?: string;
 }
 
 /** Message context passed as the second argument to `session.message` menu item callbacks (`when`, `enabled`, `run`). */
@@ -9956,7 +10037,7 @@ interface TitlebarItemView {
 /** Current window route reported by `App.Route()` and `App.RouteChanged`. */
 interface RouteInfo {
     /**
-     * One of `"home"`, `"draft"`, `"session"`, `"automations"`, or `"settings"`.
+     * One of `"home"`, `"draft"`, `"session"`, `"automations"`, `"settings"`, or (1.24) `"page"` while a plugin's `main.page` shows.
      * @since 1.22
      */
     kind: string;
@@ -9980,6 +10061,21 @@ interface RouteInfo {
      * @since 1.22
      */
     settingsPage?: string;
+    /**
+     * The `main.page` slot id that shows when `kind` is `"page"`.
+     * @since 1.24
+     */
+    page?: string;
+    /**
+     * The id of the plugin that page belongs to.
+     * @since 1.24
+     */
+    pagePlugin?: string;
+    /**
+     * The `param` the page was opened with, when it has one.
+     * @since 1.24
+     */
+    pageParam?: string;
 }
 
 /** Ownership annotation set via `Sessions.SetOwner(sessionId, spec)`. */
@@ -9999,6 +10095,31 @@ interface SessionOwnerSpec {
      * @since 1.22
      */
     badge?: string;
+    /**
+     * Whose page the session is: `"leader"` for the camp leader's or `"member"` for a team member's. The app then draws that page's header and empty state in place of a plain session's. Absent on a plain session. With `kind` set, `icon` is the face in the header and the empty state (`face:fox`, `face:hare`, `face:beaver`, `face:owl`, `face:deer` or `face:bird` for the app's own team faces; any other value draws the name's first letter on a tile) and `badge` is the role beside the name.
+     * @since 1.25
+     */
+    kind?: "leader" | "member";
+    /**
+     * With `kind`: the name in the page's header, such as a team member's. Defaults to the app's own name for a leader's page and to the session's title for a member's.
+     * @since 1.25
+     */
+    name?: string;
+    /**
+     * With `kind`: a short line at the end of the page's header, such as when a team member's next job runs.
+     * @since 1.25
+     */
+    note?: string;
+    /**
+     * With `kind`: the first line of the page's empty state while the session has no messages. Defaults to the app's own line. On a member's page a second line under it then says to ask for anything before then.
+     * @since 1.25
+     */
+    emptyTitle?: string;
+    /**
+     * With `kind`: the folder a new session started from this page opens in, the person's own work folder and not the page's. Defaults to the folder a new session from Home starts in.
+     * @since 1.25
+     */
+    folder?: string;
 }
 
 /** Payload fired by `Composer.Submitted` when a prompt is submitted. */
@@ -10295,6 +10416,11 @@ interface SlotProps {
      * @since 1.22
      */
     draft?: boolean;
+    /**
+     * `main.page`: the `param` passed to `Layout.OpenPage`, when it has one.
+     * @since 1.24
+     */
+    param?: string;
 }
 
 interface WindowEdgeSlotProps { server?: string; directory?: string; sessionId?: string; width?: number; height?: number; }
@@ -10306,10 +10432,13 @@ interface SessionPanelNewSlotProps { sessionId?: string; directory?: string; ser
 interface HomeSlotProps { server?: string; directory?: string; }
 interface DraftSlotProps { server?: string; directory?: string; }
 interface MessageFooterSlotProps { sessionId: string; messageId: string; model?: string; provider?: string; inputTokens: number; outputTokens: number; reasoningTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number; steps: number; completed: boolean; }
+interface SessionEmptySlotProps { sessionId: string; kind?: "leader" | "member"; width: number; height: number; }
 interface MessageMenuSlotProps { sessionId: string; messageId: string; role: string; text: string; }
 interface SidebarSlotProps { server?: string; directory?: string; }
 interface ComposerBeforeSlotProps { server?: string; directory?: string; sessionId?: string; draft: boolean; }
+interface ComposerReplaceSlotProps { server?: string; directory?: string; sessionId?: string; draft: boolean; }
 interface ComposerToolbarSlotProps { server?: string; directory?: string; sessionId?: string; compact: boolean; }
+interface MainPageSlotProps { server?: string; directory?: string; width: number; height: number; param?: string; }
 
 /** Maps each `SlotName` to the narrowed `props` shape passed to `SlotSpec.render`. */
 interface SlotPropsMap {
@@ -10323,6 +10452,7 @@ interface SlotPropsMap {
     "home.main": HomeSlotProps;
     "new-session.composer.after": DraftSlotProps;
     "session.message.footer": MessageFooterSlotProps;
+    "session.empty": SessionEmptySlotProps;
     "session.message.menu": MessageMenuSlotProps;
     "sidebar.section": SidebarSlotProps;
     "sidebar.header": SidebarSlotProps;
@@ -10330,8 +10460,10 @@ interface SlotPropsMap {
     "window.overlay": WindowOverlaySlotProps;
     "window.top": WindowEdgeSlotProps;
     "composer.before": ComposerBeforeSlotProps;
+    "composer.replace": ComposerReplaceSlotProps;
     "composer.toolbar": ComposerToolbarSlotProps;
     "titlebar.end": WindowEdgeSlotProps;
+    "main.page": MainPageSlotProps;
 }
 
 /** Content for one of the shell's slots. Desktop's plugin API calls it `Slot`. */
@@ -10560,6 +10692,11 @@ interface DialogSpec<TData = Record<string, any>> {
      * @since 1.5
      */
     hideScrollbar?: boolean;
+    /**
+     * Makes a `large` or `x-large` dialog as tall as its content, up to its size's height, and keeps it centred. Defaults to false: those sizes take their full height.
+     * @since 1.23
+     */
+    fit?: boolean;
     /** Draws its body inside the host's dialog frame: Desktop's dialog with the overlay elevation. A normal one is as tall as its content on layer-01 with 6-point corners; a tall one is as tall as its content up to its size's height on bg-base with 12-point corners, and what in it may shrink (`shrink: true`, `minH: 0`) gives way once it is that tall; a large or x-large one is its size's height on bg-base with 12-point corners, so its body can fill it (`h: "full"`). */
     render: (view: View, props: DialogProps<TData>) => UiNode | null | undefined;
     /** Runs when Esc or a click outside closes it. */
@@ -10582,6 +10719,11 @@ interface PopoverSpec<TData = Record<string, any>> {
     width?: number;
     /** Draws its content. */
     render: (view: View, props: PopoverProps<TData>) => UiNode | null | undefined;
+    /**
+     * Runs when the host closes it as a tip: `"escape"` for the Escape key, `"target"` when its target left the screen, `"replaced"` when this plugin opened another tip. `Popover.Close` does not run it.
+     * @since 1.25
+     */
+    onClose?: (reason: string) => void;
 }
 
 /** A tool on the app's client MCP server, named `<plugin>_<name>`. Desktop's plugin API calls it `McpTool`. */
@@ -12450,13 +12592,13 @@ interface ToastService {
 
 /** This plugin's popovers. The host places them, moves focus and closes them. The window half only: `ctx.GetService("Popover")`. */
 interface PopoverService {
-    /** Opens a popover beside an element, closing any other of this plugin's. */
+    /** Opens a popover beside an element, closing any other of this plugin's. Answers `true`. With `surface: "tip"` it opens a tip, closing this plugin's other tip and no popover. A tip answers `false` and draws nothing when the plugin has no popover of that id, or when its target was not on screen at the last draw: one of the app's own targets, or a key a plugin asked about before. A key asked about for the first time answers `true`: if it then proves not to be on screen, the tip never draws and its `onClose("target")` says so. */
     Open<TData = Record<string, any>>(spec: PopoverOpenSpec<TData>): void;
     /** Opens it, or closes it when it is open. */
     Toggle<TData = Record<string, any>>(spec: PopoverOpenSpec<TData>): void;
-    /** Closes this plugin's open popover. */
-    Close(): void;
-    /** Whether a popover is open. */
+    /** Closes this plugin's open popover and leaves its tip open. With the id of an open tip, closes that tip and nothing else. */
+    Close(id?: string): void;
+    /** Whether a popover or a tip is open. */
     IsOpen(id: string): boolean;
 }
 
@@ -12590,6 +12732,31 @@ interface LayoutService {
     OpenProject(serverKey: string, title?: string): void;
     /** The window is narrow-screen sized. */
     Narrow(): boolean;
+    /**
+     * The room the window keeps for its own buttons at the left and right ends of its top edge. A render that reads it runs again when it changes: entering or leaving full screen, a zoom, a change of reading direction.
+     * @since 1.23
+     */
+    WindowInsets(): WindowInsets;
+    /**
+     * Shows one of this plugin's `main.page` slots in the main pane, or another plugin's via `<pluginId>:<pageId>`. The page replaces Home, the draft or the session in the pane. Opened with the keyboard driving, it takes focus on its first control. `param` reaches the render as `props.param` and `App.Route()` as `pageParam`, so one slot can show many things. Opening a session, a draft or Automations closes the page. Settings covers it and gives it back when it closes. Back and Forward step through pages like any other place. A page whose render fails closes, and stays closed until the plugin reloads.
+     * @since 1.24
+     */
+    OpenPage(pageId: string, param?: string): void;
+    /**
+     * Closes the `main.page` that shows. The window then lands as it does with nothing open: its last tab, the `landing_page` of plugin.toml, or a new draft. Does nothing while no page shows.
+     * @since 1.24
+     */
+    ClosePage(): void;
+    /**
+     * Closes the main sidebar and holds it closed for this plugin. The layout stays the same: the pane takes the room and the top row gains New session. The person can still open it, which ends the hold.
+     * @since 1.24
+     */
+    HideSidebar(): void;
+    /**
+     * Ends this plugin's `HideSidebar` hold and puts the sidebar back as the person had it. Does nothing without a hold.
+     * @since 1.24
+     */
+    ReleaseSidebar(): void;
     /** The file sidebar `ui.panelSidebar` draws. */
     PanelSidebar(): PanelSidebarInfo;
     /** Shows or hides it. */
@@ -12610,6 +12777,21 @@ interface LayoutService {
      * @since 1.7
      */
     Focus(key: string): void;
+    /**
+     * The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list shows only for a profile that already has sessions. A render that reads it runs again when the choice changes.
+     * @since 1.24
+     */
+    SessionsSidebar(): boolean | null;
+    /**
+     * Chooses Sessions in the sidebar, as the switch on Settings, General does, and saves it with the app's own settings. Turning it off hides the list, New session and the folders, and deletes nothing: an open session stays open.
+     * @since 1.24
+     */
+    SetSessionsSidebar(on: boolean): void;
+    /**
+     * Replaces the platforms this plugin lists on Settings, Platforms. A row has an `id`, a `name`, a `line` under the name, a `mark` (an icon name, none for the app's own flame), `connected`, a `group` (the heading it stands under while not connected, none for the page's own), and the ids of this plugin's commands for `connect` and `disconnect`. Connect runs the row's `connect`; Disconnect asks first, then runs `disconnect`, and a connected row without one has no Disconnect. An empty list shows one plain line, and `null | undefined` withdraws the list: while no plugin lists any, the page shows the server's own providers.
+     * @since 1.25
+     */
+    SetPlatforms(rows?: Record<string, any>[]): void;
 }
 
 /** Routes local links to the plugins that handle them. The window half only: `ctx.GetService("Links")`. */
@@ -14660,6 +14842,7 @@ declare module "@opencode/ui" {
         type LayoutProps = UiLayoutProps;
         type Pin = UiPin;
         type Point = UiPoint;
+        type ShadowLayer = UiShadowLayer;
         type RichSegment = UiRichSegment;
         type RichItem = UiRichItem;
         type BoxProps = UiBoxProps;
@@ -14746,6 +14929,7 @@ declare module "@rune/ui" {
         type LayoutProps = UiLayoutProps;
         type Pin = UiPin;
         type Point = UiPoint;
+        type ShadowLayer = UiShadowLayer;
         type RichSegment = UiRichSegment;
         type RichItem = UiRichItem;
         type BoxProps = UiBoxProps;

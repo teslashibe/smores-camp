@@ -169,7 +169,7 @@ pub(crate) fn toggle_button(s: &App, p: &Pal, open: bool, handoff: bool) -> El {
         .label(if unread { t!("rune.navigation.showSidebarUnread") } else { switch })
         .help(switch)
         .help_keys(crate::keymap::Bind::Sidebar.keycaps())
-        .size(28.0, 28.0)
+        .size(ROW_BUTTON, ROW_BUTTON)
         .radius(6.0)
         .focus_inset(p)
         .center()
@@ -178,6 +178,8 @@ pub(crate) fn toggle_button(s: &App, p: &Pal, open: bool, handoff: bool) -> El {
         .on_press(|s: &mut App, tx: &mut Tx| {
             s.toggle_sidebar(tx);
         });
+    // The glyph's corner in the button: centred.
+    let at = (ROW_BUTTON - 16.0) / 2.0;
     if handoff {
         let icon_fade: rune::Anim = if opencode_ui::style::settled_software() {
             INSTANT
@@ -186,31 +188,27 @@ pub(crate) fn toggle_button(s: &App, p: &Pal, open: bool, handoff: bool) -> El {
         };
         let outline = el()
             .key("outline")
-            .absolute(6.0, 6.0)
+            .absolute(at, at)
             .size(16.0, 16.0)
             .opacity(if open { 0.0 } else { 1.0 })
             .opacity_motion(icon_fade)
-            .child(icon(&ic::LAYOUT_LEFT, 16.0).color(p.icon_muted).mirror_in_rtl())
+            .child(icon(&ROW_SIDEBAR, 16.0).color(p.icon_muted).mirror_in_rtl())
             .children(unread.then(|| badge(16.0 - ring / 2.0 - 1.0, -ring / 2.0 + 1.0, p.bg_base)));
         b.child(
-            icon(&ic::LAYOUT_LEFT_FULL, 16.0)
+            icon(&ROW_SIDEBAR, 16.0)
                 .color(p.icon_muted)
                 .mirror_in_rtl()
-                .absolute(6.0, 6.0)
+                .absolute(at, at)
                 .opacity(if open { 1.0 } else { 0.0 })
                 .opacity_motion(icon_fade),
         )
         .child(outline)
     } else {
-        b.child(
-            icon(if open { &ic::LAYOUT_LEFT_FULL } else { &ic::LAYOUT_LEFT }, 16.0)
-                .color(p.icon_muted)
-                .mirror_in_rtl()
-                .absolute(6.0, 6.0),
-        )
+        // The design draws one glyph for the open and the closed sidebar (`.oc-ib`).
+        b.child(icon(&ROW_SIDEBAR, 16.0).color(p.icon_muted).mirror_in_rtl().absolute(at, at))
         .children(
             unread.then(|| {
-                badge(6.0 + 16.0 - ring / 2.0 - 1.0, 6.0 - ring / 2.0 + 1.0, p.bg_deep)
+                badge(at + 16.0 - ring / 2.0 - 1.0, at - ring / 2.0 + 1.0, p.bg_deep)
                     .transition(rune::Transition::none())
             }),
         )

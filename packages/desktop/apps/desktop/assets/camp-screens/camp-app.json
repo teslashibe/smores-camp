@@ -1,0 +1,1219 @@
+{
+ "now": 1792706220000,
+ "home": "/Users/demo",
+ "agents": [
+  "build",
+  "plan"
+ ],
+ "agent_list": [
+  {
+   "id": "build",
+   "name": "build",
+   "mode": "primary",
+   "description": "The default agent."
+  },
+  {
+   "id": "general",
+   "name": "general",
+   "mode": "subagent",
+   "description": "General-purpose agent for multi-step tasks."
+  },
+  {
+   "id": "camp-member",
+   "name": "camp-member",
+   "mode": "subagent",
+   "description": "A squad helper."
+  },
+  {
+   "id": "title",
+   "name": "title",
+   "mode": "primary",
+   "hidden": true
+  }
+ ],
+ "files": [
+  {
+   "path": "pricing.html",
+   "type": "file"
+  },
+  {
+   "path": "prices.xlsx",
+   "type": "file"
+  },
+  {
+   "path": "index.html",
+   "type": "file"
+  },
+  {
+   "path": "images/",
+   "type": "directory"
+  },
+  {
+   "path": "styles/",
+   "type": "directory"
+  }
+ ],
+ "commands": [],
+ "skills": [],
+ "models": [
+  {
+   "id": "smores-max",
+   "provider": "smore",
+   "group": "S’mores",
+   "name": "S’mores Max",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "smores-flash",
+   "provider": "smore",
+   "group": "S’mores",
+   "name": "S’mores Flash",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "grok-4.7",
+   "provider": "venice",
+   "group": "Venice",
+   "name": "Grok 4.7",
+   "variants": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "deepseek-v4-pro-0813",
+   "provider": "venice",
+   "group": "Venice",
+   "name": "DeepSeek V4 Pro 0813",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "kimi-k3",
+   "provider": "venice",
+   "group": "Venice",
+   "name": "Kimi K3",
+   "variants": [],
+   "limit": {
+    "context": 200000
+   }
+  },
+  {
+   "id": "openrouter/free",
+   "provider": "openrouter",
+   "group": "Free models",
+   "name": "Free Models Router",
+   "variants": [],
+   "limit": {
+    "context": 200000
+   }
+  },
+  {
+   "id": "intellect-4",
+   "provider": "openrouter",
+   "group": "Free models",
+   "name": "INTELLECT-4",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "glm-5.3",
+   "provider": "openrouter",
+   "group": "Free models",
+   "name": "GLM 5.3",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "opus",
+   "provider": "claude-agent",
+   "group": "Claude",
+   "name": "Opus",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "sonnet",
+   "provider": "claude-agent",
+   "group": "Claude",
+   "name": "Sonnet",
+   "variants": [],
+   "limit": {
+    "context": 1000000
+   }
+  },
+  {
+   "id": "haiku",
+   "provider": "claude-agent",
+   "group": "Claude",
+   "name": "Haiku",
+   "variants": [],
+   "limit": {
+    "context": 200000
+   }
+  }
+ ],
+ "providers": [
+  {
+   "id": "smore",
+   "name": "S’mores"
+  },
+  {
+   "id": "venice",
+   "name": "Venice"
+  },
+  {
+   "id": "openrouter",
+   "name": "Free models"
+  },
+  {
+   "id": "claude-agent",
+   "name": "Claude"
+  }
+ ],
+ "integrations": [
+  {
+   "id": "smore",
+   "name": "S’mores",
+   "methods": [
+    {
+     "type": "oauth"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_smore",
+     "label": "Larkfield",
+     "method": "oauth"
+    }
+   ]
+  },
+  {
+   "id": "venice",
+   "name": "Venice",
+   "methods": [
+    {
+     "type": "key"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_venice",
+     "label": "API key",
+     "method": "key"
+    }
+   ]
+  },
+  {
+   "id": "openrouter",
+   "name": "Free models",
+   "methods": [
+    {
+     "type": "key"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_openrouter",
+     "label": "API key",
+     "method": "key"
+    }
+   ]
+  },
+  {
+   "id": "claude-agent",
+   "name": "Claude",
+   "methods": [
+    {
+     "type": "external"
+    }
+   ],
+   "connections": [
+    {
+     "type": "credential",
+     "id": "cred_claude_agent",
+     "label": "Claude Code",
+     "method": "external"
+    }
+   ]
+  },
+  {
+   "id": "openai",
+   "name": "ChatGPT",
+   "methods": [
+    {
+     "type": "oauth"
+    }
+   ],
+   "connections": []
+  },
+  {
+   "id": "google-agy",
+   "name": "Google",
+   "methods": [
+    {
+     "type": "oauth"
+    }
+   ],
+   "connections": []
+  }
+ ],
+ "projects": [
+  {
+   "id": "736d6f7265730000",
+   "canonical": "/Users/demo/Documents/S’mores",
+   "vcs": null,
+   "time": {
+    "created": 1790067400000,
+    "updated": 1792705680000,
+    "active": 1792705680000
+   },
+   "sandboxes": []
+  },
+  {
+   "id": "6c61726b6669656c",
+   "canonical": "/Users/demo/Documents/Larkfield site",
+   "vcs": null,
+   "time": {
+    "created": 1790067400000,
+    "updated": 1792705980000,
+    "active": 1792705980000
+   },
+   "sandboxes": []
+  }
+ ],
+ "sessions": [
+  {
+   "id": "ses_camp0001aaaaaaaaaaaaaaaa",
+   "projectID": "6c61726b6669656c",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705680000,
+    "updated": 1792705980000,
+    "idle": 1792705980000,
+    "viewed": 1792705980000
+   },
+   "title": "Add yearly plans to the pricing page",
+   "location": {
+    "directory": "/Users/demo/Documents/Larkfield site"
+   }
+  },
+  {
+   "id": "ses_camp0002aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705380000,
+    "updated": 1792705680000,
+    "idle": 1792705680000,
+    "viewed": 1792705680000
+   },
+   "title": "Make the January invoices",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  },
+  {
+   "id": "ses_camp0003aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705740000,
+    "updated": 1792706040000,
+    "idle": 1792706040000,
+    "viewed": 1792706040000
+   },
+   "title": "Find 40 dental clinics in Austin",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  },
+  {
+   "id": "ses_camp0010aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "camp-member",
+   "model": {
+    "id": "kimi-k3",
+    "providerID": "venice"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705740000,
+    "updated": 1792706040000,
+    "idle": 1792706040000,
+    "viewed": 1792706040000
+   },
+   "title": "North Austin",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   },
+   "parentID": "ses_camp0003aaaaaaaaaaaaaaaa"
+  },
+  {
+   "id": "ses_camp0011aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "camp-member",
+   "model": {
+    "id": "kimi-k3",
+    "providerID": "venice"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705740000,
+    "updated": 1792706040000,
+    "idle": 1792706040000,
+    "viewed": 1792706040000
+   },
+   "title": "South Austin",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   },
+   "parentID": "ses_camp0003aaaaaaaaaaaaaaaa",
+   "outcome": "succeeded"
+  },
+  {
+   "id": "ses_camp0012aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "camp-member",
+   "model": {
+    "id": "kimi-k3",
+    "providerID": "venice"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705740000,
+    "updated": 1792706040000,
+    "idle": 1792706040000,
+    "viewed": 1792706040000
+   },
+   "title": "East Austin",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   },
+   "parentID": "ses_camp0003aaaaaaaaaaaaaaaa"
+  },
+  {
+   "id": "ses_camp0013aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "camp-member",
+   "model": {
+    "id": "kimi-k3",
+    "providerID": "venice"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792705740000,
+    "updated": 1792706040000,
+    "idle": 1792706040000,
+    "viewed": 1792706040000
+   },
+   "title": "West Austin",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   },
+   "parentID": "ses_camp0003aaaaaaaaaaaaaaaa"
+  },
+  {
+   "id": "ses_camp0004aaaaaaaaaaaaaaaa",
+   "projectID": "6c61726b6669656c",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792702320000,
+    "updated": 1792702620000,
+    "idle": 1792702620000,
+    "viewed": 1792702620000
+   },
+   "title": "Update the pricing page",
+   "location": {
+    "directory": "/Users/demo/Documents/Larkfield site"
+   }
+  },
+  {
+   "id": "ses_camp0005aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792618920000,
+    "updated": 1792619220000,
+    "idle": 1792619220000
+   },
+   "title": "Summarise last week’s customer calls",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  },
+  {
+   "id": "ses_camp0006aaaaaaaaaaaaaaaa",
+   "projectID": "736d6f7265730000",
+   "agent": "build",
+   "model": {
+    "id": "grok-4.7",
+    "providerID": "venice",
+    "variant": "high"
+   },
+   "cost": 0.0,
+   "tokens": {
+    "input": 100,
+    "output": 100,
+    "reasoning": 0,
+    "cache": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "time": {
+    "created": 1792617120000,
+    "updated": 1792617420000,
+    "idle": 1792617420000,
+    "viewed": 1792617420000
+   },
+   "title": "Rename the shop photos by product",
+   "location": {
+    "directory": "/Users/demo/Documents/S’mores"
+   }
+  }
+ ],
+ "messages": {
+  "ses_camp0004aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0001user",
+    "type": "user",
+    "text": "Update the pricing page with the new prices in prices.xlsx. Keep the layout the same",
+    "time": {
+     "created": 1792702320000
+    }
+   },
+   {
+    "id": "msg_camp0002asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "grok-4.7",
+     "providerID": "venice",
+     "variant": "high"
+    },
+    "content": [
+     {
+      "type": "tool",
+      "id": "call_camp_1",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/Larkfield site/prices.xlsx"
+       }
+      },
+      "time": {
+       "created": 1792702321000,
+       "completed": 1792702321900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_2",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/Larkfield site/pricing.html"
+       }
+      },
+      "time": {
+       "created": 1792702322000,
+       "completed": 1792702322900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_3",
+      "name": "edit",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/Larkfield site/pricing.html",
+        "oldString": "<section class=\"plans\">\n  <div class=\"plan\">\n    <h3>Starter</h3>\n    <p class=\"price\">$24 a month</p>\n    <p class=\"year\">$230 a year</p>\n  </div>\n  <div class=\"plan\">\n    <h3>Team</h3>\n    <p class=\"price\">$69 a month</p>\n    <p class=\"year\">$662 a year</p>\n  </div>\n  <div class=\"plan\">\n    <h3>Business</h3>\n    <p class=\"price\">$179 a month</p>\n    <p class=\"year\">$1,718 a year</p>\n  </div>\n</section>\n",
+        "newString": "<section class=\"plans\">\n  <div class=\"plan\">\n    <h3>Starter</h3>\n    <p class=\"price\">$29 a month</p>\n    <p class=\"year\">$278 a year</p>\n  </div>\n  <div class=\"plan\">\n    <h3>Team</h3>\n    <p class=\"price\">$79 a month</p>\n    <p class=\"year\">$758 a year</p>\n  </div>\n  <div class=\"plan\">\n    <h3>Business</h3>\n    <p class=\"price\">$199 a month</p>\n    <p class=\"year\">$1,910 a year</p>\n  </div>\n</section>\n"
+       }
+      },
+      "time": {
+       "created": 1792702323000,
+       "completed": 1792702323900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_4",
+      "name": "browser_check",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "description": "the page in the browser pane"
+       }
+      },
+      "time": {
+       "created": 1792702324000,
+       "completed": 1792702324900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_5",
+      "name": "todowrite",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "todos": [
+         {
+          "content": "Read the new prices",
+          "status": "completed",
+          "priority": "medium"
+         },
+         {
+          "content": "Update the monthly prices",
+          "status": "completed",
+          "priority": "medium"
+         },
+         {
+          "content": "Update the yearly prices",
+          "status": "completed",
+          "priority": "medium"
+         },
+         {
+          "content": "Check the page",
+          "status": "completed",
+          "priority": "medium"
+         }
+        ]
+       }
+      },
+      "time": {
+       "created": 1792702325000,
+       "completed": 1792702325900
+      }
+     },
+     {
+      "type": "text",
+      "text": "The pricing page now shows the new prices: Starter is $29, Team $79 and Business $199 a month. The yearly prices keep the same 20% discount, and the layout hasn’t changed."
+     }
+    ],
+    "time": {
+     "created": 1792702320500,
+     "firstToken": 1792702321000,
+     "streamed": 1792702325500,
+     "completed": 1792702326500
+    },
+    "finish": "stop",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ],
+  "ses_camp0001aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0003user",
+    "type": "user",
+    "text": "Add yearly plans to the pricing page",
+    "time": {
+     "created": 1792705680000
+    }
+   },
+   {
+    "id": "msg_camp0004asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "grok-4.7",
+     "providerID": "venice",
+     "variant": "high"
+    },
+    "content": [
+     {
+      "type": "tool",
+      "id": "call_camp_6",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/Larkfield site/pricing.html"
+       }
+      },
+      "time": {
+       "created": 1792705681000,
+       "completed": 1792705681900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_7",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/Larkfield site/prices.xlsx"
+       }
+      },
+      "time": {
+       "created": 1792705682000,
+       "completed": 1792705682900
+      }
+     },
+     {
+      "type": "text",
+      "text": "prices.xlsx only has monthly prices, so I have two questions before I add the yearly plans."
+     }
+    ],
+    "time": {
+     "created": 1792705680500,
+     "firstToken": 1792705681000,
+     "streamed": 1792705685500,
+     "completed": 1792705686500
+    },
+    "finish": "tool-calls",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ],
+  "ses_camp0002aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0005user",
+    "type": "user",
+    "text": "Make the January invoices from the hours in timesheet.xlsx, one PDF for each client",
+    "time": {
+     "created": 1792705380000
+    }
+   },
+   {
+    "id": "msg_camp0006asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "grok-4.7",
+     "providerID": "venice",
+     "variant": "high"
+    },
+    "content": [
+     {
+      "type": "tool",
+      "id": "call_camp_8",
+      "name": "read",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/S’mores/timesheet.xlsx"
+       }
+      },
+      "time": {
+       "created": 1792705381000,
+       "completed": 1792705381900
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_9",
+      "name": "write",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "filePath": "/Users/demo/Documents/S’mores/make_invoices.py",
+        "content": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40\nline 41\nline 42\nline 43\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50\nline 51\nline 52\nline 53\nline 54\nline 55\nline 56\nline 57\nline 58\nline 59\nline 60\nline 61\nline 62\nline 63\nline 64\nline 65\nline 66\nline 67\nline 68\nline 69\nline 70\nline 71\nline 72\nline 73\nline 74\nline 75\nline 76\nline 77\nline 78\nline 79\nline 80\nline 81\nline 82\nline 83\nline 84\nline 85\n"
+       }
+      },
+      "time": {
+       "created": 1792705382000,
+       "completed": 1792705382900
+      }
+     },
+     {
+      "type": "text",
+      "text": "I wrote a short script that turns each client’s January hours into a PDF invoice. It needs your OK to run."
+     }
+    ],
+    "time": {
+     "created": 1792705380500,
+     "firstToken": 1792705381000,
+     "streamed": 1792705385500,
+     "completed": 1792705386500
+    },
+    "finish": "tool-calls",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ],
+  "ses_camp0003aaaaaaaaaaaaaaaa": [
+   {
+    "id": "msg_camp0007user",
+    "type": "user",
+    "text": "Find 40 dental clinics in Austin with the owner’s name and email, and put them in clinics.xlsx",
+    "time": {
+     "created": 1792705740000
+    }
+   },
+   {
+    "id": "msg_camp0008asst",
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "grok-4.7",
+     "providerID": "venice",
+     "variant": "high"
+    },
+    "content": [
+     {
+      "type": "text",
+      "text": "This splits well, so I’ve given each helper one area of the city. I’ll check every list before joining them into clinics.xlsx."
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_sub_0",
+      "name": "subagent",
+      "executed": true,
+      "state": {
+       "status": "running",
+       "input": {
+        "agent": "general",
+        "description": "North Austin",
+        "prompt": "Clinics north of the river, owner and email for each"
+       },
+       "metadata": {
+        "sessionID": "ses_camp0010aaaaaaaaaaaaaaaa",
+        "status": "running"
+       }
+      },
+      "time": {
+       "created": 1792705743000
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_sub_1",
+      "name": "subagent",
+      "executed": true,
+      "state": {
+       "status": "completed",
+       "input": {
+        "agent": "general",
+        "description": "South Austin",
+        "prompt": "Clinics south of the river, owner and email for each"
+       },
+       "metadata": {
+        "sessionID": "ses_camp0011aaaaaaaaaaaaaaaa",
+        "status": "completed"
+       }
+      },
+      "time": {
+       "created": 1792705743000
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_sub_2",
+      "name": "subagent",
+      "executed": true,
+      "state": {
+       "status": "running",
+       "input": {
+        "agent": "general",
+        "description": "East Austin",
+        "prompt": "Clinics east of I-35, owner and email for each"
+       },
+       "metadata": {
+        "sessionID": "ses_camp0012aaaaaaaaaaaaaaaa",
+        "status": "running"
+       }
+      },
+      "time": {
+       "created": 1792705743000
+      }
+     },
+     {
+      "type": "tool",
+      "id": "call_camp_sub_3",
+      "name": "subagent",
+      "executed": true,
+      "state": {
+       "status": "running",
+       "input": {
+        "agent": "general",
+        "description": "West Austin",
+        "prompt": "Clinics west of Mopac, owner and email for each"
+       },
+       "metadata": {
+        "sessionID": "ses_camp0013aaaaaaaaaaaaaaaa",
+        "status": "running"
+       }
+      },
+      "time": {
+       "created": 1792705743000
+      }
+     }
+    ],
+    "time": {
+     "created": 1792705740500,
+     "firstToken": 1792705741000,
+     "streamed": 1792705745500,
+     "completed": 1792705746500
+    },
+    "finish": "tool-calls",
+    "cost": 0.0,
+    "tokens": {
+     "input": 4,
+     "output": 100,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   }
+  ]
+ },
+ "open": "ses_camp0004aaaaaaaaaaaaaaaa",
+ "tabs": [
+  "ses_camp0004aaaaaaaaaaaaaaaa"
+ ],
+ "running": [
+  "ses_camp0003aaaaaaaaaaaaaaaa",
+  "ses_camp0010aaaaaaaaaaaaaaaa",
+  "ses_camp0012aaaaaaaaaaaaaaaa",
+  "ses_camp0013aaaaaaaaaaaaaaaa"
+ ],
+ "requests": [
+  {
+   "sessionID": "ses_camp0002aaaaaaaaaaaaaaaa",
+   "id": "per_camp0001"
+  },
+  {
+   "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+   "id": "frm_camp0001"
+  },
+  {
+   "sessionID": "ses_camp0012aaaaaaaaaaaaaaaa",
+   "id": "frm_camp0002"
+  }
+ ],
+ "status_events": [
+  {
+   "t": 0.1,
+   "type": "form.created",
+   "data": {
+    "id": "frm_camp0001",
+    "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+    "title": "",
+    "fields": [
+     {
+      "key": "q0",
+      "type": "string",
+      "title": "Yearly prices",
+      "description": "How should the yearly prices be set?",
+      "custom": true,
+      "options": [
+       {
+        "value": "20% off the monthly price (Recommended)",
+        "label": "20% off the monthly price (Recommended)"
+       },
+       {
+        "value": "Two months free",
+        "label": "Two months free"
+       },
+       {
+        "value": "The same as 12 monthly payments",
+        "label": "The same as 12 monthly payments"
+       }
+      ]
+     },
+     {
+      "key": "q1",
+      "type": "string",
+      "title": "Layout",
+      "description": "Where should the yearly prices go?",
+      "custom": true,
+      "options": [
+       {
+        "value": "Under each monthly price",
+        "label": "Under each monthly price"
+       },
+       {
+        "value": "Behind a Monthly / Yearly switch",
+        "label": "Behind a Monthly / Yearly switch"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "t": 0.15,
+   "type": "permission.asked",
+   "data": {
+    "id": "per_camp0001",
+    "sessionID": "ses_camp0002aaaaaaaaaaaaaaaa",
+    "action": "bash",
+    "resources": [
+     "python3 make_invoices.py --month january"
+    ],
+    "save": [
+     "python3 make_invoices.py *"
+    ],
+    "message": "Makes 14 PDF invoices in the invoices/january folder"
+   }
+  }
+ ],
+ "stream": {
+  "session": "",
+  "events": [],
+  "played": true
+ },
+ "reply": [],
+ "question": {
+  "id": "frm_camp0001",
+  "sessionID": "ses_camp0001aaaaaaaaaaaaaaaa",
+  "title": "",
+  "fields": [
+   {
+    "key": "q0",
+    "type": "string",
+    "title": "Yearly prices",
+    "description": "How should the yearly prices be set?",
+    "custom": true,
+    "options": [
+     {
+      "value": "20% off the monthly price (Recommended)",
+      "label": "20% off the monthly price (Recommended)"
+     },
+     {
+      "value": "Two months free",
+      "label": "Two months free"
+     },
+     {
+      "value": "The same as 12 monthly payments",
+      "label": "The same as 12 monthly payments"
+     }
+    ]
+   },
+   {
+    "key": "q1",
+    "type": "string",
+    "title": "Layout",
+    "description": "Where should the yearly prices go?",
+    "custom": true,
+    "options": [
+     {
+      "value": "Under each monthly price",
+      "label": "Under each monthly price"
+     },
+     {
+      "value": "Behind a Monthly / Yearly switch",
+      "label": "Behind a Monthly / Yearly switch"
+     }
+    ]
+   }
+  ]
+ },
+ "vcs": null,
+ "diffs": {
+  "git": [
+   {
+    "file": "pricing.html",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 6,
+    "patch": "diff --git a/pricing.html b/pricing.html\n--- a/pricing.html\n+++ b/pricing.html\n@@ -1,17 +1,17 @@\n <section class=\"plans\">\n   <div class=\"plan\">\n     <h3>Starter</h3>\n-    <p class=\"price\">$24 a month</p>\n+    <p class=\"price\">$29 a month</p>\n-    <p class=\"year\">$230 a year</p>\n+    <p class=\"year\">$278 a year</p>\n   </div>\n   <div class=\"plan\">\n     <h3>Team</h3>\n-    <p class=\"price\">$69 a month</p>\n+    <p class=\"price\">$79 a month</p>\n-    <p class=\"year\">$662 a year</p>\n+    <p class=\"year\">$758 a year</p>\n   </div>\n   <div class=\"plan\">\n     <h3>Business</h3>\n-    <p class=\"price\">$179 a month</p>\n+    <p class=\"price\">$199 a month</p>\n-    <p class=\"year\">$1,718 a year</p>\n+    <p class=\"year\">$1,910 a year</p>\n   </div>\n </section>\n"
+   }
+  ],
+  "branch": [
+   {
+    "file": "pricing.html",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 6,
+    "patch": "diff --git a/pricing.html b/pricing.html\n--- a/pricing.html\n+++ b/pricing.html\n@@ -1,17 +1,17 @@\n <section class=\"plans\">\n   <div class=\"plan\">\n     <h3>Starter</h3>\n-    <p class=\"price\">$24 a month</p>\n+    <p class=\"price\">$29 a month</p>\n-    <p class=\"year\">$230 a year</p>\n+    <p class=\"year\">$278 a year</p>\n   </div>\n   <div class=\"plan\">\n     <h3>Team</h3>\n-    <p class=\"price\">$69 a month</p>\n+    <p class=\"price\">$79 a month</p>\n-    <p class=\"year\">$662 a year</p>\n+    <p class=\"year\">$758 a year</p>\n   </div>\n   <div class=\"plan\">\n     <h3>Business</h3>\n-    <p class=\"price\">$179 a month</p>\n+    <p class=\"price\">$199 a month</p>\n-    <p class=\"year\">$1,718 a year</p>\n+    <p class=\"year\">$1,910 a year</p>\n   </div>\n </section>\n"
+   }
+  ],
+  "turn": [
+   {
+    "file": "pricing.html",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 6,
+    "patch": "diff --git a/pricing.html b/pricing.html\n--- a/pricing.html\n+++ b/pricing.html\n@@ -1,17 +1,17 @@\n <section class=\"plans\">\n   <div class=\"plan\">\n     <h3>Starter</h3>\n-    <p class=\"price\">$24 a month</p>\n+    <p class=\"price\">$29 a month</p>\n-    <p class=\"year\">$230 a year</p>\n+    <p class=\"year\">$278 a year</p>\n   </div>\n   <div class=\"plan\">\n     <h3>Team</h3>\n-    <p class=\"price\">$69 a month</p>\n+    <p class=\"price\">$79 a month</p>\n-    <p class=\"year\">$662 a year</p>\n+    <p class=\"year\">$758 a year</p>\n   </div>\n   <div class=\"plan\">\n     <h3>Business</h3>\n-    <p class=\"price\">$179 a month</p>\n+    <p class=\"price\">$199 a month</p>\n-    <p class=\"year\">$1,718 a year</p>\n+    <p class=\"year\">$1,910 a year</p>\n   </div>\n </section>\n"
+   }
+  ]
+ },
+ "file_contents": {
+  "pricing.html": "<section class=\"plans\">\n  <div class=\"plan\">\n    <h3>Starter</h3>\n    <p class=\"price\">$29 a month</p>\n    <p class=\"year\">$278 a year</p>\n  </div>\n  <div class=\"plan\">\n    <h3>Team</h3>\n    <p class=\"price\">$79 a month</p>\n    <p class=\"year\">$758 a year</p>\n  </div>\n  <div class=\"plan\">\n    <h3>Business</h3>\n    <p class=\"price\">$199 a month</p>\n    <p class=\"year\">$1,910 a year</p>\n  </div>\n</section>\n"
+ },
+ "terminal": {
+  "lines": [
+   "~/Documents/Larkfield site › npm run preview",
+   "",
+   "  Ready in 412 ms",
+   "  Local    http://localhost:4321/",
+   "",
+   "~/Documents/Larkfield site › "
+  ]
+ }
+}

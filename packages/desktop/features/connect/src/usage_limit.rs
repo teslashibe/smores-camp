@@ -11,14 +11,14 @@ use opencode_ui::dialog::DialogSize;
 use opencode_ui::palette::{Pal, kit};
 use rune::{Align, Cx, El, Key, KeyEvent, Spring, TextStyle, Transition, Tx, col, icon, text};
 #[allow(deprecated)]
-use rune_kit::{ButtonSize, ButtonVariant};
+use rune_kit::{ButtonVariant};
 use rune_theme_opencode::provider_icons;
 
 use crate::ui::{self, BODY, Fit};
 use crate::{ConnectHost, CopyStatus, Modal, ModalEvent};
 
-/// `text-[20px] font-[530] leading-7 tracking-[-0.3px]`.
-const TITLE: TextStyle = TextStyle::new(20.0, 530.0).lh(28.0).tracking(-0.3);
+/// `text-[20px] leading-7`, at the design's weight 500 and with no letter spacing.
+const TITLE: TextStyle = TextStyle::new(20.0, 500.0).lh(28.0);
 const USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 /// `CHATGPT_USAGE_LIMIT_WINDOW` (`usage-exceeded-dialogs.tsx:23`): 24 hours.
 pub const WINDOW_MS: i64 = 86_400_000;
@@ -96,14 +96,12 @@ pub fn dialog<H: ConnectHost + 'static>(s: &H, p: &Pal, win: [f32; 2]) -> Vec<El
         t!("provider.connect.chatgptUsageLimit.manage")
     };
     let primary = ui::button(primary_label, ButtonVariant::Contrast)
-        .size(ButtonSize::Large)
         .on_press(move |s: &mut H, tx: &mut Tx| primary_action(s, workspace, tx))
         .build(&kit(p))
         .key("chatgpt-usage-limit-primary")
         .w_full()
         .mt(32.0);
     let close_btn = ui::button(t!("provider.connect.chatgptUsageLimit.close"), ButtonVariant::Ghost)
-        .size(ButtonSize::Large)
         .on_press(|s: &mut H, tx: &mut Tx| close(s, tx))
         .build(&kit(p))
         .key("chatgpt-usage-limit-close")

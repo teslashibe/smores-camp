@@ -27,18 +27,14 @@ if paths and (path.is_symlink() or not stat.S_ISREG(path.stat().st_mode)):
 before = path.read_bytes().decode("utf8") if paths else "{}"
 `;
 
-// Where the installed app keeps the agents, commands and skills it puts in OpenCode's folder on
-// first start; "" in a build that isn't installed.
+// Where this build keeps the agents, commands and skills it puts in OpenCode's folder on first
+// start: its own copy only, never another install's; "" in a build that has none.
 const BUNDLED = `
-def find_bundled(home):
+def find_bundled():
     exe_dir = os.path.dirname(os.path.abspath(sys.executable))
     for cand in (
         os.path.join(os.path.dirname(exe_dir), "openwork-bundled") if os.name == "nt" else "",
         os.environ.get("SMORE_OPENWORK_BUNDLED_DIR") or "",
-        "/Applications/S'more Camp.app/Contents/Resources/openwork-bundled",
-        os.path.join(home, "Applications", "S'more Camp.app", "Contents", "Resources", "openwork-bundled"),
-        "/Applications/S'more OpenWork.app/Contents/Resources/openwork-bundled",
-        os.path.join(home, "Applications", "S'more OpenWork.app", "Contents", "Resources", "openwork-bundled"),
     ):
         if cand and os.path.isdir(cand):
             return cand
@@ -131,7 +127,8 @@ async function write(Process, edit, payload) {
             program: "openwork-python",
             args: ["-I", "-c", PREPARE + edit + COMMIT],
             stdin: JSON.stringify(payload),
-            timeout: 30,
+            // A cold macOS Python launch can take a minute on first use.
+            timeout: 90,
         });
         if (!out || !out.ok || !out.stdout) return failure;
         const result = JSON.parse(out.stdout);

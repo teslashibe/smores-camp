@@ -4,13 +4,15 @@ const ui = require("@opencode/ui");
 const parts = require("./parts");
 const names = { cc: "Claude Code", cx: "Codex", oc: "OpenCode" };
 
-function create(ctx, changed) {
+// `sample` is the list a forced screen shows in place of the one read from disk (samples.js).
+function create(ctx, changed, sample) {
     const Process = ctx.GetService("Process");
     const Workspace = ctx.GetService("Workspace");
     const Composer = ctx.GetService("Composer");
     const Server = ctx.GetService("Server");
     const editor = ctx.CreateEditor("");
-    let state = { phase: "idle" };
+    const first = () => sample ? { phase: "library", data: sample, page: 0 } : { phase: "idle" };
+    let state = first();
 
     function show(next) {
         state = next;
@@ -18,7 +20,7 @@ function create(ctx, changed) {
     }
 
     function reset() {
-        state = { phase: "idle" };
+        state = first();
         editor.SetText("");
     }
     ctx.Disposing.Connect(reset);
@@ -208,9 +210,9 @@ function create(ctx, changed) {
     return { load, reset, render, version: () => editor.Version(), idle: () => state.phase === "idle" };
 }
 
-function install(ctx, changed) {
+function install(ctx, changed, sample) {
     const Layout = ctx.GetService("Layout");
-    const page = create(ctx, changed);
+    const page = create(ctx, changed, sample);
     ctx.AddSettingsPage({
         id: "memories", title: "Memories", icon: "folder", description: "Review notes and choose what your models can use",
         render(view) {

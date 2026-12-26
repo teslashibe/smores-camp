@@ -3,12 +3,16 @@
 //! `+` attach button, and instant Send / Stop button with `stop_glyph_swap()`.
 
 pub mod attachments;
+mod face;
 mod field_menu;
 mod view;
+mod width;
 pub use opencode_runtime::composer_mode as mode;
 pub use opencode_ui::prompt_history as history;
 pub use opencode_ui::widgets::{submit_button, submit_ink, submit_surface};
 pub use view::{composer, composer_in, composer_with_region, request_dock};
+pub use face::{BAR_GAP, BAR_H, CONTROL, SEND_ARROW, box_fill, send_ink};
+pub use width::composer_w;
 
 use opencode_kit::client::PathAttachment;
 use opencode_kit::model::Attachment;
@@ -26,9 +30,9 @@ use crate::style::DOCK_SIDE;
 
 /// The editor's height cap, its padding included (Desktop's `max-h-[180px]`).
 pub const COMPOSER_MAX_H: f32 = 180.0;
-pub const PROMPT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
+pub const PROMPT: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 /// Shell mode's editor (`editor.tsx:322`): the prompt's 13/20 at 440 in the mono face, -0.04 tracking.
-pub const SHELL_PROMPT: TextStyle = TextStyle::new(13.0, 440.0).mono().lh(20.0).tracking(-0.04);
+pub const SHELL_PROMPT: TextStyle = TextStyle::new(13.0, 400.0).mono().lh(20.0);
 
 // The recording knows whether its preview ever painted. Only the previous frame knows
 // whether it is still visible. Defer the flight alone, never the edit or the send.
@@ -544,6 +548,8 @@ pub trait ComposerHost: TimelineHost {
     /// words while it is on, outside shell mode (`editor.tsx:318`).
     fn composer_spellcheck(&self) -> bool { false }
     fn composer_dictating(&self) -> bool { false }
+    /// Something over the page holds every send back (a set-up dialog): Send draws disabled.
+    fn composer_held(&self) -> bool { false }
     /// The composer sits on docks above it (`data-dock-border-underlay`, a session's): a 0.5 pt
     /// ring of the page's colour under its elevation masks the tray edges it overlaps.
     fn composer_border_underlay(&self) -> bool { false }

@@ -95,10 +95,13 @@ impl FlattenCtx<'_> {
             return;
         }
         let mut all = kids.clone();
-        all.sort_unstable_by(self.cmp_recent);
+        // Helpers keep the order they were started in (ids ascend with time), so each keeps its number.
+        all.sort_unstable_by(|a, b| self.input.sessions[*a].id.as_str().cmp(self.input.sessions[*b].id.as_str()));
         let expanded = view == SubagentView::All;
-        let filtered: Vec<usize> = all.iter().copied().filter(|&c| (self.listed_below)(c)).collect();
-        let preview = cap_children(&filtered, |c| self.must_show[c]);
+        // While a helper is at work or waiting, the finished ones stay listed beside it, as the
+        // design lists them (Done); once none is, they all leave the preview.
+        let live = all.iter().copied().any(self.listed_below);
+        let preview = if live { cap_children(&all, |c| (self.listed_below)(c)) } else { Vec::new() };
         let kept = if expanded { &all } else { &preview };
         if kept.is_empty() {
             // Finished children leave the preview, but remain reachable from their parent.
@@ -333,6 +336,17 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
     }
     let shelf_entries = build_entries(shelf_list, &cmp_started);
 
+    let by_date = |specs: &mut Vec<Spec>, sessions: Vec<usize>| {
+        let section_of = date_sectioner(input.now, opencode_i18n::date::week_start());
+        let mut lists: [Vec<usize>; 6] = Default::default();
+        for idx in sessions {
+            lists[section_of(input.sessions[idx].activity) as usize].push(idx);
+        }
+        for (date, list) in DateSection::ALL.into_iter().zip(lists) {
+            let heading = Some(SectionHeading::Date(date));
+            specs.push(Spec::sessions(format!("date:{}", date.id()), SectionKind::Group, heading, build_entries(list, &cmp_recent)));
+        }
+    };
     match settings.group_by.effective(input.servers.len()) {
         GroupBy::None => specs.push(Spec::sessions(
             "main",
@@ -341,16 +355,16 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
             build_entries(body_sessions, &cmp_recent),
         )),
         GroupBy::Status => {
-            // Unread: waiting on an approval or answer, failed, or finished and not looked at yet.
+            // Needs you: waiting on an approval or an answer, or failed.
             let (mut needs, mut run, mut idle) = (Vec::new(), Vec::new(), Vec::new());
             for idx in body_sessions {
                 match status_of(idx, &input.sessions[idx]) {
-                    Status::Approval | Status::Question | Status::Failed | Status::Unread => needs.push(idx),
+                    Status::Approval | Status::Question | Status::Failed => needs.push(idx),
                     Status::Working => run.push(idx),
-                    Status::Idle => idle.push(idx),
+                    Status::Unread | Status::Idle => idle.push(idx),
                 }
             }
-            // Questions, then approvals, then failed and unread, each newest first.
+            // Questions, then approvals, then failed, each newest first.
             let tier = |k: Status| if k == Status::Question { 0 } else { 1 };
             needs.sort_unstable_by(|&a, &b| match (requests.get(&a), requests.get(&b)) {
                 (Some(ra), Some(rb)) => tier(ra.kind)
@@ -363,7 +377,8 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
             });
             specs.push(Spec::sessions("status:needs-you", SectionKind::Group, Some(SectionHeading::Status(StatusBucket::NeedsYou)), flatten.flatten_roots(needs)));
             specs.push(Spec::sessions("status:running", SectionKind::Group, Some(SectionHeading::Status(StatusBucket::Running)), build_entries(run, &cmp_started)));
-            specs.push(Spec::sessions("status:idle", SectionKind::Group, Some(SectionHeading::Status(StatusBucket::Idle)), build_entries(idle, &cmp_recent)));
+            // The rest by day under them, as the design lists it: Today, Yesterday and on back.
+            by_date(&mut specs, idle);
         }
         GroupBy::Project => {
             struct ProjectBucket {
@@ -452,17 +467,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
                 specs.push(Spec::sessions(id, SectionKind::Group, Some(SectionHeading::Server { name }), build_entries(list, &cmp_recent)));
             }
         }
-        GroupBy::Date => {
-            let section_of = date_sectioner(input.now, opencode_i18n::date::week_start());
-            let mut lists: [Vec<usize>; 6] = Default::default();
-            for idx in body_sessions {
-                lists[section_of(input.sessions[idx].activity) as usize].push(idx);
-            }
-            for (date, list) in DateSection::ALL.into_iter().zip(lists) {
-                let heading = Some(SectionHeading::Date(date));
-                specs.push(Spec::sessions(format!("date:{}", date.id()), SectionKind::Group, heading, build_entries(list, &cmp_recent)));
-            }
-        }
+        GroupBy::Date => by_date(&mut specs, body_sessions),
     }
 
     specs.push(Spec::sessions(HIDDEN, SectionKind::Hidden, Some(SectionHeading::Hidden), hidden_entries));
@@ -480,6 +485,7 @@ pub fn project(input: &ViewInput, settings: &NavigationSettings, prev: Option<&L
             archived: zones[idx] == Some(Zone::Hidden),
             hidden_until_reply: !eff_archived(idx, s) && super::hide::is_hidden_until_reply(s, s.hidden_at),
             more: entry.more,
+            ordinal: 0,
             epoch: 0,
         })
     };
@@ -727,7 +733,7 @@ pub(super) fn try_patch_drafts(prev_list: &ListView, next_drafts: &[NavDraft]) -
     })
 }
 
-/// The newest `SUBAGENT_LIMIT` children, plus any that must show, preserving order
+/// The first `SUBAGENT_LIMIT` children, plus any that must show, preserving order
 /// (`capChildren`, `packages/app/src/shell/navigation/view.ts`, `opencode#68891`).
 fn cap_children(children: &[usize], must: impl Fn(usize) -> bool) -> Vec<usize> {
     if children.len() <= SUBAGENT_LIMIT {

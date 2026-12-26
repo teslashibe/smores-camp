@@ -66,6 +66,10 @@ pub trait NarrowHost: opencode_kernel::AppEnv {
     fn home_shown(&self) -> bool {
         false
     }
+    /// The title of a plugin's page that fills the main pane in place of a tab, when one shows.
+    fn page_title(&self) -> Option<String> {
+        None
+    }
     /// Active server key the window currently works against (empty when unscoped).
     fn active_server_key(&self) -> String {
         String::new()

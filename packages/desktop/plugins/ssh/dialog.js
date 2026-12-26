@@ -232,7 +232,6 @@ dialog.render = function render(env, v) {
                     key: "ssh-target",
                     editor: env.target,
                     placeholder: I18n.T("placeholder"),
-                    size: "large",
                     invalid: view.error !== null,
                     disabled: view.inputsDisabled,
                     w: "full",
@@ -247,7 +246,6 @@ dialog.render = function render(env, v) {
                     key: "ssh-name",
                     editor: env.name,
                     placeholder: I18n.T("form.namePlaceholder"),
-                    size: "large",
                     disabled: view.inputsDisabled,
                     w: "full",
                     dir: "auto",
@@ -275,7 +273,6 @@ dialog.render = function render(env, v) {
                 ui.field({
                     key: "ssh-response",
                     editor: env.response,
-                    size: "large",
                     secure: true,
                     disabled: view.waiting,
                     w: "full",

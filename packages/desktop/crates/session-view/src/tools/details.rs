@@ -52,10 +52,10 @@ const MAX_SHAPED_LINE_BYTES: usize = 4096;
 /// A string this long, or one with a line break, makes a JSON result read better laid out by
 /// shape than as escaped JSON.
 const TEXT_IN_JSON_CHARS: usize = 60;
-const TITLE_FONT: TextStyle = TextStyle::new(13.5, 530.0).lh(18.0).tracking(-0.08);
-const STATUS_FONT: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
+const TITLE_FONT: TextStyle = TextStyle::new(13.5, 500.0).lh(18.0);
+const STATUS_FONT: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
 const CODE_FONT: TextStyle = CODE.lh(LINE_H);
-const GUTTER_FONT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(LINE_H);
+const GUTTER_FONT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(LINE_H);
 
 /// The key in [`TimelineHost::expanded`] that holds the dialog open on call `id` of `session`.
 pub fn key(session: &str, id: &str) -> String {

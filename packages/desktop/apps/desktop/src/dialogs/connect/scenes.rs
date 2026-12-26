@@ -78,8 +78,8 @@ fn multi_models(s: &mut App) {
         s,
         vec![Integration { id: "opencode".into(), name: "OpenCode".into(), ..Default::default() }],
         vec![
-            ProviderInfo { id: "ws-openai".into(), name: "Acme / OpenAI".into(), integration: Some("opencode".into()) },
-            ProviderInfo { id: "ws-anthropic".into(), name: "Acme / Anthropic".into(), integration: Some("opencode".into()) },
+            ProviderInfo { id: "ws-openai".into(), name: "Acme / OpenAI".into(), integration: Some("opencode".into()), wants_key: false },
+            ProviderInfo { id: "ws-anthropic".into(), name: "Acme / Anthropic".into(), integration: Some("opencode".into()), wants_key: false },
         ],
     );
     s.composer_ext.pickers.catalog.mutate_models(|models| {

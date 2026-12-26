@@ -48,6 +48,7 @@ pub(crate) fn surface_key_session<'a>(
             "session.panel.new"
             | "session.panel.new.list"
             | "session.message.footer"
+            | "session.empty"
             | "session.message.menu" => after.split(':').next()?,
             _ => return None,
         };

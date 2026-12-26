@@ -497,6 +497,7 @@ pub(super) fn build_virtual_row_in_transcript(
         shaped: shape.is_some(),
         mark_id: marks.prepare_row(&r.key, shape),
         focus_key,
+        latest: crate::activity::call_row::latest_key(r, i, specs),
     };
     let settle_eligible = i < specs.stamp_settled_rows
         && !r.streaming

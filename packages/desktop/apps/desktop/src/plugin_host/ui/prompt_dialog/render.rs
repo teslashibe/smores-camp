@@ -12,10 +12,10 @@ use super::model::{ActivePromptDialog, ActivePromptDialogKind, filtered_indices}
 use super::{CANCEL_BTN_KEY, PROMPT_DIALOG, PROMPT_INPUT_KEY, SELECT_FILTER_KEY, dismiss, dispatch, key};
 use crate::App;
 
-const DIALOG_TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+const DIALOG_TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 const OPTION_LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(18.0);
-const OPTION_DESC: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-const GROUP_LABEL: TextStyle = TextStyle::new(11.0, 530.0).lh(14.0).tracking(0.05);
+const OPTION_DESC: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+const GROUP_LABEL: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
 
 fn cancel_btn(label: String, k: &Kit) -> El {
     button(label, ButtonVariant::Ghost)

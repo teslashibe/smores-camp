@@ -155,9 +155,9 @@ pub(crate) fn pane_box<H: PanelsHost + 'static>(
     pose_owner: Option<SessionPane>,
     held: Option<&ResolvedEntry>,
     compact_key: Option<&str>,
-    flags: (bool, bool, bool, bool),
+    flags: (bool, bool),
 ) -> El {
-    let (reserve_toggle, pane_visible, in_strip, unlisted) = flags;
+    let (pane_visible, unlisted) = flags;
     let side = host.side_untracked();
     let stored_state = side.sessions.get(&reg.session_id);
     let stored = if let Some(st) = stored_state {
@@ -177,7 +177,6 @@ pub(crate) fn pane_box<H: PanelsHost + 'static>(
     let mut entries = reg.pane_entries(pane);
     entries.extend(held);
 
-    let reserve_toggle = reserve_toggle && !host.stage_active();
     let compact_active = shown_new.is_none()
         && compact_key.is_some()
         && pane_active.as_deref() == compact_key;
@@ -204,8 +203,7 @@ pub(crate) fn pane_box<H: PanelsHost + 'static>(
         let active = pane_active.as_deref();
         let focused = is_pane_focused(host, pane, &entries, active);
         let bar_hash = compute_bar_hash(
-            host, p, pane, &reg.session_id, bar_w, &entries, active, preview_key, shown_new, &live_new, reserve_toggle,
-            compact_bar, in_strip, focused,
+            host, p, pane, &reg.session_id, bar_w, &entries, active, preview_key, shown_new, &live_new, compact_bar, focused,
         );
         let (prefix, inner_key) = match pane {
             SessionPane::Side => ("side-tabbar-side-", "side-tabbar-side"),
@@ -219,10 +217,7 @@ pub(crate) fn pane_box<H: PanelsHost + 'static>(
                     super::strip::compact_side_bar(host, p, pane, &entries, active, new_id, focused)
                 } else {
                     let size = (reg.session_id.as_str(), bar_w);
-                    tab_bar(
-                        host, p, pane, size, &entries, active, preview_key, new_id, &live_new,
-                        reserve_toggle, compact_bar, in_strip, focused,
-                    )
+                    tab_bar(host, p, pane, size, &entries, active, preview_key, new_id, &live_new, compact_bar, focused)
                 };
                 col().w_full().child(inner.key(inner_key))
             })
@@ -282,10 +277,11 @@ pub(crate) fn pane_box<H: PanelsHost + 'static>(
         if let Some(tab_key) = active_tab_key {
             panel = panel.role("tabpanel").labelled_by(tab_key);
         }
-        // `tabs.css:589`: `border-bottom: 0.5px solid border-base`, a device pixel of room.
+        // A full strip draws its own 1 pt rule (`.oc-rtabs`); the compact one keeps `tabs.css:589`'s
+        // 0.5 pt `border-base` rule under it.
         frame
             .child(bar)
-            .child(rune::rule(0.5, p.border))
+            .children(is_compact.then(|| rune::rule(0.5, p.border)))
             .child(panel.child(content))
     } else {
         frame.child(panel.child(content))
@@ -304,9 +300,7 @@ fn compute_bar_hash(
     preview_key: Option<&str>,
     shown_new: Option<&NewTabEntry>,
     live_new: &[&NewTabEntry],
-    reserve_toggle: bool,
     compact_bar: bool,
-    in_strip: bool,
     focused: bool,
 ) -> u64 {
     let mut h = DefaultHasher::new();
@@ -324,7 +318,7 @@ fn compute_bar_hash(
         (
             preview_key,
             shown_new.map(|n| n.id.as_str()),
-            (reserve_toggle, compact_bar, in_strip),
+            compact_bar,
             (focused, side.focus.mode()),
             matches!(side.menu, crate::state::SideMenu::Add { pane: mp, .. } if mp == pane),
             side.pane_drag.dragging(),

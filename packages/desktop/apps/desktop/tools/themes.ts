@@ -86,6 +86,16 @@ const V2 = [
   "red-900",
   "yellow-900",
 ]
+// Tokens only some themes define (S’more's control and shadow colours): kept where a theme has them.
+const EXTRA = [
+  "background-bg-tint",
+  "background-bg-contrast-hover",
+  "control-bg-on",
+  "control-bg-off",
+  "control-fg-on",
+  "shadow-overlay",
+  "shadow-floating",
+]
 const V1 = [
   "text-stronger",
   "text-strong",
@@ -163,6 +173,7 @@ const themes = readdirSync(join(dir, "themes"))
       const combined = { ...v1, ...v2 }
       const out: Record<string, string> = {}
       if (id !== "oc-2") for (const k of V2) out[k] = resolve(combined, `v2-${k}`)
+      for (const k of EXTRA) if (combined[`v2-${k}`] !== undefined) out[k] = resolve(combined, `v2-${k}`)
       for (const k of V1) out[k] = resolve(combined, k)
       return out
     }

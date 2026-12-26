@@ -55,9 +55,9 @@ pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 #[path = "persistent_pty_web.rs"]
 pub(crate) mod web;
 
-/// Desktop opens its terminals with a blinking bar (`cursorStyle: "bar"`); a program's own
+/// Desktop opens its terminals with the design's steady block (`.oc-term .cur`); a program's own
 /// DECSCUSR in the checkpoint or stream still wins.
-const DEFAULT_CURSOR: &[u8] = b"\x1b[5 q";
+const DEFAULT_CURSOR: &[u8] = b"\x1b[2 q";
 
 /// Minimum spacing between outbound mouse motion reports (~60 Hz) so high-rate pointer streams
 /// cannot flood the PTY or TUI event loop while still flushing the resting cell on timer wake.

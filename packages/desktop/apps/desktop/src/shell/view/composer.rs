@@ -6,8 +6,13 @@ pub use session_view::composer::ComposerHost;
 use super::*;
 use opencode_i18n::t;
 
+mod chips;
 mod dock;
 mod keys;
+mod kind;
+#[cfg(not(target_arch = "wasm32"))]
+mod scenes;
+mod seat;
 mod toolbar;
 pub(super) mod touch;
 
@@ -16,6 +21,12 @@ pub(super) use dock::composer_dock;
 #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
 pub(crate) use dock::composer_in;
 pub(crate) use dock::{COMPOSER_EDITOR_REGION, note_draft_title_rendered};
+// For other packages: the seat for the docks the host builds itself, and the page kinds.
+#[allow(unused_imports)]
+pub(crate) use {kind::{ComposerKind, composer_kind}, seat::in_composer_seat};
+pub(crate) use kind::{COMPOSER_PAGE, COMPOSER_SCENE, poll as composer_page_poll, reopen_setup, setup_open, unfinished};
+pub(super) use {kind::landing_page, seat::{draft_dock, version as composer_seat_version}};
+pub(crate) use seat::{COMPOSER_SEAT, poll as composer_seat_poll, replaced as composer_seat_replaced};
 pub(super) use dock::{
     composer, composer_chrome_stamp_hash, composer_dock_hash, composer_dock_with, composer_retained,
     composer_draft_body_hash, composer_launch_token, draft_title_hash, selected_model_badge,
@@ -245,8 +256,12 @@ impl session_view::dock::DockHost for App {
     fn dock_auto_accept(&self, session: &str) -> bool {
         self.auto_accepts(session)
     }
-    fn dock_permission_menu(&self, id: &str, trigger: El) -> El {
-        crate::permission::menu_button(self, id, trigger)
+    // docks, docksfix: the permission dock's mode chip and its first line, drawn in kind.rs.
+    fn dock_permission_chip(&self, p: &Pal) -> Option<El> {
+        Some(kind::dock_chip(self, p))
+    }
+    fn dock_asker(&self, session: &str) -> Option<session_view::dock::Asker> {
+        kind::dock_asker(self, session)
     }
     fn dock_automation_schedule(&self, trigger: &opencode_kit::model::AutomationTrigger) -> String {
         crate::automations::format::pending_trigger_label(trigger)
@@ -333,11 +348,13 @@ impl ComposerHost for App {
     fn composer_busy(&self) -> bool {
         matches!(rune::Tracked::untracked(&self.route), Route::Session { id, .. } if self.busy(id))
     }
+    // Nothing sends while a set-up dialog is open over the page.
+    fn composer_held(&self) -> bool { kind::held(self) }
     fn composer_send(&mut self, tx: &mut Tx) {
-        self.send(tx);
+        if !kind::setup_open(self) { self.send(tx); }
     }
     fn composer_send_in_place(&mut self, tx: &mut Tx) {
-        self.submit_mode(crate::send::SubmitMode::InPlace, tx);
+        if !kind::setup_open(self) { self.submit_mode(crate::send::SubmitMode::InPlace, tx); }
     }
     fn composer_shift_held(&self) -> bool {
         *self.kernel.slots.get(&crate::attachments::SHIFT_HELD)
@@ -554,16 +571,17 @@ impl ComposerHost for App {
     fn composer_has_extra_payload(&self) -> bool {
         self.kernel.slots.get(&crate::quote::QUOTE).any()
     }
-    /// Desktop's (`composer/model.ts:113-120`): a shell example, a follow-up while the session
-    /// works or has prompts queued, else the question.
+    /// A shell example, a follow-up while a plain session works or has prompts queued, else the
+    /// page's own words (`kind::placeholder`).
     fn composer_placeholder(&self) -> String {
         let queued = matches!(rune::Tracked::untracked(&self.route), Route::Session { id, .. } if self.inbox_for(id).is_some_and(|i| i.queued().next().is_some()));
+        let words = kind::look(self).words;
         if self.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
             t!("prompt.placeholder.shell", example = "git status")
-        } else if self.composer_busy() || queued {
+        } else if words == kind::Words::Session && (self.composer_busy() || queued) {
             t!("ui.promptInput.placeholder.followUp", slash = "/", at = "@")
         } else {
-            t!("ui.promptInput.placeholder.normal", slash = "/", at = "@")
+            kind::placeholder(&words)
         }
     }
     fn composer_ghost_text(&self) -> Option<(&str, &str)> {
@@ -577,11 +595,6 @@ impl ComposerHost for App {
     }
     fn composer_dictating(&self) -> bool {
         crate::dictation::is_active(self)
-    }
-    /// A session's composer sits on its docks (`region.tsx` passes `borderUnderlay`); the
-    /// new-session page's doesn't.
-    fn composer_border_underlay(&self) -> bool {
-        matches!(*rune::Tracked::untracked(&self.route), Route::Session { .. })
     }
     fn composer_editing(&self) -> bool {
         if attach_queue_untracked() {
@@ -700,10 +713,6 @@ impl ComposerHost for App {
     }
 }
 
-
-pub(super) fn picker_trigger(s: &App, p: &Pal, kind: Kind, label: &str, color: Color, chevron: bool) -> El {
-    opencode_pickers::view::trigger(s, p, kind, label, color, chevron)
-}
 
 pub(super) fn status_bar(s: &App, p: &Pal, info: Option<&SessionInfo>) -> El {
     let dir = info.map_or(String::new(), |i| s.tilde(crate::servers::runtime::active(s), &i.directory));

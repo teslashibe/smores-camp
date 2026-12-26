@@ -1,6 +1,6 @@
-//! Top-level shell cached regions (`sidebar`, `home`, `draft`, `automations`, `settings`) and
-//! main-column pinning helpers, extracted from `shell/view/mod.rs` to keep the root shell file
-//! well under the file-size cap.
+//! Top-level shell cached regions (`sidebar`, `home`, `draft`, `automations`, `settings`, a
+//! plugin's page), the pick between them for the main pane, and main-column pinning helpers,
+//! extracted from `shell/view/mod.rs` to keep the root shell file well under the file-size cap.
 
 use super::*;
 
@@ -75,8 +75,56 @@ pub(super) fn project_servers_stamp() -> impl std::hash::Hash {
     (crate::plugin_host::server_sources::version(), opencode_kit::model::project_sandboxes_version())
 }
 
+/// What the main pane holds: Settings, a plugin's `main.page`, or the route's own page. While a
+/// plugin's page is open the app's Home, draft and session views are not built.
+pub(super) fn main_region(
+    s: &App,
+    p: &Pal,
+    cx: &mut Cx<App>,
+    home_needs_panel: bool,
+    panel_sz: (f32, f32),
+    settings_sz: (f32, f32),
+) -> El {
+    if s.settings_open() {
+        return settings_region(s, p, settings_sz);
+    }
+    if let Some(page) = crate::plugin_host::ui::pages::shown(s) {
+        // The pane's content box, inside its 1 pt outline; a resize runs this again.
+        let box_sz = cx.layout_size("panel-body").unwrap_or([0.0, 0.0]);
+        return plugin_page_region(s, p, page, box_sz);
+    }
+    match &*s.route {
+        Route::Home if home_needs_panel => home_region(
+            s,
+            p,
+            [panel_sz.0, panel_sz.1],
+            cx.layout_with("window-main", |r| home::quantize_window([r[2], r[3]]))
+                .or_else(|| cx.layout_with("zoom", |r| home::quantize_window([r[2], r[3]])))
+                .unwrap_or([0.0, 0.0]),
+        ),
+        // The app's first open waits on set-up, which makes the folder: the landing page's composer.
+        Route::Home if super::composer::landing_page(s) => draft_region(s, p, panel_sz),
+        Route::Home => home::connection(s, p),
+        Route::Automations => automations_region(s, p, [panel_sz.0, panel_sz.1]),
+        Route::Session { id, .. } => session_page(s, p, id),
+        Route::Draft(_) => draft_region(s, p, panel_sz),
+    }
+}
+
+/// A plugin's `main.page` cached region: it builds again when the page, its size, or anything
+/// its render read changes.
+fn plugin_page_region(s: &App, p: &Pal, page: &crate::plugin_host::ui::pages::PageRef, box_sz: [f32; 2]) -> El {
+    let inputs = (
+        shell_region_stamp(p),
+        page,
+        [box_sz[0].to_bits(), box_sz[1].to_bits()],
+        crate::plugin_host::ui::slots::slot_surfaces_version(s, opencode_plugin_spec::SlotName::MainPage),
+    );
+    rune::region_with(crate::plugin_host::ui::pages::REGION, inputs, || crate::plugin_host::ui::pages::view(s, p, page, box_sz))
+}
+
 /// Top-level Home cached region (tracks all `Tracked` / `StateSlots` reads automatically).
-pub(super) fn home_region(s: &App, p: &Pal, panel_sz: [f32; 2], win_sz: [f32; 2]) -> El {
+fn home_region(s: &App, p: &Pal, panel_sz: [f32; 2], win_sz: [f32; 2]) -> El {
     let inputs = (
         home::shared_stamp(s, p),
         [panel_sz[0].to_bits(), panel_sz[1].to_bits(), win_sz[0].to_bits(), win_sz[1].to_bits()],
@@ -89,7 +137,7 @@ pub(super) fn home_region(s: &App, p: &Pal, panel_sz: [f32; 2], win_sz: [f32; 2]
 }
 
 /// Top-level `Route::Draft` cached region.
-pub(super) fn draft_region(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
+fn draft_region(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
     let inputs = (
         draft::composer_stamp(s, p),
         [panel_sz.0.to_bits(), panel_sz.1.to_bits()],
@@ -112,7 +160,7 @@ pub(super) fn draft_region(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
 }
 
 /// Top-level `Route::Automations` cached region.
-pub(super) fn automations_region(s: &App, p: &Pal, panel_sz: [f32; 2]) -> El {
+fn automations_region(s: &App, p: &Pal, panel_sz: [f32; 2]) -> El {
     let inputs = (
         shell_region_stamp(p),
         [panel_sz[0].to_bits(), panel_sz[1].to_bits()],
@@ -134,9 +182,10 @@ pub(super) fn settings_region(s: &App, p: &Pal, settings_sz: (f32, f32)) -> El {
     // here keeps background updater ticks from invalidating heavy native pages like Models or Shortcuts.
     let secrets_falls_back_to_general = *active_page == crate::settings::pages::Page::Secrets
         && crate::session::meta::flags::server_flag_state(s, &pages.server.key, "env_secrets") == Some(false);
+    // setprefsfix: Advanced (`Page::More`) draws the sections plugins put on Preferences, Updates too.
     let updater_rev = (matches!(
         active_page,
-        crate::settings::pages::Page::General | crate::settings::pages::Page::About
+        crate::settings::pages::Page::General | crate::settings::pages::Page::About | crate::settings::pages::Page::More
     ) || secrets_falls_back_to_general)
         // Settings › Updates also says how far a check someone waits on is.
         .then(|| (crate::updater::revision_untracked(s), crate::updater::progress_revision_untracked(s)));
@@ -144,7 +193,8 @@ pub(super) fn settings_region(s: &App, p: &Pal, settings_sz: (f32, f32)) -> El {
         .then(crate::settings::about_others);
     let shortcuts_ver = matches!(active_page, crate::settings::pages::Page::Shortcuts)
         .then(crate::plugin_host::contrib::epoch);
-    let active_renderer = matches!(active_page, crate::settings::pages::Page::Appearance)
+    // setprefsfix: Renderer's row is on Advanced now.
+    let active_renderer = matches!(active_page, crate::settings::pages::Page::Appearance | crate::settings::pages::Page::More)
         .then(|| s.active_renderer());
     let inputs = (
         shell_region_stamp(p),

@@ -22,9 +22,9 @@ const CODE_INSET: f32 = 10.0;
 const OUTPUT_PAD: f32 = 8.0;
 
 /// The Stop pill's word: 11 pt medium, on the run time's line.
-const STOP: rune::TextStyle = rune::TextStyle::new(11.0, 530.0).lh(16.0);
+const STOP: rune::TextStyle = rune::TextStyle::new(11.0, 500.0).lh(16.0);
 /// A named agent's badge face (`popover::badge`): 11 pt medium, 4 pt in, a 0.5 pt ring.
-const BADGE: rune::TextStyle = rune::TextStyle::new(11.0, 530.0).lh(11.0);
+const BADGE: rune::TextStyle = rune::TextStyle::new(11.0, 500.0).lh(11.0);
 /// How long a first press on Stop waits for the second, on the panel's whole-second clock.
 const ARM_MS: i64 = 3000;
 /// Space before the trailing run-time / Stop column on top of the row's 6 pt gap: less, so a title

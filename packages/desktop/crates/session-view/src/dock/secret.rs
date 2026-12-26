@@ -16,10 +16,10 @@ use crate::focus::FocusExt;
 use crate::palette::{Elevate as _, Pal, kit};
 
 const NAME: TextStyle = TextStyle::new(12.0, 560.0).mono().lh(16.0);
-const REASON: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+const REASON: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 const SCOPE: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
-const INPUT: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(16.0);
-const ERROR: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+const INPUT: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(16.0);
+const ERROR: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 /// A pending `env-secret` form request (`SecretRequestPending`).
 #[derive(Clone, Debug, PartialEq, Eq)]

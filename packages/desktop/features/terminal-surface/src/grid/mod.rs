@@ -50,21 +50,23 @@ pub const SCREEN_KEY: &str = "terminal-rows";
 
 /// Desktop's panel strip (`--tabs-bar-height`).
 pub const BAR_H: f32 = 48.0;
-/// The terminal's inset in Desktop's panel (`px-[14px] py-3`).
-pub const PAD_X: f32 = 14.0;
-pub const PAD_Y: f32 = 12.0;
+/// The terminal's inset in its pane (the design's `.oc-term` padding).
+pub const PAD_X: f32 = 16.0;
+pub const PAD_Y: f32 = 16.0;
 pub(super) const SCROLLBAR_W: f32 = 8.0;
 
-/// Desktop's `terminal` icon (`packages/ui/src/icons/catalog.ts:76-78`): 16x16 prompt in a box.
+/// The design's terminal glyph (`icons/terminal.svg`, the tab's and the header's): a window with a
+/// prompt, drawn in the design's 1.6 stroke of a 24 box. Named apart from the strip's and the
+/// plugins' `terminal-tab`, which draw Desktop's.
 pub static TERMINAL_ICON: rune::Icon = rune::Icon {
-    name: "terminal-tab",
-    view: 16.0,
-    body: r#"<path d="M4.5 11.5L7.5 8.5L4.5 5.5M11.5 11.5H8.5" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" fill="none"/><path d="M1.5 14.25V1.75C1.5 1.61193 1.61193 1.5 1.75 1.5H14.25C14.3881 1.5 14.5 1.61193 14.5 1.75V14.25C14.5 14.3881 14.3881 14.5 14.25 14.5H1.75C1.61193 14.5 1.5 14.3881 1.5 14.25Z" stroke-linecap="round" stroke="currentColor" fill="none"/>"#,
+    name: "camp-terminal-tab",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3"/><path d="M13 15h4"/></g>"#,
 };
 
 /// A terminal's view in its pane (Desktop's `TerminalPanel`): the selected terminal `tab_id` (the
-/// workspace's active one without it) inset 14 by 12, or the notice while the session's terminals
-/// load or failed to. Its tab lives in the side region's shared strip.
+/// workspace's active one without it) inset 16 on every side, or the notice while the session's
+/// terminals load or failed to. Its tab lives in the side region's shared strip.
 #[allow(clippy::too_many_arguments)]
 pub fn render_terminal_pane<H: TerminalSurfaceHost + 'static>(
     s: &H,
@@ -247,8 +249,8 @@ fn populate_screen_layer(
         container = container.child(render_cursor(
             p,
             snap,
-            cfg.cell_w,
-            cfg.cell_h,
+            (cfg.cell_w, cfg.cell_h),
+            cfg.style,
             cfg.focused,
             lit,
         ));
@@ -360,8 +362,12 @@ fn prepare_viewport(
         .w(clip_w)
         .h(avail_h)
         .clip_soft(0.0);
+    // A terminal runs left to right in every language, as its program writes it: in a
+    // right-to-left window the lines, their art and underlines, the cursor, the margin's marks
+    // and the pointer's cells stay where the program put them.
     let outer_base = row()
         .key(VIEWPORT_KEY)
+        .dir(rune::Direction::Ltr)
         .w_full()
         .grow(1.0)
         .min_h(0.0)

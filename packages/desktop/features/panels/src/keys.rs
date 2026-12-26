@@ -513,7 +513,7 @@ pub fn panels_key(host: &mut dyn PanelsHost, ev: &KeyEvent, tx: &mut Tx) -> bool
     if Bind::PaneTabNew.matches_tx(ev, tx) {
         let pane = host.side().active_pane_focus;
         let visible = if pane == SessionPane::Bottom { bottom_open(host) } else { side_open(host) };
-        let anchor_drawn = rune::memo::layout(crate::menus::pane_add_key(pane))
+        let anchor_drawn = rune::memo::layout(crate::menus::add_menu_anchor(pane))
             .is_some_and(|r| r[2] > 0.0 && r[3] > 0.0);
         if !visible || !anchor_drawn {
             return false;

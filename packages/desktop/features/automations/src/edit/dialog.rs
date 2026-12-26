@@ -13,10 +13,10 @@ use super::super::format::{local_tz_name, relative_time};
 use super::schedule::{Fields, Problem};
 use super::{Edit, Form, Phase, Schedule};
 
-pub(super) const LABEL: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
-pub(super) const HINT: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0);
-const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(18.0);
-const MONO: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).mono();
+pub(super) const LABEL: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+pub(super) const HINT: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0);
+const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
+const MONO: TextStyle = TextStyle::new(12.0, 400.0).lh(18.0).mono();
 
 pub fn view<H: AutomationsHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> {
     let st = s.automations();

@@ -108,8 +108,13 @@ impl ToastHost for App {
             crate::Route::Session { .. }
                 if !self.narrow() || self.narrow_view() == crate::narrow::machine::CONVERSATION =>
             {
-                ComposerClearance::Session
+                if self.dock_shown() || crate::view::composer_seat_replaced(self) {
+                    ComposerClearance::Dock
+                } else {
+                    ComposerClearance::Session
+                }
             }
+            crate::Route::Draft(_) if crate::view::composer_seat_replaced(self) => ComposerClearance::Dock,
             crate::Route::Draft(_) => ComposerClearance::Draft,
             _ => ComposerClearance::None,
         }

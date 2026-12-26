@@ -211,25 +211,27 @@ impl OwnedTerminal {
                 (on_render_hold as GhosttyTerminalRenderHoldFn) as *const c_void,
             );
 
-            let bar_style = GHOSTTY_TERMINAL_CURSOR_STYLE_BAR;
+            // The design's cursor (`.oc-term .cur`): a steady block.
+            let block_style = GHOSTTY_TERMINAL_CURSOR_STYLE_BLOCK;
             let _ = ffi::ghostty_terminal_set(
                 term,
                 GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE,
-                (&raw const bar_style).cast(),
+                (&raw const block_style).cast(),
             );
-            let blink = true;
+            let blink = false;
             let _ = ffi::ghostty_terminal_set(
                 term,
                 GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK,
                 (&raw const blink).cast(),
             );
-            // Apply DECSCUSR 0 so the initial screen cursor picks up default Bar + blink immediately.
+            // Apply DECSCUSR 0 so the initial screen cursor picks up the default style immediately.
             let decscusr = b"\x1b[0 q";
             ffi::ghostty_terminal_vt_write(term, decscusr.as_ptr(), decscusr.len());
 
-            // Enable cursor blinking (mode 12) and Unicode grapheme clustering (mode 2027) by default.
-            for mode in [GHOSTTY_MODE_CURSOR_BLINKING, GHOSTTY_MODE_GRAPHEME_CLUSTER] {
-                let m = GhosttyTerminalModeQuery { mode, value: true };
+            // Cursor blinking (mode 12) off and Unicode grapheme clustering (mode 2027) on by
+            // default, so a reset keeps the steady cursor.
+            for (mode, value) in [(GHOSTTY_MODE_CURSOR_BLINKING, false), (GHOSTTY_MODE_GRAPHEME_CLUSTER, true)] {
+                let m = GhosttyTerminalModeQuery { mode, value };
                 let _ = ffi::ghostty_terminal_set(
                     term,
                     GHOSTTY_TERMINAL_OPT_MODE_DEFAULT,

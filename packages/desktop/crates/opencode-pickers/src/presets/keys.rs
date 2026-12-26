@@ -123,6 +123,10 @@ fn classify_key(pk: &Pickers, ev: &KeyEvent, tx: &Tx) -> KeyAction {
         return KeyAction::PickActive;
     }
 
+    // In the S’more look Tab walks the picker's controls, as in any dialog.
+    if ev.key == Key::Tab && super::view::groups::on() {
+        return KeyAction::Pass;
+    }
     // Tab cycles the provider serving the active preset row.
     if ev.key == Key::Tab {
         return if !ev.mods.shift {

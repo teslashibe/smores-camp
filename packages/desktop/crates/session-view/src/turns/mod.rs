@@ -1,6 +1,5 @@
 //! A turn's work as Desktop's New timeline projects it (`session-ui/src/timeline-next/projection.ts`:
-//! `turnRows`, `groupContent`, `groupNotices`; `rules.ts`: `contentShows`, `contentGroup`), by
-//! Settings › Preferences › Timeline detail (`detail.rs`).
+//! `turnRows`, `groupContent`, `groupNotices`; `rules.ts`: `contentShows`, `contentGroup`), by Settings › Preferences › Timeline detail (`detail.rs`).
 //!
 //! Each kind of activity stands on its own row, folds into the turn's activity group, or doesn't
 //! show, a failure included. What folds gathers across a turn's steps, up to the next row of its
@@ -12,8 +11,7 @@
 //! group that launched it finishes there. The thought the model is writing stands at
 //! the turn's end as Thinking; finished, it settles where thoughts go. A group names what the
 //! agent did (`activity::label`); one of thoughts alone is those thoughts, without a group.
-//! Thoughts one after another with nothing between read as one thought (anomalyco/opencode#66349),
-//! and while the turn runs the thoughts it ends on read as Thinking until something else shows.
+//! Thoughts one after another with nothing between read as one thought (anomalyco/opencode#66349), and while the turn runs the thoughts it ends on read as Thinking until something else shows.
 
 mod blocks;
 pub(crate) mod heights;
@@ -21,6 +19,7 @@ mod label_settle;
 mod labels;
 pub mod codemode;
 mod view;
+mod words;
 pub(crate) mod plan;
 
 pub use blocks::{block_row, calls, calls_row, events as events_row, file_run_head_is_card, subagent as subagent_row, thought_row, thoughts};
@@ -31,10 +30,11 @@ pub(crate) use label_settle::{group_settling, has_due_settle, next_settle_due, n
 pub use labels::{Label, label};
 pub use view::{group, group_disclosure_key, group_step_path};
 pub(crate) use view::planned_group;
+pub use words::{elapsed, tool_title};
 
 use opencode_kit::model::{Assistant, Attachment, Notice, Part, ProseText, ReasoningText, ToolFileSummary, ToolPayload, ToolStatus, ToolSummary};
 
-use crate::activity::{events, rules};
+use crate::activity::{call_row, events, rules};
 use crate::detail::{Category, Detail, Placement};
 
 /// One entry of a turn: a step, or a notice that folds with its work.
@@ -268,7 +268,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         let Some(t) = step.tool_ref() else { return };
         let sum = t.summary();
         let rule = rules::rule_summary(t.name, sum);
-        if rule.hidden { return; }
         let loc = Loc { entry: mi as u32, part: pi as u32, kind: loc_kind };
         let id = if t.id.is_empty() { fallback_step_id(self.scope, loc) } else { t.id.to_owned() };
         let failed = rules::failed_summary(t.name, t.status, sum);
@@ -280,6 +279,15 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         } else {
             self.detail.placement(rule.category)
         };
+        // Camp draws a call as a line of its own and the plan as a card (`call_row`).
+        let step = match call_row::place(placement, &rule, &id, step, loc) {
+            Ok(block) => {
+                self.flush();
+                return call_row::push(&mut self.out, block);
+            }
+            Err(step) => step,
+        };
+        if rule.hidden { return; }
         if rule.category == Category::Subagents {
             if placement != Placement::Hidden {
                 self.flush();
@@ -576,7 +584,7 @@ pub(crate) fn fold_turn<'a>(
                     }
                     let sum = payload.summary();
                     let rule = rules::rule_summary(name, sum);
-                    if rule.hidden { continue; }
+                    if rule.hidden && name != call_row::PLAN_TOOL { continue; }
                     if rules::stopped_summary(status, sum) && sum.input.empty_input {
                         // Reserve the original slot even when its first call no longer paints.
                         if acc.key.is_none() && name != "wait" && !rule.alone && rule.category != Category::Subagents
@@ -724,44 +732,6 @@ fn run_commentary(entries: &[Entry], run: std::ops::Range<usize>, settled: bool,
             out.remove(start + i);
         }
     }
-}
-
-/// A tool's name in a group's label (`toolTitle`).
-pub fn tool_title(name: &str) -> &str {
-    use opencode_i18n::t;
-    match name {
-        "read" => t!("ui.tool.read"),
-        "list" => t!("ui.tool.list"),
-        "glob" => t!("ui.tool.glob"),
-        "grep" => t!("ui.tool.grep"),
-        "browser" => t!("ui.tool.browser"),
-        "webfetch" => t!("ui.tool.webfetch"),
-        "websearch" => t!("ui.tool.websearch"),
-        "subagent" | "task" => t!("ui.tool.agent.default"),
-        "shell" | "bash" => t!("ui.tool.shell"),
-        "execute" => t!("ui.tool.execute"),
-        "wait" => t!("rune.session.jobResult"),
-        "edit" => t!("ui.messagePart.title.edit"),
-        "write" => t!("ui.messagePart.title.write"),
-        "patch" | "apply_patch" => t!("ui.tool.patch"),
-        "question" => t!("ui.tool.questions"),
-        "skill" => t!("ui.tool.skill"),
-        _ => name,
-    }
-}
-
-/// How long something took, as Desktop counts it (`ui.message.duration.*`): "3s",
-/// "1m 5s", "1h 2m".
-pub fn elapsed(ms: i64) -> String {
-    use opencode_i18n::{integer, t};
-    let total = (ms / 1000).max(0);
-    if total < 60 {
-        return t!("ui.message.duration.seconds", count = integer(total));
-    }
-    if total < 3600 {
-        return t!("ui.message.duration.minutesSeconds", minutes = integer(total / 60), seconds = integer(total % 60));
-    }
-    t!("ui.message.duration.hoursMinutes", hours = integer(total / 3600), minutes = integer(total / 60 % 60))
 }
 
 fn call<'a>(st: &'a Step<'a>) -> Option<crate::tools::Call<'a>> {

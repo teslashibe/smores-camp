@@ -252,6 +252,7 @@ pub fn register_modules(host: &mut Host<'_>) -> JsResult<JsObj> {
     };
     host.register_module("@opencode/plugin", plugin_val);
     if let Some(ui) = host.get_module("@rune/ui") {
+        crate::ui_nodes::family::install(host, ui)?;
         host.register_module("@opencode/ui", ui);
     }
     Ok(hot_obj)

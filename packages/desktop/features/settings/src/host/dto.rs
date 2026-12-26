@@ -16,6 +16,8 @@ pub struct ProviderRow {
     pub id: String,
     pub name: String,
     pub integration: Option<String>,
+    /// The server runs it with no key in its settings, at an address that is not this computer.
+    pub wants_key: bool,
 }
 
 /// One host command entry listed in Settings › Shortcuts.
@@ -52,6 +54,26 @@ pub struct PluginPageMeta {
     pub in_about_group: bool,
     /// Placed at the end of the server group (e.g. Pairing).
     pub in_server_group: bool,
+    /// The host page whose rail row this page takes (`SettingsPageSpec.replaces`), by its id.
+    pub replaces: Option<String>,
+}
+
+/// One platform a plugin lists on Settings, Platforms (`Layout.SetPlatforms`).
+#[derive(Clone, Debug)]
+pub struct PlatformRow {
+    pub id: String,
+    pub name: String,
+    /// The line under the name.
+    pub line: String,
+    /// Its mark, none for the tile with the app's own flame.
+    pub mark: Option<rune::IconSource>,
+    pub connected: bool,
+    /// The heading of the group it stands in when it is not connected, none for the page's own.
+    pub group: Option<String>,
+    /// The plugin command Connect runs.
+    pub connect: Option<String>,
+    /// The plugin command Disconnect runs once the person confirms, none for a row without Disconnect.
+    pub disconnect: Option<String>,
 }
 
 /// An HTTP server added by address (`servers.json` / global `server.list`).

@@ -220,6 +220,9 @@ const WATCH_EDITORS: u32 = 1 << 21;
 const WATCH_STORES: u32 = 1 << 22;
 const WATCH_EMBEDS: u32 = 1 << 23;
 const WATCH_WINDOWS: u32 = 1 << 24;
+/// `App.RouteChanged`: without its own bit a change that moved nothing else watched, such as
+/// choosing another settings page, never ran the watches and the signal stayed silent.
+const WATCH_APP_ROUTE: u32 = 1 << 25;
 
 const WATCH_CHECKOUT_MASK: u32 =
     WATCH_SESSIONS | WATCH_MODELS | WATCH_TABS | WATCH_SERVER_CONNECTED | WATCH_TIMELINE | WATCH_BROWSER;
@@ -259,6 +262,7 @@ fn watch_signal_bit(name: &str) -> u32 {
         "Browser.AddressSelectionChanged" => WATCH_EDITORS,
         "Embeds.Changed" => WATCH_EMBEDS,
         "Windows.Changed" => WATCH_WINDOWS,
+        "App.RouteChanged" => WATCH_APP_ROUTE,
         n if n.starts_with("Diff.custom.") && n.ends_with(".Changed") => WATCH_CUSTOM_DIFF,
         n if n.starts_with("Diff.") && n.ends_with(".Changed") => WATCH_DIFF,
         n if n.starts_with("editor.")
@@ -369,7 +373,25 @@ pub(super) struct WatchedFastKey {
     sandboxes_ver: u64,
     timeline_anchor: u64,
     custom_diff: u64,
+    app_route: AppRouteKey,
     flags: u8,
+}
+
+/// What `App.Route()` reads that can change on its own: the route, whether Settings shows and
+/// its page state, and the plugin page state. `plugin_watched_stamp` hashes the route itself.
+type AppRouteKey = ((u64, u64), bool, (u64, u64), (u64, u64));
+
+#[inline]
+fn app_route_key(app: &App, signal_mask: u32) -> AppRouteKey {
+    if signal_mask & WATCH_APP_ROUTE == 0 {
+        return ((0, 0), false, (0, 0), (0, 0));
+    }
+    (
+        tracked_stamp(&app.route),
+        app.settings_open(),
+        slot_stamp(app, &crate::settings::SETTINGS_PAGES),
+        slot_stamp(app, &crate::plugin_host::ui::pages::PAGES),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -557,6 +579,7 @@ pub(super) fn capture_watched_fast_key(app: &App, signal_mask: u32) -> WatchedFa
         } else {
             0
         },
+        app_route: app_route_key(app, signal_mask),
         flags,
     }
 }
@@ -591,6 +614,10 @@ pub(super) fn plugin_watched_stamp(app: &App) -> (u64, u32) {
     }
     if mask & WATCH_ROUTE_MASK != 0 {
         tracked_stamp(&app.route).hash(&mut h);
+    }
+    // The route as `App.Route()` answers it: a settings page chosen again changes it, a redraw doesn't.
+    if mask & WATCH_APP_ROUTE != 0 {
+        crate::plugin_host::services::dep_version(app, &crate::plugin_host::cx::Dep::Route).hash(&mut h);
     }
     if mask & WATCH_SESSIONS_STAMP_MASK != 0 {
         sessions_watched_stamp(app, mask).hash(&mut h);

@@ -19,9 +19,9 @@ use super::sources_host::{self, PluginSourcesHost};
 use crate::App;
 use crate::plugin_host::{Tier, Trust, TrustEffect, TrustEvent};
 
-const BADGE_TEXT: TextStyle = TextStyle::new(11.0, 530.0).lh(14.0);
-const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
-const CAP_TOKEN: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0).mono();
+const BADGE_TEXT: TextStyle = TextStyle::new(11.0, 500.0).lh(14.0);
+const SECTION_TITLE: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+const CAP_TOKEN: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0).mono();
 const PATH_STYLE: TextStyle = UI_SMALL.mono();
 
 fn capability_label(cap: Capability) -> &'static str {

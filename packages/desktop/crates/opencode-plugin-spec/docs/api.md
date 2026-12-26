@@ -1,4 +1,4 @@
-# OpenCode plugin API reference (contract 1.22)
+# OpenCode plugin API reference (contract 1.26)
 
 > Generated from crates/opencode-plugin-spec/contract.json by `cargo run -p opencode-plugin-spec -- --write`. Do not edit. For a walkthrough, read [Writing a plugin](writing-a-plugin.md).
 
@@ -6,7 +6,7 @@ Contents: [Versioning](#versioning) · [Modules and globals](#modules-and-global
 
 ## Versioning
 
-Contract versions are `MAJOR.MINOR`. This is contract `1.22`.
+Contract versions are `MAJOR.MINOR`. This is contract `1.26`.
 
 - A plugin names the contract it targets in plugin.toml: `contract = "1.0"`.
 - Minor versions (1.1, 1.2, …) only add: new optional properties on `ui.*` nodes and specs, new semantic tokens (each with a 1.0 fallback token), new services, methods, signals, contribution kinds and enum values. A plugin that targets 1.0 runs unchanged on every 1.x host.
@@ -269,10 +269,10 @@ This plugin's popovers. The host places them, moves focus and closes them. Halve
 
 | Member | Type | Description |
 |---|---|---|
-| `.Open` | `(spec: PopoverOpenSpec) => void` | Opens a popover beside an element, closing any other of this plugin's. |
+| `.Open` | `(spec: PopoverOpenSpec) => boolean` | Opens a popover beside an element, closing any other of this plugin's. Answers `true`. With `surface: "tip"` it opens a tip, closing this plugin's other tip and no popover. A tip answers `false` and draws nothing when the plugin has no popover of that id, or when its target was not on screen at the last draw: one of the app's own targets, or a key a plugin asked about before. A key asked about for the first time answers `true`: if it then proves not to be on screen, the tip never draws and its `onClose("target")` says so. |
 | `.Toggle` | `(spec: PopoverOpenSpec) => void` | Opens it, or closes it when it is open. |
-| `.Close` | `() => void` | Closes this plugin's open popover. |
-| `.IsOpen` | `(id: string) => boolean` | Whether a popover is open. |
+| `.Close` | `(id?: string) => void` | Closes this plugin's open popover and leaves its tip open. With the id of an open tip, closes that tip and nothing else. |
+| `.IsOpen` | `(id: string) => boolean` | Whether a popover or a tip is open. |
 
 ### Dialog
 
@@ -332,6 +332,11 @@ Panels, settings and drafts in this window. Halves: window.
 | `.OpenDraft` | `(spec: DraftSpec) => void` | Opens a new session's draft in a folder on a listed server, with a prompt typed in. Does nothing while the server is not listed. |
 | `.OpenProject` | `(serverKey: string, title?: string) => void` | Asks for a folder on a server and opens a draft there, as Add project does: the system's folder picker for this machine's server, the server's own folder browser for another. A server that is not listed yet (one the plugin just started) gets 30 seconds to be listed; a newer request replaces a waiting one. |
 | `.Narrow` | `() => boolean` | The window is narrow-screen sized. |
+| `.WindowInsets` | `() => WindowInsets` | The room the window keeps for its own buttons at the left and right ends of its top edge. A render that reads it runs again when it changes: entering or leaving full screen, a zoom, a change of reading direction. Since 1.23. |
+| `.OpenPage` | `(pageId: string, param?: string) => void` | Shows one of this plugin's `main.page` slots in the main pane, or another plugin's via `<pluginId>:<pageId>`. The page replaces Home, the draft or the session in the pane. Opened with the keyboard driving, it takes focus on its first control. `param` reaches the render as `props.param` and `App.Route()` as `pageParam`, so one slot can show many things. Opening a session, a draft or Automations closes the page. Settings covers it and gives it back when it closes. Back and Forward step through pages like any other place. A page whose render fails closes, and stays closed until the plugin reloads. Since 1.24. |
+| `.ClosePage` | `() => void` | Closes the `main.page` that shows. The window then lands as it does with nothing open: its last tab, the `landing_page` of plugin.toml, or a new draft. Does nothing while no page shows. Since 1.24. |
+| `.HideSidebar` | `() => void` | Closes the main sidebar and holds it closed for this plugin. The layout stays the same: the pane takes the room and the top row gains New session. The person can still open it, which ends the hold. Since 1.24. |
+| `.ReleaseSidebar` | `() => void` | Ends this plugin's `HideSidebar` hold and puts the sidebar back as the person had it. Does nothing without a hold. Since 1.24. |
 | `.PanelSidebar` | `() => PanelSidebarInfo` | The file sidebar `ui.panelSidebar` draws. |
 | `.TogglePanelSidebar` | `() => void` | Shows or hides it. |
 | `.MovePanelSidebar` | `(side: PanelSidebarSide) => void` | Puts it on an edge of the panel, for every side panel. Since 1.9. |
@@ -339,6 +344,9 @@ Panels, settings and drafts in this window. Halves: window.
 | `.RegionOpen` | `(sessionId?: string) => boolean` | A session's side region is open. Defaults to the routed session. |
 | `.RegionFocused` | `() => boolean` | The side region has the keyboard: the last focus, click or key was in it, as Desktop's side focus reads (`#review-panel[data-focused]`). Read it when a command runs: Desktop's Open browser shortcut focuses the new tab's address only from inside the region. |
 | `.Focus` | `(key: string) => void` | Moves the keyboard to the element with `key`, or to its first focusable control, and draws its focus ring: where a shortcut leaves the keyboard. Official's Toggle browser toolbar shortcut leaves it on the Options button. Since 1.7. |
+| `.SessionsSidebar` | `() => boolean \| null` | The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null \| undefined` while nobody has chosen. Until someone chooses, the list shows only for a profile that already has sessions. A render that reads it runs again when the choice changes. Since 1.24. |
+| `.SetSessionsSidebar` | `(on: boolean) => void` | Chooses Sessions in the sidebar, as the switch on Settings, General does, and saves it with the app's own settings. Turning it off hides the list, New session and the folders, and deletes nothing: an open session stays open. Since 1.24. |
+| `.SetPlatforms` | `(rows?: Record<string, any>[]) => void` | Replaces the platforms this plugin lists on Settings, Platforms. A row has an `id`, a `name`, a `line` under the name, a `mark` (an icon name, none for the app's own flame), `connected`, a `group` (the heading it stands under while not connected, none for the page's own), and the ids of this plugin's commands for `connect` and `disconnect`. Connect runs the row's `connect`; Disconnect asks first, then runs `disconnect`, and a connected row without one has no Disconnect. An empty list shows one plain line, and `null \| undefined` withdraws the list: while no plugin lists any, the page shows the server's own providers. Since 1.25. |
 
 ### Links
 
@@ -1094,6 +1102,7 @@ A fixed place in the app's shell that a slot fills.
 | `"home.main"` | Rendered in the Home view above the session list. Receives `{ server?, directory? }`. Since 1.14. |
 | `"new-session.composer.after"` | Rendered directly below the new-session (draft) composer. Receives `{ server?, directory? }`. Since 1.14. |
 | `"session.message.footer"` | Rendered beneath each assistant turn in the session timeline. Receives `{ sessionId, messageId, model?, provider?, inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens, cost, steps, completed }`. Since 1.14. |
+| `"session.empty"` | The body of a session with no messages, in place of the app's own empty state. While a render returns a node the app draws it in the pane above the composer and draws no session header; when every render returns `null` the header and the app's empty state show. Receives `{ sessionId, kind?, width, height }`: `kind` is the `SessionOwnerSpec.kind` of the session (`"leader"` or `"member"`, absent on a plain session), and `width` and `height` are the pane's inner area above the composer in points. Since 1.25. |
 | `"session.message.menu"` | Custom rows appended to a timeline message's action and context menu. Receives `{ sessionId, messageId, role, text }`. Since 1.14. |
 | `"sidebar.section"` | Rendered as a custom section in the left navigation sidebar. Receives `{ server?, directory? }`. Since 1.14. |
 | `"sidebar.header"` | Compact action area in the left navigation sidebar header. Receives `{ server?, directory? }`. Since 1.15. |
@@ -1101,8 +1110,10 @@ A fixed place in the app's shell that a slot fills.
 | `"window.overlay"` | A full-window overlay layer drawn above window chrome and below modals/lightboxes (for splash screens, HUDs and visual effects). Receives `{ server?, directory?, sessionId?, width?, height? }`. Since 1.14. |
 | `"window.top"` | A full-width strip above the window body. Receives `{ server?, directory?, sessionId?, width?, height? }`. Since 1.22. |
 | `"composer.before"` | Rendered directly above the composer on session and draft routes. Receives `{ server?, directory?, sessionId?, draft }`. Since 1.22. |
+| `"composer.replace"` | Rendered in the composer's place on session and draft routes: while the render returns a node the host draws it there and draws no composer, and when it returns nothing the composer is back with its text, attachments and caret. Receives `{ server?, directory?, sessionId?, draft }`. Since 1.25. |
 | `"composer.toolbar"` | Rendered inside the composer toolbar before its spacer. Receives `{ server?, directory?, sessionId?, compact }`. Since 1.22. |
 | `"titlebar.end"` | Rendered in the titlebar trailing cluster across both Top-Tabs and Side-Tabs layouts. Receives `{ server?, directory?, sessionId? }`. Since 1.22. |
+| `"main.page"` | A whole page in the main pane, in place of Home, a draft or a session, while `Layout.OpenPage` has it open. The pane's frame, the top row and the sidebar stay the app's own. One page shows at a time, picked by its slot `id`. Receives `{ server?, directory?, width, height, param? }`. Since 1.24. |
 
 ### HostSettingsPage
 
@@ -1248,6 +1259,18 @@ One of the user's font choices.
 |---|---|
 | `"sans"` | The interface font. |
 | `"mono"` | The code font. |
+
+### TextFamily
+
+A typeface the app ships, by its family name. Geist, Geist Mono and Funnel Display cover Latin text, and other characters draw in the interface font.
+
+| Value | Meaning |
+|---|---|
+| `"Inter"` | Inter, at any weight from 100 to 900. |
+| `"Geist"` | Geist, at any weight from 100 to 900. |
+| `"Funnel Display"` | Funnel Display, at any weight from 300 to 800. |
+| `"Geist Mono"` | Geist Mono, at any weight from 100 to 900. |
+| `"IBM Plex Mono"` | IBM Plex Mono: its Regular cut below weight 470, its Medium cut from there up. |
 
 ### ButtonVariant
 
@@ -2215,6 +2238,19 @@ A 2D coordinate or offset (`origin`, `offset`, `pressOffset`).
 | `x` | `number \| undefined` | Horizontal component. |
 | `y` | `number \| undefined` | Vertical component. |
 
+### UiShadowLayer
+
+One layer of a frame's `shadow`, as one entry of CSS `box-shadow` reads: `{ x: 0, y: 0, blur: 0, spread: 1, color: "border-weak" }` is `0 0 0 1px`.
+
+| Field | Type | Description |
+|---|---|---|
+| `x` | `number \| undefined` | Horizontal offset in points. Default 0. Since 1.26. |
+| `y` | `number \| undefined` | Vertical offset in points. Default 0. Since 1.26. |
+| `blur` | `number \| undefined` | Blur radius in points, as CSS writes it. Default 0, a hard edge. Since 1.26. |
+| `spread` | `number \| undefined` | Grows the layer past the frame's edge, or with `inset` in from it, in points. Default 0. Since 1.26. |
+| `color` | `Color` | A palette token or `#rrggbb` / `#rrggbbaa`. Since 1.26. |
+| `inset` | `boolean \| undefined` | Draws inside the frame's border instead of outside its edge, as CSS `inset` does. Since 1.26. |
+
 ### UiRichSegment
 
 A styled inline text segment for `ui.rich`.
@@ -2227,6 +2263,7 @@ A styled inline text segment for `ui.rich`.
 | `weight` | `FontWeight \| undefined` | Explicit font weight (overrides `bold`). |
 | `italic` | `boolean \| undefined` | Renders in italic style. |
 | `mono` | `boolean \| undefined` | Renders in the monospace code font. |
+| `family` | `TextFamily \| undefined` | The segment's typeface, by family name. It wins over `mono`. An unknown name draws in the interface font. Since 1.23. |
 | `size` | `number \| undefined` | Font size override in points. |
 | `underline` | `boolean \| Color \| undefined` | Underline: `true` uses the segment's color, or pass a `Color`. |
 | `strike` | `boolean \| Color \| undefined` | Strikethrough: `true` uses the segment's color, or pass a `Color`. |
@@ -2313,9 +2350,10 @@ Also takes every field of [`UiBoxProps`](#uiboxprops).
 |---|---|---|
 | `direction` | `UiDirection \| undefined` | Stack direction: `"col"` (default), `"row"` or `"box"`. |
 | `borderSides` | `number[] \| undefined` | Per-side border widths in points: `{ top, right, bottom, left }`. Overrides `borderWidth`. |
+| `shadow` | `Elevation \| UiShadowLayer[] \| undefined` | A shadow from the app's elevation scale, or since 1.26 its layers listed front to back as CSS `box-shadow` lists them. The app draws them as its own shadows, following the frame's corner radii. Frames, `ui.listbox` and `ui.option` take layers; other nodes take an elevation name. |
 | `focusReturn` | `string \| undefined` | The key of the element that takes focus when this frame leaves while focus is on it or inside it: one view of a popover handing focus to the control that leads back to it. That element, or its first focusable child; nothing happens when none shows. Since 1.7. |
 | `focusGroup` | `boolean \| undefined` | One Tab stop for the focusable controls inside, which the arrow keys move between, as a roving `tabindex` does: Up and Down with `role` `list`, `listbox`, `menu` or `tree`, Left and Right as well otherwise. Home and End go to the ends; a `list` or `tree` stops at its ends, the others wrap. In a `list`, `listbox`, `menu`, `tree` or `tablist`, typing moves to the first control whose label starts with it. Space presses the focused control, and in a list Return does too. Since 1.7. |
-| `keys` | `string[] \| undefined` | Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there. Since 1.7. |
+| `keys` | `string[] \| undefined` | Keys or modifier chords `onKey` takes while focus is on the frame or inside it, outside a text field: unmodified keys (`Enter`, `Escape`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Delete`, `Backspace`) or modified chords (`alt+ArrowUp`, `shift+ArrowLeft`, `mod+Enter`, etc.). A key it takes does nothing else there. Since 1.26, on a whole page (`window_pages` in plugin.toml) the frame also takes them while focus sits on the page itself rather than on one of its controls, as it does when the page opens and after a press on an empty part of it, so `Escape` reaches the page from the first key. A control of the page keeps its own keys, Tab included. With several keyed frames on the page, an outer frame tries before the frames inside it; which of two frames side by side tries first is not set. Since 1.7. |
 | `onKey` | `UiHandler \| undefined` | Runs as a key or chord `keys` names is pressed, with its name in `event.keyName`. Since 1.7. |
 | `onContextMenu` | `UiHandler \| undefined` | Runs on secondary click (right-click) with window coordinates `{ x, y }`. Since 1.15. |
 | `stickyTop` | `number \| undefined` | Pins this frame to the top of its scroll viewport at the given point inset. Applies an opaque `bg-base` fill when `bg` is omitted. Since 1.22. |
@@ -2335,6 +2373,7 @@ Also takes every field of [`UiLayoutProps`](#uilayoutprops).
 | `tracking` | `number \| undefined` | Letter spacing in points. |
 | `color` | `Color \| undefined` | Text color. Defaults to `text-base`. |
 | `mono` | `boolean \| undefined` | The code font. |
+| `family` | `TextFamily \| undefined` | The typeface, by family name. It wins over `mono`. An unknown name draws in the interface font. Pass `weight` as a number (400, 500, 600) to get that weight of the typeface. Since 1.23. |
 | `tabular` | `boolean \| undefined` | Tabular figures. |
 | `wrap` | `boolean \| undefined` | Wraps onto more lines. The default for text in a column. |
 | `noWrap` | `boolean \| undefined` | Keeps to one line. |
@@ -3346,6 +3385,15 @@ Also takes every field of [`UiLayoutProps`](#uilayoutprops).
 | `maxWidth` | `number \| undefined` | The widest it gets. Defaults to 480; give 60% of the panel's width when that is less. |
 | `locked` | `boolean \| undefined` | Shows the sidebar however the user left it, its toggle disabled (Files' Open file launcher). |
 
+### WindowInsets
+
+The room the window keeps for its own buttons at the two ends of its top edge, in points. A whole-window page keeps its own top-left and top-right controls clear of them.
+
+| Field | Type | Description |
+|---|---|---|
+| `left` | `number` | From the window's left edge to the end of its buttons there: the macOS traffic lights, or caption buttons mirrored to the left. 0 without any, in full screen, and where the system draws the window's frame. Since 1.23. |
+| `right` | `number` | From the window's right edge to the start of its buttons there: the Windows caption buttons, or a Linux frame's. 0 without any, in full screen, and where the system draws the window's frame. Since 1.23. |
+
 ### PanelSidebarInfo
 
 The panels' shared file sidebar.
@@ -3896,6 +3944,8 @@ Where to open one of this plugin's popovers.
 | `gap` | `number \| undefined` | Points between the anchor and the popover. |
 | `data` | `Record<string, any> \| undefined` | Passed to the popover's render as `props.data`. |
 | `transition` | `Transition \| undefined` | How it appears. |
+| `nativeKey` | `string \| undefined` | The tree key of an element of the app itself to open beside, such as `composer`, in place of `anchorKey`. Since 1.25. |
+| `surface` | `string \| undefined` | `"tip"` opens it as a tip: the host draws the dark frame and the pointer that touches the target, and the popover's render draws only the inside. A tip takes no focus, stays open through presses and typing elsewhere, follows its target and closes when the target leaves the screen. Each plugin shows one tip at a time, beside its ordinary popover. `anchorKey` may then name a keyed element of this plugin in any slot. `align: "center"` points at the middle of the target. Since 1.25. |
 
 ### MenuEntry
 
@@ -4527,6 +4577,7 @@ A command's slash form in the composer.
 | `name` | `string` | The name after the slash, such as `open` for `/open`. |
 | `arguments` | `boolean \| undefined` | The text after the name goes to `run`. |
 | `after` | `string \| undefined` | Lists the entry right after the slash entry with this name. |
+| `description` | `string \| undefined` | The slash list's line after the title, in place of the command's `description`. Since 1.26. |
 
 ### CommandSpec
 
@@ -4698,6 +4749,7 @@ A settings page, or a section on a host page. Desktop's plugin API calls it `Set
 | `entries` | `SettingEntry[] \| undefined` | Search entries. |
 | `render` | `(view: View, props: SettingsPageProps) => UiNode \| null \| undefined` | Draws the page or section. |
 | `renderActions` | `((view: View) => UiNode \| null \| undefined) \| undefined` | Draws controls at the end of the page's header, such as a link out. |
+| `replaces` | `string \| undefined` | The id of a host settings page, such as `models`, whose row in the Settings rail opens this page instead. The host page stays what `Layout.OpenSettings` opens under its own id, so this page can link to it. A section on a host page ignores it, and the first plugin to name a host page keeps it. Since 1.25. |
 
 ### MessageMenuContext
 
@@ -4776,11 +4828,14 @@ Current window route reported by `App.Route()` and `App.RouteChanged`.
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `string` | One of `"home"`, `"draft"`, `"session"`, `"automations"`, or `"settings"`. Since 1.22. |
+| `kind` | `string` | One of `"home"`, `"draft"`, `"session"`, `"automations"`, `"settings"`, or (1.24) `"page"` while a plugin's `main.page` shows. Since 1.22. |
 | `server` | `string \| undefined` | Active server key, when applicable. Since 1.22. |
 | `sessionId` | `string \| undefined` | Active session id on `"session"` route. Since 1.22. |
 | `directory` | `string \| undefined` | Workspace directory, when applicable. Since 1.22. |
 | `settingsPage` | `string \| undefined` | Active settings page id when `kind` is `"settings"`. Since 1.22. |
+| `page` | `string \| undefined` | The `main.page` slot id that shows when `kind` is `"page"`. Since 1.24. |
+| `pagePlugin` | `string \| undefined` | The id of the plugin that page belongs to. Since 1.24. |
+| `pageParam` | `string \| undefined` | The `param` the page was opened with, when it has one. Since 1.24. |
 
 ### SessionOwnerSpec
 
@@ -4791,6 +4846,11 @@ Ownership annotation set via `Sessions.SetOwner(sessionId, spec)`.
 | `hideFromList` | `boolean \| undefined` | Hide this session from the sidebar session/tab list while owned. Since 1.22. |
 | `icon` | `IconName \| undefined` | Optional custom icon name stored with ownership metadata for future sidebar icon rendering. Since 1.22. |
 | `badge` | `string \| undefined` | Optional short badge label for owned session rows. Since 1.22. |
+| `kind` | `"leader" \| "member" \| undefined` | Whose page the session is: `"leader"` for the camp leader's or `"member"` for a team member's. The app then draws that page's header and empty state in place of a plain session's. Absent on a plain session. With `kind` set, `icon` is the face in the header and the empty state (`face:fox`, `face:hare`, `face:beaver`, `face:owl`, `face:deer` or `face:bird` for the app's own team faces; any other value draws the name's first letter on a tile) and `badge` is the role beside the name. Since 1.25. |
+| `name` | `string \| undefined` | With `kind`: the name in the page's header, such as a team member's. Defaults to the app's own name for a leader's page and to the session's title for a member's. Since 1.25. |
+| `note` | `string \| undefined` | With `kind`: a short line at the end of the page's header, such as when a team member's next job runs. Since 1.25. |
+| `emptyTitle` | `string \| undefined` | With `kind`: the first line of the page's empty state while the session has no messages. Defaults to the app's own line. On a member's page a second line under it then says to ask for anything before then. Since 1.25. |
+| `folder` | `string \| undefined` | With `kind`: the folder a new session started from this page opens in, the person's own work folder and not the page's. Defaults to the folder a new session from Home starts in. Since 1.25. |
 
 ### ComposerSubmittedEvent
 
@@ -4956,6 +5016,7 @@ What a slot's render receives.
 | `role` | `string \| undefined` | `session.message.menu`: the message role (`"user"` or `"assistant"`). Since 1.14. |
 | `text` | `string \| undefined` | `session.message.menu`: the message's plain text body. Since 1.14. |
 | `draft` | `boolean \| undefined` | `composer.before`: true when rendered on the draft (new-session) route. Since 1.22. |
+| `param` | `string \| undefined` | `main.page`: the `param` passed to `Layout.OpenPage`, when it has one. Since 1.24. |
 
 ### SlotSpec
 
@@ -5111,6 +5172,7 @@ A modal dialog, opened with `Dialog.Open`.
 | `layer` | `DialogLayer \| undefined` | Which modal overlay layer the dialog draws in (`"standard"` beneath elevated recovery/server dialogs, or `"elevated"` above them). Defaults to `"elevated"`. Since 1.5. |
 | `radius` | `number \| undefined` | Corner radius in points. Defaults to 6 for `normal` dialogs and 12 for `tall`, `large` and `x-large`. Since 1.5. |
 | `hideScrollbar` | `boolean \| undefined` | Hides the scroll bar when a `normal` dialog's content overflows, as Desktop's `dialog-content` does. Defaults to false. Since 1.5. |
+| `fit` | `boolean \| undefined` | Makes a `large` or `x-large` dialog as tall as its content, up to its size's height, and keeps it centred. Defaults to false: those sizes take their full height. Since 1.23. |
 | `render` | `(view: View, props: DialogProps) => UiNode \| null \| undefined` | Draws its body inside the host's dialog frame: Desktop's dialog with the overlay elevation. A normal one is as tall as its content on layer-01 with 6-point corners; a tall one is as tall as its content up to its size's height on bg-base with 12-point corners, and what in it may shrink (`shrink: true`, `minH: 0`) gives way once it is that tall; a large or x-large one is its size's height on bg-base with 12-point corners, so its body can fill it (`h: "full"`). |
 | `onDismiss` | `(() => void) \| undefined` | Runs when Esc or a click outside closes it. |
 
@@ -5132,6 +5194,7 @@ Popover content, opened with `Popover.Open` or `ui.flyoutRow`. The host owns pla
 | `title` | `string \| undefined` | Its heading and accessible name. |
 | `width` | `number \| undefined` | Its width in points. |
 | `render` | `(view: View, props: PopoverProps) => UiNode \| null \| undefined` | Draws its content. |
+| `onClose` | `((reason: string) => void) \| undefined` | Runs when the host closes it as a tip: `"escape"` for the Escape key, `"target"` when its target left the screen, `"replaced"` when this plugin opened another tip. `Popover.Close` does not run it. Since 1.25. |
 
 ### McpToolSpec
 
@@ -6003,6 +6066,9 @@ plugin.toml: a plugin folder's manifest. Editors validate it with `plugins/plugi
 | `authors` | `string[]` | no | Its authors. |
 | `homepage` | `string` | no | Its homepage. |
 | `license` | `string` | no | An SPDX license expression. |
+| `window_pages` | `string[]` | no | Since 1.24. The ids of this plugin's `window.overlay` slots that are whole pages: each covers the window, keeps presses and Tab among its own controls, and gets a band along its top edge that moves the window. |
+| `landing_page` | `string` | no | Since 1.24. The id of one of this plugin's `main.page` slots. A window with no tab to show lands on it and makes no draft. While the window's server does not answer, the app's connection card shows instead. |
+| `home_page` | `string` | no | Since 1.24. The id of one of this plugin's `main.page` slots. It shows wherever the app's own Home would: the Home button, the `home` command and closing the last tab. While the window's server does not answer, the app's own Home shows with its connection card. |
 | `stores` | `table[]` | no | The stores it uses, by name and scope. Every store of a plugin is in memory before its setup runs, declared or not; the list documents them. |
 | `stores.name` | `string` | yes | The name passed to `Store.Value` or `Store.SessionValue`. |
 | `stores.scope` | [`StoreScope`](#storescope) | no | One value for the app, or one per session. Defaults to `"global"`. |

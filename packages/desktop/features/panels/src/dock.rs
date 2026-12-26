@@ -114,7 +114,7 @@ type BuildPaneBoxFn<'a> = dyn Fn(
         Option<SessionPane>,
         Option<&ResolvedEntry>,
         Option<&str>,
-        (bool, bool, bool, bool),
+        (bool, bool),
     ) -> El
     + 'a;
 
@@ -335,7 +335,7 @@ fn bottom_dock_inner(
                     pose_owner,
                     held,
                     compact_key,
-                    (false, open, false, unlisted),
+                    (open, unlisted),
                 )
                 .grow(1.0)
                 .min_h(0.0),

@@ -16,8 +16,8 @@ use super::{V1_LABEL, V2_TEXT, grip, hex, v1_face};
 /// The v2 field's height: four 16 pt lines (`rows={4}`, `packages/ui/src/data-display/line-comment/line-comment.tsx:311`).
 const V2_FIELD_H: f32 = 4.0 * 16.0;
 
-const V1_FIELD: TextStyle = TextStyle::new(13.0, 440.0).lh(19.5);
-const V1_ACTION: TextStyle = TextStyle::new(13.0, 530.0).lh(24.0);
+const V1_FIELD: TextStyle = TextStyle::new(13.0, 400.0).lh(19.5);
+const V1_ACTION: TextStyle = TextStyle::new(13.0, 500.0).lh(24.0);
 /// The v1 field's height: three 19.5 lines, 8 in and a 1 border each way (`rows={3}`).
 const V1_FIELD_H: f32 = 3.0 * 19.5 + 2.0 * (8.0 + 1.0);
 

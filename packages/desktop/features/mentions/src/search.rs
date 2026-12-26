@@ -1,7 +1,7 @@
 //! The searches behind an open `@` list, Desktop's `transitionMentionSearch`
 //! (`packages/app/src/composer/editor/mention-search-machine.ts`): the server's file search
-//! for the query, 100 ms after the last keystroke, and its session search for the query's
-//! first word, at once. The `/cd` directory list runs the same machine a second time, over a
+//! for the query (for a bare `@`, the folder's own files and folders), 100 ms after the last
+//! keystroke, and its session search for the query's first word, at once. The `/cd` directory list runs the same machine a second time, over a
 //! literal path (`literal`, no session search). Each carries the attempt it started with, so an answer to an earlier
 //! query, or one that comes after the list closed, changes nothing; one that never comes
 //! settles empty after 10 s. While the next file search waits or runs, the last one's rows
@@ -57,6 +57,16 @@ pub struct Found {
     pub query: String,
     pub root: FileRoot,
     pub paths: Vec<String>,
+    /// It failed or timed out, rather than finding nothing.
+    pub failed: bool,
+}
+
+/// What the listed file rows are: an answer, the wait for a first one, or a failed read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Ready,
+    Loading,
+    Failed,
 }
 
 /// `MentionFileSearchState`.
@@ -145,7 +155,8 @@ pub fn step(seq: &mut Seq, state: &mut Search, event: Event<'_>) -> Effects<Effe
             if !matches!(files, Files::Loading { attempt: a, .. } if *a == attempt) {
                 return Effects::none();
             }
-            *files = Files::Settled(Found { query: query.clone(), root: root.clone(), paths: paths.unwrap_or_default() });
+            let failed = paths.is_none();
+            *files = Files::Settled(Found { query: query.clone(), root: root.clone(), paths: paths.unwrap_or_default(), failed });
             Effects::none()
         }
         Event::Sessions { attempt } => {
@@ -211,11 +222,11 @@ fn changed(seq: &mut Seq, state: &mut Search, input: Changed<'_>) -> Effects<Eff
     effects
 }
 
-/// Only paths are searched: an empty query lists no files, and a space means prose or a
-/// session title (`nextFiles`). A literal query, a directory path, searches blank and spaced
-/// ones too.
+/// Only paths are searched: a space means prose or a session title (`nextFiles`), and an empty
+/// query lists the folder's own entries. A literal query, a directory path, searches spaced ones
+/// too.
 fn next_files(seq: &mut Seq, previous: Files, query: &str, literal: bool, now: f64) -> Files {
-    if !literal && (query.trim().is_empty() || query.chars().any(char::is_whitespace)) {
+    if !literal && query.chars().any(char::is_whitespace) {
         return Files::Idle;
     }
     let last = match previous {
@@ -243,7 +254,7 @@ fn due(state: &mut Search, now: f64) -> Effects<Effect> {
             effects.push(Effect::WakeAt(now + TIMEOUT));
         }
         Files::Loading { due, .. } if late(*due) => {
-            *files = Files::Settled(Found { query: query.clone(), root: root.clone(), paths: Vec::new() });
+            *files = Files::Settled(Found { query: query.clone(), root: root.clone(), paths: Vec::new(), failed: true });
         }
         _ => {}
     }
@@ -289,6 +300,21 @@ impl Search {
             Files::Idle => true,
             Files::Debouncing { last, .. } | Files::Loading { last, .. } => last.as_ref().is_none_or(|f| f.query != query),
             Files::Settled(found) => found.query != query,
+        }
+    }
+
+    /// Whether the rows answer a search, wait on the first answer, or a read failed: the list's
+    /// one line when it has no rows. A failed answer kept while the next search waits or runs
+    /// says nothing about the new query, so that wait reads as loading too.
+    pub fn files_phase(&self) -> Phase {
+        let Search::Active { files, .. } = self else { return Phase::Loading };
+        match files {
+            Files::Idle => Phase::Ready,
+            Files::Debouncing { last, .. } | Files::Loading { last, .. } => match last {
+                Some(found) if !found.failed => Phase::Ready,
+                _ => Phase::Loading,
+            },
+            Files::Settled(found) => if found.failed { Phase::Failed } else { Phase::Ready },
         }
     }
 

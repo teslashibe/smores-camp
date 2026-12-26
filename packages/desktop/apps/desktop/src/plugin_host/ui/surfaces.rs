@@ -125,9 +125,11 @@ pub(in crate::plugin_host) fn render_opt_lazy_impl(app: &App, p: &Pal, i: usize,
         let perf_spans = crate::shell::perf::active_span_handle(app);
         let perf_label = perf_spans.as_ref().map(|_| crate::shell::perf::spans::bundled_plugin_label(plugin.tier, &plugin.manifest.id));
         let (store_gen, ep, scope_ep, sig_ep, console_ver, shaders_ver) = (services::store::generation(), epoch(), surface_epoch_for_key(surface), crate::plugin_host::signal_epoch(), console::version(), services::shaders::version(app));
+        // A whole page whose keyed frames hear their keys from the first key notes them under its container in this window.
+        let page = surface.strip_prefix("slot:window.overlay:").and_then(|id| super::slots::first_key_page(&plugin.manifest, id)).map(|page| super::slots::page_frames(app, &page));
         let (res, rec) = crate::shell::perf::spans::record_opt(
             perf_spans.as_ref(), crate::shell::perf::spans::VIEW_PLUGIN_SURFACE, perf_label,
-            || cx::recording(|| cx::rendering_surface(&id, surface, &props, || super::tooltip::with_surface(surface, || {
+            || cx::recording(|| cx::rendering_surface(&id, surface, page.as_deref(), &props, || super::tooltip::with_surface(surface, || {
                 cx::enter(app, || script.render_fn::<App>(surface, version, p.dark, f, std::slice::from_ref(&props)))
             }))),
         );
@@ -227,7 +229,7 @@ fn hash_dep_unprobed(app: &App, plugins: &crate::plugin_host::PluginHost, dep: &
     match dep {
         cx::Dep::Resource(plugin, path) => plugins.half(plugin).and_then(|half| half.resources.borrow().get(path).map(|r| r.ticket.generation())).hash(h),
         cx::Dep::Editor(plugin, index) => plugins.editors.borrow().version(plugin, *index).hash(h),
-        cx::Dep::Popover(plugin, id) => plugins.overlay.popover_open(plugin, id).hash(h),
+        cx::Dep::Popover(plugin, id) => (plugins.overlay.popover_open(plugin, id) || super::tips::is_open(app, plugin, id)).hash(h),
         cx::Dep::Flyout(plugin) => plugins.overlay.flyout_row(plugin).hash(h),
         cx::Dep::Dialog(plugin, id) => plugins.dialog.as_ref().is_some_and(|o| *o.plugin == **plugin && o.id == *id).hash(h),
         cx::Dep::AnyDialog => (plugins.dialog_open() || super::prompt_dialog::is_open(app) || crate::popup::modal_open_below_popup(app)).hash(h),

@@ -48,6 +48,8 @@ use search_runtime::FetchSlot;
 pub(crate) const SESSIONS: usize = 5;
 /// The server's default `limit` for `/api/fs/find`.
 pub(crate) const FILE_LIMIT: usize = 50;
+/// The most entries a bare `@` lists from the folder; the list scrolls through them.
+pub(crate) const LIST_LIMIT: usize = 1000;
 /// Hard cap on server-found sessions cached per server in `ServerMentions::found`.
 pub(crate) const MAX_FOUND_PER_SERVER: usize = 128;
 /// Non-kept sessions retained in `ServerMentions::found` after a quiet maintenance sweep.

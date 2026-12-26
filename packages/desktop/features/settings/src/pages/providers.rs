@@ -1,9 +1,10 @@
-//! Settings › Providers (`settings/providers/providers.tsx`): the providers the server runs, each
-//! with how it connects (API key, account, environment, config) and its accounts or Disconnect,
-//! then the popular providers to connect and Show more providers, which opens the connect list.
+//! Settings › Platforms (`settings/providers/providers.tsx`): a plugin's own rows when one lists
+//! any (`platforms.rs`), else the providers the server runs, each with how it connects (API key,
+//! account, environment, config) and its accounts or Disconnect, then the popular providers to
+//! connect and Show more providers, which opens the connect list. Both draw the board's rows.
 
 use opencode_i18n::t;
-use opencode_kit::integration::{ConnectionStatus, Integration};
+use opencode_kit::integration::{ConnectionStatus, Integration, MethodKind};
 use opencode_ui::focus::FocusExt;
 use opencode_ui::popup::{self, Item, Menu as PopupMenu, MenuButton as _, PopupHost};
 use opencode_ui::virtual_key::with_prefixed_key;
@@ -14,13 +15,16 @@ use rune_kit::ButtonVariant;
 use rune_theme_opencode::icons as ic;
 use opencode_ui::palette::{Pal, kit};
 
-use super::{BODY, NAME, catalog, header_with, page, section};
+use super::platforms::{connected_badge, flame_tile, mac_line, mark_tile, outline_button};
+use super::{BODY, NAME, header_with, page, section};
 use crate::PROVIDER_REMOVAL_OVERLAY_ID;
 use crate::host::{ProviderRow, SettingsHost};
 use crate::jobs::{SettingsJob, SettingsRequest};
 
 /// `dialog-title`: 15 on 20 at 530, -0.13 tracking.
-const DIALOG_TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+const DIALOG_TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
+/// A row with a name over one line; a row with no line stands as tall.
+const ROW_H: f32 = 64.0;
 
 use super::models::POPULAR;
 
@@ -38,6 +42,8 @@ pub enum Accounts {
 pub enum Removal {
     Provider { id: String, name: String, description: String },
     Account { credential: String, provider: String, label: String, last: bool, identity: Option<String> },
+    /// A plugin's platform: Disconnect runs its `command` once confirmed.
+    Platform { name: String, command: String },
 }
 
 pub enum Event {
@@ -126,6 +132,7 @@ pub fn step_accounts(s: &mut dyn SettingsHost, event: Event, tx: &mut Tx) {
         match effect {
             Effect::Remove(Removal::Provider { id, name, .. }) => disconnect_provider(s, &id, &name),
             Effect::Remove(Removal::Account { credential, provider, last, .. }) => remove_account(s, &credential, &provider, last, tx),
+            Effect::Remove(Removal::Platform { command, .. }) => super::platforms::run(s, &command, tx),
             Effect::Rename { credential, label } => rename_account(s, credential, label),
         }
     }
@@ -170,6 +177,7 @@ fn rename_key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn removal_copy(target: &Removal) -> (String, String, &'static str) {
     match target {
         Removal::Provider { name, description, .. } => (t!("settings.providers.disconnect.title", provider = name), description.clone(), t!("common.disconnect")),
+        Removal::Platform { name, .. } => (t!("settings.providers.disconnect.title", provider = name), t!("settings.providers.disconnect.description").to_owned(), t!("common.disconnect")),
         Removal::Account { label, provider, last, identity, .. } => {
             // An identity's sign-in is shared, so removing it signs out everything that uses the identity.
             let description = if let Some(identity) = identity.as_deref().filter(|id| !id.is_empty()) {
@@ -198,7 +206,7 @@ pub fn confirmation<H: SettingsHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Ve
     let (title, description, action) = removal_copy(target);
     let cancel = |s: &mut H, tx: &mut Tx| step_accounts(s, Event::Cancel, tx);
     let cancel_btn = button(t!("common.cancel"), ButtonVariant::Ghost).on_press(cancel).build(&kit(p)).autofocus();
-    let confirm_btn = button(action, ButtonVariant::Danger).on_press(|s: &mut H, tx: &mut Tx| step_accounts(s, Event::Submit, tx)).build(&kit(p));
+    let confirm_btn = button(action, ButtonVariant::Danger).on_press(|s: &mut H, tx: &mut Tx| step_accounts(s, Event::Submit, tx)).build(&kit(p)).key(crate::PROVIDER_REMOVAL_CONFIRM_KEY);
     let card = confirmation_card(p, title, description, cancel_btn, confirm_btn).modal_tx(true, cancel);
     sized_modal("provider-removal-modal", p, DialogSize::Normal, Fit::Content, dialog_window(cx, s.zoom()), card)
 }
@@ -222,7 +230,17 @@ fn collect_provider_lists<'a>(
 ) -> (Vec<&'a ProviderRow>, Vec<(String, String)>) {
     let console_connected = integrations.iter().find(|i| i.id == "opencode").is_some_and(|i| !i.connections.is_empty());
     let paid = |id: &str| s.models().iter().any(|m| m.provider() == id && !m.free());
+    // A provider the config names with nothing to sign it in (no key in its settings, none saved,
+    // none in the environment) is still to connect: it is listed with the ones to add.
+    let waiting: Vec<&str> = provider_rows.iter()
+        .filter(|pi| pi.wants_key)
+        .map(|pi| pi.integration.as_deref().unwrap_or(&pi.id))
+        .filter(|id| integrations.iter().find(|i| i.id == *id).is_some_and(|i| {
+            i.connections.is_empty() && i.status.is_none() && i.methods.iter().any(|m| matches!(m.kind, MethodKind::Key | MethodKind::Env))
+        }))
+        .collect();
     let mut connected: Vec<&ProviderRow> = provider_rows.iter()
+        .filter(|pi| !waiting.contains(&pi.integration.as_deref().unwrap_or(&pi.id)))
         .filter(|pi| pi.id != "opencode" || managed.is_some() || console_connected || paid(&pi.id))
         .collect();
     if let Some(pos) = connected.iter().position(|pi| pi.id == "opencode-go") {
@@ -234,13 +252,13 @@ fn collect_provider_lists<'a>(
     };
     let ids: Vec<&str> = connected.iter().map(|pi| pi.id.as_str()).collect();
     let mut popular: Vec<(usize, String, String)> = integrations.iter()
-        .filter(|i| POPULAR.contains(&i.id.as_str()))
+        .filter(|i| POPULAR.contains(&i.id.as_str()) || waiting.contains(&i.id.as_str()))
         // OpenCode Go connects through OpenCode, so it is listed only for someone who has saved a Go
         // key (`providers.tsx` `popular`, opencode#65740).
         .filter(|i| i.id != "opencode-go" || i.connections.iter().any(|c| c.credential))
         .filter(|i| if i.id == "opencode" { i.connections.iter().find(|c| c.credential).is_none_or(|c| c.method != "oauth") } else { !ids.contains(&i.id.as_str()) })
         .enumerate().map(|(seq, i)| (seq, i.id.clone(), i.name.clone())).collect();
-    popular.sort_unstable_by_key(|(seq, id, _)| (POPULAR.iter().position(|p| p == id), *seq));
+    popular.sort_unstable_by_key(|(seq, id, _)| (POPULAR.iter().position(|p| p == id).unwrap_or(POPULAR.len()), *seq));
     // Claude Agent connects from Anthropic's row while both are still to connect (`providers.tsx`
     // `popular`, `providers/catalog/order.ts` `listedUnder`, `opencode#70138`).
     if popular.iter().any(|(_, id, _)| id == "anthropic") {
@@ -252,9 +270,7 @@ fn collect_provider_lists<'a>(
 #[inline(never)]
 fn view_all_face(p: &Pal) -> El {
     let more_words = t!("dialog.provider.viewAll");
-    text(more_words).key("settings-providers-view-all").font(NAME).color(p.accent)
-        // Inside `.settings-section` (`gap: 16px`) plus `.settings-providers-view-all { margin-top: 20px }` (`settings.css`).
-        .mt(36.0)
+    text(more_words).key("settings-providers-view-all").font(opencode_ui::kit_look::UI_MEDIUM).color(p.accent)
         .link(Link::new(0..more_words.len(), "more").role("button").label(more_words).hover(LinkPaint::new().color(p.accent_hover)))
         // `.settings-providers-view-all`: the arrow on Desktop (`packages/desktop/src/renderer/styles.css:15`).
         .cursor(rune::Cursor::Default)
@@ -263,17 +279,23 @@ fn view_all_face(p: &Pal) -> El {
 #[inline(never)]
 fn providers_page_frame(p: &Pal, switcher: Option<El>, connected_rows: Vec<El>, popular_rows: Vec<El>, more: El) -> El {
     let connected_list = if connected_rows.is_empty() {
-        catalog(p, "connected-providers", vec![el().py(16.0).child(text(t!("settings.providers.connected.empty")).font(super::NAME_REGULAR).color(p.muted))])
+        crate::rows::list(p, "connected-providers", vec![row().w_full().min_h(56.0).py(12.0).center_y().child(text(t!("settings.providers.connected.empty")).font(BODY).color(p.muted).wrap())])
     } else {
-        catalog(p, "connected-providers", connected_rows)
+        crate::rows::list(p, "connected-providers", connected_rows)
     };
-    let body = col().key("settings-providers").w_full().gap(32.0).mt(8.0)
-        .child(section(p, "connected-providers-section", Some(t!("settings.providers.section.connected")), connected_list))
-        .child(col().w_full().child(section(p, "popular-providers-section", Some(t!("settings.providers.section.popular")), catalog(p, "popular-providers", popular_rows))).child(more));
+    let mut body = col().key("settings-providers").w_full().gap(16.0)
+        .child(section(p, "connected-providers-section", Some(t!("settings.providers.section.connected")), connected_list));
+    if !popular_rows.is_empty() {
+        body = body.child(section(p, "popular-providers-section", Some(t!("settings.providers.section.popular")), crate::rows::list(p, "popular-providers", popular_rows)));
+    }
+    let body = body.child(more);
     page(p, "settings-providers-page", header_with(p, t!("settings.providers.title"), t!("settings.providers.description"), switcher), body)
 }
 
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
+    if let Some(rows) = s.platform_rows() {
+        return super::platforms::view::<H>(p, &rows);
+    }
     let integrations = s.integrations(None).unwrap_or_default();
     let integration = |pi: &ProviderRow| integrations.iter().find(|i| i.id == pi.integration.as_deref().unwrap_or(&pi.id)).map(std::sync::Arc::as_ref);
     let provider_rows = s.provider_rows(None);
@@ -316,10 +338,10 @@ fn console_row_frame(p: &Pal, pi_id: &str, workspace: &str, toggle: Option<El>, 
     let summary = row().gap(4.0).shrink().min_w(0.0).wrap().center_y()
         .child(row().gap(8.0).shrink().min_w(0.0).center_y().child(text(t!("provider.connect.opencode.name")).font(NAME).color(p.text).truncate()).child(badge(p, workspace)))
         .children(toggle);
-    let lead = row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y()
-        .child(widgets::provider_mark("opencode", if p.dark { Color::WHITE } else { Color::BLACK }))
+    let lead = row().grow(1.0).shrink().min_w(0.0).gap(12.0).center_y()
+        .child(mark_tile(p, &widgets::OPENCODE_LOGO))
         .child(summary);
-    let mut header = row().key("settings-provider-console-header").w_full().min_h(48.0).py(10.0).gap(16.0).center_y().child(lead).child(trailing);
+    let mut header = row().key("settings-provider-console-header").w_full().min_h(56.0).py(12.0).gap(12.0).center_y().child(lead).child(connected_badge(p)).child(trailing);
     if crate::rows_wrap() {
         header = header.wrap();
     }
@@ -393,21 +415,33 @@ fn sign_in_button<H: SettingsHost + PopupHost + 'static>(p: &Pal, id: &str, stat
     btn.help(status.message.clone()).help_above()
 }
 
+/// A provider's tile: the flame for the app's own, else its mark, else Desktop's custom mark.
+fn provider_tile(p: &Pal, id: &str) -> El {
+    if id == "smore" {
+        return flame_tile(p);
+    }
+    if id == "opencode" {
+        return mark_tile(p, &widgets::OPENCODE_LOGO);
+    }
+    if id == "google-ai-plan" {
+        return mark_tile(p, &opencode_ui::provider_mark::GOOGLE_AI_PLAN);
+    }
+    let bare = id.strip_prefix("console-").unwrap_or(id);
+    let mark = [id, bare].into_iter().filter(|i| *i != "synthetic").find_map(opencode_ui::provider_mark::named);
+    mark_tile(p, mark.unwrap_or(&opencode_ui::provider_mark::CUSTOM))
+}
+
 #[inline(never)]
 fn connected_row_frame(p: &Pal, pi: &ProviderRow, integration: Option<&Integration>, go_usage: Option<El>, trailing: Option<El>, env_hint: bool) -> El {
-    let lead = row().grow(1.0).shrink().min_w(0.0).gap(8.0).center_y()
-        .child(widgets::provider_mark(&pi.id, if p.dark { Color::WHITE } else { Color::BLACK }))
-        .child(
-            row().gap(8.0).shrink().min_w(0.0).center_y()
-                .child(text(pi.name.clone()).font(NAME).color(p.text).truncate().help_when_truncated(pi.name.clone()).help_above())
-                .child(badge(p, source(integration))),
-        );
-    let trailing = trailing.or_else(|| env_hint.then(|| {
-        text(t!("settings.providers.connected.environmentDescription"))
-            .key("settings-provider-env-hint").font(super::NAME_REGULAR).color(p.muted).pr(12.0).group_opacity(0.0, 1.0)
-    }));
-    with_prefixed_key("settings-provider-", &pi.id, |k| row().key(k)).w_full().min_h(48.0).py(10.0).gap(16.0).center_y()
-        .hover_group_focus().child(lead).children(go_usage).children(trailing)
+    let line = match mac_line(&pi.id) {
+        Some(line) => line,
+        None if trailing.is_none() && env_hint => t!("settings.providers.connected.environmentDescription"),
+        None => source(integration),
+    };
+    // The accounts switcher beside it names the account: the line does not say the same word twice.
+    let line = if integration.is_some_and(|i| i.accounts().first().is_some_and(|a| a.label == line)) { "" } else { line };
+    let trailing = [Some(connected_badge(p)), go_usage, trailing].into_iter().flatten().collect();
+    with_prefixed_key("settings-provider-", &pi.id, |k| row().key(k)).w_full().min_h(ROW_H).center_y().child(crate::rows::tiled(p, &pi.id, provider_tile(p, &pi.id), &pi.name, line, trailing))
 }
 
 fn connected_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, pi: &ProviderRow, integration: Option<&Integration>) -> El {
@@ -422,7 +456,8 @@ fn connected_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, pi: &Pro
         Some(sign_in_button::<H>(p, &id, status))
     } else if can_disconnect {
         let name = pi.name.clone();
-        Some(button(t!("common.disconnect"), ButtonVariant::GhostMuted).on_press(move |s: &mut H, tx: &mut Tx| ask_disconnect_provider(s, &id, &name, tx)).build(&kit(p)))
+        let label = t!("rune.camp.setshell.platforms.disconnect", name = pi.name.as_str());
+        Some(button(t!("common.disconnect"), ButtonVariant::Ghost).on_press(move |s: &mut H, tx: &mut Tx| ask_disconnect_provider(s, &id, &name, tx)).build(&kit(p)).label(label))
     } else {
         None
     };
@@ -432,24 +467,16 @@ fn connected_row<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, pi: &Pro
 
 #[inline(never)]
 fn popular_row_frame(p: &Pal, id: &str, name: &str, connect_btn: El) -> El {
-    let mut main = row().gap(8.0).center_y().child(text(name.to_owned()).font(NAME).color(p.text));
-    if id == "opencode" || id == "opencode-go" {
-        main = main.child(badge(p, t!("dialog.provider.tag.recommended")));
-    }
-    let copy = col().grow(1.0).shrink().min_w(0.0).gap(6.0).child(main).children(note(id).map(|n| text(n).font(BODY).color(p.muted).wrap()));
-    let mark_ink = if id == "opencode" { if p.dark { Color::WHITE } else { Color::BLACK } } else { p.icon };
-    with_prefixed_key("settings-popular-", id, |k| row().key(k)).w_full().py(16.0).gap(16.0).center_y()
-        .child(row().grow(1.0).shrink().min_w(0.0).gap(8.0).child(widgets::provider_mark(id, mark_ink)).child(copy))
-        .child(connect_btn)
+    let line = mac_line(id).or_else(|| note(id)).unwrap_or_default();
+    let recommended = (id == "opencode" || id == "opencode-go").then(|| badge(p, t!("dialog.provider.tag.recommended")));
+    let trailing = [recommended, Some(connect_btn)].into_iter().flatten().collect();
+    with_prefixed_key("settings-popular-", id, |k| row().key(k)).w_full().min_h(ROW_H).center_y().child(crate::rows::tiled(p, id, provider_tile(p, id), name, line, trailing))
 }
 
 fn popular_row<H: SettingsHost + 'static>(p: &Pal, id: &str, name: &str) -> El {
     let open = id.to_owned();
-    let btn = button(t!("common.connect"), ButtonVariant::Neutral).icon(&ic::PLUS)
-        .on_press(move |s: &mut H, tx: &mut Tx| open_connect_from_settings(s, Some(&open), tx))
-        .build(&kit(p));
-    let btn = with_prefixed_key("settings-connect-", id, |k| btn.key(k));
-    popular_row_frame(p, id, name, btn)
+    let btn = outline_button(p, format!("settings-connect-{id}"), t!("common.connect"), move |s: &mut H, tx: &mut Tx| open_connect_from_settings(s, Some(&open), tx));
+    popular_row_frame(p, id, name, btn.label(t!("provider.connect.title", provider = name)))
 }
 
 fn account_menu<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, provider: &str, id: &str, name: &str, integration: Option<&Integration>) -> El {
@@ -460,7 +487,7 @@ fn account_menu<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, provider:
         && row == provider
         && credential == active_id
     {
-        return rune_kit::TextInput::new(field)
+        let field = rune_kit::TextInput::new(field)
             .label(t!("settings.providers.account.name"))
             .width(Some(240.0))
             .spellcheck(s.settings().spellcheck)
@@ -469,7 +496,8 @@ fn account_menu<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, provider:
             .on_edit_opt(|s: &mut H| s.settings_pages_mut().accounts.field_mut())
             .on_submit(|s: &mut H, tx: &mut Tx| step_accounts(s, Event::Submit, tx))
             .on_key(|s: &mut H, ev: &KeyEvent, tx: &mut Tx| rename_key(s, ev, tx))
-            .build(&kit(p));
+            .build(&opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Field));
+        return opencode_ui::kit_look::field_edge(p, field, false);
     }
     let label = active.as_ref().map(|a| a.1.clone()).unwrap_or_default();
     let accounts_anchor = format!("settings-provider-accounts-{provider}");

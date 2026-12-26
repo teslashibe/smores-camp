@@ -13,9 +13,9 @@ use session_view::focus::FocusExt as _;
 use super::{AutomationsHost, parts};
 use super::source::Entry;
 
-const GROUP_LABEL: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0).tracking(-0.04);
-const ROW_TITLE: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-const ROW_SUB: TextStyle = TextStyle::new(11.0, 440.0).lh(14.0).tracking(-0.02);
+const GROUP_LABEL: TextStyle = TextStyle::new(12.0, 500.0).lh(16.0);
+const ROW_TITLE: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+const ROW_SUB: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
 const STATUSES: [AutomationStatus; 3] = [AutomationStatus::Active, AutomationStatus::Paused, AutomationStatus::Done];
 

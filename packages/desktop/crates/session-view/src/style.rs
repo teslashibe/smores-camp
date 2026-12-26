@@ -28,6 +28,13 @@ pub(crate) use self::reasoning::{
 pub use self::reasoning::{ThoughtPart, reasoning, reasoning_at};
 
 pub use self::wrap::CodeWrap;
+
+/// Camp's call lines (`activity::call_row`): what was done, to what (in the code face), a
+/// file's counts, and a note such as "Allowed once" or a run's time.
+pub const CALL_VERB: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
+pub const CALL_NOUN: TextStyle = TextStyle::new(13.0, 400.0).family(rune::Family::Named("IBM Plex Mono, OpenMono")).lh(20.0);
+pub const CALL_COUNT: TextStyle = TextStyle::new(12.0, 500.0).family(rune::Family::Named("IBM Plex Mono, OpenMono")).lh(16.0);
+pub const CALL_NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 pub(crate) use self::wrap::{
     CodeSourceRef, may_have_mermaid_diagram, strip_fence_container as wrap_strip_fence_container,
     with_code_source,
@@ -768,7 +775,7 @@ pub fn interrupted_label(p: &Pal) -> El {
         .transition(rune::Transition::none())
         .child(
             text(opencode_i18n::t!("ui.message.interrupted"))
-                .font(TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05))
+                .font(TextStyle::new(12.0, 400.0).lh(18.0))
                 .color(p.faint),
         )
 }

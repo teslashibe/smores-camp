@@ -1,5 +1,6 @@
 pub mod agent_rows;
 pub mod auto_accept;
+pub mod camp_rows;
 pub mod diagram;
 pub mod find;
 pub mod fork;
@@ -12,6 +13,7 @@ pub mod rewind;
 pub mod shell_fold;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod short_group;
+pub mod squad;
 pub mod subagents;
 pub mod todos;
 pub mod tool_open;

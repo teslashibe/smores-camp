@@ -62,6 +62,11 @@ impl PickerHost for App {
     fn picker_draft(&self) -> bool {
         !matches!(*rune::Tracked::untracked(&self.route), Route::Session { .. })
     }
+    /// A new session's composer sits at the window's foot in Camp as a session's does, so the
+    /// boards' picker opens over it there too (`.oc-modelpop`), never under it and off the window.
+    fn picker_presets_side(&self) -> rune::Side {
+        if opencode_pickers::presets::view::groups::on() || !self.picker_draft() { rune::Side::Top } else { rune::Side::Bottom }
+    }
     fn picker_running(&self) -> Option<Selection> {
         let Route::Session { id, .. } = rune::Tracked::untracked(&self.route) else { return None };
         self.session_untracked(id).map(|i| Selection {
@@ -114,6 +119,10 @@ impl PickerHost for App {
             && (session_view::style::narrow() || (kind == Kind::Agent && self.web_touch_composer()))
     }
     fn picker_model_presets(&self) -> bool {
+        // popover: the S’more picker also lists a free-only or empty catalog, with its own way to connect.
+        if opencode_pickers::presets::view::groups::on() {
+            return !self.narrow();
+        }
         // Narrow windows use the drawer. Empty and free-only catalogs keep the connection flow.
         !self.narrow()
             && !self.composer_ext.pickers.catalog.models.is_empty()
@@ -195,6 +204,24 @@ impl PickerHost for App {
     fn model_budget_left(&self, key: &str) -> Option<f64> {
         rune::Tracked::untracked(&self.plugins).model_budget_left(key)
     }
+    // popover: the model picker's "Your key" caption.
+    fn picker_own_key(&self, integration: &str) -> bool {
+        self.integrations(None).is_some_and(|list| list.iter().any(|i| i.id == integration && i.connections.iter().any(|c| c.method == "key")))
+    }
+    // popover: a platform the config names with no key, none saved and none in the environment
+    // waits to be connected, by Settings, Platforms' rule; the picker leaves its models out.
+    // Read the folder the picker's own reads store the lists under: after a restart nothing reads
+    // the default slot, and a shown session can be missing from the store while its tab names it.
+    fn picker_waiting(&self, provider: &str) -> bool {
+        use opencode_kit::integration::MethodKind;
+        let dir = crate::connect::ConnectHost::agent_directory_ref(self);
+        let dir = dir.as_deref();
+        let Some(info) = self.provider_infos(dir).and_then(|list| list.iter().find(|p| p.id == provider)) else { return false };
+        let id = info.integration.as_deref().unwrap_or(&info.id);
+        info.wants_key && self.integrations(dir).is_some_and(|list| list.iter().any(|i| {
+            i.id == id && i.connections.is_empty() && i.status.is_none() && i.methods.iter().any(|m| matches!(m.kind, MethodKind::Key | MethodKind::Env))
+        }))
+    }
     fn picker_workspace_header(&self) -> Option<WorkspaceHeaderInfo> {
         let group = opencode_pickers::workspace::console_provider_group(&self.composer_ext.pickers)?;
         let dir = match &*self.route {
@@ -248,6 +275,10 @@ impl PickerHost for App {
         }
     }
     fn picker_open_unpaid(&mut self, tx: &mut Tx) -> bool {
+        // popover: the S’more picker lists a free-only or loading catalog itself, with Add a platform.
+        if opencode_pickers::presets::view::groups::on() && self.picker_model_presets() {
+            return false;
+        }
         crate::connect::open_unpaid(self, tx);
         true
     }

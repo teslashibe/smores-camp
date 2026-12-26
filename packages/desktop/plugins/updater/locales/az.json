@@ -4,7 +4,7 @@
   "action.checking": "Yoxlanılır…",
   "action.downloading": "Yüklənir…",
   "action.installRestart": "Quraşdır və yenidən başlat",
-  "action.download": "OpenCode-u endir",
+  "action.download": "Camp-i endir",
   "action.installing": "Quraşdırılır…",
   "toast.installed.description": "{{version}} versiyası quraşdırılıb. OpenCode-u növbəti dəfə açanda bu versiya işləyəcək.",
   "toast.latest.title": "Ən son versiyadan istifadə edirsiniz",

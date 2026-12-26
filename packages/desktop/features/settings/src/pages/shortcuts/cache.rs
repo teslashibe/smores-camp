@@ -88,8 +88,6 @@ pub(crate) struct CachedEntries {
     pub(crate) entries: Rc<[Entry]>,
     /// Contiguous `(start, end)` slice in `entries` for each `Section::ALL` index.
     pub(super) sections: [(usize, usize); 6],
-    /// Whether at least one listed entry differs from its default binding.
-    pub(super) any_modified: bool,
 }
 
 thread_local! {
@@ -289,7 +287,6 @@ pub(crate) fn cached_entries(s: &dyn SettingsHost) -> CachedEntries {
         *slot = (start, end);
         start = end;
     }
-    let any_modified = out.iter().any(|e| e.modified);
     let built = CachedEntries {
         instance_id,
         overrides_ver,
@@ -298,7 +295,6 @@ pub(crate) fn cached_entries(s: &dyn SettingsHost) -> CachedEntries {
         locale,
         entries: Rc::from(out),
         sections,
-        any_modified,
     };
     ENTRIES_CACHE.with_borrow_mut(|slot| *slot = Some(built.clone()));
     built

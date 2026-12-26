@@ -217,8 +217,8 @@ fn auto_accepts_on<'a>(
         .map(|p| p.id.as_str());
     match pid {
         Some(id) if id.contains('\0') => false,
-        Some(id) => s.settings.project_auto_accept_for(scope.as_str(), id).unwrap_or(s.settings.auto_accept),
-        None => s.settings.auto_accept,
+        Some(id) => s.settings.project_auto_accept_for(scope.as_str(), id).unwrap_or_else(|| s.settings.effective_auto_accept()),
+        None => s.settings.effective_auto_accept(),
     }
 }
 

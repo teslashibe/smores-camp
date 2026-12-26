@@ -12,7 +12,9 @@
 //   { phase: "unknown", attempt, kind, choice,       Paused until the buyer checks again
 //     checkoutId, url }
 //   { phase: "done", attempt, kind, choice,          paid; `total` is null until the
-//     credits, total }                                workspace's new figure is read
+//     credits, total, receipt }                       workspace's new figure is read, and
+//                                                     `receipt` is the address S’more says the
+//                                                     receipt went to, "" when it names none
 //   { phase: "ended", attempt, kind, choice }        the checkout ran out or was called off
 //
 // `kind` is "credits" or "plan". `choice` is the pack number or the plan id; "" in the plan
@@ -111,6 +113,7 @@ function step(state, event) {
                         choice: state.choice,
                         credits: event.credits,
                         total: null,
+                        receipt: event.receipt || "",
                     },
                     [{ type: "refresh", attempt: state.attempt }],
                 ];

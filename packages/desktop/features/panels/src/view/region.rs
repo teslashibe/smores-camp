@@ -223,7 +223,7 @@ pub fn side_region<H: PanelsHost + 'static>(
                                 open.pose_target,
                                 open.held,
                                 (open.cs_key.as_deref(), open.csp_key.as_deref()),
-                                (open.pane_visible, open.body_in_strip, open.unlisted),
+                                (open.pane_visible, open.unlisted),
                             ),
                             None => empty_side_body(),
                         };
@@ -286,9 +286,9 @@ fn region_body<H: PanelsHost + 'static>(
     pose_target: Option<(SessionPane, crate::menus::PosePaneTarget)>,
     held: (Option<&ResolvedEntry>, Option<&ResolvedEntry>),
     compact: (Option<&str>, Option<&str>),
-    flags: (bool, bool, bool),
+    flags: (bool, bool),
 ) -> El {
-    let (pane_visible, in_strip, unlisted) = flags;
+    let (pane_visible, unlisted) = flags;
     let prep = prepare_region_body(host, panes.len(), col_h, body_col_h, ratio, pose_target);
     let body = empty_side_body().on_background_press(|s: &mut H| focus_side_body(s));
     let mut pane_els: [Option<El>; 2] = [None, None];
@@ -308,7 +308,7 @@ fn region_body<H: PanelsHost + 'static>(
             prep.pose_owner,
             pane_held,
             pane_compact,
-            (idx == 0, pane_visible, in_strip, unlisted),
+            (pane_visible, unlisted),
         ));
     }
     let handle = (panes.len() > 1).then(|| split_handle::<H>(col_h, prep.split_h, prep.anchor_h));

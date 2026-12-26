@@ -584,9 +584,7 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
                 return;
             }
             let ext = &mut host.settings_pages_mut().extensions;
-            if skills.is_some() {
-                ext.skills = skills;
-            }
+            extensions::step_skills(&mut ext.skills, extensions::SkillsEvent::Answered(skills));
             ext.sources.apply(sources);
             apply_plugins_list(host, plugins, tx);
         }
@@ -596,8 +594,8 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
             }
         }
         SettingsReply::SkillsReloaded { server, skills } => {
-            if check_extensions_server(host, &server, tx) && skills.is_some() {
-                host.settings_pages_mut().extensions.skills = skills;
+            if check_extensions_server(host, &server, tx) {
+                extensions::step_skills(&mut host.settings_pages_mut().extensions.skills, extensions::SkillsEvent::Answered(skills));
             }
         }
         SettingsReply::ConsoleSourcesReloaded { server, sources } => {

@@ -21,18 +21,18 @@ pub(super) const INNER_W: f32 = W - 2.0 * PAD;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) const FLOATING_SHADOW_INSET: f32 = 32.0;
 // The card's `font-variant-numeric: tabular-nums` reaches every line.
-pub(super) const PROJECT: TextStyle = TextStyle::new(13.0, 440.0)
+pub(super) const PROJECT: TextStyle = TextStyle::new(13.0, 400.0)
     .lh(19.5)
-    .tracking(-0.04)
+
     .features("\"tnum\"");
-pub(super) const TITLE: TextStyle = TextStyle::new(13.0, 530.0)
+pub(super) const TITLE: TextStyle = TextStyle::new(13.0, 500.0)
     .lh(19.5)
-    .tracking(-0.04)
+
     .features("\"tnum\"");
 /// The server's line (`[data-slot="server"]`: 13 at 440 on `--line-height-compact`, 16).
-pub(super) const SERVER: TextStyle = TextStyle::new(13.0, 440.0)
+pub(super) const SERVER: TextStyle = TextStyle::new(13.0, 400.0)
     .lh(16.0)
-    .tracking(-0.04)
+
     .features("\"tnum\"");
 
 #[derive(Clone, Debug, PartialEq, Eq)]

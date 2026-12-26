@@ -23,7 +23,7 @@
       "v2-background-bg-layer-02": "#EFEFE8",
       "v2-background-bg-layer-03": "#EAEEE7",
       "v2-background-bg-layer-04": "#E1E5DD",
-      "v2-background-bg-button-neutral": "#FFFFFF",
+      "v2-background-bg-button-neutral": "#2F382E0F",
       "v2-background-bg-accent": "#FF6A2B",
       "v2-background-bg-contrast": "#FF6A2B",
       "v2-background-bg-icon-button-contrast": "#FF6A2B",
@@ -53,7 +53,14 @@
       "v2-border-border-strong": "#2F382E80",
       "v2-overlay-simple-overlay-hover": "#2F382E0A",
       "v2-overlay-simple-overlay-pressed": "#2F382E14",
-      "v2-overlay-simple-overlay-scrim": "#1E2A223D"
+      "v2-overlay-simple-overlay-scrim": "#1E2A223D",
+      "v2-background-bg-tint": "#2F382E0F",
+      "v2-background-bg-contrast-hover": "#F25E1F",
+      "v2-control-bg-on": "#2F382E",
+      "v2-control-bg-off": "#2F382E80",
+      "v2-control-fg-on": "#FBFAF6",
+      "v2-shadow-overlay": "#1E2A2229",
+      "v2-shadow-floating": "#1E2A2224"
     },
     "overrides": {
       "text-stronger": "#2F382E",
@@ -315,7 +322,14 @@
       "v2-elevation-switch-on": "inset 0px 0px 0px 0.5px var(--v2-alpha-light-16), inset 0px 0px 0px 0px var(--v2-alpha-light-0), inset 0px -0.5px 0px 0px var(--v2-alpha-light-10)",
       "v2-illustration-illustration-layer-01": "var(--v2-grey-900)",
       "v2-illustration-illustration-layer-02": "var(--v2-grey-800)",
-      "v2-illustration-illustration-layer-03": "var(--v2-grey-700)"
+      "v2-illustration-illustration-layer-03": "var(--v2-grey-700)",
+      "v2-background-bg-tint": "#F5F4EE0F",
+      "v2-background-bg-contrast-hover": "#F25E1F",
+      "v2-control-bg-on": "#F5F4EE",
+      "v2-control-bg-off": "#F5F4EE80",
+      "v2-control-fg-on": "#1E2A22",
+      "v2-shadow-overlay": "#00000066",
+      "v2-shadow-floating": "#00000059"
     }
   }
 }

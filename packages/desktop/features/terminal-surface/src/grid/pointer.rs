@@ -19,7 +19,7 @@ use crate::mount::{EdgeScroll, TextDrag};
 use crate::{HoverLink, TerminalSurfaceHost, links, menu, ops, side_ops};
 
 const INSTANT: Anim = Anim::INSTANT;
-const QUOTE_BUTTON: TextStyle = TextStyle::new(13.0, 530.0).lh(20.0).tracking(-0.04);
+const QUOTE_BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0);
 
 #[derive(Clone)]
 pub(super) struct ViewportInput {

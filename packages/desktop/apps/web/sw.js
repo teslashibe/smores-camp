@@ -416,6 +416,8 @@ self.addEventListener('install', event => {
       'fonts/InterVariable.woff2',
       'fonts/OpenMono-Regular.woff2',
       'fonts/OpenMono-Bold.woff2',
+      'fonts/GeistVariable.woff2',
+      'fonts/FunnelDisplayVariable.woff2',
     ].map(async path => {
       const url = new URL(path, scope);
       if (await cache.match(url)) return;

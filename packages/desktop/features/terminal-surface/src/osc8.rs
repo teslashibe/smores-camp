@@ -19,7 +19,7 @@ pub const OSC8_OVERLAY_ID: &str = "terminal.osc8";
 
 const BODY: TextStyle = UI.lh(18.0);
 const CODE_TARGET: TextStyle = UI_SMALL.mono().lh(18.0);
-const CODE_DOMAIN: TextStyle = TextStyle::new(12.0, 530.0).mono().lh(18.0);
+const CODE_DOMAIN: TextStyle = TextStyle::new(12.0, 500.0).mono().lh(18.0);
 
 /// An OSC 8 link click waiting on user confirmation.
 #[derive(Clone, Debug)]

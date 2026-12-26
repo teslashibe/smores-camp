@@ -934,7 +934,6 @@ module.exports = plugin.defineWindow((ctx) => {
                     editor: addressEditor,
                     w: "full",
                     dir: "ltr",
-                    size: "large",
                     label: I18n.T("address.label"),
                     placeholder: I18n.T("address.placeholder"),
                     invalid,

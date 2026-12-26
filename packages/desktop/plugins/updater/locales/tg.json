@@ -4,7 +4,7 @@
   "action.checking": "Санҷиш…",
   "action.downloading": "Зеркашӣ карда мешавад…",
   "action.installRestart": "Насб кунед ва аз нав оғоз кунед",
-  "action.download": "OpenCode-ро боргирӣ кунед",
+  "action.download": "Camp-ро боргирӣ кунед",
   "action.installing": "Насб карда мешавад…",
   "toast.installed.description": "Нусхаи {{version}} насб шудааст. Дафъаи оянда, ки OpenCode-ро мекушоед, ин нусха ба кор медарояд.",
   "toast.latest.title": "Шумо навсозӣ доред",

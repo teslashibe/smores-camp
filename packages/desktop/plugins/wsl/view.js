@@ -244,7 +244,6 @@ function catalogView(env, v, m) {
         key: "wsl-catalog-search",
         editor: env.search,
         placeholder: env.I18n.T("onboarding.searchDistros"),
-        size: "large",
         disabled: m.busy,
         w: "full",
     });

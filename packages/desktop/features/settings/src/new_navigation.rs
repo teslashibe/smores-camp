@@ -120,7 +120,9 @@ pub struct NavigationSettings {
     pub show_project: bool,
     /// Each row's second line names its server, once more than one is connected.
     pub show_server: bool,
-    /// Each row's first line shows how long ago the session last changed.
+    /// Each row shows how long ago the session last changed, as the Camp design draws it.
+    /// Stored as `showAge`. The older `showTime` key defaulted to off and every profile holds
+    /// that default, so it is no longer read.
     pub show_time: bool,
     /// A folded section's or group's header counts the sessions in it.
     pub show_count: bool,
@@ -145,7 +147,7 @@ impl Default for NavigationSettings {
             row_layout: None,
             show_project: false,
             show_server: false,
-            show_time: false,
+            show_time: true,
             show_count: true,
             row_actions: Vec::new(),
             hide_action: HideAction::Ask,
@@ -215,7 +217,7 @@ impl NavigationSettings {
             "rowDetails": self.row_details.name(),
             "showProject": self.show_project,
             "showServer": self.show_server,
-            "showTime": self.show_time,
+            "showAge": self.show_time,
             "showCount": self.show_count,
             "rowActions": actions,
             "hideAction": self.hide_action.name(),
@@ -249,7 +251,7 @@ impl NavigationSettings {
             row_details: RowDetails::parse(v["rowDetails"].as_str()),
             show_project: v["showProject"].as_bool().unwrap_or(d.show_project),
             show_server: v["showServer"].as_bool().unwrap_or(d.show_server),
-            show_time: v["showTime"].as_bool().unwrap_or(d.show_time),
+            show_time: v["showAge"].as_bool().unwrap_or(d.show_time),
             show_count: v["showCount"].as_bool().unwrap_or(d.show_count),
             row_layout: RowLayout::from_json(&v["rowLayout"]),
             row_actions: actions,

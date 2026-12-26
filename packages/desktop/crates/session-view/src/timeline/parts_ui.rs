@@ -30,8 +30,8 @@ pub(super) fn user_bubble_shell(
     let fill = if pending { p.layer1 } else { p.layer2 };
     let mut bubble = col()
         .key("bubble")
-        .px(12.0)
-        .pt(8.0)
+        .px(14.0)
+        .pt(10.0)
         .corners([10.0, top, end, 10.0])
         .fill(fill)
         .hover_group_focus();
@@ -120,7 +120,7 @@ pub(super) fn build_bubble_face(
     }
     match quotes {
         Some(quotes) if f.inline => bubble
-            .pb(8.0)
+            .pb(10.0)
             .child(match_pending_el(quotes, f.pending, f.session, f.id, f.rtl)),
         Some(cards) if !f.has_body => {
             match_pending_el(cards.key("bubble"), f.pending, f.session, f.id, f.rtl)
@@ -130,7 +130,7 @@ pub(super) fn build_bubble_face(
         )),
         Some(cards) => bubble.w(342.0).pb(12.0).child(words).child(cards),
         None if f.folded => bubble.child(words),
-        None => bubble.pb(8.0).child(words),
+        None => bubble.pb(10.0).child(words),
     }
 }
 
@@ -156,7 +156,7 @@ pub(super) fn wrap_bubble_row(
         face.max_w_frac(1.0)
     };
     let mut lane = col()
-        .w_frac(0.82)
+        .w_frac(crate::style::BUBBLE_FRAC)
         .max_w(crate::style::bubble_max())
         .self_end()
         .items_end()
@@ -193,7 +193,6 @@ pub(super) fn prompt_footer(
     sent: Option<String>,
     hover: String,
     open: bool,
-    compact: bool,
 ) -> Option<El> {
     use super::super::rhythm;
     if copy.is_none() && actions.is_none() && sent.is_none() {
@@ -220,12 +219,12 @@ pub(super) fn prompt_footer(
     } else {
         items.group_opacity(0.0, 1.0)
     };
-    // Center the controls in the existing gap, clipping button fills at the next file card.
-    let room = if compact { rhythm::S } else { rhythm::L };
+    // Center the controls on the gap under the bubble, which is shorter than they are.
+    let room = crate::working::COPY;
     Some(
         row()
             .key("prompt-footer")
-            .pin(None, None, Some(0.0), Some(-room))
+            .pin(None, None, Some(0.0), Some(-(rhythm::S + room) / 2.0))
             .h(room)
             .clip_y()
             .center_y()

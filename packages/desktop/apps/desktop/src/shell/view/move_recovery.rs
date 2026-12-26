@@ -19,7 +19,7 @@ use crate::widgets::{self, BODY, button};
 pub const OVERLAY_ID: &str = "dialog.move_recovery";
 
 /// `dialog-title`: 15 on 20 at 530.
-const TITLE: TextStyle = TextStyle::new(15.0, 530.0).lh(20.0).tracking(-0.13);
+const TITLE: TextStyle = TextStyle::new(15.0, 500.0).lh(20.0);
 /// `error-details-text`: the code face at 12 on 18.
 const ERROR: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(18.0);
 

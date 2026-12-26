@@ -31,7 +31,7 @@ pub use shell::{
 };
 
 /// `line-comment-v2-textarea`: 13 at 440 on the 20 pt base line.
-const FIELD: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0).tracking(-0.04);
+const FIELD: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
 
 fn step_comment(host: &mut dyn QuoteHost, event: Event) -> rune::machine::Effects<comment::Effect> {
     let q = host.quotes_mut();

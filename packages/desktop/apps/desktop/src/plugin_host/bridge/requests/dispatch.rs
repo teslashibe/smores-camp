@@ -212,6 +212,13 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
             crate::popover::motion::opening(&app.diag.knobs, tx);
         }
         Request::ClosePopover => close_popover(app, tx),
+        Request::OpenTip(tip) => crate::plugin_host::ui::tips::open(plugin, *tip, tx),
+        // An id that names the ordinary popover closes that one.
+        Request::CloseTip(id) => {
+            if !crate::plugin_host::ui::tips::close(app, plugin, &id, tx) && app.plugins.overlay.popover_open(plugin, &id) {
+                close_popover(app, tx);
+            }
+        }
         Request::Focus(key) => tx.focus(key, true),
         Request::Flyout(event) => step_flyout(app, Some(plugin), event, tx),
         Request::OpenDialog { id, data } => {
@@ -321,6 +328,9 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
                 }
             }
         }
+        Request::OpenPage { page, param } => crate::plugin_host::ui::pages::open(app, &plugin, &page, param, tx),
+        Request::ClosePage => crate::plugin_host::ui::pages::close(app, tx),
+        Request::HoldSidebar(hide) => crate::plugin_host::ui::pages::hold_sidebar(app, &plugin, hide, tx),
         Request::NewDraft { directory, prompt } => open_draft_with_prompt(app, None, directory, prompt, tx),
         Request::OpenDraft { server, directory, prompt } => {
             let key = server.as_deref().map_or_else(

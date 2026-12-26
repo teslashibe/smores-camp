@@ -5,6 +5,8 @@
 //! beside the playground untouched and comes back on Esc or ⌘⇧D, with the knobs as the stories
 //! left them. Answers and sends in a story go nowhere.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod camp_screens;
 #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
 pub mod composer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,6 +28,13 @@ pub mod prototypes;
 pub mod timeline;
 #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
 pub mod usage;
+
+/// The web app has no forced screens.
+#[cfg(target_arch = "wasm32")]
+pub mod camp_screens {
+    pub fn fixture() -> Option<String> { None }
+    pub fn loaded(_s: &mut crate::App) {}
+}
 
 #[cfg(target_arch = "wasm32")]
 pub mod demo {

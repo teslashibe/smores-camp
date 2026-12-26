@@ -367,6 +367,10 @@ impl Feature<App> for SessionMenuFeature {
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&MENUS);
         builder.register_slot(&DELETED_TABS);
+        // `menus`: the session row's menu and the composer's permissions menu register here, as
+        // `kernel.rs` has no room left for another feature line.
+        builder.with_feature(&crate::shell::menus::row_menu::RowMenuFeature);
+        builder.with_feature(&crate::shell::menus::permissions_menu::PermissionsMenuFeature);
         builder.add_command(
             CommandEntry::<App>::from_key(
                 "rename",

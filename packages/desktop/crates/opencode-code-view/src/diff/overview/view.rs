@@ -21,13 +21,13 @@ use crate::notes::LineNotes;
 /// Minimum visual height of a hunk band marker.
 const MIN_BAND_H: f32 = 2.0;
 
-const TIP_PRIMARY: TextStyle = TextStyle::new(11.0, 530.0)
+const TIP_PRIMARY: TextStyle = TextStyle::new(11.0, 500.0)
     .lh(16.0)
-    .tracking(0.02)
+
     .features("'tnum' 1, 'lnum' 1");
-const TIP_MUTED: TextStyle = TextStyle::new(11.0, 440.0)
+const TIP_MUTED: TextStyle = TextStyle::new(11.0, 400.0)
     .lh(16.0)
-    .tracking(0.02)
+
     .features("'tnum' 1, 'lnum' 1");
 
 /// Builds the overview navigator rail and optional floating hover/scrub preview tooltip for

@@ -71,6 +71,43 @@ impl Server {
         self.write("PATCH", &format!("/api/session/{session}"), Some(serde_json::json!({ "metadata": metadata }))).await.map(|_| ())
     }
 
+    /// Adds restrictive prompt rules while retaining explicit session denies. The policy uses
+    /// last-match-wins, so denies must stay after added ask rules. The complete list is read
+    /// before patching; malformed permission data fails closed instead of erasing prior rules.
+    pub async fn add_session_rules(&self, session: &str, add: &Value) -> Result<(), WireError> {
+        let info = self.get(&format!("/api/session/{}", encode_component(session))).await?;
+        let info = info.get("data").unwrap_or(&info);
+        let mut rules = match info.get("permissions") {
+            None | Some(Value::Null) if info.is_object() => Vec::new(),
+            Some(Value::Array(rules)) => rules.clone(),
+            _ => return Err(WireError::new("GET", "/api/session", WireKind::Shape("invalid session permission list".into()))),
+        };
+        let original = rules.clone();
+        let denies: Vec<Value> = rules.iter().filter(|rule| rule["effect"] == "deny").cloned().collect();
+        for rule in add.as_array().into_iter().flatten() {
+            rules.retain(|saved| saved != rule);
+            rules.push(rule.clone());
+        }
+        for deny in denies {
+            rules.retain(|rule| rule != &deny);
+            rules.push(deny);
+        }
+        if rules == original {
+            return Ok(());
+        }
+        self.write("PATCH", &format!("/api/session/{session}"), Some(serde_json::json!({ "permissions": rules }))).await.map(|_| ())
+    }
+
+    /// Applies a prompt's restrictions before immediate or queued admission. Queuing leaves
+    /// agent and model unchanged, but cannot bypass Ask first. A stricter choice also covers
+    /// the active turn while the queued prompt waits.
+    pub(crate) async fn apply_session_permissions(&self, session: &str, prompt: &Prompt) -> Result<(), WireError> {
+        match &prompt.session_permissions {
+            Some(rules) => self.add_session_rules(session, rules).await,
+            None => Ok(()),
+        }
+    }
+
     /// Archives `session` (`PATCH /api/session/:id` with `{ archived: true }`, Desktop's `session.update`).
     pub async fn archive(&self, session: &str) -> Result<(), WireError> {
         self.write("PATCH", &format!("/api/session/{session}"), Some(serde_json::json!({ "archived": true }))).await.map(|_| ())
@@ -121,7 +158,8 @@ impl Server {
     }
 
     /// Pre-work for sending `prompt` from a staged revert (`composer/submit.ts`): switches agent,
-    /// commits the staged revert, and switches model synchronously on the session lane.
+    /// commits the staged revert, switches model and adds the prompt's `session_permissions`
+    /// synchronously on the session lane.
     pub(crate) async fn prepare_from_revert(&self, session: &str, prompt: &Prompt) -> Result<Prepared, WireError> {
         // The reverted message may be the last reference to its media. Read it before
         // committing so the replacement carries its own bytes, like a fresh paste.
@@ -145,6 +183,7 @@ impl Server {
         {
             self.switch_model(session, m).await?;
         }
+        self.apply_session_permissions(session, prompt).await?;
         Ok(request)
     }
 

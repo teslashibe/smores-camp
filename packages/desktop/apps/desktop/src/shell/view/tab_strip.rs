@@ -321,7 +321,7 @@ fn strip(
     let sidebar_w_bits = has_labels.then(|| {
         match *s.gestures.sidebar_drag {
             super::sidebar::Resize::Dragging(from) => from,
-            _ => *s.sidebar_w,
+            _ => super::sidebar::widest(*s.sidebar_w),
         }
         .to_bits()
     });

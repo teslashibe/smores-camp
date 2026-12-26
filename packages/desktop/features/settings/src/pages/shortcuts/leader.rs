@@ -1,14 +1,13 @@
-//! Terminal leader key card at the top of Settings › Shortcuts.
+//! The terminal leader key, the first row of the Terminal group's card on Settings › Shortcuts.
 
 use opencode_i18n::t;
 use opencode_ui::focus::FocusExt;
-use opencode_ui::keycap::{self, Size as KeycapSize, Tone as KeycapTone};
 use opencode_ui::keymap::sequence;
 use opencode_ui::palette::Pal;
-use rune::{Chord, El, KeyPlatform, Tx, col, row, text};
+use rune::{Chord, El, KeyPlatform, Tx, row, text};
 
 use super::conflicts::chord_matches;
-use super::render::{DESC, KEYS, KEYS_BUTTON, SearchFilter, UNASSIGNED, label};
+use super::render::{KEYS, KEYS_BUTTON, SearchFilter, UNASSIGNED, kbd_chord, label};
 use super::row::{modified_dot, reset_button_face};
 use super::{Event, LEADER_KEY_ID, reset_one_shortcut, start_capture, unbind_shortcut};
 use crate::host::SettingsHost;
@@ -26,7 +25,7 @@ fn prepare_leader_section(
     let keys = chord.map(|c| label(&[c])).unwrap_or_default();
     let matched = match filter {
         SearchFilter::None => true,
-        SearchFilter::Text(query) => {
+        SearchFilter::Text(query, typed) => {
             opencode_search::model_search::score(query, &[title]).is_some()
                 || opencode_search::model_search::score(query, &[description]).is_some()
                 || opencode_search::model_search::score(query, &["leader terminal prefix"]).is_some()
@@ -34,46 +33,17 @@ fn prepare_leader_section(
                     && opencode_search::model_search::score(query, &[&keys]).is_some())
                 || (keys.is_empty()
                     && opencode_search::model_search::score(query, &[unassigned]).is_some())
+                || typed.zip(chord).is_some_and(|(k, c)| chord_matches(k, c, KeyPlatform::current()))
         }
-        SearchFilter::Chords(strokes) => chord.is_some_and(|c| {
-            strokes.len() == 1 && chord_matches(strokes[0], c, KeyPlatform::current())
-        }),
     };
     matched.then_some((chord, keys))
 }
 
+/// The row, keyed `setting-terminal-leader-key`, as search reveals it.
 #[inline(never)]
-fn leader_section_frame(s: &dyn SettingsHost, p: &Pal, show_dot: bool, controls_el: El) -> El {
-    let title = t!("rune.settings.shortcuts.leader.title");
-    let description = t!("rune.settings.shortcuts.leader.description");
-    let heading = row()
-        .gap(6.0)
-        .center_y()
-        .child(text(title.to_owned()).font(KEYS).color(p.text).shrink().min_w(0.0).wrap())
-        .children(show_dot.then(|| modified_dot(p)));
-    let info = col()
-        .gap(4.0)
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .child(heading)
-        .child(text(description.to_owned()).font(DESC).color(p.muted).wrap());
-    let r = row()
-        .key("setting-terminal-leader-key")
-        .w_full()
-        .gap(16.0)
-        .center_y()
-        .child(info)
-        .child(controls_el);
-    let card = col()
-        .key("settings-shortcuts-terminal-leader")
-        .w_full()
-        .padding(20.0)
-        .radius(6.0)
-        .fill(p.layer1)
-        .box_shadow(Pal::ring_in(p.border_muted))
-        .child(pages::revealable(s, p, "terminal-leader-key", 20.0, r));
-    pages::section(p, "settings-shortcuts-section-leader", None, card)
+fn leader_row_frame(s: &dyn SettingsHost, p: &Pal, controls_el: El) -> El {
+    let row = crate::setting(p, "terminal-leader-key", t!("rune.settings.shortcuts.leader.title"), t!("rune.settings.shortcuts.leader.description"), controls_el);
+    pages::revealable(s, p, "terminal-leader-key", 20.0, row)
 }
 
 #[inline(never)]
@@ -83,8 +53,7 @@ fn leader_button_face(p: &Pal, chord: Option<Chord>, recording: bool) -> El {
         let w = t!("settings.shortcuts.pressKeys").to_owned();
         (w.clone(), text(w).font(KEYS_BUTTON).color(p.text), false)
     } else if let Some(c) = chord {
-        let caps = sequence::caps(&[c]);
-        (sequence::sentence(&[c]), keycap::chord(p, &caps, KeycapSize::Md, KeycapTone::Row), true)
+        (sequence::sentence(&[c]), kbd_chord(p, &sequence::caps(&[c])), true)
     } else {
         let w = t!("settings.shortcuts.unassigned").to_owned();
         (w.clone(), text(w).font(UNASSIGNED).color(p.muted), false)
@@ -121,16 +90,13 @@ fn leader_clear_face(p: &Pal) -> El {
         .child(text(t!("settings.shortcuts.unbind")).font(KEYS).color(p.danger))
 }
 
+/// The controls, the keys last, ending where the other rows' keys end.
 #[inline(never)]
-fn leader_controls_frame(button: El, clear: Option<El>, reset: Option<El>) -> El {
-    row().gap(4.0).center_y().shrink_by(0.0).children(clear).children(reset).child(button)
+fn leader_controls_frame(dot: Option<El>, button: El, clear: Option<El>, reset: Option<El>) -> El {
+    row().gap(4.0).center_y().shrink_by(0.0).mr(-4.0).children(dot.map(|d| d.mr(2.0))).children(clear).children(reset).child(button)
 }
 
-pub(super) fn leader_section<H: SettingsHost + 'static>(
-    s: &H,
-    p: &Pal,
-    filter: SearchFilter<'_>,
-) -> Option<El> {
+pub(super) fn leader_row<H: SettingsHost + 'static>(s: &H, p: &Pal, filter: SearchFilter<'_>) -> Option<El> {
     let (chord, _) = prepare_leader_section(s, filter)?;
     let recording = s.settings_pages().shortcuts.capture.recording() == Some(LEADER_KEY_ID);
     let show_dot = chord.is_some() && !recording;
@@ -146,5 +112,5 @@ pub(super) fn leader_section<H: SettingsHost + 'static>(
         reset_button_face(p, "shortcut-reset-terminal-leader-key".into(), title)
             .on_press(|s: &mut H, tx: &mut Tx| reset_one_shortcut(s, LEADER_KEY_ID, tx))
     });
-    Some(leader_section_frame(s, p, show_dot, leader_controls_frame(button, clear, reset)))
+    Some(leader_row_frame(s, p, leader_controls_frame(show_dot.then(|| modified_dot(p)), button, clear, reset)))
 }

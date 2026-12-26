@@ -456,11 +456,10 @@ fn build_manage_row<S: PickerHost>(p: &Pal, m: &Model, shown: bool) -> El {
         .on_press(toggle.clone())
         .child(
             rune_kit::Switch::new(shown)
-                .web()
                 .label(m.name.to_string())
                 .hide_label()
                 .on_toggle_tx(toggle)
-                .build(&opencode_ui::palette::kit(p))
+                .build(&opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Switch))
                 .key("switch")
                 .on_drag_handler(drag),
         )
@@ -471,7 +470,7 @@ fn build_manage_row<S: PickerHost>(p: &Pal, m: &Model, shown: bool) -> El {
 #[allow(deprecated)]
 fn connect<S: PickerHost>(p: &Pal) -> El {
     rune_kit::Button::new(ModelAction::Connect.label())
-        .size(rune_kit::ButtonSize::Small)
+        .control_size(rune_kit::ControlSize::Regular)
         .icon(&ic::PLUS)
         .on_press(|s: &mut S, tx: &mut Tx| {
             tx.instant();

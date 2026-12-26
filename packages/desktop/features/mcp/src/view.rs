@@ -18,9 +18,9 @@ use rune_theme_opencode::icons as ic;
 use crate::ui::{self, BODY, LABEL, TITLE, button, status_dot};
 use crate::{Detail, Dialog, McpHost};
 
-const ERROR: TextStyle = TextStyle::new(12.0, 440.0).mono().lh(18.0);
+const ERROR: TextStyle = TextStyle::new(12.0, 400.0).mono().lh(18.0);
 /// `.mcp-status-action`: a small ghost-muted button at 11 on 16.
-const ACTION: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0).tracking(0.05);
+const ACTION: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 /// The dialog's servers as listed: by name, a search narrowing them by name or status.
 pub fn rows(host: &dyn McpHost) -> Vec<McpServer> {
@@ -169,12 +169,11 @@ fn trailing_on<H: McpHost + 'static>(s: &H, p: &Pal, server: &ServerKey, dir: &s
     // is still a flex item 8 pt before the control (`switch.css` gap), and the switch stands 32
     // wide (`mcp-dialog.tsx`, `extensions.tsx`).
     let switch = Switch::new(on)
-        .web()
         .label(m.name.clone())
         .hide_label()
         .disabled(pending)
         .on_toggle_tx(move |s: &mut H, tx: &mut Tx| crate::toggle_from_ui(s, &srv, &dir, &name, !on, tx))
-        .build(&kit(p))
+        .build(&opencode_ui::kit_look::variant(p, opencode_ui::kit_look::Variant::Switch))
         .key("mcp-switch");
     build_trailing(view_error, row().key("mcp-switch-root").pl(8.0).center_y().child(switch))
 }

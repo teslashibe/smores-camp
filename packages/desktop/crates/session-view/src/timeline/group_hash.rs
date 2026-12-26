@@ -442,7 +442,9 @@ pub(crate) fn markdown_width<S: TimelineHost>(s: &S, body: &str) -> (f32, bool) 
 
 #[inline]
 pub(super) fn calls_aux_stamp<S: TimelineHost>(s: &S, steps: &[Step<'_>]) -> u64 {
-    inner::calls_aux_stamp(s, steps)
+    // A call the reader allowed once gains its note (`activity::call_row`).
+    let noted = s.camp_rows().is_some_and(|camp| steps.iter().filter_map(Step::tool_ref).any(|t| camp.allowed_once(t.id)));
+    inner::calls_aux_stamp(s, steps).wrapping_add(u64::from(noted))
 }
 
 pub(super) type LookStamp = (usize, u64, bool, bool, bool, u16, &'static str, [bool; 5], u64, [u64; 2]);
@@ -547,7 +549,16 @@ pub(super) fn events_tile_stamp<S: TimelineHost>(
 
 #[inline]
 pub(super) fn subagent_row_stamp<S: TimelineHost>(s: &S, session: &str, step: &Step<'_>) -> SubagentRowStamp {
-    inner::subagent_row_stamp(s, session, step)
+    let mut stamp = inner::subagent_row_stamp(s, session, step);
+    // A squad helper's row reads the whole squad and its pane (`CampRows::squad_stamp`).
+    if let Some(camp) = s.camp_rows() {
+        let event = crate::activity::label::step_event(step);
+        let child = event.as_ref().and_then(|e| s.resolve_subagent(session, e.subagent_target()));
+        if let Some(squad) = camp.squad_stamp(session, child) {
+            stamp.2 = stamp.2.rotate_left(17) ^ squad;
+        }
+    }
+    stamp
 }
 
 pub(crate) fn extra_after_for<'a>(steps: &'a [Step<'a>], after: bool) -> std::collections::HashSet<&'a str> {

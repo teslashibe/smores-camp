@@ -214,10 +214,10 @@ fn finalize_estimate(h: f32) -> Option<f32> {
 
 fn estimate_user(id: &str, text: &str, col_w: f32, fold_user: bool) -> Option<f32> {
     let slice = cap_utf8(text, ESTIMATE_MAX_BYTES).trim_end();
-    // Narrow comment-card bubbles use a fixed 342 pt width (`parts.rs`, > `col_w * 0.82` when `col_w < 417.1`).
+    // Narrow comment-card bubbles use a fixed 342 pt width (`parts_ui.rs`), wider than the bubble's share of a narrow column.
     if slice.is_empty() || slice.contains("ses_") || !opencode_kit::mention::user_mentions(id).is_empty()
-        || (col_w * 0.82 < 342.0 && !opencode_kit::model::user_comments(id).is_empty()) { return None; }
-    let bubble_w = (col_w * 0.82).min(crate::style::bubble_max()) - 24.0;
+        || (col_w * crate::style::BUBBLE_FRAC < 342.0 && !opencode_kit::model::user_comments(id).is_empty()) { return None; }
+    let bubble_w = (col_w * crate::style::BUBBLE_FRAC).min(crate::style::bubble_max()) - 28.0;
     if !bubble_w.is_finite() || bubble_w <= 0.0 { return None; }
     let bubble_w_tenths = (bubble_w * 10.0).ceil() as usize;
     if bubble_w_tenths == 0 { return None; }

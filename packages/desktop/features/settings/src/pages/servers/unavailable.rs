@@ -23,8 +23,8 @@ pub enum Wait {
     Armed { attempt: Attempt, waiter: u64, due: f64 },
 }
 
-const TITLE: rune::TextStyle = rune::TextStyle::new(13.0, 530.0).lh(16.0);
-const DESCRIPTION: rune::TextStyle = rune::TextStyle::new(13.0, 440.0).lh(20.0);
+const TITLE: rune::TextStyle = rune::TextStyle::new(13.0, 500.0).lh(16.0);
+const DESCRIPTION: rune::TextStyle = rune::TextStyle::new(13.0, 400.0).lh(20.0);
 
 fn edit_unavailable_server(s: &mut dyn SettingsHost, http: Option<&str>, tx: &mut Tx) {
     match http {

@@ -362,7 +362,8 @@ impl SubagentView {
 /// Most subagents a parent shows directly in the list (`SUBAGENT_LIMIT`, `opencode#68891`).
 /// Ones that need you or are selected still show past the limit; `View all` expands every child
 /// inline (and toggles back via `Show less`).
-pub const SUBAGENT_LIMIT: usize = 3;
+// Eight, so a session's helpers list whole as the design draws them (four on its board).
+pub const SUBAGENT_LIMIT: usize = 8;
 
 /// A `View all N` / `Show less` toggle rendered below the last shown subagent of a parent whose
 /// children would otherwise be capped or filtered (`SessionRow.more`, `opencode#68891`).
@@ -392,6 +393,8 @@ pub struct SessionRow {
     pub archived: bool,
     pub hidden_until_reply: bool,
     pub more: Vec<SubagentMore>,
+    /// Its place among the rows of its depth under one parent, from 1: a helper's tile shows it.
+    pub ordinal: usize,
     /// How many times the row jumped within its section while shown (`view_model::carry_epochs`):
     /// each jump mounts it under a new key, so it fades out of its old slot and into its new one.
     pub epoch: u32,

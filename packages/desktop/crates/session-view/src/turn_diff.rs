@@ -303,13 +303,13 @@ const LIMIT: usize = 5;
 /// Inline capacity for counting distinct changed paths without heap allocation.
 const INLINE_SEEN: usize = 32;
 /// "N Changed files": 14 at 530, tabular (`text-14-medium`).
-const TITLE: TextStyle = TextStyle::new(14.0, 530.0).lh(21.0);
+const TITLE: TextStyle = TextStyle::new(14.0, 500.0).lh(21.0);
 /// Retry and Show all: 14 at 440 in the accent.
-const ACTION: TextStyle = TextStyle::new(14.0, 440.0).lh(21.0);
+const ACTION: TextStyle = TextStyle::new(14.0, 400.0).lh(21.0);
 /// `diff-changes` compact: 11 at 440, 0.05 tracking, on one line.
-const COUNT: TextStyle = TextStyle::new(11.0, 440.0).lh(11.0).tracking(0.05);
+const COUNT: TextStyle = TextStyle::new(11.0, 400.0).lh(11.0);
 /// Diff unavailable: 13 at 440 on the compact line.
-const NOTE: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const NOTE: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
 
 /// Order-independent stamp of expanded diff-gap disclosures under one `TurnDiff` row (`id`).
 pub(crate) fn gap_stamp(expanded: &crate::disclosure::Disclosures, session: &str, id: &str) -> u64 {

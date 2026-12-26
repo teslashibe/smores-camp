@@ -13,11 +13,11 @@ use crate::palette::Pal;
 use crate::servers::runtime;
 
 /// `text-16-medium`: 16 on 28.8 at 530.
-const TITLE: rune::TextStyle = rune::TextStyle::new(16.0, 530.0).lh(28.8);
+const TITLE: rune::TextStyle = rune::TextStyle::new(16.0, 500.0).lh(28.8);
 /// The panel's body, 13 on 24 at 440 (`text-13-regular` inherits the page's line height).
-const BODY: rune::TextStyle = rune::TextStyle::new(13.0, 440.0).lh(24.0);
+const BODY: rune::TextStyle = rune::TextStyle::new(13.0, 400.0).lh(24.0);
 /// The session id: IBM Plex Mono 13 at 530 on 16.
-const ID: rune::TextStyle = rune::TextStyle::new(13.0, 530.0).mono().lh(16.0);
+const ID: rune::TextStyle = rune::TextStyle::new(13.0, 500.0).mono().lh(16.0);
 
 /// Why a route's server can't serve it (`ServerUnavailablePanel`'s `reason`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

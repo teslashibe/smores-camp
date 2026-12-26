@@ -12,6 +12,7 @@ declare namespace ui {
     type LayoutProps = UiLayoutProps;
     type Pin = UiPin;
     type Point = UiPoint;
+    type ShadowLayer = UiShadowLayer;
     type RichSegment = UiRichSegment;
     type RichItem = UiRichItem;
     type BoxProps = UiBoxProps;

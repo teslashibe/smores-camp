@@ -131,9 +131,10 @@ pub(super) fn bound_matches_context(bound: &BoundRequest, s: &dyn DockOps) -> bo
             .is_some_and(|a| Some(a) == bound.active_session.as_deref())
 }
 
+/// Only the secret dock draws its own surface; a question, which shows first, never does.
 #[inline(never)]
 pub(super) fn bare(s: &dyn DockOps) -> bool {
-    question::has_asking_ops(s) || secret::has_asking_ops(s) || perm_has_asked(s)
+    !question::has_asking_ops(s) && secret::has_asking_ops(s)
 }
 
 #[inline(never)]
@@ -150,6 +151,7 @@ pub(super) fn morph(s: &mut dyn DockOps, tx: &mut Tx) {
     tx.animated();
     tx.motion_curve(knobs::morph(s.knobs()));
     tx.follow_edge();
+    let reply_keys = s.dock().take_reply_keys();
     if shown(s).is_none() {
         s.dock().clear_rendered();
         if s.dock_refocus() {
@@ -158,11 +160,32 @@ pub(super) fn morph(s: &mut dyn DockOps, tx: &mut Tx) {
     } else {
         // The dock replaces the composer (`session-composer-region.tsx` unmounts the composer while
         // `blocked()`), so the hidden editor must not retain focus and intercept Escape/Stop.
-        let from_composer = s.composer_edit().focused;
+        let from_composer = s.composer_edit().focused || reply_keys;
         s.composer_edit_mut().focused = false;
         question_focus_on_morph(s, from_composer, tx);
         secret::focus_on_morph_ops(s, tx);
+        perm_focus_on_morph(s, from_composer, tx);
     }
+}
+
+/// A permission that takes the composer's place, or the place of a dock just answered, takes the
+/// keyboard as a question does: its card, where Tab starts on its buttons. Focus elsewhere in the
+/// window stays put.
+#[inline(never)]
+fn perm_focus_on_morph(s: &dyn DockOps, from_composer: bool, tx: &mut Tx) {
+    if question::id_ops(s).is_some() || secret::id_ops(s).is_some() {
+        return;
+    }
+    let Some(id) = perm_id(s) else { return };
+    if (from_composer || keys_in_dock(tx)) && !s.dock_busy(&id) {
+        tx.focus_when_shown(permission::PERMISSION_FOCUS, tx.focus_visible());
+    }
+}
+
+/// Whether the keyboard is in the dock, or nowhere: the dock sits in the composer's place.
+fn keys_in_dock(tx: &Tx) -> bool {
+    let focused = tx.focused();
+    question::focus_in_dock(focused) || focused.is_some_and(|k| k.starts_with("perm")) || tx.focus_within("composer")
 }
 
 fn perm_sync_next(s: &dyn DockOps) -> Option<QueueState> {
@@ -359,13 +382,6 @@ fn perm_id(s: &dyn DockOps) -> Option<String> {
     let mut out = None;
     perm_with_active(s, &mut |p, _| out = Some(p.id().to_owned()));
     out
-}
-
-#[inline(never)]
-fn perm_has_asked(s: &dyn DockOps) -> bool {
-    s.active_session_id()
-        .and_then(|id| perm_scan_active(s, id))
-        .is_some()
 }
 
 #[inline(never)]
@@ -654,7 +670,9 @@ pub(super) fn question_next(s: &mut dyn DockOps, f: &Form, tx: &mut Tx) {
             }
         }
         NextStep::Submit => {
+            let keys = keys_in_dock(tx);
             s.dock_submit_form(&f.id);
+            note_reply(s, &f.id, keys);
             if !s.dock_waiting(&f.id) {
                 morph(s, tx);
             }
@@ -664,8 +682,17 @@ pub(super) fn question_next(s: &mut dyn DockOps, f: &Form, tx: &mut Tx) {
 
 #[inline(never)]
 pub(super) fn question_dismiss(s: &mut dyn DockOps, f: &Form, tx: &mut Tx) {
+    let keys = keys_in_dock(tx);
     s.dock_dismiss_form(&f.id);
+    note_reply(s, &f.id, keys);
     if !s.dock_waiting(&f.id) {
         morph(s, tx);
     }
+}
+
+/// Keeps, for the request that takes this question's place (`morph`), whether the keyboard was in
+/// the dock when its reply went out. A reply that never went out (an answer the app refused, or no
+/// server to write to) keeps nothing, so a later request cannot take the keyboard from elsewhere.
+fn note_reply(s: &dyn DockOps, id: &str, keys: bool) {
+    s.dock().note_reply_keys(keys && (s.dock_busy(id) || !s.dock_waiting(id)));
 }

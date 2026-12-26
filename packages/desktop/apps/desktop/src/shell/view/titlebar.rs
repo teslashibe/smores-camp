@@ -1,8 +1,9 @@
-//! The titlebar row (`titlebar.tsx`): Desktop's `titlebar-v2` header across the window's top.
-//! Top tabs put the app menu (off macOS), Search sessions, Automations, Settings, the tab strip and `+` in it;
-//! side tabs and the inbox, on Windows, only the app menu and the sidebar toggle. Its gaps, the
-//! bands above and below the controls and the stretch after `+` move the window, double-click
-//! to maximize it and, on Windows, right-click for the window menu.
+//! The titlebar row (`titlebar.tsx`, `Desktop.dc.html` `.oc-bar`): a 44pt header across the
+//! window's top in every layout. Top tabs put the app menu (off macOS), the sidebar toggle,
+//! Search sessions, Automations, Settings, the tab strip and `+` in it; side tabs and the inbox
+//! the app menu, the sidebar toggle and, while the sidebar is closed, New session. The plugins'
+//! titlebar items end it. Its gaps, the bands above and below the controls and the stretch after
+//! `+` move the window, double-click to maximize it and, on Windows, right-click for the window menu.
 
 use rune_kit::shell::{TabOrientation, TabOverflow, WindowTitlebar};
 
@@ -18,9 +19,6 @@ const STRIP: &str = "tab-strip";
 /// Floor step (pt) for overflowing strip widths so most 1 pt resize ticks relayout without rebuilding.
 const STRIP_BUCKET_PT: f32 = 8.0;
 
-/// The width Desktop keeps for the traffic lights before top tabs (`macTrafficLightsBaseWidth`).
-const LIGHTS_W: f32 = 74.0;
-
 /// Matched-flight ids for the controls that move between the titlebar and the sidebar.
 pub(crate) const NAV_HOME: &str = "shell-nav-home";
 pub(crate) const NAV_SEARCH: &str = "shell-nav-search";
@@ -29,16 +27,20 @@ pub(crate) const NAV_AUTOMATIONS: &str = "shell-nav-automations";
 
 /// Memoized narrow titlebar tabs trigger while the tabs drawer is closed, keyed on active tab
 /// identity/title/status/avatar, Home state, visible tab count, palette, readability, scale, touch, and locale.
+/// The trigger clips across (`clip_x`): a light theme's project avatar bakes its shadow into a tile
+/// 2 pt wider than its 16 pt box on each side (`project-icon`'s `tile`), so the shadow stays inside
+/// the button that draws it instead of counting as overflow. Nothing moves and nothing is cut.
 fn narrow_tabs_trigger(s: &App, p: &Pal) -> El {
     use crate::narrow::NarrowHost as _;
     use std::hash::{DefaultHasher, Hash, Hasher};
 
     if s.narrow_state().tabs.is_open() {
-        return crate::narrow::tabs::trigger(s, p);
+        return crate::narrow::tabs::trigger(s, p).clip_x();
     }
     let _ = &*s.appearance_state.icons;
     let current = s.current_tab();
     let home = current.is_none() && s.home_shown();
+    let page = if current.is_none() { crate::plugin_host::ui::pages::title(s) } else { None };
     let count = s.tab_count();
     let mut h = DefaultHasher::new();
     (
@@ -53,6 +55,7 @@ fn narrow_tabs_trigger(s: &App, p: &Pal) -> El {
         count,
         current.as_deref(),
         home,
+        page,
     )
         .hash(&mut h);
     if let Some(t) = current.as_deref().and_then(|uid| s.tab(uid)) {
@@ -76,36 +79,40 @@ fn narrow_tabs_trigger(s: &App, p: &Pal) -> El {
         )
             .hash(&mut h);
     }
-    rune::memo("narrow-tabs-trigger", h.finish(), || crate::narrow::tabs::trigger(s, p))
+    rune::memo("narrow-tabs-trigger", h.finish(), || crate::narrow::tabs::trigger(s, p).clip_x())
 }
 
-/// The row, where this layout and platform keep one.
+/// The row: every layout and platform keeps one.
 pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
     let chrome = chrome();
     if chrome.row_h == 0.0 {
         return None;
     }
-    let insets = cx.chrome_insets();
+    let insets = window_insets(cx);
     let top = chrome.layout == TabLayout::Horizontal;
+    let rtl = ui_direction() == rune::Direction::Rtl;
     let mut bar = WindowTitlebar::from_insets(insets)
         .key("titlebar")
         .height(chrome.row_h)
         .top_padding(chrome.row_pad)
-        .leading_padding(leading_pad(top, chrome.caption_row, insets.leading, s.effective_zoom_for(cx.system_text_scale())))
-        .fill(p.bg_deep)
-        // Right to left the row runs from the caption buttons, which stay on the right
-        // (`titlebar.tsx:192`), as the traffic lights stay on the left.
+        .leading_padding(leading_pad(if rtl { insets.trailing } else { insets.leading }))
+        .trailing_padding(ROW_PAD)
+        .gap(ROW_GAP)
+        // The window's ground shows through (`zoom`'s `bg_deep`): the row draws no box of its own.
+        .fill(rune::Color::TRANSPARENT)
+        // Right to left the row runs from the window's right edge, and the window's own buttons
+        // keep the sides the system gives them (`titlebar.tsx:192`).
         .direction(ui_direction());
     // Desktop's app menu is Windows' and Linux's (`windows-menu.tsx`); a browser has none.
-    if !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+    if app_menu_in_row() {
         bar = bar.leading(crate::app_menu::button(s, p).motion(GLIDE));
     }
-    // A narrow window's row holds one trigger for the tabs' drawer, `px-2` (`titlebar.tsx:755`),
-    // and the titlebar items' row 6 after it (`gap-1.5`).
+    // A narrow window's row holds one trigger for the tabs' drawer (`titlebar.tsx:755`), and the
+    // titlebar items' row after it.
     if chrome.narrow {
         let items = crate::plugin_host::titlebar_items(s, p);
         let trigger = narrow_tabs_trigger(s, p);
-        let mut built = bar.trailing_padding(if items.is_some() { 8.0 } else { 8.0 + 6.0 }).tabs(trigger);
+        let mut built = bar.trailing_padding(if items.is_some() { ROW_PAD } else { ROW_PAD + 6.0 }).tabs(trigger);
         if let Some(items) = items {
             built = built.trailing(items);
         }
@@ -121,16 +128,15 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
         }
         return Some(built.build(&crate::palette::kit(p)).window_drag_thresholded());
     }
-    if s.settings_open() {
-        if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
-            bar = bar.trailing(items);
-        }
-        return Some(bar.build(&crate::palette::kit(p)).window_drag_thresholded());
-    }
-    if !top {
+    let settings_open = s.settings_open();
+    if settings_open || !top {
         // Stationary titlebar toggle swaps immediately (`packages/app/src/shell/titlebar/titlebar.tsx:810`).
-        let open = *s.sidebar_open;
-        let toggle = if open {
+        // Settings keeps its glyph in the row as the open sidebar's (`Desktop.dc.html` settings
+        // boards), as a picture: there is no layout to switch there (`App::can_switch_layout`).
+        let open = *s.sidebar_open || settings_open;
+        let toggle = if settings_open {
+            toggle_mark(p)
+        } else if open {
             // When the sidebar is open, `toggle_button` draws no unread badge and never depends on
             // the routed session; memoizing it pauses tracked reads so `toggle_button`'s
             // `current_tab()` never poisons `"titlebar"` with `&*s.route` on Side Tabs / Inbox switches.
@@ -144,20 +150,18 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
             toggle_button(s, p, false, false)
         };
         let mut built = bar.leading(toggle);
+        // A closed sidebar leaves New session in the row (`.oc-tabs`).
+        if !open {
+            built = built.leading(row_new_button(p));
+        }
         if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
-            let items = match ui_direction() {
-                rune::Direction::Rtl => items.ml(12.0),
-                _ => items.mr(12.0),
-            };
             built = built.trailing(items);
         }
         return Some(built.build(&crate::palette::kit(p)).window_drag_thresholded());
     }
-    // `-me-0.5`: the first tab's avatar 10 from Search, past the row's gap and the tab's own inset (#63108).
-    let settings_open = s.settings_open();
     let route = rune::Tracked::untracked(&s.route);
-    let home_open = *route == Route::Home && *s.gestures.home_open && !settings_open;
-    let auto_open = *route == Route::Automations && !settings_open;
+    let home_open = (*route == Route::Home && *s.gestures.home_open) || crate::plugin_host::ui::pages::home_page_shown(s);
+    let auto_open = *route == Route::Automations;
     let nav_ver = (
         (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
         opencode_i18n::locale().id(),
@@ -167,8 +171,7 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
     );
     let nav = rune::memo("titlebar-nav", nav_ver, || {
         row()
-            .gap(2.0)
-            .mr(-2.0)
+            .gap(ROW_GAP)
             .center_y()
             .no_window_drag()
             .child(home_button(p, home_open))
@@ -199,38 +202,58 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
         None => bar,
     };
     if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
-        let items = match ui_direction() {
-            rune::Direction::Rtl => items.ml(12.0),
-            _ => items.mr(12.0),
-        };
         bar = bar.trailing(items);
     }
     Some(bar.tabs(strip).build(&crate::palette::kit(p)).window_drag_thresholded())
 }
 
-/// Points before the row's first control: `ps-3.5` on Windows, `ps-[sidebar-inset - 2]` beside
-/// side tabs (so the menu's glyph lines up with the sidebar's icons), past the traffic lights'
-/// 74pt and `pl-2.5` on macOS, and `px-2` elsewhere and in full screen. Linux's row under Rune's
-/// own frame (`caption_row`) is Windows'.
-fn leading_pad(top: bool, caption_row: bool, lights: f32, zoom: f32) -> f32 {
-    match () {
-        _ if caption_row && top => 14.0,
-        _ if caption_row => INSET_START - 2.0,
-        // `WindowTitlebar` already keeps the lights' own width clear; `lights` is in the
-        // view's points, the lights' 74 in the window's.
-        _ if lights > 0.0 => (LIGHTS_W / zoom - lights).max(0.0) + 10.0,
-        _ => 8.0,
-    }
+/// Points before the row's first control, past what the window keeps for its own buttons at the
+/// row's start (`start`): the traffic lights' gap on macOS, else the row's own padding (also in
+/// full screen, where the lights are gone).
+fn leading_pad(start: f32) -> f32 {
+    if cfg!(target_os = "macos") && start > 0.0 { LIGHTS_GAP } else { ROW_PAD }
 }
 
-/// A titlebar icon button (`IconButton` ghost-muted large, `!w-9`): 36 × 28, the hover wash,
+/// The sidebar toggle's glyph where the toggle has nothing to switch (Settings): the row's
+/// second button as the design draws it, with no hover, press, focus, tooltip or name. A press
+/// there falls through to the row, which moves the window.
+fn toggle_mark(p: &Pal) -> El {
+    el().key("sidebar-toggle")
+        .size(ROW_BUTTON, ROW_BUTTON)
+        .center()
+        .inert()
+        .a11y_hidden()
+        .child(icon(&ROW_SIDEBAR, 16.0).color(p.icon_muted).mirror_in_rtl())
+}
+
+/// New session in the row while the sidebar is closed (`.oc-tabs` `.oc-ib`): the row's third
+/// icon button, and on a right-click the Recently closed menu.
+fn row_new_button(p: &Pal) -> El {
+    row()
+        .key("row-new")
+        .role("button")
+        .label_static(t!("command.session.new"))
+        .size(ROW_BUTTON, ROW_BUTTON)
+        .radius(6.0)
+        .focus_inset(p)
+        .center()
+        .hover(p.hover)
+        .press(p.pressed)
+        .help(t!("command.session.new")).help_keys(crate::keymap::Bind::TabNew.keycaps())
+        .preserve_focus_on_press(true)
+        .on_press(|s: &mut App, tx: &mut Tx| s.new_session(tx))
+        .on_secondary_press(|s: &mut App, press: rune::PointerPress, tx: &mut Tx| crate::recently_closed::open(s, press, tx))
+        .child(icon(&ROW_PLUS, 16.0).color(p.icon_muted))
+}
+
+/// A titlebar icon button (`Desktop.dc.html` `.oc-ib`): the row's 32 × 32, the hover wash,
 /// a press brightening the icon to base ink, and the pressed wash with base ink while `pressed`.
 fn nav_button(p: &Pal, key: &str, label: &str, glyph: &'static Icon, pressed: bool) -> El {
     let b = row()
         .key(key.to_owned())
         .role("button")
         .label(label.to_owned())
-        .size(36.0, 28.0)
+        .size(ROW_BUTTON, ROW_BUTTON)
         .radius(6.0)
         .focus_inset(p)
         .center()
@@ -269,14 +292,14 @@ fn search_button(p: &Pal) -> El {
         })
 }
 
-/// `+` after the last tab (`RecentlyClosedTabsMenu`'s trigger, 28 × 28): a new session tab, and
-/// on a right-click the Recently closed menu.
+/// `+` after the last tab (`RecentlyClosedTabsMenu`'s trigger, the row's 32 × 32 as `.oc-tabs`
+/// `.oc-ib`): a new session tab, and on a right-click the Recently closed menu.
 fn new_button(p: &Pal) -> El {
     row()
         .key("new")
         .role("button")
         .label_static(t!("command.session.new"))
-        .size(28.0, 28.0)
+        .size(ROW_BUTTON, ROW_BUTTON)
         .radius(6.0)
         .focus_inset(p)
         .center()

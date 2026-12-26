@@ -719,7 +719,7 @@ pub(super) fn prompt_images_in(out: &mut Vec<RowSpec>, id: &str, older: bool, ab
     let start = out.is_empty() && !older;
     let gallery = attachments::any(id);
     if gallery {
-        let pt = if start { 8.0 } else { 16.0 };
+        let pt = if start { 0.0 } else { 16.0 };
         out.push(RowSpec {
             key: format!("ui-{id}"),
             content: RowContent::UserImages {
@@ -729,9 +729,12 @@ pub(super) fn prompt_images_in(out: &mut Vec<RowSpec>, id: &str, older: bool, ab
             streaming: false,
         });
     }
+    // The session's first row stands on the timeline's own top room (`style::timeline_top`).
     if above {
         4.0
-    } else if start || gallery {
+    } else if start {
+        0.0
+    } else if gallery {
         8.0
     } else {
         16.0

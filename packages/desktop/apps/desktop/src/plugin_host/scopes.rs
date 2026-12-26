@@ -289,10 +289,12 @@ fn slot_mask(at: SlotName) -> u8 {
         SlotName::SessionPanelEnd | SlotName::SessionPanelNew | SlotName::SessionPanelNewList => MASK_PANELS,
         SlotName::SidebarHeader | SlotName::SidebarFooter | SlotName::SidebarSection => MASK_SIDEBAR,
         SlotName::SessionMessageFooter => MASK_SESSION,
+        SlotName::SessionEmpty => MASK_SESSION,
         SlotName::SessionHeader => MASK_HEADER,
-        SlotName::HomeMain | SlotName::NewSessionComposerAfter => MASK_PAGE_SLOTS,
+        SlotName::HomeMain | SlotName::NewSessionComposerAfter | SlotName::MainPage => MASK_PAGE_SLOTS,
         SlotName::WindowTop | SlotName::WindowBottom | SlotName::WindowRight | SlotName::WindowOverlay => MASK_WINDOW_SLOTS,
         SlotName::ComposerBefore | SlotName::ComposerToolbar => MASK_COMPOSER,
+        SlotName::ComposerReplace => MASK_COMPOSER,
         SlotName::TitlebarEnd => MASK_TITLEBAR,
         SlotName::SessionLocationMenu | SlotName::SessionMessageMenu => 0,
     }
@@ -347,10 +349,12 @@ pub(crate) fn slot_scope_epoch(at: SlotName) -> u64 {
         }
         SlotName::SidebarHeader | SlotName::SidebarFooter | SlotName::SidebarSection => scope_epoch(SurfaceScope::Sidebar),
         SlotName::SessionMessageFooter => scope_epoch(SurfaceScope::Session),
+        SlotName::SessionEmpty => scope_epoch(SurfaceScope::Session),
         SlotName::SessionHeader => scope_epoch(SurfaceScope::Header),
-        SlotName::HomeMain | SlotName::NewSessionComposerAfter => page_slots_epoch(),
+        SlotName::HomeMain | SlotName::NewSessionComposerAfter | SlotName::MainPage => page_slots_epoch(),
         SlotName::WindowTop | SlotName::WindowBottom | SlotName::WindowRight | SlotName::WindowOverlay => window_slots_epoch(),
         SlotName::ComposerBefore | SlotName::ComposerToolbar => scope_epoch(SurfaceScope::Composer),
+        SlotName::ComposerReplace => scope_epoch(SurfaceScope::Composer),
         SlotName::TitlebarEnd => scope_epoch(SurfaceScope::Titlebar),
         SlotName::SessionLocationMenu | SlotName::SessionMessageMenu => super::epoch(),
     }
@@ -406,7 +410,7 @@ fn plugin_in_scope(c: &plugin::Contribs, scope: SurfaceScope) -> bool {
                 || c.slots.iter().any(|s| s.spec.at == SlotName::SessionMessageFooter)
         }
         SurfaceScope::Header => c.slots.iter().any(|s| s.spec.at == SlotName::SessionHeader),
-        SurfaceScope::Composer => !c.composer_pills.is_empty() || !c.mention_providers.is_empty() || c.commands.iter().any(|cmd| cmd.spec.slash.is_some()) || c.slots.iter().any(|s| matches!(s.spec.at, SlotName::ComposerBefore | SlotName::ComposerToolbar)),
+        SurfaceScope::Composer => !c.composer_pills.is_empty() || !c.mention_providers.is_empty() || c.commands.iter().any(|cmd| cmd.spec.slash.is_some()) || c.slots.iter().any(|s| matches!(s.spec.at, SlotName::ComposerBefore | SlotName::ComposerToolbar | SlotName::ComposerReplace)),
     }
 }
 

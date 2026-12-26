@@ -640,7 +640,7 @@ fn build_card(x: &SignIn, p: &Pal, controls: Controls) -> El {
                 text(e)
                     .key("mcp-sign-in-error")
                     .role("alert")
-                    .font(TextStyle::new(12.0, 440.0).lh(16.0))
+                    .font(TextStyle::new(12.0, 400.0).lh(16.0))
                     .color(p.danger)
                     .wrap()
                     .w_full(),

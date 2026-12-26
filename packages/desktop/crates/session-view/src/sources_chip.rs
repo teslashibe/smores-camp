@@ -198,7 +198,7 @@ pub fn chip<S: TimelineHost>(s: &S, p: &Pal, chip: &Chip) -> El {
         .hover(p.pressed)
         .hover_group_focus()
         .child(icons)
-        .child(text(label).font(rune::TextStyle::new(12.0, 440.0).lh(16.0).tracking(0.05)).color(p.muted).group_color(p.text).single_line())
+        .child(text(label).font(rune::TextStyle::new(12.0, 400.0).lh(16.0)).color(p.muted).group_color(p.text).single_line())
         .on_press(move |s: &mut S, tx: &mut Tx| s.open_link(&href, tx))
 }
 
@@ -235,5 +235,5 @@ fn tile(p: &Pal, site: &str) -> El {
         .radius(8.0)
         .fill(bg)
         .box_shadow(Shadow { spread: 0.5, color: ring, inset: true, ..Shadow::default() })
-        .child(text(letter).font(rune::TextStyle::new(9.0, 530.0).lh(9.0)).color(ink))
+        .child(text(letter).font(rune::TextStyle::new(9.0, 500.0).lh(9.0)).color(ink))
 }

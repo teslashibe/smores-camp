@@ -12,18 +12,16 @@ use std::collections::VecDeque;
 use self::pending::PendingExec;
 
 use opencode_ui::focus::FocusExt;
-use opencode_ui::virtual_key::with_prefixed_key;
+use opencode_ui::popover::board;
 use rustc_hash::FxHashMap;
 
-use rune::{Color, El, Key, KeyEvent, Tx, col, el, icon, row, spacer, text};
-use rune_theme_opencode::icons as ic;
+use rune::{El, Key, KeyEvent, Tx, el, icon, row, text};
 use session_view::composer::mode::{self, Effect, Event, Mode};
 
 use opencode_kit::client::{Prompt, Write};
 use opencode_kit::model::Delivery;
 
-use crate::palette::{Elevate as _, Pal};
-use crate::view::UI;
+use crate::palette::Pal;
 use crate::slash::Slash;
 use crate::{App, Route, Source};
 use opencode_i18n::t;
@@ -66,16 +64,55 @@ impl Item {
         }
     }
 
-    fn keycaps(self) -> Vec<String> {
+    /// The character that opens the same thing from the composer, as the attach board shows it.
+    fn hint(self) -> Option<&'static str> {
         match self {
-            Item::Attach => crate::keymap::Bind::Attach.keycaps(),
-            Item::Secret => Vec::new(),
-            Item::Commands => vec!["/".into()],
-            Item::Context => vec!["@".into()],
-            Item::Shell => vec!["!".into()],
+            Item::Attach | Item::Secret => None,
+            Item::Commands => Some("/"),
+            Item::Context => Some("@"),
+            Item::Shell => Some("!"),
+        }
+    }
+
+    /// The board's glyph before the item's words.
+    fn glyph(self) -> &'static rune::Icon {
+        match self {
+            Item::Attach => &FILE,
+            Item::Secret => &SECRET,
+            Item::Commands => &SLASH,
+            Item::Context => &AT,
+            Item::Shell => &SHELL,
         }
     }
 }
+
+/// The attach board's glyphs: a 24 grid, 1.6 strokes, round ends.
+static FILE: rune::Icon = rune::Icon {
+    name: "board-file",
+    view: 24.0,
+    body: r#"<path d="M6 3h9l5 5v13H6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 3v6h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static SLASH: rune::Icon = rune::Icon {
+    name: "board-slash",
+    view: 24.0,
+    body: r#"<path d="m15 4-6 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static AT: rune::Icon = rune::Icon {
+    name: "board-at",
+    view: 24.0,
+    body: r#"<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 8v5a3 3 0 0 0 5 0v-1a9 9 0 1 0-4 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+static SHELL: rune::Icon = rune::Icon {
+    name: "board-shell",
+    view: 24.0,
+    body: r#"<path d="m5 8 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 16h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+/// The secret row, which shows only with its flag on; no board draws it.
+static SECRET: rune::Icon = rune::Icon {
+    name: "board-secret",
+    view: 24.0,
+    body: r#"<path d="M6 11h12v9H6Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 11V8a3 3 0 0 1 6 0v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
 
 /// The + menu, as Desktop's dropdown menu machine runs it (`ui/src/navigation/menu/machine.ts`):
 /// shut, or open with the item hovered or moved to, if any, and whether the keys opened it
@@ -302,14 +339,15 @@ impl App {
     pub fn add_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if let Menu::Open { active, .. } = self.kernel.slots.get(&ADD_MENU).menu {
             match ev.key {
-                Key::Escape => {
+                // Tab leaves the menu as Escape does: focus goes back to the +.
+                Key::Escape | Key::Tab => {
                     tx.instant();
                     self.close_add_menu(Close::Keys, tx);
                 }
                 Key::Down => self.move_add_active(Some(1), false),
                 Key::Up => self.move_add_active(Some(-1), false),
                 Key::Home | Key::End => self.move_add_active(None, ev.key == Key::End),
-                Key::Enter => {
+                Key::Enter | Key::Text(_) if matches!(&ev.key, Key::Enter) || matches!(&ev.key, Key::Text(t) if t == " ") => {
                     if let Some(pkey) = self.kernel.slots.get_mut(&ADD_MENU).active_plugin.take() {
                         if crate::plugin_host::commands::composer_add_menu_items(self).iter().any(|(k, _, en, _)| *en && k == &pkey) {
                             tx.instant();
@@ -476,46 +514,6 @@ impl App {
 
 }
 
-/// The + button at the start of the toolbar: `icon-button-v2` ghost-muted at size large
-/// (`editor.tsx:977-987`, `icon-button.css:36-39,115-142`), pressed with its icon in
-/// `icon-icon-base` while the menu is open. Shell mode fades it out with the pickers
-/// ([`shell_hidden`]). The pickers start 4 after it (`ms-1`): the toolbar's 2 pt gap and its
-/// own 2.
-pub fn trigger(s: &App, p: &Pal) -> El {
-    let open = s.kernel.slots.get(&ADD_MENU).open();
-    let mut b = el()
-        .key("add")
-        .role("button")
-        .label_static(t!("ui.promptInput.add"))
-        .has_popup(rune::HasPopup::Menu)
-        .expanded(open)
-        .size(28.0, 28.0)
-        .mr(2.0)
-        .radius(6.0)
-        .center()
-        .focus_inset(p)
-        .child(icon(&ic::PLUS, 16.0).color(if open { p.icon } else { p.icon_muted }))
-        .on_press(|s: &mut App, tx: &mut Tx| {
-            if s.kernel.slots.get(&ADD_MENU).open() { s.close_add_menu(Close::Outside, tx) } else { s.open_add_menu(tx) }
-            crate::popover::motion::toggled(&s.diag.knobs, tx, s.kernel.slots.get(&ADD_MENU).open());
-        });
-    if crate::popup::PRESS_ON_DOWN {
-        b = b.press_on_down();
-    }
-    if open {
-        b = b.fill(p.pressed);
-    } else {
-        // Tooltip hides while menu is open (`editor.tsx:1011`).
-        b = b
-            .help(t!("ui.promptInput.add"))
-            .help_keys(crate::keymap::Bind::Attach.keycaps())
-            .help_above()
-            .hover(p.hover)
-            .press(p.pressed);
-    }
-    shell_hidden(s, b)
-}
-
 /// The + button and the pickers in shell mode: still in their places, faded out over 200 ms
 /// and out of reach of the pointer, Tab and assistive technology (`editor.tsx:178-182`,
 /// `aria-hidden` and `inert` at 426-460).
@@ -557,21 +555,25 @@ pub fn exit_shell_button(p: &Pal, wide: bool) -> El {
         .children(wide.then(|| opencode_ui::keycap::chord(p, [t!("common.key.esc")], opencode_ui::keycap::Size::Sm, opencode_ui::keycap::Tone::Row)))
 }
 
-/// The menu over the + button, and the scrim that closes it as siblings so the anchored menu
-/// keeps its overlay paint rank above composer suggestion popovers (`update_layer_paint_order`).
-pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
+/// The menu over the + button, as the attach board draws it (`DesktopAttach`): the board's
+/// popover 240 wide, flush with the composer's leading edge and 3 above the +, a 16 pt glyph
+/// before each item and the character that opens it after, a rule under Add images and files.
+/// The scrim that closes it is its sibling, so the anchored menu keeps its overlay paint rank
+/// above composer suggestion popovers (`update_layer_paint_order`). When the + leaves the screen
+/// (another page took the window) the menu closes, as a press outside closes it.
+pub fn menu(s: &App, p: &Pal) -> Option<Vec<El>> {
     if !s.kernel.slots.get(&ADD_MENU).open() {
         return None;
     }
+    if !super::anchor_shows("add") {
+        return Some(vec![super::closer("add-menu-gone", |s: &mut App, tx: &mut Tx| s.close_add_menu(Close::Outside, tx))]);
+    }
     let plugin_add = crate::plugin_host::commands::composer_add_menu_items(s);
     let active_plugin = s.kernel.slots.get(&ADD_MENU).active_plugin.as_deref().filter(|&pk| plugin_add.iter().any(|(k, _, en, _)| *en && k.as_str() == pk));
-    // `menu-v2-content` (`menu.css:6-21`): layer 1, 2 pt inset, 6 pt corners, floating elevation.
     // `on_key` runs before `focus_key` so `web_focus` Enter does not hit the backdrop-guard `on_press`.
-    let mut menu = col()
-        .key("add-menu").role("menu").label_static(t!("ui.common.add"))
+    let mut menu = board::surface(p, "add-menu", board::W_ADD, board::PAD_MENU, board::GAP_MENU)
+        .role("menu").label_static(t!("ui.common.add"))
         .focusable(true).tab_index(-1).no_focus_ring()
-        .above("add", 6.0).min_w(180.0).padding(2.0).radius(6.0).fill(p.layer1).elevate(p.floating)
-        .transition(crate::popover::motion::transition(&s.diag.knobs, rune::Side::Top, rune::Align::Start))
         .instant_changes().on_key(App::add_key).on_press(|_: &mut App| {});
     if let Some(pk) = active_plugin {
         menu = menu.active_descendant(format!("add-plugin-{pk}"));
@@ -580,37 +582,32 @@ pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
     }
     for item in Item::visible(crate::session::meta::flags::env_secrets_for_composer(s)) {
         if item == Item::Commands {
-            menu = menu.child(rune::hairline(p.border_muted).key("add-separator").my(4.0).mx(-2.0));
+            menu = menu.child(board::separator(p));
         }
         let active = active_plugin.is_none() && s.kernel.slots.get(&ADD_MENU).active() == Some(item);
+        let line = board::option(p, ["add-", item.key()].concat(), false).role("menuitem").label(item.label());
         menu = menu.child(
-            with_prefixed_key("add-", item.key(), |k| row().key(k)).role("menuitem").label(item.label())
-                .h(28.0).w_full().pl(12.0).pr(6.0).gap(8.0).center_y().radius(4.0)
-                .fill(if active { p.hover } else { Color::TRANSPARENT }).press(p.pressed)
+            if active { line.fill(p.hover) } else { line }
                 .on_hover_change(move |s: &mut App, inside, tx: &mut Tx| {
                     if inside && s.kernel.slots.get(&ADD_MENU).open() { tx.instant(); s.add_menu(MenuEvent::Lit(item), tx); }
                 })
                 .on_press(move |s: &mut App, tx: &mut Tx| s.choose_add(item, tx))
-                .child(text(item.label()).font(UI).color(p.text)).child(spacer())
-                .children({
-                    let caps = item.keycaps();
-                    (!caps.is_empty()).then(|| {
-                        let tone = if active { opencode_ui::keycap::Tone::Selected } else { opencode_ui::keycap::Tone::Row };
-                        opencode_ui::keycap::chord(p, caps, opencode_ui::keycap::Size::Md, tone).key("shortcut")
-                    })
-                }),
+                .child(icon(item.glyph(), board::ICON).color(p.icon_muted))
+                .child(board::words(p, item.label(), false))
+                .children(item.hint().map(|hint| board::meta(p, hint, false))),
         );
     }
     if !plugin_add.is_empty() {
-        menu = menu.child(rune::hairline(p.border_muted).key("add-plugin-sep").my(4.0).mx(-2.0));
+        menu = menu.child(board::separator(p).key("add-plugin-sep"));
         for (pkey, title, enabled, glyph) in plugin_add {
             let p_active = active_plugin == Some(pkey.as_str());
-            let mut r = with_prefixed_key("add-plugin-", &pkey, |k| row().key(k)).role("menuitem").label(title.clone()).disabled(!enabled)
-                .h(28.0).w_full().pl(12.0).pr(6.0).gap(8.0).center_y().radius(4.0)
-                .fill(if p_active { p.hover } else { Color::TRANSPARENT });
+            let mut r = board::option(p, format!("add-plugin-{pkey}"), false).role("menuitem").label(title.clone()).disabled(!enabled);
+            if p_active {
+                r = r.fill(p.hover);
+            }
             if enabled {
                 let (pkey_hover, pkey_run) = (pkey.clone(), pkey.clone());
-                r = r.hover(p.hover).press(p.pressed)
+                r = r
                     .on_hover_change(move |s: &mut App, inside, tx: &mut Tx| {
                         if inside {
                             let sl: &mut AddMenu = &mut *s.kernel.slots.get_mut(&ADD_MENU);
@@ -626,12 +623,19 @@ pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
                 r = r.layer_opacity(0.5);
             }
             if let Some(g) = glyph {
-                r = r.child(icon(g, 16.0).color(p.icon_muted));
+                r = r.child(icon(g, board::ICON).color(p.icon_muted));
             }
-            r = r.child(text(title).font(UI).color(if enabled { p.text } else { p.faint }).truncate().grow(1.0).shrink().min_w(0.0));
-            menu = menu.child(r);
+            // A plugin's title in its own direction, so it fades at its own end.
+            menu = menu.child(r.child(board::words(p, title, false).dir(rune::Direction::Auto)));
         }
     }
+    // Flush with the composer's leading edge, 3 over the +. Right to left the runtime mirrors
+    // the anchor, so the x is the menu's right edge.
+    let rtl = opencode_i18n::direction() == opencode_i18n::Direction::Rtl;
+    let menu = match (rune::memo::window_layout("composer"), rune::memo::window_layout("add")) {
+        (Some(c), Some(add)) => menu.anchored_rect([if rtl { c[0] + c[2] } else { c[0] }, add[1], 0.0, add[3]], rune::Side::Top, rune::Align::Start, 3.0).anchored_flip_align(false),
+        _ => menu.above("add", 3.0),
+    };
     let scrim = el().key("add-dismiss").a11y_hidden()
         .transition(rune::Transition::none())
         .absolute(0.0, 0.0)
@@ -643,6 +647,5 @@ pub fn menu(s: &App, p: &Pal) -> Option<[El; 2]> {
             s.close_add_menu(Close::Outside, tx);
         });
     let scrim = if crate::popup::PRESS_ON_DOWN { scrim.press_on_down() } else { scrim };
-    Some([scrim, menu])
+    Some(vec![scrim, menu])
 }
-

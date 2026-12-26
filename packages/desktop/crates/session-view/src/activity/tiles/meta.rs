@@ -9,7 +9,7 @@ use crate::palette::Pal;
 use crate::style::UI;
 use crate::subagent_card;
 
-const TIME_FONT: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).features("\"tnum\", \"lnum\"");
+const TIME_FONT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features("\"tnum\", \"lnum\"");
 
 /// Trailing status word placed in [`right_meta`].
 #[derive(Clone, Copy, Debug)]

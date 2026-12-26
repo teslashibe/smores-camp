@@ -21,11 +21,11 @@ use super::{Page, catalog, header, page};
 use crate::host::SettingsHost;
 use crate::jobs::{SettingsJob, SettingsRequest};
 
-const TAB: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
-const HEAD: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
-const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
-const NAME: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
-const STATUS: TextStyle = TextStyle::new(11.0, 440.0).lh(16.0);
+const TAB: TextStyle = TextStyle::new(13.0, 400.0).lh(16.0);
+const HEAD: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
+const NAME: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
+const STATUS: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {

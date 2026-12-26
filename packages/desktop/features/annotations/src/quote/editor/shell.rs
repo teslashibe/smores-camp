@@ -13,7 +13,7 @@ use super::super::QuoteHost;
 use super::{delivery, saved};
 
 /// The alert under a failed send: 12 on the 16 pt compact line.
-const ALERT: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+const ALERT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
 
 pub(super) fn alert_shell(p: &Pal, failed: bool) -> Option<El> {
     failed.then(|| {

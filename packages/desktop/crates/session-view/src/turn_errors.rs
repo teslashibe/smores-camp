@@ -157,7 +157,7 @@ pub fn unwrap_error(message: &str) -> String {
 fn titled(p: &Pal, message: &str) -> El {
     let mut t = text(message.to_owned()).key("message").font(UI).color(p.text);
     if let Some(at) = message.find(':') {
-        t = t.spans(vec![Span::new(0, at + 1).weight(530.0)]);
+        t = t.spans(vec![Span::new(0, at + 1).weight(500.0)]);
     }
     readable(p, t.wrap().grow(1.0).shrink().min_w(0.0))
 }
@@ -363,7 +363,7 @@ fn status_line<S: TimelineHost>(p: &Pal, words: String, actions: Vec<InlineActio
             let at = full.len();
             full.push_str(&label);
             let end = full.len();
-            spans.push(Span::new(at, end).weight(530.0).color(p.text));
+            spans.push(Span::new(at, end).weight(500.0).color(p.text));
             links.push((at..end, href, role, label));
         }
         let mut t = text(full).key("words").font(UI).color(p.muted).wrap().w_full().spans(spans);
@@ -450,13 +450,28 @@ pub fn step_error<S: TimelineHost>(s: &S, p: &Pal, failure: Option<&StepError>, 
         });
         return status_line::<S>(p, words, action.into_iter().collect());
     }
-    let message = unwrap_error(failure.map_or(fallback, |f| f.message.as_str()));
+    let raw = failure.map_or(fallback, |f| f.message.as_str());
+    let message = if failure.is_some_and(|e| e.kind == "provider.transport") || unreachable(raw) {
+        opencode_i18n::t!("rune.session.offlineModel").to_owned()
+    } else {
+        unwrap_error(raw)
+    };
     row().key("error").w_full().gap(8.0).role("alert").label(message.clone()).child(mark(p)).child(titled(p, &message))
+}
+
+/// Whether a provider failure is the network: the codes and words the server's runtime gives a
+/// connection it could not make, which a server from before `provider.transport` passes on as is.
+fn unreachable(message: &str) -> bool {
+    ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ECONNRESET", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "Unable to connect"]
+        .iter()
+        .any(|sign| message.contains(sign))
 }
 
 fn retry_copy_secs(r: &Retry, secs: i64) -> (String, String) {
     let message = if r.message.contains("exceeded your current quota") && r.message.contains("gemini") {
         opencode_i18n::t!("ui.sessionTurn.retry.geminiHot").to_owned()
+    } else if unreachable(&r.message) {
+        opencode_i18n::t!("rune.session.offlineModel").to_owned()
     } else {
         unwrap_error(&r.message)
     };

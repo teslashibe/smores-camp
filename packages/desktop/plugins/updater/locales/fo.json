@@ -4,7 +4,7 @@
   "action.checking": "Kanna…",
   "action.downloading": "Heinta…",
   "action.installRestart": "Set upp og endurbyrja",
-  "action.download": "Tak OpenCode niður",
+  "action.download": "Tak Camp niður",
   "action.installing": "Seta upp…",
   "toast.installed.description": "Útgáva {{version}} er løgd inn. Hon koyrir næstu ferð, tú letur OpenCode upp.",
   "toast.latest.title": "Tú ert dagførdur",

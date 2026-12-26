@@ -2,7 +2,7 @@
 id = "smore-openwork"
 name = "S’more Camp"
 version = "0.0.4"
-contract = "1.22"
+contract = "1.26"
 description = "The theme, the welcome screen, set-up, the camp team, the S’more account and the S’more cloud link"
 capabilities = [
   "network",
@@ -15,6 +15,11 @@ capabilities = [
   "secrets",
   "shaders",
 ]
+# The Welcome, sign-in and sign-up screens cover the whole window.
+# addmemberfix: "camp-team-setup" left; adding a team member is a page of the main pane now.
+window_pages = ["welcome"]
+# homefix: Home (camp_home.js) shows wherever the app's own Home would.
+home_page = "home"
 
 [[stores]]
 name = "onboarding"
@@ -32,6 +37,11 @@ scope = "global"
 # The camp team: who is on it, their jobs, and the ids of their sessions and automations.
 [[stores]]
 name = "camp"
+scope = "global"
+
+# homefix: Home's view, whether Done today is open in the list, and the log of what finished today.
+[[stores]]
+name = "home"
 scope = "global"
 
 [[settings_search]]
@@ -62,23 +72,24 @@ title = "Memories"
 description = "Review, edit, pause or remove personal and project memories"
 keywords = "memory import recall personal project folder Claude Code Codex OpenCode MCP"
 
+# accountfix: the Squad rows are on the plugin's Models page (view_settings_models.js, id "models").
 [[settings_search]]
 id = "smore-squad-lead"
-page = "squad"
+page = "models"
 title = "Lead model"
 description = "Plans the work and checks what comes back"
 keywords = "squad lead coordinator ultracode team"
 
 [[settings_search]]
 id = "smore-squad-count"
-page = "squad"
-title = "Team members (agents)"
+page = "models"
+title = "Helpers"
 description = "How many work at once"
-keywords = "squad team members count parallel subagents"
+keywords = "squad team members helpers count parallel subagents"
 
 [[settings_search]]
 id = "smore-squad-crew"
-page = "squad"
-title = "Team member model"
-description = "The model every team member runs on"
-keywords = "squad team member worker model"
+page = "models"
+title = "Helper model"
+description = "The model every helper runs on"
+keywords = "squad team member helper worker model"
