@@ -589,15 +589,26 @@ impl App {
         self.kernel.slots.get_mut(&crate::quote::QUOTE).take();
         // Like the TUI, sent comments go with the prompt (`submit.ts:413-417`).
         self.clear_line_comments(&id);
-        {
+        let first_user = {
             let t = self.transcripts.entry(id.clone()).or_insert_with(|| Transcript::new(id.clone(), vec![]));
+            let first = t.first_user_in(0..t.messages.len()).is_none();
             // As the server's copy will read, so a session mention's badge stays put when it lands.
             t.messages.push(Message::User { id: local.clone(), text: wire.text.into() });
-        }
+            first
+        };
         if stay_in_place {
             session_view::composer::land_in_place(self, &id, &local, &from, tx);
         } else {
             session_view::composer::land(self, &id, &local, &from, tx);
+        }
+        if first_user && !stay_in_place {
+            // The first prompt replaces the plugin's empty page. Wait for its new scroll view
+            // before following: the empty page's at-end flag has no mounted rows to follow.
+            session_view::jump::return_to_end(self, &id);
+            let scroll = format!("scroll-{id}");
+            tx.read_layout(scroll.clone(), move |_: &mut App, _, tx| {
+                tx.scroll_to_y(scroll, f32::MAX);
+            });
         }
         if starting && !session_view::TimelineHost::smooth_timeline(self) {
             tx.settle();
