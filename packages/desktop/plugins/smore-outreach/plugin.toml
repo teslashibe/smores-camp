@@ -1,0 +1,16 @@
+#:schema ../plugin.schema.json
+id = "smore-outreach"
+name = "S’more X"
+version = "0.6.0"
+contract = "1.22"
+entry = "init.ts"
+os = ["macos"]
+description = "Review X drafts with /smore-x in OpenCode Desktop. Sending requires a S’more account with X connected"
+capabilities = ["server-write", "workspace-write", "microphone"]
+
+[[stores]]
+name = "view-state"
+scope = "session"
+
+[[stores]]
+name = "microphone"
