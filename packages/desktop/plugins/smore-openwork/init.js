@@ -375,8 +375,8 @@ module.exports = plugin.defineWindow((hostCtx) => {
                 open: openSetupAt,
                 // Moves to a step and clears the last error line.
                 go: goStep,
-                // What X and Escape do: the dialog closes and set-up is left as it was. It is
-                // never marked done here; the platforms step finishes set-up.
+                // A command can always close. First run ends with its own Back or Continue buttons.
+                canDismiss: () => uiState.setupFrom === "command" || !setupShowsItself(readOnboarding()),
                 dismiss: closeSetup,
                 // Back on ask, looking and bring.
                 back: backInSetup,
@@ -910,10 +910,9 @@ module.exports = plugin.defineWindow((hostCtx) => {
         openAsked(true);
     }
 
-    // X, Escape and a press outside. Set-up is never marked done here. A connect dialog opened
-    // by a command (`setupFrom` "command") only closes and the stage and step stay as they were.
-    // Either way an unfinished set-up stays unfinished and closed until it is asked for again.
     function closeSetup() {
+        // Keep the current step, edits, and any running import intact on first-run dismissal.
+        if (!shared.actions.setup.canDismiss()) return showSetupAgain();
         stopTimers();
         review.reset();
         ownKeyEditor.SetText("");
@@ -1589,8 +1588,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
                 uiState.setupFrom = "";
                 setupDialogEvent("close");
             }
-            // setup: an unfinished set-up opens with the window, at its first step, and stays
-            // closed once the person closes it. A forced screen opens at its sample's step. The
+            // Unfinished set-up opens with the window. A forced screen opens at its sample's step. The
             // Sign in dialog opened from set-up stands in its place until it closes.
             if (st.stage === "setup" && uiState.setupDialog === "auto" && uiState.setupFrom !== "command" && !setupOpen() && !Dialog.IsOpen("signin")) {
                 setupDialogEvent("ask");
@@ -1614,6 +1612,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         onDismiss() {
             // auth: closing the dialog ends the sign-in it shows.
             sendAuth({ type: "back" });
+            showSetupAgain();
         },
         render(view) {
             return draw("signin", "signin", view, null, null);
@@ -2286,7 +2285,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
                         title: headerTitle,
                         description: headerLine,
                         badge: noneFound ? `${stepNum - 1} of 3` : `${stepNum} of 4`,
-                        hideClose: false,
+                        hideClose: !shared.actions.setup.canDismiss(),
                     }),
                     ui.col(
                         {

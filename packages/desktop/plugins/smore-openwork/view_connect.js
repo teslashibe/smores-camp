@@ -149,7 +149,7 @@ function dialog(view, screen, camp, build) {
                 count: t(data.COMMON.count),
                 description: spec.description,
                 closeKey: "connect-close",
-                onClose: view.Handler(() => close(camp)),
+                onClose: camp.actions.setup.canDismiss() ? view.Handler(() => close(camp)) : undefined,
             }),
             kit.dialogBody({ key: `connect-body-${spec.key}`, grow: 1, shrink: true, minH: 0, scrollY: true }, [kit.list({ key: `connect-list-${spec.key}` }, spec.rows), under]),
             kit.dialogFooter({ key: "connect-footer" }, [kit.button({ key: "connect-back", text: t(data.COMMON.back), variant: "ghost", onPress: view.Handler(() => back(camp)) })], spec.main ? [kit.button(spec.main)] : []),

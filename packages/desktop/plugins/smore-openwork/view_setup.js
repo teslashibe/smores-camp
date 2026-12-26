@@ -244,6 +244,7 @@ function copied(camp, result) {
 // The steps. Each returns the dialog's header, body and footer.
 
 function closeButton(view, camp) {
+    if (!camp.actions.setup.canDismiss()) return {};
     return { closeKey: "setup-close", onClose: view.Handler(camp.actions.setup.dismiss) };
 }
 

@@ -139,7 +139,7 @@ function drawModels(view, camp, sample, step) {
             title: t("platforms.title"),
             count: t("platforms.step"),
             description: t(noneFound ? "platforms.line.none" : "platforms.line"),
-            onClose: view.Handler(() => closeDialog(camp)),
+            onClose: camp.actions.setup.canDismiss() ? view.Handler(() => closeDialog(camp)) : undefined,
         }),
         kit.dialogBody(Object.assign({ key: "platforms-body", gap: 12, pb: line ? 12 : 16 }, room(line ? STATUS_ROW : 0)), [
             ui.frame({ key: "platforms-cards", role: "group", label: t("platforms.group"), direction: "row", cols: 3, gap: 12, w: "full" },
@@ -384,7 +384,7 @@ function drawVenice(view, camp, sample) {
             title: t("platforms.venice.title"),
             count: t("platforms.step"),
             description: t("platforms.venice.line"),
-            onClose: view.Handler(() => closeDialog(camp)),
+            onClose: camp.actions.setup.canDismiss() ? view.Handler(() => closeDialog(camp)) : undefined,
         }),
         kit.dialogBody(Object.assign({ key: "venice-body" }, room(0)), [
             kit.list({ key: "venice-list" }, [
