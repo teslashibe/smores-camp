@@ -85,7 +85,7 @@ Start each command block from the repository root. Stable Mac builds use Go 1.26
 
 Without that build setting, developers can provide an owner-only `~/.google-mcp/oauth-keys.json` (mode `0600`). An explicit `CAMP_GOOGLE_CLIENT_FILE` at runtime overrides either choice.
 
-Choose **Connect Google** on Scout’s card to authorize Gmail and Calendar read access in the browser. Camp stores the grant under `~/Library/Application Support/Smore Camp/Scout Google` and registers eight read-only tools in Scout’s local folder. Scout can draft replies in chat. The helper cannot send mail or change calendar events.
+Choose **Connect Google** on Scout’s card or use `/google` in an existing chat to authorize Gmail and Calendar read access in the browser. Camp stores the grant under `~/Library/Application Support/Smore Camp/Scout Google` and registers eight read-only tools in Scout’s local folder. Scout can draft replies in chat. The helper cannot send mail or change calendar events.
 
 Run the checks and build the Mac candidate from the repository root.
 

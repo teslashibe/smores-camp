@@ -40,6 +40,8 @@ const WORDS = {
     "ready.quiet": "Not now",
     "ready.main": "Try it",
     ask: "What needs me today?",
+    connectCommand: "Connect Google for {{name}}",
+    alreadyConnected: "Google is connected for {{name}}",
     noClient: "Google needs a Desktop OAuth client in ~/.google-mcp/oauth-keys.json on this Mac",
     denied: "To connect Scout, allow read access to Gmail and Calendar",
     busy: "Finish connecting Google in the other Camp window",
@@ -202,6 +204,20 @@ function restore() {
 
 function installGoogle(camp) {
     if (camp.forced || env.App.Platform !== "macos") return;
+    // The welcome cards disappear after the first message. Keep the same
+    // connect action available from the command palette and any chat.
+    camp.ctx.AddCommand({
+        id: "connect-google",
+        title: word("connectCommand"),
+        section: "general",
+        slash: { name: "google", description: word("connectCommand") },
+        enabled: () => Boolean(scoutOf(camp)),
+        run() {
+            if (attempt) return openAgain();
+            if (camp.state.google === "ready") return env.Toast.Info(word("alreadyConnected"));
+            connect(camp);
+        },
+    });
     env.Server.Connected.Connect(() => {
         mounted = null;
         task.defer(restore);
@@ -259,6 +275,7 @@ function connect(camp) {
                 guide = { phase: "idle", shown: false };
                 listen(camp);
                 show("ready");
+                if (guide.phase === "done") env.Toast.Info(word("alreadyConnected"));
             }
         }
     });
