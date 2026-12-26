@@ -1,14 +1,14 @@
 # S’more Camp
 
-Run AI coding sessions on your Mac or Windows PC and pick them up on your phone
+Run a team of AI assistants on your Mac
 
-**[Download for Mac or Windows](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/smores-camp/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
+**[Download for Mac](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/smores-camp/releases) · [Build from source](OPENWORK.md)
 
 Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Try for free** to start with the included models, connect your own provider or sign in to use S’more cloud credits.
 
-[![Set up Camp on Mac, choose a model, meet the camp leader and open Scout](docs/openwork/onboarding.webp)](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.2-onboarding.mp4)
+[![Set up Camp on Mac, choose a model, meet the camp leader and open Scout](docs/openwork/onboarding.webp)](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.4-onboarding.mp4)
 
-**[Watch the full Mac setup video](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.2-onboarding.mp4)** · 43 seconds · No audio
+**[Watch the full Mac setup video](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.4-onboarding.mp4)** · 42 seconds · No audio
 
 ## Meet your team on Mac
 
@@ -18,9 +18,7 @@ Type `/smore-x` to review X drafts in the bundled [S’more X Outbox](https://gi
 
 ## From a bug report to a fix
 
-Open a project and ask an assistant to reproduce a bug. While it works, start another session to review the tests. Pair the [mobile app](https://github.com/teslashibe/openwork-mobile#connect-a-computer) to answer a question from your phone. Your sessions keep running on your computer, so leave it awake and connected.
-
-Drag related sessions into a folder. To switch between the sidebar and tabs, press **Shift+Command+B** on Mac or **Ctrl+Shift+B** on Windows.
+Open a project and ask an assistant to reproduce a bug. While it works, start another session to review the tests. Drag related sessions into a folder. Press **Shift+Command+B** to switch between the sidebar and tabs on Mac.
 
 <p align="center">
   <img src="docs/openwork/welcome.webp" width="49%" alt="Camp’s winter campsite in dark mode with the Try for free button">
@@ -42,15 +40,11 @@ You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Savi
 
 ## Install on Mac
 
-[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.2-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
+[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.4-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
 
-Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.2/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
+Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.4/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
 
-## Install on Windows
-
-The [0.0.4-rc.10 preview installer](https://makesmores.com/downloads/openwork/Smore-OpenWork-0.0.4-rc.10-windows-x64-setup.exe) is for Windows 11 on Intel or AMD x64 PCs. The Windows build of 0.0.5 is not out yet, so this installer still carries the S’more OpenWork name. **This preview is unsigned.** Windows may show an unknown publisher warning. Compare the file’s SHA-256 with the [release checksum](https://github.com/teslashibe/smores-camp/releases/tag/v0.0.4-rc.10) before running it.
-
-Setup installs Camp for your Windows account and includes Python 3. Keep your projects outside the installation folder. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). OpenCode and Camp can share provider settings and memories if they use the same OpenCode configuration directory.
+**Coming soon** · Windows, iPhone, iPad and Android
 
 ## Built on OpenCode, with love ♥
 
