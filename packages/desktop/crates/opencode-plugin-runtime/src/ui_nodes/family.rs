@@ -34,7 +34,10 @@ pub(super) fn apply(a: &mut NodeArgs) -> Result<El, String> {
     if let Some(name) = a.string("family")
         && let Some(style) = el.text.as_deref().map(|t| t.style)
     {
-        el = el.font(style.family(text_family(name)));
+        let style = style.family(text_family(name));
+        // Explicit Inter uses its text cut (opsz 14), as the Camp type scale does.
+        // Leaving the family unset keeps the interface font's automatic optical sizing.
+        el = el.font(if name == "Inter" { style.optical_sizing(rune::OpticalSize::FontDefault) } else { style });
     }
     if let Some(Data::List(spans)) = a.data("spans") {
         for span in spans.chunks_exact(3) {

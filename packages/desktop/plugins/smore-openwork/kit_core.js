@@ -54,7 +54,7 @@ const TYPE = {
     dialogTitle: [15, 20, 500],
     aboutTitle: [16, 24, 500],
     pageTitle: [20, 28, 500],
-    welcomeTitle: [22, 28, 500],
+    welcomeTitle: [22, 28, 500, "Inter"],
     mono: [13, 20, 400, "IBM Plex Mono"],
     monoMedium: [13, 20, 500, "IBM Plex Mono"],
     monoDiff: [12, 22, 400, "IBM Plex Mono"],

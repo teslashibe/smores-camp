@@ -336,10 +336,7 @@ function meetBlock(view, camp, props) {
                       ui.image({ key: "leader-meet-art", image, w: "full", h: "full", fit: "cover", radius: 16, role: "img", label: say("scene") }),
                   ]),
             ui.col({ key: "leader-meet-head", w: "full", gap: 4, align: "center" }, [
-                // Local stand-in: tracking 0.38. The board draws this 22 point heading in Inter's 14 point optical
-                // cut, which is about 3 percent wider than the cut the app picks at 22, and a plugin's text can't
-                // choose the cut. The tracking gives back the board's width (243 for these words).
-                kit.text(say("heading"), "welcomeTitle", "text-strong", { role: "heading", textAlign: "center", wrap: true, shrink: true, minW: 0, tracking: 0.38 }),
+                kit.text(say("heading"), "welcomeTitle", "text-strong", { role: "heading", textAlign: "center", wrap: true, shrink: true, minW: 0 }),
                 kit.text(say("dek"), "body", "text-muted", { textAlign: "center", wrap: true, shrink: true, minW: 0 }),
             ]),
             ui.row({ key: "leader-meet-cards", w: "full", gap: 10, align: "stretch" }, [scoutCard(view, camp), hootCard()]),
