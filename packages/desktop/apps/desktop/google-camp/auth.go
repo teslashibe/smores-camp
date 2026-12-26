@@ -31,11 +31,18 @@ var (
 	errAuthFailed = errors.New("Google connection failed")
 )
 
-var readScopes = []string{"https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.readonly"}
+const scopePrefix = "https://www.googleapis.com/auth/"
+
+var scoutScopes = []string{
+	scopePrefix + "gmail.readonly", scopePrefix + "gmail.send",
+	scopePrefix + "calendar.readonly", scopePrefix + "drive.readonly",
+}
 
 type grant struct {
-	Token *oauth2.Token `json:"token"`
-	Email string        `json:"email"`
+	Token    *oauth2.Token `json:"token"`
+	Email    string        `json:"email"`
+	ClientID string        `json:"client_id"`
+	Scopes   string        `json:"scopes"`
 }
 
 // privateFile refuses links, foreign owners, permissive modes and oversized input.
@@ -107,48 +114,32 @@ func saveGrant(dir string, g grant) error {
 	return nil
 }
 
-// An explicit developer override takes precedence. The signed app resource
-// contains only installed-app client metadata. User grants stay in private files.
-func desktopClient() ([]byte, error) {
-	if path := os.Getenv("CAMP_GOOGLE_CLIENT_FILE"); path != "" {
-		if !filepath.IsAbs(path) {
-			return nil, errNoClient
-		}
-		return privateFile(path)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, errNoClient
-	}
-	resource := filepath.Join(filepath.Dir(exe), "..", "camp-google-desktop.json")
-	if filepath.Base(filepath.Dir(exe)) == "openwork-bundled" {
-		data, err := os.ReadFile(resource)
-		if !os.IsNotExist(err) {
-			return data, err
-		}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, errNoClient
-	}
-	return privateFile(filepath.Join(home, ".google-mcp", "oauth-keys.json"))
-}
-
+// Only the explicit verification profile can use the desktop client under review.
+// Never fall back to a bundled credential or a different Google project.
 func desktopConfig() (*oauth2.Config, error) {
-	b, err := desktopClient()
+	path := os.Getenv("CAMP_GOOGLE_CLIENT_FILE")
+	if !filepath.IsAbs(path) {
+		return nil, errNoClient
+	}
+	b, err := privateFile(path)
 	if err != nil {
 		return nil, errNoClient
 	}
 	var v struct {
 		Installed *struct {
-			ID     string `json:"client_id"`
-			Secret string `json:"client_secret"`
+			Project string `json:"project_id"`
+			ID      string `json:"client_id"`
+			Secret  string `json:"client_secret"`
 		} `json:"installed"`
 	}
-	if json.Unmarshal(b, &v) != nil || v.Installed == nil || v.Installed.ID == "" || v.Installed.Secret == "" {
+	project := "makesmores-codex-mcp"
+	if os.Getenv("CAMP_GOOGLE_REVIEW") == "1" {
+		project = "makesmores-smore-agents"
+	}
+	if json.Unmarshal(b, &v) != nil || v.Installed == nil || v.Installed.Project != project || v.Installed.ID == "" || v.Installed.Secret == "" {
 		return nil, errNoClient
 	}
-	return &oauth2.Config{ClientID: v.Installed.ID, ClientSecret: v.Installed.Secret, Endpoint: goauth.Endpoint, Scopes: append([]string(nil), readScopes...)}, nil
+	return &oauth2.Config{ClientID: v.Installed.ID, ClientSecret: v.Installed.Secret, Endpoint: goauth.Endpoint, Scopes: append([]string(nil), scoutScopes...)}, nil
 }
 
 func randomString() (string, error) {
@@ -205,10 +196,43 @@ func connect(ctx context.Context, dir string) error {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = io.WriteString(w, "Authorization received. Return to S'more Camp for the result.")
 	})
+	authURL := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "select_account consent"), oauth2.SetAuthURLParam("include_granted_scopes", "false"), oauth2.S256ChallengeOption(verifier))
+	// For a verification recording the signed-in browser can differ from
+	// the Mac default. Show a local handoff before Google creates its
+	// browser-specific session. No code, state or token is copied by the user.
+	if os.Getenv("CAMP_GOOGLE_REVIEW") == "1" {
+		origin := "http://" + ln.Addr().String()
+		googleURL := authURL
+		mux.HandleFunc("/connect", func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != ln.Addr().String() || r.Method != http.MethodGet {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
+			_, _ = io.WriteString(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect Google to Scout</title>
+<style>body{background:#f6f5ef;color:#273b2d;font:18px/1.5 system-ui;margin:12vh auto;padding:0 5%;max-width:550px}h1{font-size:32px;line-height:1.2}a{display:inline-block;border-radius:12px;background:#ff702e;color:#192c21;font-weight:600;padding:12px 20px;text-decoration:none}</style>
+<main><b>S’more Camp • Mac verification</b><h1>Connect Google to Scout</h1>
+<p>Scout can search and read Gmail, Calendar and Drive. Camp shows you each email before you decide whether to send it.</p>
+<p>Use the browser where you’re signed in to the account you want to connect. You can open this local page in another browser on this Mac.</p>
+<a href="/start">Continue to Google</a></main></html>`)
+		})
+		mux.HandleFunc("/start", func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != ln.Addr().String() || r.Method != http.MethodGet {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			http.Redirect(w, r, googleURL, http.StatusFound)
+		})
+		authURL = origin + "/connect"
+	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 	defer srv.Close()
 	go func() { _ = srv.Serve(ln) }()
-	authURL := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "consent"), oauth2.S256ChallengeOption(verifier))
 	if exec.CommandContext(ctx, "/usr/bin/open", authURL).Run() != nil {
 		return errAuthFailed
 	}
@@ -255,18 +279,28 @@ waiting:
 	if err != nil {
 		return err
 	}
-	return saveGrant(dir, grant{tok, email})
+	scope, _ := tok.Extra("scope").(string)
+	return saveGrant(dir, grant{Token: tok, Email: email, ClientID: cfg.ClientID, Scopes: scope})
 }
 
 func scopesOK(raw string) bool {
-	found := map[string]bool{}
+	want := make(map[string]bool, len(scoutScopes))
+	for _, s := range scoutScopes {
+		want[s] = false
+	}
 	for _, s := range strings.Fields(raw) {
-		found[s] = true
-		if s != readScopes[0] && s != readScopes[1] && s != "openid" && s != "email" && s != "profile" && s != "https://www.googleapis.com/auth/userinfo.email" && s != "https://www.googleapis.com/auth/userinfo.profile" {
+		if _, ok := want[s]; ok {
+			want[s] = true
+		} else if s != "openid" && s != "email" && s != scopePrefix+"userinfo.email" {
 			return false
 		}
 	}
-	return found[readScopes[0]] && found[readScopes[1]]
+	for _, permitted := range want {
+		if !permitted {
+			return false
+		}
+	}
+	return true
 }
 
 func validateGrant(ctx context.Context, tok *oauth2.Token) (string, error) {
@@ -285,6 +319,10 @@ func validateGrant(ctx context.Context, tok *oauth2.Token) (string, error) {
 	}
 	req, _ = http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1&fields=kind", nil)
 	var metadata map[string]any
+	if readResponse(hc, req, &metadata) != nil {
+		return "", errAuthFailed
+	}
+	req, _ = http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/drive/v3/about?fields=kind", nil)
 	if readResponse(hc, req, &metadata) != nil {
 		return "", errAuthFailed
 	}
@@ -320,12 +358,16 @@ func (s *savedSource) Token() (*oauth2.Token, error) {
 	if err != nil {
 		return nil, errNoGrant
 	}
+	if scopes, ok := t.Extra("scope").(string); ok && !scopesOK(scopes) {
+		return nil, errNoGrant
+	}
 	copy := *t
 	if copy.RefreshToken == "" {
 		copy.RefreshToken = s.grant.Token.RefreshToken
 	}
 	if copy.AccessToken != s.grant.Token.AccessToken || !copy.Expiry.Equal(s.grant.Token.Expiry) || copy.RefreshToken != s.grant.Token.RefreshToken {
-		g := grant{&copy, s.grant.Email}
+		g := s.grant
+		g.Token = &copy
 		if saveGrant(s.dir, g) != nil {
 			return nil, errNoGrant
 		}
@@ -349,6 +391,9 @@ func client(ctx context.Context, dir string) (*google.Manager, error) {
 	cfg, err := desktopConfig()
 	if err != nil {
 		return nil, err
+	}
+	if g.ClientID != cfg.ClientID || !scopesOK(g.Scopes) {
+		return nil, errNoGrant
 	}
 	h := &http.Client{Timeout: 20 * time.Second}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, h)

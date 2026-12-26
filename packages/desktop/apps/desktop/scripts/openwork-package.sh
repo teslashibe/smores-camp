@@ -35,7 +35,18 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 REPO=$(cd "$ROOT/../.." && pwd)
 APP="$DIST/S'more Camp.app"
 [ -d "$APP" ] || die "no app at $APP (run build-app.sh first)"
-ARCH=$(lipo -archs "$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")" | tr ' ' '-')
+# The output is a stable updater feed. Reject staging or older OAuth-enabled
+# bundles before invoking a signing identity, even if the .app was renamed.
+plist="$APP/Contents/Info.plist"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.makesmores.openwork ] || die "only the production Camp bundle can be released"
+main="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+for item in camp-google-desktop.json openwork-bundled/openwork-google openwork-bundled/openwork-google-review "openwork-bundled/Camp Mail Review.app"; do
+  resource="$APP/Contents/Resources/$item"
+  if [ -e "$resource" ] || [ -L "$resource" ]; then
+    die "Google access is staging-only. Rebuild the production app without $item."
+  fi
+done
+ARCH=$(lipo -archs "$main" | tr ' ' '-')
 BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 [ "$BUILT" = "$VERSION" ] || die "the app says version $BUILT, not $VERSION"
 
@@ -53,7 +64,6 @@ sign() {
 }
 
 # Inside out: every Mach-O file in the bundle first, the app itself last.
-main="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 while IFS= read -r -d '' item; do
   [ "$item" = "$main" ] && continue
   file -b "$item" | grep -q 'Mach-O' || continue

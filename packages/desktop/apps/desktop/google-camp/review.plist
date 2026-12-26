@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.makesmores.openwork.dev.mail-review</string>
+    <key>CFBundleName</key><string>Camp Mail Review</string>
+    <key>CFBundleExecutable</key><string>openwork-google-review</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict>
+</plist>

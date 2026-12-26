@@ -1,7 +1,7 @@
 // Connecting Google for Scout: boards DesktopGoogle, DesktopGoogleWaiting and DesktopGoogleDone.
 //
 // This module owns two things.
-//   camp.state.google  "off", "waiting" or "ready": the state Scout's card on the camp leader's page is
+//   camp.state.google  "unavailable", "off", "waiting" or "ready": the state Scout's card on the camp leader's page is
 //                      drawn from (camp_leader.js draws the card; absent reads as "off"). Only this module
 //                      writes it. Samples use fixed states. Live readiness requires both a Google
 //                      grant and a connected local server in Scout’s workspace.
@@ -30,8 +30,8 @@ const kit = require("./kit");
 // platform words.
 const WORDS = {
     "needs.label": "Guide, connect Google",
-    "needs.title": "{{name}} needs Google",
-    "needs.body": "{{name}} reads your email and calendar and drafts replies for you to send",
+    "needs.title": "Connect Google to {{name}}",
+    "needs.body": "{{name}} can read Gmail, Calendar and Drive, and send email after you approve each message",
     "needs.quiet": "Later",
     "needs.main": "Connect Google",
     "ready.label": "Guide, try {{name}}",
@@ -42,12 +42,17 @@ const WORDS = {
     ask: "What needs me today?",
     connectCommand: "Connect Google for {{name}}",
     alreadyConnected: "Google is connected for {{name}}",
-    noClient: "Google needs a Desktop OAuth client in ~/.google-mcp/oauth-keys.json on this Mac",
-    denied: "To connect Scout, allow read access to Gmail and Calendar",
+    checkCommand: "Check Gmail, Calendar and Drive for {{name}}",
+    testCommand: "Send a test email to myself",
+    sent: "Gmail sent the test message to your connected account",
+    cancelled: "Email cancelled",
+    uncertain: "Delivery unconfirmed. Check Sent in Gmail before trying again.",
+    checkFailed: "Couldn’t check Google access. Reconnect Google and try again.",
+    noClient: "Open Camp Staging with its Google desktop client",
+    denied: "Google access wasn’t granted for all requested features",
     busy: "Finish connecting Google in the other Camp window",
     offline: "Scout needs the local Camp service. Reconnect and try again.",
     failed: "Google didn’t connect. Check your connection and try again.",
-    otherPlatform: "Connecting Google is available on Mac",
     noFill: "Couldn’t put the question in the box, so it’s ready for yours",
 };
 
@@ -115,12 +120,19 @@ function draw() {
 }
 
 function install(camp) {
+    // The matching helper is packaged only in Mac staging. Release builds never
+    // restore a grant, install the command, or start the onboarding guide.
+    const App = camp.ctx.GetService("App");
+    if (App.Platform !== "macos" || App.Channel !== "dev") {
+        camp.state.google = "unavailable";
+        return;
+    }
     const forced = camp.forced && camp.forced.module === "camp_google" ? camp.forced.name : "";
     camp.state.google = SAMPLES[forced] || "off";
     kit.init(camp.ctx);
     env = {
         camp,
-        App: camp.ctx.GetService("App"),
+        App,
         Server: camp.ctx.GetService("Server"),
         Process: camp.ctx.GetService("Process"),
         Popover: camp.ctx.GetService("Popover"),
@@ -203,7 +215,7 @@ function restore() {
 }
 
 function installGoogle(camp) {
-    if (camp.forced || env.App.Platform !== "macos") return;
+    if (camp.forced) return;
     // The welcome cards disappear after the first message. Keep the same
     // connect action available from the command palette and any chat.
     camp.ctx.AddCommand({
@@ -218,6 +230,26 @@ function installGoogle(camp) {
             connect(camp);
         },
     });
+    for (const [name, title, action] of [["google-check", "checkCommand", "check"], ["google-test", "testCommand", "test-email"]]) {
+        camp.ctx.AddCommand({
+            id: name,
+            title: word(title),
+            section: "general",
+            slash: { name, description: word(title) },
+            enabled: () => camp.state.google === "ready" && Boolean(folder()),
+            run() {
+                if (camp.state.google !== "ready" || !folder()) return;
+                task.spawn(async () => {
+                    const result = await env.Process.RunAsync({ program: "openwork-google", args: [action], timeout: 125 });
+                    if (!result.ok) {
+                        const message = result.code === 6 ? "cancelled" : action === "test-email" ? "uncertain" : "checkFailed";
+                        return env.Toast.Info(word(message));
+                    }
+                    env.Toast.Info(action === "check" ? result.stdout.trim() : word("sent"));
+                });
+            },
+        });
+    }
     env.Server.Connected.Connect(() => {
         mounted = null;
         task.defer(restore);
@@ -236,8 +268,7 @@ function installGoogle(camp) {
 }
 
 function connect(camp) {
-    if (camp.forced) return;
-    if (env.App.Platform !== "macos") return env.Toast.Info(word("otherPlatform"));
+    if (camp.forced || camp.state.google === "unavailable") return;
     if (attempt) return;
     const dir = folder();
     if (!dir) return env.Toast.Info(word("offline"));
