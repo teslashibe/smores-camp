@@ -322,7 +322,7 @@ function meetBlock(view, camp, props) {
     // What it shows: the onboarding record (this window's and another's) and Google's state.
     camp.changed.Version();
     env.onboarding.Version();
-    const image = sceneImage();
+    const illustration = env.scene(view, { key: "leader-meet-art", label: say("scene") });
     const height = props.height > 24 ? props.height - 24 : 0;
     const sceneH = sceneHeight(props.width, height);
     return ui.col(Object.assign({ key: "leader-meet", w: "full", scrollY: true, align: "center" }, height ? { h: height } : {}), [
@@ -332,9 +332,7 @@ function meetBlock(view, camp, props) {
             // picture says what it shows; with none, the frame says it.
             sceneH === 0
                 ? null
-                : ui.frame(Object.assign({ key: "leader-meet-scene", direction: "box", w: "full", radius: 16, clip: true, fill: kit.color("cream"), shrink: false }, sceneH === null ? { aspect: 820 / 390 } : { h: sceneH }, image === null ? { role: "img", label: say("scene") } : {}), image === null ? [] : [
-                      ui.image({ key: "leader-meet-art", image, w: "full", h: "full", fit: "cover", radius: 16, role: "img", label: say("scene") }),
-                  ]),
+                : ui.frame(Object.assign({ key: "leader-meet-scene", direction: "box", w: "full", radius: 16, clip: true, fill: kit.color("cream"), shrink: false }, sceneH === null ? { aspect: 820 / 390 } : { h: sceneH }, illustration === null ? { role: "img", label: say("scene") } : {}), illustration === null ? [] : [illustration]),
             ui.col({ key: "leader-meet-head", w: "full", gap: 4, align: "center" }, [
                 kit.text(say("heading"), "welcomeTitle", "text-strong", { role: "heading", textAlign: "center", wrap: true, shrink: true, minW: 0 }),
                 kit.text(say("dek"), "body", "text-muted", { textAlign: "center", wrap: true, shrink: true, minW: 0 }),
@@ -411,60 +409,6 @@ function card(key, member, line, foot) {
 // `.oc-wel-ok`: "Ready" on the green fill, a status that takes no focus.
 function readyPill(key) {
     return kit.button({ key, variant: "success", full: true, icon: "check", text: say("ready"), inert: true, role: "status" });
-}
-
-// The scene's picture, as one state and one step function. camp_leader_art.js loads only when the block first
-// shows. The host lets a picture go when it needs the room, and one it let go reads as failed, so a failed one
-// is made again, three times at most:
-//   { phase: "none", made }       no picture now; `made` pictures were made so far
-//   { phase: "made", id, made }   the picture `id` (ids start at 0), which may still be decoding
-//   { phase: "refused" }          three failed: the frame keeps its cream fill and says what it shows
-let scene = { phase: "none", made: 0 };
-
-function sceneStep(state, event) {
-    if (state.phase === "none" && event.type === "made") {
-        if (event.id !== null) return { phase: "made", id: event.id, made: state.made + 1 };
-        return state.made + 1 >= 3 ? { phase: "refused" } : { phase: "none", made: state.made + 1 };
-    }
-    if (state.phase === "made" && event.type === "failed") return state.made >= 3 ? { phase: "refused" } : { phase: "none", made: state.made };
-    return state;
-}
-
-// The scene's picture id, or null. Read in the render, the picture's state redraws the block as it lands.
-function sceneImage() {
-    if (scene.phase === "made") {
-        const state = env.Images.State(scene.id);
-        if (state && state.status !== "failed") return scene.id;
-        scene = sceneStep(scene, { type: "failed" });
-    }
-    if (scene.phase !== "none") return null;
-    const id = env.Images.FromEncoded(bytesOf(require("./camp_leader_art").SCENE));
-    scene = sceneStep(scene, { type: "made", id: id === undefined || id === null ? null : id });
-    return scene.phase === "made" ? scene.id : null;
-}
-
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-// The bytes of a base64 string, which the host's image decoder takes.
-function bytesOf(text) {
-    const values = new Uint8Array(128);
-    for (let i = 0; i < B64.length; i += 1) values[B64.charCodeAt(i)] = i;
-    let len = text.length;
-    while (len > 0 && text.charCodeAt(len - 1) === 61) len -= 1;
-    const out = new Uint8Array((len * 3) >> 2);
-    let acc = 0;
-    let bits = 0;
-    let at = 0;
-    for (let i = 0; i < len; i += 1) {
-        acc = ((acc << 6) | values[text.charCodeAt(i)]) & 0xffffff;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            out[at] = (acc >> bits) & 0xff;
-            at += 1;
-        }
-    }
-    return out;
 }
 
 // ── The two tips ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -707,7 +651,7 @@ function install(camp) {
         App: ctx.GetService("App"),
         Composer: ctx.GetService("Composer"),
         I18n: ctx.GetService("I18n"),
-        Images: ctx.GetService("Images"),
+        scene: require("./camp_leader_scene").create(ctx),
         Layout: ctx.GetService("Layout"),
         Popover: ctx.GetService("Popover"),
         Server: ctx.GetService("Server"),
