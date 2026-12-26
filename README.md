@@ -4,11 +4,17 @@ Run AI coding sessions on your Mac or Windows PC and pick them up on your phone
 
 **[Download for Mac or Windows](https://makesmores.com/camp/)** · [Release notes](https://github.com/teslashibe/smores-camp/releases) · [Android and iOS](https://github.com/teslashibe/openwork-mobile) · [Build from source](OPENWORK.md)
 
-Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Try for free** to use your own model provider. If you want to pay for models through S’more, you can sign in and use cloud credits.
+Camp is a free, open source desktop app built on [OpenCode](https://github.com/anomalyco/opencode). Choose **Try for free** to start with the included models, connect your own provider or sign in to use S’more cloud credits.
 
-![Camp showing a regression test for a flaky connection beside sessions grouped into folders](docs/openwork/sidebar.webp)
+[![Set up Camp on Mac, choose a model, meet the camp leader and open Scout](docs/openwork/onboarding.webp)](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.2-onboarding.mp4)
 
-*Mac preview 0.0.4 · Screenshots use sample projects and sessions*
+**[Watch the full Mac setup video](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.2-onboarding.mp4)** · 43 seconds · No audio
+
+## Meet your team on Mac
+
+Ask the camp leader to coordinate work, or open Scout or Hoot directly. Choose **Later** to skip Google during setup. You can type `/google` in Scout’s chat whenever you want to grant read-only access to Gmail and Google Calendar.
+
+Type `/smore-x` to review X drafts in the bundled [S’more X Outbox](https://github.com/teslashibe/opencode-smore-x). Sending requires a S’more account with X connected and a pinned session authorized to send.
 
 ## From a bug report to a fix
 
@@ -36,7 +42,9 @@ You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Savi
 
 ## Install on Mac
 
-The [0.0.5-rc.1 preview DMG](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.1-macos-arm64.dmg) and [0.0.3](https://github.com/teslashibe/smores-camp/releases/tag/v0.0.3) run on Apple silicon Macs with macOS 13 or later. Both use Apple Development signatures and lack notarization. Gatekeeper may block them. Check the [preview checksum](https://github.com/teslashibe/smores-camp/releases/tag/v0.0.5-rc.1) before installing. To update, quit the app and drag S’more Camp into Applications. Earlier previews were named S’more OpenWork, so delete that app once the new one is in place. Memory and setup tools require Python 3.
+[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.2-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
+
+Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.2/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
 
 ## Install on Windows
 
@@ -50,7 +58,7 @@ The team at Anomaly and the OpenCode community built the native desktop app, the
 
 ## Build and contribute
 
-See the [build guide](OPENWORK.md) and [MIT license](LICENSE). The memory integration uses parts of [Open-Memex](https://github.com/stoneskin/open-memex) under [Apache 2.0](bundled/openwork-memory/LICENSE). To build an older version, check out its tag first. Send pull requests to `openwork` in this fork.
+See the [build guide](OPENWORK.md) and [MIT license](LICENSE). The memory integration uses parts of [Open-Memex](https://github.com/stoneskin/open-memex) under [Apache 2.0](bundled/openwork-memory/LICENSE). To build an older version, check out its tag first. Send pull requests to `main` in this fork.
 
 We started with [OpenCode v2.6.6](https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c). To try an upstream update, add `https://github.com/anomalyco/opencode.git` as `upstream`, fetch its tags and merge the chosen release on a new branch. Review the desktop changes and run the checks in `OPENWORK.md`.
 
@@ -59,7 +67,7 @@ We started with [OpenCode v2.6.6](https://github.com/anomalyco/opencode/tree/bd1
 
 The public source includes the desktop app and its extensions. It omits internal workflows and provisioning scripts bundled in the original 0.0.3 download.
 
-On the `openwork` branch, sharing requires a private GitHub repository with an initialized `main` branch. Set `SMORE_SESSIONS_REPO=owner/name` in the app’s environment and sign in with the GitHub CLI. To use an existing clean checkout, set `SMORE_SESSIONS_DIR` to its absolute path. Review sessions before sharing them. Automated redaction can miss sensitive information.
+Session sharing requires a private GitHub repository with an initialized `main` branch. Set `SMORE_SESSIONS_REPO=owner/name` in the app’s environment and sign in with the GitHub CLI. To use an existing clean checkout, set `SMORE_SESSIONS_DIR` to its absolute path. Review sessions before sharing them. Automated redaction can miss sensitive information.
 
 </details>
 
