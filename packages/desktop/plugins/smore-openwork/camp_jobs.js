@@ -150,14 +150,17 @@ function install(camp) {
         const scope = roster.scope();
         const ownerSessionId = input.ownerSessionId;
         const request = { scope, memberId: input.memberId, ownerSessionId, brief: input.brief };
-        if (!owner(request) || !input.key || typeof input.brief !== "string" || !input.brief.trim()) return blocked("This teammate is unavailable. Refresh the team and try again.");
+        const member = owner(request);
+        if (!member || !input.key || typeof input.brief !== "string" || !input.brief.trim()) return blocked("This teammate is unavailable. Refresh the team and try again.");
         if (input.automation) {
             const run = input.automation;
             const key = JSON.stringify(["automation", ownerSessionId, run.id, run.trigger, run.trigger === "manual" ? run.run : run.dueAt]);
             const operation = { mode: "automation", automationId: run.id, trigger: run.trigger, run: run.run, dueAt: run.dueAt };
             return admit({ ...request, origin: { kind: "direct", key }, operation });
         }
-        if (/^(hi|hello|hey|good (morning|evening)|thanks?( you)?|thank you|ok(ay)?|who are you|what can you do|how are you)[\s!?.]*$/i.test(input.brief.trim())) return { action: "chat" };
+        if (/^(hi|hello|hey|good (morning|evening)|thanks?( you)?|thank you|ok(ay)?|who are you|who manages engineering|what can you do|how are you)[\s!?.]*$/i.test(input.brief.trim())) return { action: "chat" };
+        const greeting = input.brief.trim().match(/^(?:hi|hello|hey|good morning|good evening),?\s+(.+?)[\s!?.]*$/i);
+        if (greeting && member.name && greeting[1].toLowerCase() === member.name.toLowerCase()) return { action: "chat" };
         const key = JSON.stringify(["direct", ownerSessionId, input.key]);
         return admit({ ...request, origin: { kind: "direct", key } });
     }

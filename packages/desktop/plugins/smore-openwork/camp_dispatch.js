@@ -18,7 +18,11 @@ function install(camp) {
     async function call(method, input) {
         const scope = roster.scope();
         if (input && input.scope && input.scope !== scope || !current(scope)) throw new Error(unavailable);
-        const result = await Server.RpcAsync("camp-dispatch", method, Object.assign({}, input, { scope, rootSessionID: leaders.Get()[scope] || "" }), local);
+        const rootSessionID = leaders.Get()[scope];
+        const directory = rootSessionID && camp.leaderDirectory?.(scope, rootSessionID);
+        if (!directory) throw new Error(unavailable);
+        const result = await Server.RpcAsync("camp-dispatch", method, Object.assign({}, input, { scope, rootSessionID }), { ...local, directory });
+        if (directory !== camp.leaderDirectory(scope, rootSessionID)) throw new Error(unavailable);
         const output = result && result.ok && result.json && result.json.output;
         if (!output || !current(scope)) throw new Error(unavailable);
         if (output.error) throw new Error(output.error);

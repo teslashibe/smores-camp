@@ -72,3 +72,32 @@ test('a change of manager while the confirmation is open cancels the send', asyn
   assert.equal(result.state,'conflict');
   assert.equal(f.posts.length,0);
 });
+
+test('a source reassigned during the last Cloud permission check cannot steer the former owner',async()=>{
+  for(const change of [false,true]){
+    const state=new Map(),posts=[],notices=[];
+    const source={id:'run:task',team:'demo',session:'s1',eng_owner:'em-first',state:'working'};
+    const manager={id:'run:em-first',team:'demo',session:'s2',state:'working'};
+    const jobs=[source,manager];
+    const target={base:'https://fixture.invalid',label:'Test',profile:'demo',id:'test',team:'demo',principal:'synthetic'};
+    const reader={refresh:async()=>{},read:()=>({online:true,document:{jobs}})};
+    let confirmed=false;
+    const services={
+      Store:{Value(key,def){return {Get:()=>state.get(key)||def,Set:v=>state.set(key,v)}}},
+      Secrets:{GetAsync:async()=>'fixture'},
+      Toast:{Info:t=>notices.push(t)},
+      Dialog:{PromptAsync:async()=>'Check the design',ConfirmAsync:async(spec)=>{if(spec.title==='Send direction to the existing engineering manager')confirmed=true;return true}},
+      Process:{RunAsync:async spec=>{
+        if(spec.args.at(-1).startsWith("import hashlib,sys;"))return {ok:true,stdout:crypto.createHash('sha256').update(spec.stdin).digest('hex')};
+        const input=JSON.parse(spec.stdin); if(input.method==='POST') posts.push(input.path);
+        return {ok:true,stdout:JSON.stringify({ok:true,status:200,json:{job:manager.id,id:'receipt',queued_at:'2026-12-26T20:00:00Z'}})};
+      }}
+    };
+    const api=moduleValue.exports.install({ctx:{GetService:k=>services[k],AddCommand(){}}},{current:()=>({target,reader})},{
+      verifySteering:async({refreshed})=>{if(change&&confirmed&&!refreshed)jobs[0]={...source,eng_owner:'em-next'}; return true}
+    });
+    await api.enable();await api.reply(source.id,'owner');
+    assert.ok(confirmed,notices.join(' '));
+    assert.deepEqual(posts,change?[]:['/api/steer/run%3Aem-first']);
+  }
+});

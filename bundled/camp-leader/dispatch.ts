@@ -7,6 +7,16 @@ import { createWorkStore, type Work, type WorkOrigin, type WorkQuery } from "./w
 
 type Registration = { dispose(): Promise<void> }
 type Model = { id: string; providerID: string; variant?: string }
+// Core Session.switchModel and ModelResolver treat only an omitted variant
+// and the explicit "default" sentinel as equivalent. Named efforts stay exact.
+function sameModel(left?: Model, right?: Model) {
+  return (
+    left?.providerID === right?.providerID &&
+    left?.id === right?.id &&
+    (left?.variant ?? "default") === (right?.variant ?? "default")
+  )
+}
+
 export type Rule = { action: string; resource: string; effect: "allow" | "deny" | "ask" }
 interface Session {
   id: string
@@ -54,7 +64,14 @@ export interface DispatchRequest {
   brief: string
   title?: string
   parentWorkId?: string
-  operation?: { mode: string; targetId?: string; routineId?: string; approvalId?: string; taskId?: string; run?: number }
+  operation?: {
+    mode: string
+    targetId?: string
+    routineId?: string
+    approvalId?: string
+    taskId?: string
+    run?: number
+  }
   source?: object
   role?: string
   directory?: string
@@ -237,10 +254,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       const owner = await parent(d.request, execution ? "execute" : "continue")
       if (
         execution &&
-        (native(d.request) ||
-          execution.agent !== owner.agent ||
-          execution.model?.providerID !== owner.model?.providerID ||
-          execution.model?.id !== owner.model?.id)
+        (native(d.request) || execution.agent !== owner.agent || !sameModel(execution.model, owner.model))
       )
         return false
       const child: Session = await ctx.session.get({ sessionID: d.childSessionId })
@@ -248,8 +262,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
         matches(child, d) &&
         child.agent === owner.agent &&
         child.location.directory === (d.request.directory || owner.location.directory) &&
-        child.model?.providerID === owner.model?.providerID &&
-        child.model?.id === owner.model?.id
+        sameModel(child.model, owner.model)
       )
     } catch {
       return false
@@ -367,8 +380,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
         child.agent !== owner.agent ||
         (child.location.directory !== owner.location.directory && child.location.directory !== request.directory) ||
         child.location.workspaceID !== owner.location.workspaceID ||
-        child.model?.id !== owner.model?.id ||
-        child.model?.providerID !== owner.model?.providerID
+        !sameModel(child.model, owner.model)
       )
         throw new Error("The saved child does not match this job. Start a new attempt.")
       if (request.directory && child.location.directory !== request.directory) {
@@ -523,6 +535,20 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       )
       if (change) work = await db.apply(change)
     }
+    // Submission alone proves only admission. The child transcript must contain
+    // the exact inbox message and attempt before Home can show delivery.
+    if (!formsOnly && history.delivered && !work.deliveryMessageId) {
+      work = await db.apply({
+        type: "delivered",
+        workId: id,
+        attemptId,
+        sequence: work.lastSequence + 1,
+        eventId: "delivered-" + d.messageId,
+        at: Date.now(),
+        source: { type: "session.inbox.delivered", sessionId: childSessionId, eventId: d.messageId },
+      })
+      if (!work.startedEventId && !recorded && !history.start) await changed(work)
+    }
     const start = recorded || history.start
     if (!formsOnly && !work.startedEventId && start) await apply(start)
     if (!formsOnly && !work.startedEventId) return work
@@ -626,21 +652,35 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       const work = await selected(ref)
       const { request } = await linkedDelivery(work)
       const { targetId, jobId, executionId } = ref.remote
-      if (request.operation?.mode !== "cloud" || request.operation.targetId !== targetId ||
-          typeof request.task !== "string" || work.state !== "verifying" ||
-          ![targetId, executionId].every((v) => typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,200}$/.test(v)))
+      if (
+        request.operation?.mode !== "cloud" ||
+        request.operation.targetId !== targetId ||
+        typeof request.task !== "string" ||
+        work.state !== "verifying" ||
+        ![targetId, executionId].every((v) => typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,200}$/.test(v))
+      )
         throw new Error("Refresh the original Cloud job")
       const ticket = JSON.parse(request.task)
-      if (ticket.method !== "POST" || ticket.path !== "/api/tickets" || !ticket.json?.root ||
-          jobId !== "run:" + ticket.json.root) throw new Error("This link belongs to another Cloud job")
+      if (
+        ticket.method !== "POST" ||
+        ticket.path !== "/api/tickets" ||
+        !ticket.json?.root ||
+        jobId !== "run:" + ticket.json.root
+      )
+        throw new Error("This link belongs to another Cloud job")
       if (work.remote) {
         if (work.remote.executionId !== executionId || work.remote.jobId !== jobId || work.remote.targetId !== targetId)
           throw new Error("This job already has a different linked execution")
         return work
       }
       const next = await store(ref.scope).apply({
-        type: "remote-linked", workId: work.id, childSessionId: work.childSessionId, attemptId: work.attemptId,
-        sequence: work.lastSequence + 1, eventId: "remote-" + work.attemptId, at: Date.now(),
+        type: "remote-linked",
+        workId: work.id,
+        childSessionId: work.childSessionId,
+        attemptId: work.attemptId,
+        sequence: work.lastSequence + 1,
+        eventId: "remote-" + work.attemptId,
+        at: Date.now(),
         remote: { targetId, jobId, executionId },
       })
       await changed(next)

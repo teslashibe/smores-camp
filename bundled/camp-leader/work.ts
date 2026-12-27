@@ -26,6 +26,7 @@ export interface Work extends WorkInput {
   attempt: number
   createdAt: number
   updatedAt: number
+  deliveryMessageId?: string
   startedAt?: number
   startedEventId?: string
   lastSequence: number
