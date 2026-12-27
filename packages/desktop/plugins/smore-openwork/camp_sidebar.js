@@ -12,7 +12,7 @@
 // What it leans on in other modules, each behind a check so this one draws while it is missing:
 //   camp_leader.js openLeader(camp)            opens the camp leader; without it the page "leader" opens
 //   camp_home.js needsYou(camp)                Home's count; without it no count shows
-//   camp_home.js memberState(camp, memberId)   "needs", "working" or "idle"; without it a member's role shows
+//   camp_home.js memberState(camp, memberId)   "needs", "working" or "idle"; without it only the session is checked
 //   the plugin command `camp-team`             what the + button runs
 // The team is read from the saved `camp` value through camp_team.js `normalize`, and `teamOf` below
 // then keeps what a row can draw. A press on a member asks the server about a session the app does
@@ -34,8 +34,6 @@ const WORDS = {
     add: "Add a team member",
     needs: "Needs you",
     working: "Working",
-    "jobs.one": "{{n}} job",
-    "jobs.other": "{{n}} jobs",
     "member.label": "{{name}}, {{state}}",
     "member.noChat": "{{name}} has no chat yet",
     "member.noOpen": "Couldn’t open {{name}}’s chat",
@@ -61,17 +59,13 @@ const LEADER_FACE = "deer";
 const MEMBERS_SHOWN = 6;
 const MEMBERS_HEIGHT = 214;
 
-// What each forced screen's board draws in this block, keyed by the screen's name. `on` is the row
-// that reads as open ("leader", "home", a member's id or ""), `count` Home's count, and each member
-// row is [member, state, what an idle row reads: "role" or "jobs"]. A state is what camp_home.js
-// memberState answers. The boards differ in what an idle member reads: the first-open, tour, Google
-// and add-a-member boards read the role, the camp leader's board the job count.
+// Forced screens use the same quiet idle rows and activity marks as live sessions.
 const SCOUT = { id: "scout", name: "Scout", face: "fox", role: "Assistant", jobs: 2, when: "every weekday at 7:30 am" };
 const HOOT = { id: "hoot", name: "Hoot", face: "owl", role: "Planner", jobs: 1, when: "" };
 const JUNIPER = { id: "own-1", name: "Juniper", face: "bird", role: "Weekly update", jobs: 1, when: "" };
 
-const NEW_TEAM = [[SCOUT, "idle", "role"], [HOOT, "idle", "role"]];
-const BUSY_TEAM = [[SCOUT, "needs", "jobs"], [HOOT, "working", "jobs"]];
+const NEW_TEAM = [[SCOUT, "idle"], [HOOT, "idle"]];
+const BUSY_TEAM = [[SCOUT, "needs"], [HOOT, "working"]];
 const FIRST_OPEN = { on: "leader", count: 0, members: NEW_TEAM };
 const ADDING = { on: "", count: 0, members: NEW_TEAM };
 const AT_HOME = { on: "home", count: 2, members: BUSY_TEAM };
@@ -85,19 +79,18 @@ const SAMPLES = {
     google: FIRST_OPEN,
     "google-waiting": FIRST_OPEN,
     "google-done": FIRST_OPEN,
-    "leader-ask-no-account": { on: "leader", count: 0, members: [[SCOUT, "working", "role"], [HOOT, "idle", "role"]] },
-    "leader-answer-no-account": { on: "leader", count: 1, members: [[SCOUT, "needs", "role"], [HOOT, "idle", "role"]] },
+    "leader-ask-no-account": { on: "leader", count: 0, members: [[SCOUT, "working"], [HOOT, "idle"]] },
+    "leader-answer-no-account": { on: "leader", count: 1, members: [[SCOUT, "needs"], [HOOT, "idle"]] },
     "camp-team": ADDING,
     "camp-own": ADDING,
     "camp-jobs": ADDING,
     "camp-tools": ADDING,
-    "member-added": { on: JUNIPER.id, count: 0, members: [[SCOUT, "idle", "role"], [HOOT, "idle", "role"], [JUNIPER, "idle", "role"]] },
+    "member-added": { on: JUNIPER.id, count: 0, members: [[SCOUT, "idle"], [HOOT, "idle"], [JUNIPER, "idle"]] },
     home: AT_HOME,
     "home-list": AT_HOME,
-    leader: { on: "leader", count: 0, members: [[SCOUT, "idle", "jobs"], [HOOT, "idle", "jobs"]] },
+    leader: { on: "leader", count: 0, members: [[SCOUT, "idle"], [HOOT, "idle"]] },
     "leader-passing": LEADER_BUSY,
     "leader-file": LEADER_BUSY,
-    // Scout's own page is open, so its row reads its jobs and not what waits there.
     "member-scout": { on: SCOUT.id, count: 2, members: BUSY_TEAM },
 };
 
@@ -265,7 +258,7 @@ function addMember(camp) {
     if (camp.team && typeof camp.team.open === "function") camp.team.open("team");
 }
 
-// What the block shows on a live run: { on, count, members: [{ member, state, idle }] }.
+// What the block shows on a live run: { on, count, members: [{ member, state, when }] }.
 function liveState(camp) {
     const route = env.App.Route() || {};
     const page = camp.pages.currentPage();
@@ -278,10 +271,11 @@ function liveState(camp) {
     return {
         on,
         count: Number(ask(campHome, "needsYou", 0, [camp])) || 0,
+        leaderBusy: Boolean(leaderSession && env.Sessions.Get(leaderSession)?.busy),
         members: members.map((member) => {
-            // Until camp_home.js says what a member is doing, the row reads the member's role.
-            const state = ask(campHome, "memberState", "", [camp, member.id]);
-            return { member, state, idle: state ? "jobs" : "role", jobs: jobsOn(member).length, when: whenOf(member) };
+            const state = ask(campHome, "memberState", "idle", [camp, member.id]);
+            const busy = state === "idle" && member.sessionId && env.Sessions.Get(member.sessionId)?.busy;
+            return { member, state: busy ? "working" : state, when: whenOf(member) };
         }),
     };
 }
@@ -293,7 +287,7 @@ function forcedState(camp, row) {
     return {
         on: page === "leader" || page === "home" ? page : sample.on,
         count: sample.count,
-        members: sample.members.map((entry) => ({ member: entry[0], state: entry[1], idle: entry[2], jobs: entry[0].jobs, when: entry[0].when })),
+        members: sample.members.map((entry) => ({ member: entry[0], state: entry[1], when: entry[0].when })),
     };
 }
 
@@ -304,26 +298,27 @@ function whenOf(member) {
     return label ? label.charAt(0).toLowerCase() + label.slice(1) : "";
 }
 
-// One member's row (`.oc-srow`): face, name, then the state words (`.m`, 12/20 in the faint ink)
-// and, 10 after them, the dot of something waiting or the spinner of work under way. While the
-// member's own page is open the row reads its jobs: what waits is already on screen.
+// Let the native renderer animate the Camp flame. No timer or redraw loop
+// is needed, and removing the mark stops the animation with the work.
+function activity(view, state) {
+    if (state === "needs") return kit.icon("alert-circle", 16, "status-warning", { shrink: false });
+    if (state !== "working") return null;
+    const box = { w: 20, h: 20, align: "center", justify: "center", shrink: false };
+    if (!view.reducedMotion) box.loop = "blink:1.45:0.54";
+    return ui.frame(box, [kit.flame(12, 16)]);
+}
+
 function memberRow(view, camp, entry, on, forced) {
     const member = entry.member;
-    const here = on === member.id;
-    const working = entry.state === "working";
-    const needs = entry.state === "needs" && !here;
-    const role = member.role || "";
-    const meta = working ? word("working") : needs ? word("needs") : entry.idle === "jobs" && entry.jobs > 0 ? counted("jobs", entry.jobs) : role;
-    const mark = working ? kit.spinner({ spin: !view.reducedMotion }) : needs ? kit.dot("flame") : null;
+    const status = entry.state === "working" || entry.state === "needs" ? word(entry.state) : "";
     return kit.navRow({
         key: `side-member-${member.id}`,
         text: member.name,
-        label: meta ? word("member.label", { name: member.name, state: meta }) : member.name,
-        help: [role, entry.when].filter(Boolean).join(", ") || undefined,
+        label: status ? word("member.label", { name: member.name, state: status }) : member.name,
+        help: [status, entry.when].filter(Boolean).join(", ") || undefined,
         lead: kit.face({ name: member.face, size: 20 }),
-        on: here,
-        // The name gives way first, down to the kit's 40; below that the state's words shorten too.
-        trail: meta || mark ? ui.row({ gap: 10, align: "center", shrink: true, minW: 0 }, [meta ? kit.text(meta, here ? "metaMedium" : "meta", "text-faint", { truncate: true, maxW: 128 }) : null, mark]) : undefined,
+        on: on === member.id,
+        trail: activity(view, entry.state),
         onPress: view.Handler(() => task.spawn(() => openMember(member))),
         onContextMenu: forced ? undefined : view.Handler(() => task.spawn(() => memberSettings(camp, member))),
     });
@@ -348,6 +343,8 @@ function draw(view, screen, camp) {
         kit.navRow({
             key: "side-leader",
             text: word("leader"),
+            label: state.leaderBusy ? word("member.label", { name: word("leader"), state: word("working") }) : word("leader"),
+            trail: state.leaderBusy ? activity(view, "working") : null,
             lead: kit.face({ name: LEADER_FACE, size: 20 }),
             on: state.on === "leader",
             onPress: view.Handler(() => openLeader(camp)),

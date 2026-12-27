@@ -56,6 +56,50 @@ function preview(content) {
     return (space > 180 ? cut.slice(0, space) : cut) + "…";
 }
 
+// Work state controls navigation. Headings only affect the presentation of
+// evidence. No link, command or permission is ever taken from a reply.
+function outcome(work) {
+    const [status, content, result] = report(work);
+    const raw = String(content || "").trim();
+    const heading = result && raw.match(/^#{1,6}[ \t]+([^\n]+)\n/);
+    const subject = heading ? heading[1].replace(/^(?:investigation|report|finding)\s*:\s*/i, "") : "";
+    const first = (subject || work.title || "").split(/\n|[.!?]\s|\s[—–]\s/)[0].replace(/\*\*|`/g, "").trim().replace(/[.:]+$/, "");
+    let title = first.charAt(0).toUpperCase() + first.slice(1);
+    if (title.length > 84) title = title.slice(0, 80).replace(/\s+\S*$/, "") + "…";
+    let summary = preview(raw);
+    const cause = result && /^Likely cause:\s+/i.test(summary);
+    const note = result && /^Blocked:\s+/i.test(summary);
+    const file = result && work.result.kind === "file";
+    const label = note ? "Blocked" : cause ? "Likely cause" : file ? "File ready" : result ? "Reply" : status;
+    const tone = note || ["needs-user", "failed", "interrupted"].includes(work.state) ? "warn"
+        : file ? "success" : result && !cause ? "neutral" : "wait";
+    if (cause || note) summary = summary.replace(/^(?:Blocked|Likely cause):\s+/i, "");
+    // Only a known, local settings path can offer native navigation.
+    const sidebar = result && /\bSettings\s*(?:→|>)\s*General\s*(?:→|>)\s*Sessions in the sidebar\b/i.test(raw);
+    const decision = work.state === "needs-user";
+    const action = decision ? (work.question?.kind === "permission" ? "Review request" : "Answer question")
+        : work.state === "failed" ? "View error" : file ? "Open file" : note ? "View blocker"
+        : result ? (heading ? "Read report" : "View reply") : "View task";
+    if (!title || title === summary) title = "";
+    return { title, label, tone, summary, sidebar, action, result };
+}
+
+function sidebarSetting(view, layout, id, current) {
+    const visible = layout.SessionsSidebar() === true;
+    const compact = layout.Narrow();
+    const info = ui.row({ align: "center", gap: 10, minW: 0, grow: 1 }, [
+        kit.icon("sidebar", 16, "text-muted", { shrink: false }),
+        ui.col({ grow: 1, minW: 0 }, [
+            kit.text(visible ? "Sessions are visible on this Mac" : "Sessions are hidden on this Mac", "bodyMedium", "text-strong", { wrap: true }),
+            kit.text(visible ? "Turn off Sessions in the sidebar to hide them without losing chats" : "Your chats are still saved, no action needed", "meta", "text-muted", { wrap: true }),
+        ]),
+    ]);
+    return ui.frame({ direction: compact ? "col" : "row", align: compact ? "start" : "center", w: "full", minW: 0, gap: 10, px: 12, py: 10, radius: 8, fill: kit.color("tint") }, [
+        info, kit.button({ key: id + "-settings", text: "Review settings", variant: "outline", size: "sm",
+            onPress: view.Handler(() => { if (current()) layout.OpenSettings("general"); }) }),
+    ]);
+}
+
 function install(camp) {
     const ctx = camp.ctx;
     const Server = ctx.GetService("Server");
@@ -127,24 +171,52 @@ function install(camp) {
         if (!rows.length) return null;
         kit.begin(view);
         return ui.col({ gap: 8, w: "full" }, rows.map(({ member, work }) => {
-            const [label, content, result] = report(work);
-            const summary = preview(content);
+            const info = outcome(work);
             const { id, attemptId, childSessionId, lastSequence } = work;
-            const open = view.Handler(() => {
+            function current() {
                 const live = root();
-                if (!live || live.scope !== bound.scope || live.id !== bound.id) return;
+                if (state.phase !== "ready" || !live || live.scope !== bound.scope || live.id !== bound.id) return false;
                 const row = assignments(live).find((a) => a.work.id === id);
-                if (row && row.work.attemptId === attemptId && row.work.childSessionId === childSessionId &&
-                    row.work.lastSequence === lastSequence) task.spawn(() => camp.work.open(id, result));
+                return Boolean(row && state.byMessage.get(row.message) === props.messageId &&
+                    row.work.attemptId === attemptId && row.work.childSessionId === childSessionId &&
+                    row.work.lastSequence === lastSequence && row.work.result?.messageId === work.result?.messageId);
+            }
+            const open = view.Handler(() => {
+                if (current()) task.spawn(() => camp.work.open(id, info.result));
             });
-            return kit.card({ kind: "saved", key: work.id }, [
-                ui.row({ gap: 8, align: "center", justify: "between", w: "full" }, [
-                    kit.text("Latest from " + member.name + " · " + label, "bodyMedium", "text-strong", { shrink: true, truncate: true }),
-                    work.childSessionId ? kit.button({ text: result ? "Open result" : "Open task", variant: "ghost", onPress: open }) : null,
+            const follow = view.Handler(() => {
+                const composer = ctx.GetService("Composer");
+                if (!current() || ctx.GetService("Sessions").Routed()?.id !== bound.id || !composer.Quotable()) return;
+                // A native, removable quote preserves any draft and never submits it.
+                composer.AttachQuote({
+                    label: member.name + " · " + info.label,
+                    source: "Camp task " + id,
+                    text: [info.title, info.summary].filter(Boolean).join(" — "),
+                    messageId: props.messageId,
+                    focus: true,
+                });
+            });
+            const layout = ctx.GetService("Layout");
+            const narrow = layout.Narrow();
+            const ask = info.result && (info.title || info.summary);
+            return kit.card({ kind: "team", key: id, w: "full", minW: 0, pad: 16, gap: 12 }, [
+                ui.row({ gap: 8, align: "center", w: "full", minW: 0 }, [
+                    kit.face({ name: member.face, size: 28 }),
+                    kit.text(member.name, "bodyMedium", "text-strong", { grow: 1, minW: 0, truncate: true }),
+                    kit.badge(info.label, info.tone),
                 ]),
-                kit.text(summary, "body", "text-muted", { wrap: true }),
+                ui.col({ w: "full", minW: 0, gap: 4 }, [
+                    info.title ? kit.text(info.title, "aboutTitle", "text-strong", { role: "heading", wrap: true, maxLines: 2 }) : null,
+                    kit.text(info.summary, "body", "text-muted", { wrap: true }),
+                ]),
+                info.sidebar ? sidebarSetting(view, layout, id, current) : null,
+                ui.frame({ direction: narrow ? "col" : "row", gap: 8, minW: 0, w: "full" }, [
+                    ask ? kit.button({ key: id + "-follow", text: "Follow up", icon: "prompt", variant: "primary", full: narrow, onPress: follow }) : null,
+                    childSessionId ? kit.button({ key: id + "-open", text: info.action, iconRight: "arrow-up-right",
+                        variant: ask ? "outline" : "primary", full: narrow, onPress: open }) : null,
+                ]),
             ]);
         }));
     } });
 }
-module.exports = { install, anchors, assignment, report, preview };
+module.exports = { install, anchors, assignment, report, preview, outcome };
