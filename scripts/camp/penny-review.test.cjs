@@ -69,3 +69,9 @@ test('changing category after manual review requires fresh evidence for the new 
  let review=selectedReview();const id=review.rows[0].id;review=model.edit(review,id,{type:'manual'});review=model.edit(review,id,{type:'category',id:'travel'});
  const data=sourceData('business-a','realm-a','sync-2');data.input.records.push({...data.input.records[0],id:'expense-1',connection:'qbo',account:'books',kind:'expense',references:[{namespace:'connection:bank',id:'charge-0'}]});data.posted=[{company:'realm-a',period:'2026-12',source:{connection:'bank',account:'card',id:'charge-0'},id:'expense-1',version:'v1',status:'posted',amount_minor:-1000,currency:'USD',date:'2026-12-27',payee:'Alpha Shop',category:'office'}];assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'unresolved');data.posted[0].category='travel';assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'verified_existing');
 });
+test('ledger-first evidence preserves the purchase identity and unresolved manual decision',()=>{
+ let previous=selectedReview();const id=previous.rows[0].id;previous=model.edit(previous,id,{type:'manual'});
+ const data=sourceData('business-a','realm-a','sync-2');data.input.records.push({...data.input.records[0],id:'expense-1',connection:'qbo',account:'books',kind:'expense',references:[{namespace:'connection:bank',id:'charge-0'}]});
+ const next=snapshot(data);next.prepared.evidence.records.reverse();const refreshed=model.create(next,previous);const row=refreshed.rows.find((r)=>r.id===id);
+ assert.ok(row);assert.equal(row.source.kind,'charge');assert.equal(row.manual.state,'unresolved');assert.equal(row.selected,false);assert.equal(model.freeze(refreshed,'preview',1).lines.some((line)=>line.rowId===id),false);
+});

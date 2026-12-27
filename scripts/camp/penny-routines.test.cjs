@@ -130,3 +130,25 @@ test('real Camp jobs rejects a sibling child paired with another business origin
     const f=await fixture({realJobs:true});f.books.businesses.push({...plain(f.b),id:'business-b'});f.camp.pennyBooks.changed.Fire();await f.flush();await f.camp.routines.reconcile();
     const refs=[...f.runtime.work.values()];assert.equal(refs.length,2);await assert.rejects(()=>f.camp.jobs.execute(refs[0].request,refs[1]),/access changed/);assert.equal(f.count(),0);assert.equal(f.runtime.notes.size,0);
 });
+test('ledger-first evidence preserves one missing-receipt question across refresh and restart', async () => {
+    const f=await fixture();f.setMatching((bound,ledger)=>matchedSnapshot(bound,ledger));await f.execute();const original=f.runtime.posts[0].metadata.pennyIssue;
+    f.setTime(f.time()+86400000);await f.camp.routines.reconcile();f.setMatching((bound,ledger)=>{const match=matchedSnapshot(bound,ledger,true,false,false);match.evidence.records.reverse();return match;});await f.execute();
+    assert.equal(f.runtime.posts.length,1);assert.equal(Object.values(f.api.state('business-a').items).filter((item)=>!item.cleared).length,1);assert.equal(f.api.state('business-a').items[original].form.confirmed,true);
+    const restart=await fixture({storage:f.storage,runtime:f.runtime});restart.setMatching((bound,ledger)=>{const match=matchedSnapshot(bound,ledger,true,false,false);match.evidence.records.reverse();return match;});await restart.execute();assert.equal(f.runtime.posts.length,1);
+});
+test('a resolved receipt closes its earlier exception even when global coverage is incomplete', async () => {
+    const f=await fixture();f.camp.pennyReceipts.collect=async()=>({business:f.b.id,receipts:[{id:'a'.repeat(64),fields:{exception:'missing_fields'}}],next_offset:0,coverage:'bounded_initial_batch',exceptions:[]});await f.execute();
+    const key='receipt:'+'a'.repeat(64);assert.equal(f.api.state(f.b.id).items[key].cleared,false);
+    f.setTime(f.time()+86400000);await f.camp.routines.reconcile();f.setMatching((bound,ledger)=>matchedSnapshot(bound,ledger,true));await f.execute();
+    assert.equal(f.api.state(f.b.id).items[key].cleared,true);assert.equal(f.runtime.deletes.length,1);
+});
+test('source failures preserve the last successful read, and recovery clears stale state', async () => {
+    const f=await fixture();await f.execute();const success=f.api.state(f.b.id).output.lastSuccessfulRead;
+    f.setTime(f.time()+86400000);await f.camp.routines.reconcile();f.camp.pennyReceipts.collect=async()=>({business:f.b.id,receipts:[],next_offset:0,coverage:'bounded_initial_batch',exceptions:['google_source_unavailable']});
+    const failed=await f.execute();assert.equal(failed.lastSuccessfulRead,success);assert.equal(f.api.state(f.b.id).stale,true);assert.ok(f.api.state(f.b.id).retryAt>f.time());
+    f.setTime(f.api.state(f.b.id).retryAt+1);f.camp.pennyReceipts.collect=async()=>({business:f.b.id,receipts:[],next_offset:0,coverage:'bounded_initial_batch',exceptions:[]});await f.execute();assert.equal(f.api.state(f.b.id).stale,false);assert.equal(f.api.state(f.b.id).failures,0);assert.equal(f.api.state(f.b.id).retryAt,0);assert.equal(f.api.state(f.b.id).output.lastSuccessfulRead,f.time());
+});
+test('first-month native report visibly includes bounded prior-month summary', async () => {
+    const f=await fixture();f.setTime(new Date(2027,0,1,9,30).getTime());await f.camp.routines.reconcile();await f.execute();
+    const note=[...f.runtime.notes.values()].at(-1).payload.text;assert.ok(note.includes('Prior month 2026-12: 0 receipt candidates, coverage incomplete'));
+});
