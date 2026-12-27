@@ -290,6 +290,34 @@ function nextRun(cron, now) {
     return null;
 }
 
+// Most recent scheduled local minute, coalescing missed slots after sleep.
+// Keys omit offsets: a repeated DST hour or a clock rollback cannot run twice.
+function latestRun(cron, now) {
+    if (!cron || !cronLabel(cron)) return null;
+    const f = cron.split(" ");
+    const mins = cronField(f[0], 0, 59) || Array.from({ length: 60 }, (_, i) => i);
+    const hours = cronField(f[1], 0, 23) || Array.from({ length: 24 }, (_, i) => i);
+    const days = cronField(f[2], 1, 31);
+    const weekdays = cronField(f[4], 0, 6);
+    const today = new Date(now);
+    for (let offset = 0; offset < 62; offset += 1) {
+        const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset, 12);
+        if (days && days.indexOf(day.getDate()) < 0) continue;
+        if (weekdays && weekdays.indexOf(day.getDay()) < 0) continue;
+        let latest = null;
+        for (const hour of hours) for (const minute of mins) {
+            const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute);
+            if (at.getHours() !== hour || at.getMinutes() !== minute || at.getTime() > now) continue;
+            if (!latest || at.getTime() > latest.at) {
+                const pad = (n) => String(n).padStart(2, "0");
+                latest = { at: at.getTime(), key: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(hour)}:${pad(minute)}` };
+            }
+        }
+        if (latest) return latest;
+    }
+    return null;
+}
+
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -317,5 +345,6 @@ module.exports = {
     withoutWhen,
     wordsFor,
     nextRun,
+    latestRun,
     whenLabel,
 };
