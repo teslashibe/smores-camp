@@ -2,7 +2,7 @@
 function days(a, b) { return Math.abs(Date.parse(a) - Date.parse(b)) / 86400000; }
 function stable(a, b) { return a.references.some((ref) => b.references.includes(ref)); }
 function samePurchase(a, b) { return a.currency === b.currency && a.amount === b.amount && days(a.date, b.date) <= 3 && a.merchantKey !== "unknown" && a.merchantKey !== "" && a.merchantKey === b.merchantKey; }
-function receiptCandidate(r, receipt) { return !receipt.exception && r.amount < 0 && receipt.amount === -r.amount && receipt.currency === r.currency && days(receipt.date, r.date) <= 3 && receipt.merchantKey === r.merchantKey && r.merchantKey !== "unknown"; }
+function receiptCandidate(r, receipt) { return !receipt.exception && r.amount < 0 && receipt.amount === -r.amount && receipt.currency === r.currency && days(receipt.date, r.date) <= 3 && receipt.merchantKey === r.merchantKey && r.merchantKey !== "unknown" && r.merchantKey !== ""; }
 function match(data) {
     const reasons = [];
     if (!data.mappingConfirmed) reasons.push("company_mapping_unconfirmed");
@@ -14,11 +14,19 @@ function match(data) {
         if (!coverage || coverage.status !== "complete") reasons.push("source_coverage_incomplete");
         if (!coverage || coverage.pending !== "complete") reasons.push("source_pending_unknown");
     }
+    // A failed selected source may be absent from the returned account list.
+    // Its explicit coverage evidence still fences the whole reviewed period.
+    for (const feed of data.coverage.sources) {
+        if (feed.status !== "complete") reasons.push("source_coverage_incomplete");
+        if (feed.pending !== "complete") reasons.push("source_pending_unknown");
+        if (!data.accounts.some((a) => a.active && a.role !== "ledger" && a.connection === feed.connection && a.id === feed.account)) reasons.push("source_account_missing");
+    }
     if (!data.accounts.some((a) => a.active && a.role === "ledger")) reasons.push("active_ledger_account_missing");
     if (data.records.some((r) => !r.active || r.versionConflict || r.status === "unknown" || r.kind === "unknown")) reasons.push("invalid_or_conflicting_source_records");
     const complete = reasons.length === 0;
     const records = data.records;
-    const expenses = records.filter((r) => r.kind === "expense" && r.status === "posted" && r.amount < 0);
+    const allExpenses = records.filter((r) => r.kind === "expense" && r.amount < 0);
+    const expenses = allExpenses.filter((r) => r.status === "posted");
     const charges = records.filter((r) => r.kind === "charge" && r.amount < 0);
     const proposals = [];
     const used = new Set();
@@ -32,6 +40,14 @@ function match(data) {
         return [charge.key, direct.length ? direct : eligible.filter((expense) => samePurchase(charge, expense) && owners.get(expense.key).length === 0)];
     }));
     const ledgerCandidates = (charge) => candidates.get(charge.key);
+    // A charge plus its unique posted ledger match is one purchase. Other
+    // ledger rows remain separate receipt claimants, including pending rows.
+    const purchase = new Map();
+    for (const expense of eligible) {
+        const linked = charges.filter((charge) => valid(charge) && !charge.personal && !expense.personal && ledgerCandidates(charge).length === 1 && ledgerCandidates(charge)[0].key === expense.key && expense.currency === charge.currency && expense.amount === charge.amount && days(expense.date, charge.date) <= 3);
+        if (linked.length === 1) purchase.set(expense.key, linked[0].key);
+    }
+    const uniqueReceipt = (receipt) => new Set(records.filter((row) => valid(row) && ["charge", "expense"].includes(row.kind) && receiptCandidate(row, receipt)).map((row) => purchase.get(row.key) || row.key)).size === 1;
     const receiptCandidates = (row) => data.receipts.filter((r) => receiptCandidate(row, r));
     for (const row of charges) {
         if (used.has(row.key)) continue;
@@ -39,7 +55,7 @@ function match(data) {
         if (!valid(row)) { proposals.push(base(row, row.versionConflict ? "ambiguous" : "insufficient_coverage", [row.versionConflict ? "conflicting_source_versions" : "inactive_unknown_or_outside_period"])); continue; }
         const ledger = ledgerCandidates(row);
         const receipts = receiptCandidates(row);
-        const receipt = receipts.length === 1 && charges.filter((r) => valid(r) && receiptCandidate(r, receipts[0])).length === 1 ? receipts[0] : null;
+        const receipt = receipts.length === 1 && uniqueReceipt(receipts[0]) ? receipts[0] : null;
         const reversed = ledger.length === 1 ? charges.filter((r) => valid(r) && ledgerCandidates(r).some((e) => e.key === ledger[0].key)) : [];
         if (ledger.length > 1 || ledger.length === 1 && reversed.length !== 1 || ledger.length === 0 && (receipts.length > 1 || receipts.length === 1 && !receipt)) {
             proposals.push(base(row, "ambiguous", ["multiple_plausible_purchases"], { candidates: ledger.map((r) => r.key), receipts: receipts.map((r) => r.id) })); continue;
@@ -53,9 +69,10 @@ function match(data) {
             if (receipt && !receipt.personal) usedReceipts.add(receipt.id);
             proposals.push(base(row, stable(row, expense) ? "matched" : "suggested", [stable(row, expense) ? "stable_posted_reference" : "existing_posted_purchase_candidate", ...(receipts.length && !receipt ? ["receipt_selection_ambiguous"] : []), ...(!receipts.length ? [data.coverage.receiptsComplete ? "missing_receipt" : "receipt_coverage_incomplete"] : [])], { records: [row.key, expense.key], receipts: receipt && !receipt.personal ? [receipt.id] : [], existingExpense: expense.key })); continue;
         }
+        if (!row.merchantKey || row.merchantKey === "unknown") { proposals.push(base(row, "ambiguous", ["merchant_evidence_unusable"])); continue; }
         // A possible split, FX purchase or conflicting stable reference must not
         // become a fresh expense simply because exact matching found nothing.
-        const related = expenses.filter((e) => stable(row, e) || days(e.date, row.date) <= 3 && e.merchantKey === row.merchantKey);
+        const related = allExpenses.filter((e) => stable(row, e) || days(e.date, row.date) <= 3 && e.merchantKey === row.merchantKey);
         const partialReceipts = data.receipts.filter((r) => !r.exception && days(r.date, row.date) <= 3 && r.merchantKey === row.merchantKey && (r.currency !== row.currency || r.amount !== -row.amount));
         const shared = charges.filter((r) => r !== row && valid(r) && days(r.date, row.date) <= 3 && r.merchantKey === row.merchantKey && r.amount === row.amount && r.currency === row.currency);
         if (related.length || partialReceipts.length || shared.length) { proposals.push(base(row, "ambiguous", ["split_currency_or_unresolved_purchase"], { candidates: related.map((r) => r.key) })); continue; }
@@ -79,7 +96,7 @@ function match(data) {
         if (row.kind === "refund") { proposals.push(base(row, "suggested", ["refund_retains_separate_identity", "human_review_required"])); continue; }
         if (row.kind === "expense" && row.status === "posted" && row.amount < 0) {
             const receipts = receiptCandidates(row).filter((r) => !usedReceipts.has(r.id) && !r.personal);
-            const unique = receipts.length === 1 && records.filter((r) => valid(r) && ["charge", "expense"].includes(r.kind) && receiptCandidate(r, receipts[0])).length === 1;
+            const unique = receipts.length === 1 && uniqueReceipt(receipts[0]);
             if (unique) usedReceipts.add(receipts[0].id);
             const state = unique ? "matched" : receipts.length ? "ambiguous" : data.coverage.receiptsComplete ? "missing_receipt" : "insufficient_coverage";
             proposals.push(base(row, state, ["existing_posted_expense", ...(unique ? [] : [receipts.length ? "receipt_selection_ambiguous" : data.coverage.receiptsComplete ? "missing_receipt" : "receipt_coverage_incomplete"])], { existingExpense: row.key, receipts: unique ? [receipts[0].id] : [] })); continue;

@@ -16,14 +16,28 @@ function install(camp,options){
     }
     function store(id,value){saved.Set({...saved.Get(),[id]:copy(value)});return value;}
     async function status(record,grant){
+        store(record.preview.id,{...saved.Get()[record.preview.id],statusUnconfirmed:true});
         const adapter=bridge();const response=await Promise.resolve().then(()=>adapter.getReview({clientReference:record.clientReference,reviewId:record.reviewId||null,permissionId:grant.id})).catch(()=>null);
         const fresh=await authority(record.preview.binding);if(!fresh||fresh.id!==grant.id||fresh.version!==grant.version)return null;
         if(response?.state==="not_found")return {missing:true};
         if(response?.clientReference!==record.clientReference || record.reviewId&&response.id!==record.reviewId)return null;
         const verified=results.verify(record.preview,response);if(!verified)return null;
-        store(record.preview.id,{...record,reviewId:response.id,result:verified});return verified;
+        store(record.preview.id,{...record,reviewId:response.id,result:verified,statusUnconfirmed:false});return verified;
     }
-    function conflict(preview){return Object.values(saved.Get()).find((item)=>item.preview.id!==preview.id&&item.creationStarted&&["scope","business","company","period","member"].every((key)=>item.preview.binding[key]===preview.binding[key])&&(!item.result||item.result.rows.some((row)=>["verified","unknown","awaiting_approval"].includes(row.state)))&&item.preview.lines.some((old)=>preview.lines.some((line)=>["connection","account","id"].every((key)=>old.source[key]===line.source[key]))));}
+    function sameSource(a,b){return ["connection","account","id"].every((key)=>a.source[key]===b.source[key]);}
+    function overlaps(item,preview){return item.preview.id!==preview.id&&item.creationStarted&&["scope","business","company","period","member"].every((key)=>item.preview.binding[key]===preview.binding[key])&&item.preview.lines.some((old)=>preview.lines.some((line)=>sameSource(old,line)));}
+    function conflict(preview){return Object.values(saved.Get()).find((item)=>overlaps(item,preview)&&item.preview.lines.some((old)=>{
+        if(!preview.lines.some((line)=>sameSource(old,line)))return false;
+        const result=item.result?.rows.find((row)=>row.rowId===old.rowId);
+        return item.statusUnconfirmed||!result||!["not_selected","refused","changed"].includes(result.state);
+    }));}
+    async function refreshConflicts(preview){
+        for(const item of Object.values(saved.Get()).filter((item)=>overlaps(item,preview))){
+            store(item.preview.id,{...saved.Get()[item.preview.id],statusUnconfirmed:true});
+            const grant=await authority(item.preview.binding);if(!grant)continue;
+            await status(item,grant);
+        }
+    }
     async function manual(){Toast.Info("First-party confirmation is unavailable, no posting was requested");await camp.pennyEvidence.manual();}
     async function open(previewId){
         if(typeof previewId!=="string"||!previewId||pending.has(previewId))return null;
@@ -31,7 +45,7 @@ function install(camp,options){
         try{
             let record=saved.Get()[previewId];const preview=record?.preview||await camp.pennyReview.currentPreview(previewId);
             if(!preview||!preview.lines?.length||preview.authorizedToPost!==false||preview.requiresForegroundApproval!==true)return null;
-            if(!record){const previous=conflict(preview);if(previous){Toast.Info("These sources already belong to a review, reopen that review before another attempt");return await open(previous.preview.id);}}
+            if(!record){await refreshConflicts(preview);const previous=conflict(preview);if(previous){Toast.Info("These sources already belong to a review, reopen that review before another attempt");return await open(previous.preview.id);}}
             let grant=await authority(preview.binding);if(!grant){await manual();return null;}
             if(!record){record=store(previewId,{preview,clientReference:"penny-confirm-"+System.RandomId(),reviewId:null,creationStarted:false,result:null});}
             let outcome=await status(record,grant);record=saved.Get()[previewId];
@@ -51,7 +65,13 @@ function install(camp,options){
             if(!outcome||outcome.missing){Toast.Info("Review creation is unconfirmed, reopen this same review to reconcile it before trying again");return null;}
             const stillCurrent=await camp.pennyReview.currentPreview(previewId);
             if(outcome.rows.some((row)=>row.state==="awaiting_approval")){
-                if(!samePreview(stillCurrent,preview)){Toast.Info("The source changed, this review cannot be approved");await camp.pennyResults.report(outcome,()=>authority(preview.binding)).catch(()=>false);await camp.pennyResults.open(outcome,()=>authority(preview.binding));return outcome;}
+                if(!samePreview(stillCurrent,preview)){
+                    const action=await Dialog.SelectAsync({title:"Resolve the earlier confirmation",body:"The source changed, so this frozen review cannot be approved in Camp\nThe server still holds this review and must retire it or return a final Changed or Not selected result before a new overlapping review can begin\nNo repeat posting or local cancellation was requested",options:[{value:"status",label:"View the earlier review status"},{value:"manual",label:"Show manual review instructions"}]});
+                    if(!await authority(preview.binding))return null;
+                    if(action==="manual")await camp.pennyEvidence.manual();
+                    if(action==="status"){await camp.pennyResults.report(outcome,()=>authority(preview.binding)).catch(()=>false);await camp.pennyResults.open(outcome,()=>authority(preview.binding));}
+                    return outcome;
+                }
                 const reopen=await Dialog.ConfirmAsync({title:"Review exact entries",body:"The secure first-party surface owns selection and one-time approval\nChat, form answers and standing permissions cannot approve entries",confirmLabel:"Open secure review",cancelLabel:"View status"});
                 grant=await authority(preview.binding);const last=await camp.pennyReview.currentPreview(previewId);
                 if(reopen&&grant&&samePreview(last,preview)&&preview.readPermission.expiresAt>now()){

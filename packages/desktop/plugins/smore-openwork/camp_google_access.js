@@ -13,6 +13,7 @@ function install(camp) {
     let sequence = 0;
     let pending = Promise.resolve();
     let disposed = false;
+    let authentication = null;
 
     function snapshot() {
         const roster = camp.team && camp.team.roster;
@@ -100,6 +101,29 @@ function install(camp) {
         }
         return false;
     }
+    async function connectAccount(member, spec) {
+        const current = () => !disposed && JSON.stringify(spec) === JSON.stringify(binding(member));
+        if (authentication) { Toast.Info("Finish the Google sign-in already open in Camp"); return false; }
+        const approved = await Dialog.ConfirmAsync({ title: "Connect Google for " + member.name, body: "Open Google sign-in for the account you want to use. Signing in does not assign access to Scout or Penny. Next, choose this teammate’s account, permissions and source filters.", confirmLabel: "Open Google sign-in" });
+        if (!approved || !current() || authentication) return false;
+        let handle;
+        try { handle = Process.Spawn({ program: "openwork-google", args: ["connect"], timeout: 190, keepStdin: true }); }
+        catch (_) { Toast.Info("Google sign-in is unavailable in this build"); return false; }
+        authentication = handle;
+        const cancel = () => { if (!current()) handle.Kill(); };
+        const listeners = [camp.team.changed, camp.team.roster.changed, Server.Connected].filter(Boolean).map((signal) => signal.Connect(cancel));
+        try {
+            const exit = await handle.WaitAsync();
+            if (!current()) return false;
+            if (exit.code === 0 && !exit.killed && !exit.timedOut) return true;
+            Toast.Info(exit.code === 2 ? "Google sign-in is not configured in this build" : exit.code === 3 ? "Google access was not granted" : exit.code === 4 ? "Finish the Google sign-in already open in Camp" : "Google did not connect, try again");
+            return false;
+        } catch (_) { if (current()) Toast.Info("Google did not connect, try again"); return false; }
+        finally {
+            for (const listener of listeners) if (listener) listener.Disconnect();
+            if (authentication === handle) authentication = null;
+        }
+    }
     async function configure(member) {
         await reconcile();
         const spec = binding(member);
@@ -113,8 +137,14 @@ function install(camp) {
             delete cached[member.id]; changed.Fire();
             return true;
         }
-        const available = await helper("accounts");
-        if (!available || !Array.isArray(available.accounts) || !available.accounts.length) { Toast.Info("Connect a Google account first"); return false; }
+        let available = await helper("accounts");
+        if (!available || !Array.isArray(available.accounts)) { Toast.Info("Google accounts are unavailable, try again"); return false; }
+        if (!available.accounts.length) {
+            if (!await connectAccount(member, spec)) return false;
+            available = await helper("accounts");
+            if (disposed || JSON.stringify(spec) !== JSON.stringify(binding(member))) return false;
+            if (!available || !Array.isArray(available.accounts) || !available.accounts.length) { Toast.Info("No Google account was connected, try again"); return false; }
+        }
         const picked = await Dialog.SelectAsync({ title: "Choose a Google account", options: available.accounts.map((a) => ({ value: a.id, label: a.email })) });
         const account = available.accounts.find((a) => a.id === picked);
         if (!account) return false;
@@ -179,7 +209,7 @@ function install(camp) {
     } });
     if (camp.team && camp.team.changed) camp.team.changed.Connect(() => task.defer(reconcile));
     Server.Connected.Connect(() => task.defer(reconcile));
-    ctx.Disposing.Connect(() => { disposed = true; });
+    ctx.Disposing.Connect(() => { disposed = true; if (authentication) authentication.Kill(); });
     task.defer(reconcile);
     return { changed, status, state, connection, configure, mount, reconcile };
 }
