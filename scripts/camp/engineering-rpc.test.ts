@@ -103,8 +103,10 @@ test("engineering status clearly reports a missing dispatcher without prompting 
         return {
           dispose: async () => {},
           events: {
-            emit: async () => {
+            emit: async (_name: string, event: any) => {
               emissions++
+              expect(event.operation).toBe("jobs-status")
+              await handlers.reply({ requestID: event.requestID, scope: event.scope, value: { available: false } })
             },
           },
         }
@@ -121,6 +123,6 @@ test("engineering status clearly reports a missing dispatcher without prompting 
   expect(result.available).toBe(false)
   expect(result.reason).toContain("dispatcher")
   expect((await handlers.start({ rootSessionID: "leader", scope: "fixture", memberId: "rivet" })).available).toBe(false)
-  expect(emissions).toBe(0)
+  expect(emissions).toBe(2)
   await dispose()
 })

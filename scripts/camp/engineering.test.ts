@@ -1,5 +1,5 @@
 import { expect, test, setDefaultTimeout } from "bun:test"
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync } from "node:fs"
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn, spawnSync } from "node:child_process"
@@ -263,6 +263,8 @@ async function fixture(slow = false) {
   const context = { sessionId: "rivet-task" }
   return {
     root,
+    storage,
+    scope,
     repo,
     local,
     service,
@@ -426,6 +428,87 @@ test("an unbound review message cannot complete a checked engineering task", asy
     const result = (await f.service.advance(task.id, f.context))!
     expect(result.status).toBe("needs-decision")
     expect(result.reason).toContain("source message")
+    f.unchanged()
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("the coordinator and native grant adapter complete a synthetic worker and reviewer through the tracked contract", async () => {
+  const f = await fixture()
+  try {
+    const values = new Map<string, any>()
+    let authorization: any
+    const module = { exports: {} as any }
+    vm.runInNewContext(
+      readFileSync(
+        join(import.meta.dir, "../../packages/desktop/plugins/smore-openwork/rivet_engineering_jobs.js"),
+        "utf8",
+      ),
+      { module, exports: module.exports, task: { defer: queueMicrotask } },
+    )
+    const nativeJobs = module.exports.install(
+      {
+        ctx: {
+          GetService: () => ({
+            Value: (key: string, initial: any) => ({
+              Get: () => values.get(key) || initial,
+              Set: (value: any) => values.set(key, value),
+            }),
+          }),
+        },
+        team: { roster: { scope: () => f.scope } },
+        jobs: {
+          register: (_name: string, value: any) => {
+            authorization = value
+          },
+          admit: async (request: any) => {
+            expect(await authorization.authorize(request, "admit")).toBe(true)
+            expect(request.ownerSessionId).toBe("leader")
+            return f.jobs.admit(request)
+          },
+          readResult: f.jobs.readResult,
+        },
+      },
+      f.local,
+    )
+    const service = createEngineeringService({
+      storage: f.storage,
+      scope: f.scope,
+      memberId: "rivet",
+      local: f.local,
+      jobs: nativeJobs,
+    })
+    const started = await service.start(
+      { approvalId: await f.approve(), parentWorkId: "parent", origin: f.origin },
+      f.context,
+    )
+    expect(started.status).toBe("implementing")
+    writeFileSync(join(started.worktree!, "hello.txt"), "after\n")
+    await f.complete(started.implementation!)
+    const reviewing = (await service.advance(started.id, f.context))!
+    expect(reviewing.status).toBe("reviewing")
+    expect((f.requests[1] as any).permissions.write).toEqual([])
+    await f.complete(reviewing.review!)
+    expect((await service.advance(started.id, f.context))!.status).toBe("done")
+    f.unchanged()
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("native verification rejects an existing nested symlink outside the approved checkout", async () => {
+  const f = await fixture()
+  try {
+    const approvalId = await f.approve()
+    const started = await f.service.start({ approvalId, parentWorkId: "parent", origin: f.origin }, f.context)
+    mkdirSync(join(started.worktree!, "nested"))
+    const outside = join(f.root, "outside-fixture.txt")
+    writeFileSync(outside, "Synthetic outside bytes")
+    symlinkSync(outside, join(started.worktree!, "nested", "link"))
+    const result = await f.local.verify(approvalId, started.id)
+    expect(result.ok).toBe(false)
+    expect(result.reason).toContain("symlink")
     f.unchanged()
   } finally {
     f.cleanup()

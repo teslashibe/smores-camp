@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto"
-import { createEngineeringService, engineeringTaskId, type EngineeringJobs, type LocalEvidence } from "./engineering.js"
+import {
+  createEngineeringService,
+  engineeringTaskId,
+  type EngineeringJobs,
+  type LocalEvidence,
+  type WorkerRef,
+} from "./engineering.js"
 import { createWorkStore, type WorkOrigin } from "./work.js"
 import type { Binding, Context, Roster } from "./roster.js"
 
@@ -30,7 +36,10 @@ export async function installEngineeringRpc(ctx: Context, roster: RosterAccess, 
     let timer: ReturnType<typeof setTimeout>
     const result = new Promise((resolve) => {
       pending.set(requestID, { scope, resolve })
-      timer = setTimeout(() => resolve({ ok: false, reason: "The selected Mac helper did not respond" }), 120000)
+      timer = setTimeout(
+        () => resolve({ ok: false, reason: "The selected Mac helper did not respond" }),
+        operation === "jobs-status" ? 2000 : 120000,
+      )
     })
     try {
       await registration.events.emit("native", { scope, requestID, operation, args })
@@ -39,6 +48,35 @@ export async function installEngineeringRpc(ctx: Context, roster: RosterAccess, 
       clearTimeout(timer!)
       pending.delete(requestID)
     }
+  }
+  function nativeJobs(scope: string): EngineeringJobs {
+    async function call(operation: string, value: unknown) {
+      const result = await native(scope, operation, [value])
+      if (result?.error) throw new Error(result.error)
+      return result
+    }
+    function ref(value: any): WorkerRef {
+      if (!value?.id || !value.attemptId || !value.childSessionId)
+        throw new Error("The native bridge returned no bound engineering child")
+      return { id: value.id, attemptId: value.attemptId, childSessionId: value.childSessionId }
+    }
+    return {
+      admit: async (input) => ref(await call("jobs-admit", input)),
+      resume: async (input) => ref(await call("jobs-resume", input)),
+      cancel: async (input) => {
+        const value = await call("jobs-cancel", input)
+        return { ok: value?.ok === true }
+      },
+      readResult: async (input) => {
+        const value = await call("jobs-read-result", input)
+        if (!value?.messageId || typeof value.text !== "string")
+          throw new Error("The native bridge returned no bound review result")
+        return { messageId: value.messageId, text: value.text }
+      },
+    }
+  }
+  async function available(scope: string) {
+    return typeof jobs?.admit === "function" || (await native(scope, "jobs-status", []))?.available === true
   }
   async function access(input: any) {
     if (typeof input?.rootSessionID !== "string" || typeof input.scope !== "string") return
@@ -55,7 +93,7 @@ export async function installEngineeringRpc(ctx: Context, roster: RosterAccess, 
         storage: ctx.storage,
         scope: bound.scope,
         memberId: member.id,
-        jobs: jobs as EngineeringJobs,
+        jobs: jobs || nativeJobs(bound.scope),
         local: {
           approval: async (id, taskId) => {
             const value = await native(bound.scope, "approval", [id, taskId])
@@ -94,11 +132,12 @@ export async function installEngineeringRpc(ctx: Context, roster: RosterAccess, 
     status: async (input: any) => {
       const value = await access(input)
       if (!value) return unavailable
+      const ready = await available(value.scope)
       return {
         ok: true,
-        available: typeof jobs?.admit === "function",
-        ...(jobs?.admit ? {} : { reason: unavailable.reason }),
-        task: input.taskId ? (await value.service.get(input.taskId)) ?? null : null,
+        available: ready,
+        ...(ready ? {} : { reason: unavailable.reason }),
+        task: input.taskId ? ((await value.service.get(input.taskId)) ?? null) : null,
       }
     },
     parents: async (input: any) => {
@@ -109,12 +148,15 @@ export async function installEngineeringRpc(ctx: Context, roster: RosterAccess, 
         state: "running",
         limit: 100,
       })
-      return { ok: true, works: listed.items.map((item) => ({ id: item.id, childSessionId: item.childSessionId ?? null })) }
+      return {
+        ok: true,
+        works: listed.items.map((item) => ({ id: item.id, childSessionId: item.childSessionId ?? null })),
+      }
     },
     plan,
     start: async (input: any) => {
       const value = await access(input)
-      if (!value || !jobs?.admit || typeof input.ownerSessionId !== "string") return unavailable
+      if (!value || !(await available(value.scope)) || typeof input.ownerSessionId !== "string") return unavailable
       const planned = await plan(input)
       if (!("origin" in planned)) return planned
       return {
@@ -158,7 +200,7 @@ export async function installEngineeringRpc(ctx: Context, roster: RosterAccess, 
     }
     return {
       ok: true,
-      available: typeof jobs?.admit === "function",
+      available: await available(value.scope),
       taskId: engineeringTaskId(value.scope, origin),
       origin,
     }
