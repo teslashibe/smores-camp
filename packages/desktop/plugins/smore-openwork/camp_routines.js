@@ -3,6 +3,7 @@ const when = require("./camp_when");
 // Only registered starter routines participate. Existing custom automations remain
 // owned by camp_team; this reconciler never creates or executes an automation.
 function install(camp, options) {
+    if (camp.forced) return;
     const opts = options || {};
     const Store = camp.ctx.GetService("Store");
     const saved = Store.Value("camp-routines", { entries: {} });

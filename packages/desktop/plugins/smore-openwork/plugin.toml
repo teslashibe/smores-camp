@@ -48,6 +48,30 @@ scope = "global"
 name = "penny-books"
 scope = "global"
 
+[[stores]]
+name = "camp-profile-id"
+scope = "global"
+
+[[stores]]
+name = "camp-rosters"
+scope = "global"
+
+[[stores]]
+name = "camp-leaders"
+scope = "global"
+
+[[stores]]
+name = "camp-routines"
+scope = "global"
+
+[[stores]]
+name = "camp-team-pending"
+scope = "global"
+
+[[stores]]
+name = "camp-add-tips"
+scope = "global"
+
 [[settings_search]]
 id = "smore-account-workspace"
 page = "account"

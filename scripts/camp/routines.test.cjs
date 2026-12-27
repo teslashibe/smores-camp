@@ -112,3 +112,8 @@ test('logical local windows cover DST repetition and missing minutes', () => {
         assert.equal(when.latestRun('30 7 * * 1-5', Date.parse('2026-12-28T08:00:00-08:00')).key, '2026-12-28T07:30');
     } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
 });
+test('forced previews do not install or read any live routine state', () => {
+    const preview = { forced: { name: 'leader' } };
+    load('camp_routines').install(preview);
+    assert.equal(preview.routines, undefined);
+});
