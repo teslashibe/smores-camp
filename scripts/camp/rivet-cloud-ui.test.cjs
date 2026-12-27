@@ -420,3 +420,54 @@ check("ordinary keys stay read-only without a verified permission source",async(
     assert.doesNotMatch(f.detail(),/Answer current question|Message engineering owner|Disable reviewed replies/);
     assert.match(f.detail(),/does not expose verified reply permissions|original board/);
 });
+check("A caller-specific state grant still requires opt-in and the exact reviewed question",async()=>{
+    const f=await app();
+    f.data.permissions={sessions_steer:true};
+    await f.answerButton();
+    assert.doesNotMatch(f.detail(),/Answer current question/);
+    await f.enable();
+    await f.press(answer);
+    assert.equal(f.posts.length,1);
+    assert.equal(f.posts[0].body.answers,q.question_id);
+    assert.equal(f.confirms.length,2);
+});
+check("Cached views, shared events and truthy strings cannot confer steering",async()=>{
+    const f=await app();
+    f.data.permissions={sessions_steer:"true"};
+    await f.answerButton();
+    f.streams.at(-1).push(paint({...f.data,permissions:{sessions_steer:true}}));
+    await f.enable();
+    assert.equal(f.confirms.length+f.posts.length,0);
+    const r=readFixture();
+    r.current.permissions={sessions_steer:true};
+    await r.reader.refresh();
+    assert.equal(r.reader.canSteer(),true);
+    assert.equal(r.open().canSteer(),false);
+    assert.equal(JSON.stringify(r.saved).includes("sessions_steer"),false);
+});
+check("Revoking steering without changing board data blocks a reviewed answer",async()=>{
+    const f=await app();
+    f.data.permissions={sessions_steer:true};
+    await f.answerButton();await f.enable();
+    f.confirm=async()=>{f.data.permissions={sessions_steer:false};return true;};
+    await f.press(answer);await f.settle();
+    assert.equal(f.posts.length,0);
+    assert.doesNotMatch(f.detail(),/Answer current question/);
+});
+for (const change of [{session:"replacement"}, {team:"other"}, {archived_at:"2026-12-27T00:00:00Z"}])
+check("The final permission refresh blocks a change to " + Object.keys(change)[0],async()=>{
+    const f=await app();
+    f.data.permissions={sessions_steer:true};
+    await f.answerButton();await f.enable();
+    let reads=0;
+    f.confirm=async()=>{
+        f.liveHook=async()=>{
+            if (++reads===2) f.data={...doc(2,[{...q,...change}]),permissions:{sessions_steer:true}};
+            return response(f.data);
+        };
+        return true;
+    };
+    await f.press(answer);await f.settle();
+    assert.ok(reads>=2,"permission refresh did not run");
+    assert.equal(f.posts.length,0);
+});
