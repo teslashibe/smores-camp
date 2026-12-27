@@ -66,7 +66,7 @@ function createDecisions(options) {
             options.save(slot,record);
             const body={text,key:record.key,rule:"Camp native reviewed reply"};if(questionId)body.answers=questionId;
             let result;
-            try { result=await options.send(before.job.id,body,current); } catch (_) { result={ok:false,status:0}; }
+            try { result=await options.send(before.job.id,body,current,source); } catch (_) { result={ok:false,status:0}; }
             let next=Object.assign({},record,{state:"uncertain",reason:"Delivery is unconfirmed, inspect the existing job"});
             const answer=result.json;
             if (result.ok && answer && answer.job === record.job && typeof answer.id === "string" && answer.id && typeof answer.queued_at === "string" && Number.isFinite(Date.parse(answer.queued_at))) next=Object.assign({},record,{state:"acknowledged",promptId:answer.id,queuedAt:answer.queued_at,wake:answer.wake || "",reason:"Reply queued for the existing job, execution is not confirmed"});
@@ -139,16 +139,24 @@ function install(camp,connection,options) {
         const state=current.reader.read(), row=state.document && state.document.jobs.find((row)=>row.id === job && (!current.target.team || row.team === current.target.team));
         if (!row || state.restricted || !state.online) return null;
         if (grants.Get()[expected] === true && !await verify(expected,true)) return null;
-        return {scope:expected,job:row,online:state.online};
+        return {scope:expected,job:{...row},online:state.online};
     }
-    async function request(job,body,reviewed) {
+    async function request(job,body,reviewed,source) {
         const current=connection.current(), expected=currentScope();
         if (!current.target || !current.reader || !rootPattern.test(job) || body && (!allowed() || !await verify(expected))) return {ok:false,status:401};
         const token=await Secrets.GetAsync(current.target.secret);
         if (!token || currentScope() !== expected || body && !allowed()) return {ok:false,status:401};
         if (body) {
-            const row=current.reader.read().document?.jobs.find((entry)=>entry.id===job);
-            if (!row || connection.current().reader!==current.reader || !same(reviewed,{scope:expected,job:row})) return {ok:false,status:409};
+            // A permission refresh can change the source's assigned manager
+            // while leaving the destination itself unchanged. Check both
+            // snapshots together after the last await, before submitting.
+            const rows=current.reader.read().document?.jobs;
+            const matches=(snapshot)=>{
+                const row=rows?.find((entry)=>entry.id===snapshot.job.id);
+                return row && same(snapshot,{scope:expected,job:row});
+            };
+            if (connection.current().reader!==current.reader || job!==reviewed.job.id ||
+                !matches(reviewed) || !matches(source)) return {ok:false,status:409};
         }
         const input={base:current.target.base,token,method:body ? "POST" : "GET",path:body ? "/api/steer/"+encodeURIComponent(job) : "/api/decisions?job="+encodeURIComponent(job)};
         if(body)input.body=body;
@@ -162,7 +170,7 @@ function install(camp,connection,options) {
             if(currentScope() !== value.scope)return false;
             const target=connection.current().target;
             return Dialog.ConfirmAsync({title:value.kind === "owner" ? "Send direction to the existing engineering manager" : "Send this answer to Camp Cloud",body:[target.label,target.base,target.team,value.job,value.session || "No execution ID",value.questionId,value.question,value.text,"This queues your words and may resume the existing job using its saved account and budget, which can incur cost","No new job, access grant, merge or release is approved here","Once queued, use the original board to inspect or withdraw it"].filter(Boolean).join("\n"),confirmLabel:"Send reviewed reply"});
-        },send:(job,body,reviewed)=>request(job,body,reviewed),inspect:(job)=>request(job),refresh:async()=>{const current=connection.current();if(current.reader)await current.reader.refresh();},key:(slot)=>"camp-reply-"+slot,now:()=>Date.now(),
+        },send:request,inspect:(job)=>request(job),refresh:async()=>{const current=connection.current();if(current.reader)await current.reader.refresh();},key:(slot)=>"camp-reply-"+slot,now:()=>Date.now(),
     });
     async function enable() {
         const value=currentScope(),current=connection.current();
