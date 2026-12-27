@@ -262,6 +262,7 @@ pub fn view(s: &App, p: &Pal) -> El {
     // Touch project-icon cache up front so region tracking sees icon arrivals while rows build lazily.
     let _ = &*s.appearance_state.icons;
     let (input, list_view) = super::cached_view(s);
+    let (folders, has_history) = camp::folders(s, p, &input);
     let settings = &s.settings.new_navigation;
     let shown = Shown::of(settings, input.servers.len());
 
@@ -271,7 +272,7 @@ pub fn view(s: &App, p: &Pal) -> El {
     let body = if list_view.empty && s.live() && crate::launch::waiting(s) {
         let loading = row().key("nav-loading").w_full().padding(8.0).justify_center().child(rune_kit::Loader::new().build(&crate::palette::kit(p)));
         col().key("nav-sessions-body").w_full().child(loading)
-    } else if list_view.empty {
+    } else if list_view.empty && !has_history {
         col().key("nav-sessions-body").w_full().child(camp::empty(p))
     } else if lines.is_empty() {
         col().key("nav-sessions-body").w_full()
@@ -567,7 +568,7 @@ pub fn view(s: &App, p: &Pal) -> El {
         .gap(camp::GAP)
         .child(camp::head(p, "list-header", t!("navigation.view.sessions"), super::customize::button(s, p)))
         .child(panes)
-        .child(camp::folders(s, p, &input))
+        .child(folders)
 }
 
 #[inline]
