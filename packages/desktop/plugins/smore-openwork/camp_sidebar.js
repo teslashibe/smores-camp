@@ -1,6 +1,6 @@
 // The sidebar's Camp block, on every board with a sidebar (`DesktopHome.dc.html`, `aside.oc-side`):
 // Camp leader, Home with its count, the Camp team heading with its + button, then one row per team
-// member with face, name, state and a separate settings action.
+// member with face, name and state. A secondary click opens that member's settings.
 // Exports `draw(view, screen, camp)`, the node for the sidebar's section (`screen.hook` is "sidebar"),
 // and `install(camp)`, which adds the two commands `open-leader` and `open-home`.
 //
@@ -315,7 +315,7 @@ function memberRow(view, camp, entry, on, forced) {
     const role = member.role || "";
     const meta = working ? word("working") : needs ? word("needs") : entry.idle === "jobs" && entry.jobs > 0 ? counted("jobs", entry.jobs) : role;
     const mark = working ? kit.spinner({ spin: !view.reducedMotion }) : needs ? kit.dot("flame") : null;
-    const chat = kit.navRow({
+    return kit.navRow({
         key: `side-member-${member.id}`,
         text: member.name,
         label: meta ? word("member.label", { name: member.name, state: meta }) : member.name,
@@ -325,16 +325,8 @@ function memberRow(view, camp, entry, on, forced) {
         // The name gives way first, down to the kit's 40; below that the state's words shorten too.
         trail: meta || mark ? ui.row({ gap: 10, align: "center", shrink: true, minW: 0 }, [meta ? kit.text(meta, here ? "metaMedium" : "meta", "text-faint", { truncate: true, maxW: 128 }) : null, mark]) : undefined,
         onPress: view.Handler(() => task.spawn(() => openMember(member))),
+        onContextMenu: forced ? undefined : view.Handler(() => task.spawn(() => memberSettings(camp, member))),
     });
-    if (forced) return chat;
-    const label = word("member.settings", { name: member.name });
-    return ui.row({ key: `side-row-${member.id}`, w: "full", align: "center", gap: 2 }, [
-        ui.col({ grow: 1, shrink: true, minW: 0 }, [chat]),
-        kit.iconButton({
-            key: `side-settings-${member.id}`, icon: "gear", size: 24, label, help: label,
-            onPress: view.Handler(() => task.spawn(() => memberSettings(camp, member))),
-        }),
-    ]);
 }
 
 function draw(view, screen, camp) {
