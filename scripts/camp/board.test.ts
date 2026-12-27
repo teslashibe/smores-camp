@@ -122,3 +122,17 @@ test("exact child and canonical file paths reject missing files, URLs and escapi
     await f.cleanup()
   }
 })
+
+test("unverified native work remains visible when newer jobs fill the page", async () => {
+  const f = await fixture()
+  try {
+    await f.store.apply({ workId: f.work.id, attemptId: f.work.attemptId, childSessionId: f.work.childSessionId,
+      type: "reported", report: "Awaiting verification", sequence: f.work.lastSequence + 1, eventId: "native", at: Date.now() })
+    for (const key of ["newer", "latest"]) {
+      const later = await f.store.create({ memberId: "scout", ownerSessionId: "owner", attemptId: key, origin: { kind: "direct", key } })
+      await f.store.apply({ workId: later.id, attemptId: key, eventId: key, type: "rejected", sequence: 1, at: Date.now() + 2 })
+    }
+    const page = await f.handlers.list({ ...f.input, limit: 1 })
+    expect(page.items.filter((item: any) => item.id === f.work.id && item.state === "verifying")).toHaveLength(1)
+  } finally { await f.cleanup() }
+})

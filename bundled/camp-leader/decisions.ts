@@ -35,8 +35,13 @@ const continuation =
   /^(?:continue|resume|carry on|pick up|follow up|keep going|(?:do|handle|take care of) (?:that|it|this))\b/i
 const assent = /^(?:yes|approved?|allow(?: once)?|go ahead|proceed)[.!\s]*$/i
 
+// Asking for a delivery outcome is a lookup, even with no matching card.
+// Keep direct instructions such as "Run the checks" available for dispatch.
+const outcome =
+  /^(?:what (?:has |was |got |is )?(?:shipped|merged|deployed|released|finished|completed|done|changed)|(?:did|have|has|are|is|was|were) (?:the |my |our |those )?(?:checks?|tests?|build|ci|pr|pull request|release|deployment|patch|change|it|that|this|work|task|job)\b.*\b(?:pass(?:ed|ing)?|fail(?:ed|ing)?|merged?|ship(?:ped)?|deploy(?:ed)?|live|ready|done|green|finished|completed))\b/i
+
 function intentOf(input: DecisionInput, brief: string) {
-  if (input.intent === "status" || status.test(brief)) return "status"
+  if (input.intent === "status" || status.test(brief) || outcome.test(brief)) return "status"
   if (input.intent === "review" || assent.test(brief)) return "review"
   return continuation.test(brief) ? "resume" : input.intent
 }
