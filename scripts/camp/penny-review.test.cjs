@@ -69,3 +69,13 @@ test('changing category after manual review requires fresh evidence for the new 
  let review=selectedReview();const id=review.rows[0].id;review=model.edit(review,id,{type:'manual'});review=model.edit(review,id,{type:'category',id:'travel'});
  const data=sourceData('business-a','realm-a','sync-2');data.input.records.push({...data.input.records[0],id:'expense-1',connection:'qbo',account:'books',kind:'expense',references:[{namespace:'connection:bank',id:'charge-0'}]});data.posted=[{company:'realm-a',period:'2026-12',source:{connection:'bank',account:'card',id:'charge-0'},id:'expense-1',version:'v1',status:'posted',amount_minor:-1000,currency:'USD',date:'2026-12-27',payee:'Alpha Shop',category:'office'}];assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'unresolved');data.posted[0].category='travel';assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'verified_existing');
 });
+
+test('unresolved review shows only requested current rows and rejects another company binding',async()=>{
+ const f=fixture();const key=JSON.stringify(['bank','card','charge-1']);
+ f.choices.push('done');await f.camp.pennyReview.open({businessId:'business-a',binding:snapshot().binding,issueKeys:[key]});
+ const menu=f.dialogs.find((dialog)=>dialog.title==='Review Synthetic business');
+ const reviewMenu=menu||f.dialogs.find((dialog)=>dialog.options?.some((option)=>option.value==='payee:Beta Shop'));
+ assert.ok(reviewMenu);assert.equal(reviewMenu.options.some((option)=>option.value==='payee:Beta Shop'),true);assert.equal(reviewMenu.options.some((option)=>option.value==='payee:Alpha Shop'),false);
+ f.dialogs.length=0;await f.camp.pennyReview.open({businessId:'business-a',binding:{...snapshot().binding,company:'other-company'},issueKeys:[key]});assert.equal(f.dialogs.some((dialog)=>dialog.options?.some((option)=>option.value==='payee:Beta Shop')),false);
+ f.dialogs.length=0;await f.camp.pennyReview.open({businessId:'business-a',binding:snapshot().binding,issueKeys:['stale-row']});assert.equal(f.dialogs.some((dialog)=>Array.isArray(dialog.options)&&dialog.options.length===0),false);
+});

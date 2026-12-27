@@ -116,15 +116,19 @@ function install(camp, options) {
         let review=await refresh();
         if(!review && typeof request.issueKey==="string" && request.issueKey.startsWith("receipt:")){await camp.pennyEvidence.localReceipt(request.issueKey.slice(8));return;}
         if(!review){const action=await Dialog.SelectAsync({title:"Review books manually",body:"Native finance read permission is not available in this build\nYou can review the designated local receipts or use QuickBooks and your existing Intuit connector in Claude\nCamp sends no data or commands to Claude",options:[...(camp.pennyReceipts?[{value:"receipts",label:"Review locally authorized receipts"}]:[]),{value:"manual",label:"Show manual instructions"}]});if(action==="receipts")await camp.pennyReceipts.open();if(action==="manual")await camp.pennyEvidence.manual();return;}
+        if(request.binding && !["scope","business","company","period","member"].every((key)=>review.binding[key]===request.binding[key])){Toast.Info("The business or company changed, reopen the matching review");return;}
+        const requestedKeys=Array.isArray(request.issueKeys)?new Set(request.issueKeys.filter((key)=>typeof key==="string")):null;
+        const visibleRows=(value)=>request.binding && !["scope","business","company","period","member"].every((key)=>value.binding[key]===request.binding[key])?[]:requestedKeys?value.rows.filter((row)=>requestedKeys.has(row.id)):value.rows;
+        if(requestedKeys && !visibleRows(review).length){Toast.Info("These items are no longer in the current evidence, refresh the original confirmation before continuing");return;}
         const key=review.key;
         if(request.issueKey && review.rows.some((row)=>row.id===request.issueKey))await rowMenu(request.issueKey);
         while(!disposed && current()?.key===key && await camp.pennyEvidence.authorized(current().snapshot)){
-            review=current();const groups=[...new Set(review.rows.map((r)=>r.payee))].sort();
+            review=current();const visible=visibleRows(review);if(!visible.length){Toast.Info("These items changed, reopen the original confirmation");return;}const groups=[...new Set(visible.map((r)=>r.payee))].sort();
             const action=await Dialog.SelectAsync({title:"Review "+camp.pennyBooks.read().business.name,body:"Company "+review.binding.company+" · "+review.binding.period+"\n"+review.rows.filter((r)=>r.selected&&!exclusions(r,review).length).length+" rows selected\n"+(review.snapshot.prepared.coverage.complete?"Coverage checked":"Coverage incomplete, new expenses stay excluded"),options:[...groups.map((payee)=>({value:"payee:"+payee,label:payee})),{value:"preview",label:"Preview selected eligible rows"},{value:"refresh",label:"Refresh source evidence"},{value:"done",label:"Done for now"}]});
             if(!action || action==="done" || !await camp.pennyEvidence.authorized(review.snapshot))return;
             if(action==="refresh"){review=await refresh();if(!review)return;continue;}
             if(action==="preview"){await preview();continue;}
-            const payee=action.slice(6);const selected=await Dialog.SelectAsync({title:payee,options:review.rows.filter((r)=>r.payee===payee).map((r)=>({value:r.id,label:(r.source?r.source.currency+" "+(Math.abs(r.source.amount)/100).toFixed(2):"Receipt")+" · "+(r.manual?.state|| (r.skipped?"Skipped":r.stale?"Changed":r.selected?"Selected":r.proposal.state))}))});if(selected)await rowMenu(selected);
+            const payee=action.slice(6);const selected=await Dialog.SelectAsync({title:payee,options:visibleRows(review).filter((r)=>r.payee===payee).map((r)=>({value:r.id,label:(r.source?r.source.currency+" "+(Math.abs(r.source.amount)/100).toFixed(2):"Receipt")+" · "+(r.manual?.state|| (r.skipped?"Skipped":r.stale?"Changed":r.selected?"Selected":r.proposal.state))}))});if(selected)await rowMenu(selected);
         }
     }
     const api={open,refresh,freeze:freezeActive,currentPreview};camp.pennyReview=api;
