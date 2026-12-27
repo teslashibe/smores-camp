@@ -33,7 +33,7 @@ export const CampLeaderPlugin = {
     const board = await createBoardBridge(ctx, roster)
     const jobs = typeof ctx.session.create === "function" && typeof ctx.tool.hook === "function" ? await createDispatch(ctx, roster) : undefined
     const decisions = jobs && (await createDecisions(ctx, roster, jobs))
-    const disposeEngineering = await installEngineeringRpc(ctx, roster, undefined)
+    const disposeEngineering = await installEngineeringRpc(ctx, roster)
     const hook = await ctx.session.hook("context", async (event) => {
       if (event.agent !== "camp-leader") {
         delete event.tools.camp_roster
