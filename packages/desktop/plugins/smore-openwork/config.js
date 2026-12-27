@@ -138,4 +138,40 @@ async function write(Process, edit, payload) {
     }
 }
 
-module.exports = { write, PARSER, BUNDLED };
+// Install the server-side Camp leader through the same locked config path as setup.
+const LEADER = BUNDLED + `
+import shutil
+bundled = find_bundled()
+source = Path(bundled)/"camp-leader" if bundled else None
+if source is None or not source.is_dir() or source.is_symlink():
+    raise ValueError("Camp leader bundle is unavailable")
+vendor = folder/"vendor"
+if vendor.is_symlink(): raise ValueError("Unsupported plugin folder")
+vendor.mkdir(exist_ok=True)
+target = vendor/"camp-leader"
+if target.is_symlink(): raise ValueError("Unsupported Camp leader folder")
+target.mkdir(exist_ok=True)
+for name in ("index.ts", "roster.ts", "work.ts", "events.ts", "package.json"):
+    src, dst = source/name, target/name
+    if not src.exists(): continue
+    if src.is_symlink() or dst.is_symlink(): raise ValueError("Unsupported Camp leader file")
+    with tempfile.NamedTemporaryFile(dir=target, delete=False) as out:
+        out.write(src.read_bytes())
+        tmp = out.name
+    os.replace(tmp, dst)
+plugins = data.setdefault("plugins", [])
+entry = str(target)
+if entry not in plugins: plugins.append(entry)
+agents = data.setdefault("agents", {})
+agents["camp-leader"] = {
+    "mode": "primary",
+    "description": "Camp leader, coordinates your camp team and work",
+    "system": "You are the Camp leader. Coordinate the user's saved camp team and work. Get team membership from the trusted live Camp roster, never the internal engineering-agent list. If team data is unavailable, say so and offer to retry. Never invent a team or a completed result. Every team task needs its own board card and child session before execution."
+}
+`;
+
+async function installLeaderAsync(Process) {
+    return write(Process, LEADER, {});
+}
+
+module.exports = { write, PARSER, BUNDLED, installLeaderAsync };

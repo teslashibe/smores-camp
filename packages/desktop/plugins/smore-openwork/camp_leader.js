@@ -38,6 +38,7 @@
 const ui = require("@opencode/ui");
 const kit = require("./kit");
 const campTeam = require("./camp_team");
+const leaderConfig = require("./config");
 const campGoogle = require("./camp_google");
 const campTour = require("./camp_tour");
 
@@ -91,7 +92,7 @@ const SAMPLE = {
     "leader-answer-no-account": { tip: "draft", name: "Scout" },
 };
 
-// The leader's session id, the same on every profile.
+// The base for each scope’s stable leader session id.
 const LEADER_ID = "ses_camp_leader";
 
 // The leader's face, in the page header and DesktopFirst's empty state.
@@ -167,18 +168,31 @@ async function leaderIdAsync(camp) {
         console.warn("camp leader: the app's server is not up yet, so the leader's session waits for it");
         return "";
     }
+    const installed = await leaderConfig.installLeaderAsync(camp.ctx.GetService("Process"));
+    if (!installed.ok) return "";
+    Server.Invalidate("/api/agent");
     const onboarding = camp.readOnboarding();
-    const stored = onboarding.leaderSessionId || LEADER_ID;
+    const scope = camp.team.roster.scope();
+    const leaders = env.leaders.Get();
+    const first = !Object.keys(leaders).length;
+    const stored = leaders[scope] || (first && onboarding.leaderSessionId) || `${LEADER_ID}_${campTeam.scopeId(scope)}`;
     const usable = camp.models.usable();
     const model = usable ? Object.assign({ id: usable.modelId, providerID: usable.providerId }, usable.variant ? { variant: usable.variant } : {}) : null;
     const path = `/api/session/${Server.EncodeUri(stored)}`;
     // A timed request keeps the 404 of a session that isn't there (a plain one answers every refusal as 0).
     const have = await answeredAsync(() => Server.RequestAsync("GET", path, null, LOCAL));
     if (have.ok) {
-        const data = have.json && have.json.data ? have.json.data : {};
+        const data = have.json || {};
+        if (data.parentID || data.fork || data.metadata?.campScope && data.metadata.campScope !== scope) return "";
+        const switched = await Server.RequestAsync("POST", `${path}/agent`, { agent: "camp-leader" }, LOCAL);
+        if (!switched.ok) return "";
+        const bound = await Server.RequestAsync("PATCH", path, { metadata: Object.assign({}, data.metadata, { campLeader: true, campScope: scope }) }, LOCAL);
+        if (!bound.ok) return "";
+        env.leaders.Set(Object.assign({}, leaders, { [scope]: stored }));
         if (data.time && data.time.archived) await Server.RequestAsync("PATCH", path, { archived: false }, LOCAL);
         const current = data.model;
         if (model && (!current || camp.models.cannotRun(current.providerID, current.id))) await Server.RequestAsync("POST", `${path}/model`, { model }, LOCAL);
+        await bindRosterAsync(camp, stored);
         return stored;
     }
     if (have.status !== 404) {
@@ -189,16 +203,39 @@ async function leaderIdAsync(camp) {
     // of its own a session runs on the server's first model, which may not be connected, so it is made with the
     // model the person's sessions run on, and with the agent the composer would send its first message with.
     const folder = onboarding.workspaceDir;
-    const agent = await defaultAgentAsync(folder);
+    const agent = "camp-leader";
     const made = await Server.RequestAsync("POST", "/api/session", Object.assign(
-        { id: LEADER_ID, title: say("title"), metadata: { campLeader: true } },
+        { id: stored, title: say("title"), metadata: { campLeader: true, campScope: scope } },
         folder ? { location: { directory: folder } } : {},
         agent ? { agent } : {},
         model ? { model } : {},
     ), LOCAL);
     const madeId = made && made.ok && made.json && made.json.data ? String(made.json.data.id || "") : "";
+    if (madeId) {
+        env.leaders.Set(Object.assign({}, leaders, { [scope]: madeId }));
+        await bindRosterAsync(camp, madeId);
+    }
     if (!madeId) console.warn(`camp leader: the server answered ${made ? made.status : "nothing"} when asked to make the leader's session`);
     return madeId;
+}
+
+// A desktop-owned binding identifies the exact root; copied metadata never does.
+async function bindRosterAsync(camp, id) {
+    if (typeof env.Server.RpcAsync !== "function") return false;
+    const value = { scope: camp.team.roster.scope(), rootSessionID: id };
+    const bound = await env.Server.RpcAsync("camp-leader", "bind", value, LOCAL);
+    const ok = Boolean(bound && bound.ok && bound.json && bound.json.output && bound.json.output.ok);
+    if (!ok) env.Toast.Show({ title: "Team unavailable", description: "Reconnect to Camp and try again", variant: "error", actions: [{ label: "Try again", run: () => openLeader(camp) }] });
+    return ok;
+}
+
+async function publishRosterAsync(camp, value) {
+    if (typeof env.Server.RpcAsync !== "function") return;
+    const scope = camp.team.roster.scope();
+    if (!value || value.scope !== scope || env.leaders.Get()[scope] !== value.rootSessionID) return;
+    await env.Server.RpcAsync("camp-leader", "publish", {
+        scope, rootSessionID: value.rootSessionID, requestID: value.requestID, roster: camp.team.roster.read(),
+    }, LOCAL);
 }
 
 // A request's answer, asked again once a second while the server refuses the connection (status 0 at once), for
@@ -212,30 +249,6 @@ async function answeredAsync(ask) {
         res = await ask();
     }
     return res;
-}
-
-// The agent a session in `folder` runs as when it names none: the server lists that one first, and a team
-// member's agent is never the leader's. A folder the server has just started on lists no agent until its plugins
-// have loaded, so an empty list is asked for again for up to 10 s. Then, or without an answer, build, the
-// server's own default, is used.
-async function defaultAgentAsync(folder) {
-    const start = Date.now();
-    let agent = await firstAgentAsync(folder);
-    while (agent === "" && Date.now() - start < 10000) {
-        await task.wait(0.5);
-        agent = await firstAgentAsync(folder);
-    }
-    return agent || "build";
-}
-
-// The first agent the server lists for `folder` that the leader can run as: "" while it lists none, null when
-// the server doesn't answer.
-async function firstAgentAsync(folder) {
-    const res = await env.Server.RequestAsync("GET", "/api/agent", null, Object.assign({ server: "local", timeout: 5 }, folder ? { directory: folder } : {}));
-    if (!res.ok) return null;
-    const agents = res.json && Array.isArray(res.json.data) ? res.json.data : [];
-    const first = agents.find((agent) => agent && typeof agent.id === "string" && agent.mode !== "subagent" && !agent.hidden && !agent.id.startsWith(campTeam.AGENT_PREFIX));
-    return first ? first.id : "";
 }
 
 // Stores, marks and opens the leader's session. A quiet open (the window's start, a try made again) leaves the
@@ -584,13 +597,14 @@ function memberOfCall(part) {
 // The member id a camp team agent names ("camp-team-<member id>", maybe with "--<face>" after it), or "".
 function memberOfAgent(agent) {
     const text = String(agent || "");
-    return text.startsWith(campTeam.AGENT_PREFIX) ? text.slice(campTeam.AGENT_PREFIX.length).split("--")[0] : "";
+    const member = env.roster.team().members.find((value) => campTeam.agentId(value) === text);
+    return member ? member.id : "";
 }
 
 // A member's name on the camp team (or the preset's), or "".
 function memberName(id) {
     if (!id) return "";
-    const member = campTeam.normalize(env.team.Get()).members.find((m) => m.id === id) || campTeam.presetById(id);
+    const member = env.roster.team().members.find((m) => m.id === id);
     return member && typeof member.name === "string" ? member.name : "";
 }
 
@@ -674,11 +688,17 @@ function install(camp) {
         Toast: ctx.GetService("Toast"),
         onboarding: ctx.GetService("Store").Value("onboarding", {}),
         team: ctx.GetService("Store").Value("camp", campTeam.DEFAULT_TEAM),
+        leaders: ctx.GetService("Store").Value("camp-leaders", {}),
+        roster: camp.team.roster,
         // The session this window last marked as the leader's.
         marked: "",
         // Where the window opened, or where `failed` last moved it, as `routeKey` writes it (see `movedOn`).
         landing: "",
     };
+    env.Server.OnEvent("rpc.camp-leader.refresh").Connect((event) => {
+        if (event.serverId && event.serverId !== "local") return;
+        task.spawn(() => publishRosterAsync(camp, event.data));
+    });
     ctx.AddSlot({ id: "leader-meet", at: "session.empty", render: (view, props) => meetBlock(view, camp, props) });
     Object.keys(TIPS).forEach((which) => {
         ctx.AddPopover({
