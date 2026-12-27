@@ -57,6 +57,8 @@ const MODULES = {
     penny_routines: require("./penny_routines"),
     penny_evidence: require("./penny_evidence"),
     penny_review: require("./penny_review"),
+    penny_results: require("./penny_results"),
+    penny_confirm: require("./penny_confirm"),
     camp_tour: require("./camp_tour"),
     camp_files: require("./camp_files"),
     camp_sidebar: require("./camp_sidebar"),
