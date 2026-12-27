@@ -69,7 +69,7 @@ function install(camp) {
         if (!options || !options.quiet) Toast.Info("Read " + result.candidates_read + " candidates in a bounded batch, " + (result.total_visible || result.receipts.length) + " unique receipts, " + result.exceptions.length + " source notices");
         return result;
     }
-    camp.pennyReceipts = { collect, list: (offset, options) => request("list", "", 0, offset, options), readiness: (options) => request("status", "", 0, 0, options), preview: (id, reference) => request("preview", id, reference), open };
+    camp.pennyReceipts = { collect, list: (offset, options) => request("list", "", 0, offset, options), readiness: (options) => request("status", "", 0, 0, options), preview: (id, reference) => request("preview", id, reference), source: (id, reference) => request("source", id, reference), open };
     ctx.Disposing.Connect(() => { disposed = true; });
 }
 module.exports = { install };

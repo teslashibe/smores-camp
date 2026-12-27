@@ -217,7 +217,8 @@ function install(camp, options) {
         const selected = await Dialog.SelectAsync({ title: "Penny’s bookkeeping review", body: "Coverage remains incomplete until every required source is checked", options: items.slice(0,200).map((item) => ({ value:item.key, label:item.title })) });
         if (context !== camp.team.roster.scope() || !business(id)) return;
         const item = items.find((item) => item.key===selected);
-        if (item && camp.work) camp.work.open(item.form?.workId || previous.output?.workId, false);
+        if (item && camp.pennyReview) await camp.pennyReview.open({ businessId:id, issueKey:item.key, workId:item.form?.workId || previous.output?.workId });
+        else if (item && camp.work) camp.work.open(item.form?.workId || previous.output?.workId, false);
     }
     async function settings() {
         const books = camp.pennyBooks.read();const b = books.business;const owner = member();

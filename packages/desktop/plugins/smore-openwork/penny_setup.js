@@ -118,7 +118,7 @@ function install(camp) {
             }
         } finally { busy = false; }
     }
-    camp.pennyBooks = { read, open, changed, pause(id, paused) {
+    camp.pennyBooks = { read, open, changed, select(id) { const state=read();return state.businesses.some((b)=>b.id===id) && commit(state.scope,{active:id,businesses:state.businesses}); }, pause(id, paused) {
  if (typeof paused!=="boolean") return false;
  const state=read();
  if (!state.businesses.some((b)=>b.id===id)) return false;
