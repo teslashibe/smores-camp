@@ -123,7 +123,9 @@ function install(camp) {
     // The matching helper is packaged only in Mac staging. Release builds never
     // restore a grant, install the command, or start the onboarding guide.
     const App = camp.ctx.GetService("App");
-    if (App.Platform !== "macos" || App.Channel !== "dev") {
+    // A read-only window has no writable roster. Publishing it as an empty
+    // roster would revoke the active workspace's assignments on disk.
+    if (App.Platform !== "macos" || App.Channel !== "dev" || (!camp.forced && !camp.ctx.GetService("Server").CanWrite())) {
         camp.state.google = "unavailable";
         return;
     }

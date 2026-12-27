@@ -295,7 +295,7 @@ function nextRun(cron, now) {
 // Most recent scheduled local minute, coalescing missed slots after sleep.
 // Keys omit offsets: a repeated DST hour or a clock rollback cannot run twice.
 function latestRun(cron, now) {
-    if (!cron || !cronLabel(cron)) return null;
+    if (!cron || (!cronLabel(cron) && !Object.values(SCHEDULES).some((schedule) => schedule.cron === cron))) return null;
     const f = cron.split(" ");
     const mins = cronField(f[0], 0, 59) || Array.from({ length: 60 }, (_, i) => i);
     const hours = cronField(f[1], 0, 23) || Array.from({ length: 24 }, (_, i) => i);

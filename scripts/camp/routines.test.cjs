@@ -127,3 +127,83 @@ test('partial access and a deferred watch produce only one initial brief and kee
     assert.equal((await f.api.status('scout', 'brief')).schedule, 'wd-0730');
     const g = fixture(f.storage); assert.equal((await g.api.status('scout', 'brief')).schedule, 'wd-0730');
 });
+for (const [field, value] of [['sessionId', 'new-session'], ['directory', '/synthetic/other']]) {
+    test('a change to the member ' + field + ' invalidates an in-flight access check', async () => {
+        const f = fixture();
+        await f.api.reconcile();
+        const allowed = f.api.authorize(f.attempts[0]);
+        f.members[0] = { ...f.members[0], [field]: value };
+        assert.equal(await allowed, false);
+    });
+}
+test('a replaced session cannot pin the next window to a pending admission', async () => {
+    const f = fixture();
+    f.uncertain();
+    await f.api.reconcile();
+    const previous = f.attempts[0];
+    const g = fixture(f.storage);
+    g.members[0].sessionId = 'new-session';
+    g.setTime(f.time() + 3600000);
+    assert.equal(await g.api.authorize(previous), false);
+    await g.api.reconcile(); await g.api.reconcile();
+    assert.equal(g.attempts.length, 1);
+    assert.equal(g.attempts[0].ownerSessionId, 'new-session');
+    assert.notEqual(g.attempts[0].origin.key, previous.origin.key);
+});
+test('incomplete or malformed grants cannot authorize a batch or start a new window', async () => {
+    const missing = ['scope', 'ready', 'authorized', 'account', 'version', 'capabilities'].map(field => ({ [field]: undefined }));
+    for (const grant of [...missing, { ready: false }, { authorized: false }, { authorized: 'false' }, { capabilities: 'inbox' }]) {
+        const f = fixture();
+        await f.api.reconcile();
+        f.access(grant);
+        assert.equal(await f.api.authorize(f.attempts[0]), false);
+        f.setTime(f.time() + 3600000);
+        await f.api.reconcile();
+        assert.equal(f.attempts.length, 1);
+    }
+});
+test('an optional grant expiry is checked again after awaiting fresh access', async () => {
+    const f = fixture();
+    const expiresAt = f.time() + 60000;
+    f.access({ expiresAt });
+    await f.api.reconcile();
+    assert.equal(f.attempts.length, 1);
+    const allowed = f.api.authorize(f.attempts[0]);
+    f.setTime(expiresAt);
+    assert.equal(await allowed, false);
+    f.setTime(expiresAt + 3600000);
+    await f.api.reconcile();
+    assert.equal(f.attempts.length, 1);
+    assert.equal((await f.api.status('scout', 'brief')).ready, false);
+});
+test('prompt authorization must remain valid while checking source access', async () => {
+    const f = fixture();
+    f.api.register({ ...f.spec, mode: 'prompt' });
+    f.model(true);
+    await f.api.reconcile();
+    const allowed = f.api.authorize(f.attempts[0]);
+    f.model(false);
+    assert.equal(await allowed, false);
+    assert.equal((await f.api.status('scout', 'brief')).budgetBlocked, true);
+});
+test('the twice-daily schedule runs once at each advertised local time', async () => {
+    const f = fixture();
+    await f.api.reconcile();
+    await f.api.reschedule('scout', 'brief', 'twice');
+    for (const at of [new Date(2026, 11, 28, 15), new Date(2026, 11, 29, 9)]) {
+        assert.equal((await f.api.status('scout', 'brief')).nextAt, at.getTime());
+        f.setTime(at.getTime());
+        await f.api.reconcile(); await f.api.reconcile();
+    }
+    assert.equal(f.attempts.length, 3);
+    assert.equal(f.persisted.size, 3);
+});
+test('a persisted source can be read in a different key order without broadening access', async () => {
+    const f = fixture();
+    await f.api.reconcile();
+    const request = f.attempts[0];
+    const { capabilities, account, version } = request.source;
+    const reordered = { capabilities, account, version };
+    assert.equal(await f.api.authorize({ ...request, source: reordered }), true);
+    assert.equal(await f.api.authorize({ ...request, source: { ...reordered, capabilities: ['calendar'] } }), false);
+});

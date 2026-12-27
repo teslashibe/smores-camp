@@ -38,7 +38,7 @@ function fixture(capabilities = ['inbox', 'calendar', 'drive', 'send']) {
     };
     const camp = { ctx: { GetService: (name) => services[name], CreateSignal: signal, AddCommand() {}, Disposing: signal() }, team: { changed: signal(), read: () => ({ members }), roster: { read: () => ({ scope, members: members.map((m) => ({ ...m, directory: m.dir })) }) } } };
     const api = access.install(camp);
-    return { api, choices, prompts, calls, members, grants, setScope: (value) => { scope = value; } };
+    return { api, choices, prompts, calls, members, grants, services, setScope: (value) => { scope = value; } };
 }
 test('Penny receives only explicit receipt access on her own connector', async () => {
     const f = fixture();
@@ -92,4 +92,54 @@ test('a send-only account offers no inbox or calendar routine access', async () 
     const choices = f.calls.find((c) => c.dialog?.title === 'Choose Scout’s access').dialog.options;
     assert.deepEqual(Array.from(choices, (c) => c.value), ['send']);
     assert.deepEqual(f.grants.get('scout').capabilities, ['send']);
+});
+
+test('read-only and unsupported builds never publish a roster that clears live assignments', () => {
+    const entry = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_google.js'), 'utf8'), {
+        module: entry, require: () => ({}),
+    });
+    for (const [Platform, Channel] of [['macos', 'dev'], ['macos', 'stable'], ['linux', 'dev']]) {
+        const camp = { state: {}, ctx: { GetService(name) {
+            if (name === 'App') return { Platform, Channel };
+            assert.equal(name, 'Server');
+            return { CanWrite: () => false };
+        } } };
+        entry.exports.install(camp);
+        assert.equal(camp.state.google, 'unavailable');
+        assert.equal(camp.googleAccess, undefined);
+    }
+});
+
+test('a late status response cannot restore access after expiry or reassignment', async () => {
+    for (const change of ['expired', 'replaced', 'disconnected', 'same-helper', 'same-connector']) {
+        const f = fixture();
+        const scout = f.members[0];
+        f.choices.push('configure', 'synthetic-account', 'inbox');
+        await f.api.configure(scout);
+        const connector = change === 'disconnected' || change === 'same-connector';
+        const service = connector ? f.services.Server : f.services.Process;
+        const method = connector ? 'RequestAsync' : 'RunAsync';
+        const run = service[method];
+        const waiting = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        service[method] = async (...args) => {
+            const response = await run(...args);
+            service[method] = run;
+            waiting.resolve();
+            await release.promise;
+            return response;
+        };
+        const old = f.api.status(scout);
+        await waiting.promise;
+        if (change === 'expired') f.grants.clear();
+        if (change === 'replaced') f.grants.get('scout').version = 'v2';
+        if (change === 'disconnected') f.services.Server.RequestAsync = async () => ({ ok: false });
+        const latest = await f.api.status(scout);
+        release.resolve();
+        assert.equal((await old).ready, change.startsWith('same-'));
+        assert.equal(latest.ready, change === 'replaced' || change.startsWith('same-'));
+        assert.equal(f.api.state(scout).ready, latest.ready);
+        if (change === 'replaced') assert.equal(f.api.state(scout).version, 'v2');
+    }
 });

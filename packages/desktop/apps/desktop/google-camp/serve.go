@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"path"
 
 	google "github.com/teslashibe/google-go"
 	googlemcp "github.com/teslashibe/google-go/mcp"
@@ -14,6 +16,49 @@ import (
 )
 
 const sendTool = "google_gmail_send"
+
+// Gmail search fetches metadata one message at a time. The SDK skips failed
+// lookups, so stop the batch before a partial page can look like an empty inbox.
+type searchKey struct{}
+type searchCheck struct {
+	cancel context.CancelFunc
+	ids    []string
+}
+
+func (s *searchCheck) complete(value any) bool {
+	page, ok := value.(mcptool.Page[google.EmailSummary])
+	if !ok || page.Truncated || len(s.ids) != len(page.Items) {
+		return false
+	}
+	for i, item := range page.Items {
+		if item.ID != s.ids[i] || item.ID == "" || item.ThreadID == "" || item.InternalDate <= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type searchTransport struct{ http.RoundTripper }
+
+func (t searchTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	check, ok := req.Context().Value(searchKey{}).(*searchCheck)
+	if !ok {
+		return t.RoundTripper.RoundTrip(req)
+	}
+	if req.Context().Err() != nil {
+		return nil, req.Context().Err()
+	}
+	// The SDK also skips undecodable successful responses. Match its
+	// sequential metadata lookups to the returned summaries before publishing.
+	if req.URL.Query().Get("format") == "metadata" {
+		check.ids = append(check.ids, path.Base(req.URL.Path))
+	}
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil || resp.StatusCode >= http.StatusBadRequest {
+		check.cancel()
+	}
+	return resp, err
+}
 
 // Exact names keep new upstream tools unavailable by default.
 var scoutToolNames = []string{
@@ -176,9 +221,16 @@ func scoutHandle(ctx context.Context, req scoutRequest, dispatch *accessDispatch
 		if params.Arguments == nil {
 			params.Arguments = map[string]any{}
 		}
+		var check *searchCheck
+		if a.Purpose == "scout" && params.Name == "google_gmail_search" {
+			search, cancel := context.WithCancel(ctx)
+			defer cancel()
+			check = &searchCheck{cancel: cancel}
+			ctx = context.WithValue(search, searchKey{}, check)
+		}
 		value, err := dispatch.call(ctx, a, g, params.Name, params.Arguments)
 		// Provider errors may contain response bodies or credential diagnostics.
-		if err != nil {
+		if err != nil || (check != nil && (ctx.Err() != nil || !check.complete(value))) {
 			if params.Name == sendTool {
 				if errors.Is(err, errCancelled) {
 					return respond(scoutToolError("Email not sent. Do not retry without a new user request."))
