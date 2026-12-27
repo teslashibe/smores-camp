@@ -6,13 +6,14 @@ The reader uses existing monitor contracts from `internal/monitor/stream.go`, `m
 
 - `GET /api/state?view=live` returns the caller-filtered current snapshot
 - `GET /api/events?view=live` carries `state` and `patch` events with `epoch.sequence.state_id` IDs and row patches
+- `GET /api/sessions/{job}` supplies confirmed subagent IDs and reported status
 - `GET /api/output/{job}` returns the permitted filtered output entries
 - `GET /api/sessions/{job}/files/{path}` reads an explicitly requested relative file
 - `GET /api/requests/{id}` checks a pending file read
 
 No route starts, resumes, steers or grants access to a job. The native helper uses HTTPS with certificate validation and refuses redirects. Credentials are passed on stdin. The UI rechecks board membership before opening output or a file, and the backend independently authorizes each content route. A missing file scope gives a restricted file state while preserving an authorized board. Offline cards show the last successful sync time.
 
-The current monitor exposes aggregate subagent counts on each job. Its filtered output labels subagents with only eight characters of an agent ID, so those labels cannot provide stable, collision-free child identities. The connection retains the root job and remote execution references and displays its counts. Individual Cloud subagent cards require a backend contract with full child identities. No server changes are included here.
+The live board contains aggregate counts. The session status endpoint supplies full confirmed subagent IDs for authorized jobs. Each confirmed child has its own scoped board card. Its detail view identifies the child and labels the available parent output. Aggregate counts and truncated output labels cannot establish a child identity.
 
 A reported `done` state does not verify a shipped artifact. The reader shows the reported status and opens permitted output on demand, keeping result verification separate.
 

@@ -45,7 +45,7 @@ test("read-only output and file reads recheck authorization and never call a wri
   assert.equal((await f.reader.file("run:engineer","docs/result.md")).ok,true);
   assert.ok(f.paths.includes("/api/sessions/run%3Aengineer/files/docs/result.md"));
   f.setResponse({ok:false,status:403});assert.equal((await f.reader.file("run:engineer","docs/result.md")).restricted,true);assert.equal(f.reader.records("rivet").length,0);
-  assert.ok(f.paths.every((path)=>/^\/api\/(state\?view=live|output\/|sessions\/[^/]+\/files\/|requests\/)/.test(path)));
+  assert.ok(f.paths.every((path)=>/^\/api\/(state\?view=live|output\/|sessions\/[^/]+(?:$|\/files\/)|requests\/)/.test(path)));
   f.reader.close(true);
 });
 test("a missing file scope shows a restricted file without dropping an authorized board",async()=>{
@@ -62,4 +62,32 @@ test("native HTTPS reader parses without opening a connection",()=>{
   const result=spawnSync("python3",["-I","-c","import ast,sys;ast.parse(sys.stdin.read())"],{input:moduleValue.exports.readerSource,encoding:"utf8"});
   assert.equal(result.status,0,result.stderr);
   assert.match(moduleValue.exports.readerSource,/method='GET'/);assert.match(moduleValue.exports.readerSource,/NoRedirect/);
+});
+test("session detail resolves full agent IDs, handles delayed reads and drops stale children", async () => {
+  let current = doc(), saved, detail = {ok:true,status:202,json:{id:"test-request"}};
+  const paths = [];
+  const reader = createReader({target,save(value){saved=value;},changed(){},now:()=>123,reload(){},
+    request: async(path) => { paths.push(path); return path.startsWith("/api/state") ? {ok:true,status:200,json:current} : detail; }});
+  await reader.refresh();
+  assert.equal(reader.records("rivet").length,1);
+  assert.equal(paths.at(-1),"/api/sessions/run%3Aengineer");
+  detail = {ok:true,status:200,json:{kind:"session-status",state:"done",output:{confirmed_agents:{"agent1234-01":"running","agent1234-02":"completed"},events:["excluded fixture"]}}};
+  await reader.refresh();
+  assert.equal(paths.at(-1),"/api/requests/test-request");
+  const [parent, one, two] = reader.records("rivet");
+  assert.equal(one.parentWorkId,parent.id);
+  assert.equal(one.remoteAgentId,"agent1234-01");
+  assert.notEqual(one.id,two.id);
+  assert.equal(two.state,"done");
+  assert.equal(JSON.stringify(saved).includes("excluded fixture"),false);
+  await reader.refresh();
+  assert.equal(paths.at(-1),"/api/state?view=live");
+  assert.equal(reader.records("rivet").length,3);
+  assert.equal(state.records(state.create(saved.scope,saved).read(),target,"rivet").length,3);
+  current = doc(2);current.jobs[0].session="replacement";
+  detail={ok:false,status:403};
+  await reader.refresh();
+  assert.equal(reader.records("rivet").length,1);
+  assert.equal(JSON.stringify(saved).includes("agent1234"),false);
+  reader.close(true);
 });

@@ -41,22 +41,52 @@ function create(scope, cached) {
             if (!Array.isArray(next.jobs) || !Array.isArray(next.teams)) return { reload: true };
             next.jobs = next.jobs.map(job); next.sequence = identity.sequence; next.state_id = identity.stateId;
         } else return { reload: true };
+        // Only carry child identities across updates of the same remote execution.
+        const prior = new Map((previous && previous.epoch === next.epoch ? previous.jobs : []).map((row) => [row.id, row]));
+        for (const row of next.jobs) {
+            const old = prior.get(row.id);
+            if (old && old.team === row.team && old.session === row.session && row.agents && row.agents.started > 0 && old.children)
+                row.children = old.children;
+        }
         current = { scope, document: next, lastEventId: id, lastSyncAt: now, online: true, restricted: false };
         return { applied: true };
     }
-    return { read, apply, clear, offline() { current.online = false; }, };
+    function children(id, key, entries) {
+        const row = current.document && current.document.jobs.find((item) => item.id === id);
+        if (!row || fingerprint(current.document, row) !== key) return false;
+        row.children = entries;
+        return true;
+    }
+    return { read, apply, clear, children, offline() { current.online = false; }, };
+}
+function fingerprint(doc, row) {
+    return JSON.stringify([doc.epoch, row.team, row.session, row.last_activity_at, row.agents]);
+}
+function childState(status) {
+    if (status === "running" || status === "active") return "running";
+    if (status === "completed" || status === "done" || status === "success") return "done";
+    if (status === "failed" || status === "errored") return "failed";
+    if (status === "pendingInit" || status === "pending" || status === "queued") return "queued";
+    return "interrupted";
 }
 function records(state, target, memberId) {
     if (!state.document || state.restricted) return [];
-    return state.document.jobs.filter((row) => !target.team || row.team === target.team).map((row) => {
+    return state.document.jobs.filter((row) => !target.team || row.team === target.team).flatMap((row) => {
         const needs = Boolean(row.needs_what || row.state === "needs" || row.state === "needs-user");
         const done = row.state === "done" || row.status === "done";
-        return { id: `cloud:${target.id}:${encodeURIComponent(row.id)}`, remoteId: row.id, memberId, title: row.summary || row.name || row.id,
+        const parent = { id: `cloud:${target.id}:${encodeURIComponent(row.id)}`, remoteId: row.id, memberId, title: row.summary || row.name || row.id,
             state: needs ? "needs-user" : done ? "done" : ["active", "running", "working"].includes(row.status) || row.state === "working" ? "running" : "interrupted",
             updatedAt: Date.parse(row.last_activity_at || "") || state.lastSyncAt || 0, location: state.online ? "Camp Cloud" : "Camp Cloud · Offline · Last synced "+new Date(state.lastSyncAt).toLocaleString(), origin: { kind: "direct", key: row.id },
             questions: needs ? [{ id: row.question_id || row.id, text: row.needs_what || "Open this job to review its blocker" }] : [],
             result: done ? { verified: false, kind: "answer", summary: "Camp reports this job done, open its permitted output for evidence" } : undefined,
             remoteSessionId: row.session || null, agents: row.agents || null, offline: !state.online, lastSyncAt: state.lastSyncAt };
+        const children = (row.children || []).map(({ id, status }) => ({
+            id: parent.id + ":agent:" + encodeURIComponent(id), parentWorkId: parent.id, remoteId: row.id, remoteAgentId: id,
+            memberId, title: "Subagent " + id.slice(-8) + " · " + parent.title, state: childState(status),
+            updatedAt: parent.updatedAt, location: parent.location, origin: { kind: "direct", key: JSON.stringify([row.id, id]) },
+            questions: [], offline: parent.offline, lastSyncAt: parent.lastSyncAt,
+        }));
+        return [parent, ...children];
     });
 }
-module.exports = { create, records, eventId };
+module.exports = { create, records, eventId, fingerprint };
