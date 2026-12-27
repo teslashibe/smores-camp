@@ -142,6 +142,7 @@ function install(camp) {
         Sessions: camp.ctx.GetService("Sessions"),
         Store: camp.ctx.GetService("Store"),
     };
+    camp.googleAccess = require("./camp_google_access").install(camp);
     addTip(camp, "needs", () => connect(camp));
     addTip(camp, "ready", () => tryIt());
     listen(camp);
@@ -178,9 +179,10 @@ async function status(directory) {
 }
 
 async function attach(directory, current, manual) {
-    const check = await env.Process.RunAsync({ program: "openwork-google", args: ["status"], timeout: 25 });
-    if (!check.ok || !current()) return false;
-    const local = JSON.parse(check.stdout);
+    const member = scoutOf(env.camp);
+    if (!member) return false;
+    const local = await env.camp.googleAccess.connection(member);
+    if (!local || !current()) return false;
     const before = await status(directory);
     if (!current() || (!manual && before === "disabled")) return false;
     const path = "local:/api/experimental/mcp/" + SERVER_NAME;
@@ -250,6 +252,7 @@ function installGoogle(camp) {
             },
         });
     }
+    camp.googleAccess.changed.Connect(() => { mounted = null; task.defer(restore); });
     env.Server.Connected.Connect(() => {
         mounted = null;
         task.defer(restore);
@@ -260,7 +263,9 @@ function installGoogle(camp) {
         const dir = folder();
         const ticket = generation;
         task.spawn(async () => {
-            const connected = dir && (await status(dir)) === "connected";
+            const member = scoutOf(camp);
+            const access = member && await camp.googleAccess.status(member);
+            const connected = access && access.ready && dir && (await status(dir)) === "connected";
             if (ticket === generation && !connected) show("off");
         });
     });
@@ -286,7 +291,9 @@ function connect(camp) {
             if (exit.code === 3) problem = "denied";
             if (exit.code === 4) problem = "busy";
             if (exit.code === 0 && current()) {
-                const attached = await attach(dir, current, true);
+                const member = scoutOf(camp);
+                const configured = member && await camp.googleAccess.configure(member);
+                const attached = configured && await attach(dir, current, true);
                 if (attached && current()) problem = "";
                 else problem = "offline";
             }
