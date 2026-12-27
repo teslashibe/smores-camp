@@ -257,6 +257,8 @@ function install(camp) {
             reader && selectedJob && decisions.allowed() ? button("Answer current question",async()=>{ await decisions.reply(selectedJob,"answer");notify(); }) : null,
             reader && selectedJob && decisions.allowed() ? button("Message engineering owner",async()=>{ await decisions.reply(selectedJob,"owner");notify(); }) : null,
             detail ? kit.text(detail.slice(0,65536),"body","text-strong",{wrap:true}) : null,
+            button("Engineering location",run.open),
+            reader && selectedJob ? button("Open PR, check or deployment evidence",async()=>{await run.evidence(selectedJob);}) : null,
             reader && selectedJob ? button("Read a workspace file",async () => {
                 const path = await Dialog.PromptAsync({ title: "Workspace file path", body: "A relative path in this job, read access is checked again" });
                 if (!path || !reader) return;
@@ -270,6 +272,7 @@ function install(camp) {
     } });
     function tick() { if (disposed) return; if (target && target.profile !== profile()) clear(); if (reader) task.spawn(() => reader.refresh()); timer = task.delay(15,tick); }
     const decisions = require("./rivet_cloud_decisions").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null})});
+    const run = require("./rivet_run").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null}),openRemote:open,chooseTarget:pick});
     const restore = targets.Get().find((entry) => entry.id === selection.Get() && entry.profile === profile());
     if (restore) task.defer(() => activate(restore));
     camp.team.changed.Connect(() => { if (target && target.profile !== profile()) clear(); });

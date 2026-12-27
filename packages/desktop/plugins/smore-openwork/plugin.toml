@@ -161,3 +161,7 @@ scope = "global"
 [[stores]]
 name = "rivet-cloud-replies"
 scope = "global"
+
+[[stores]]
+name = "rivet-cloud-launches"
+scope = "global"
