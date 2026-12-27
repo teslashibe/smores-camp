@@ -17,7 +17,7 @@ use super::{
     Speed, bolts_of, effort_scale, format_factor, ordered_speeds, short_effort_label,
     speed_description, speed_name,
 };
-use crate::{PickerHost, Pickers};
+use crate::{Kind, PickerHost, Pickers};
 
 const SPEED_MENU_W: f32 = 320.0;
 const COMPACT_W: f32 = 194.0;
@@ -29,8 +29,12 @@ const FOOTNOTE: TextStyle = TextStyle::new(11.0, 400.0).lh(14.0);
 
 #[inline(never)]
 fn level_button_face(p: &Pal, level: &str, on: bool, crowded: bool) -> El {
-    let label = short_effort_label(level, crowded);
-    let tip = effort_label(level);
+    let tip = if opencode_kit::model::is_default_effort(level) {
+        opencode_i18n::t!("common.default").to_owned()
+    } else {
+        effort_label(level)
+    };
+    let label = if opencode_kit::model::is_default_effort(level) { tip.clone() } else { short_effort_label(level, crowded) };
     let key_name = format!("preset-level-{level}");
     let btn = row()
         .key(key_name)
@@ -111,6 +115,58 @@ pub(super) fn tune_bar<S: PickerHost>(s: &S, p: &Pal, row_item: &Row<'_>, offere
         buttons,
         speed_button::<S>(s, p, row_item.preset.speed.as_deref(), offered),
     )
+}
+
+/// The current model's effort choices in the branded popover and the narrow drawer.
+/// Uses the normal selection commit so provider, model, and speed stay unchanged.
+/// Returns the control and its reserved height for the popover's scroll budget.
+pub(crate) fn current_effort_bar<S: PickerHost>(s: &S, p: &Pal) -> Option<(El, f32)> {
+    let selection = s.selection();
+    let model = s.pickers().catalog.models.find_key(&selection.model.key())?;
+    let levels = effort_scale(model.effort_levels());
+    if levels.is_empty() {
+        return None;
+    }
+    let levels = std::iter::once("default".to_owned()).chain(levels).collect::<Vec<_>>();
+    let rows = levels.len().div_ceil(4);
+    let mut control = col()
+        .key("model-current-effort")
+        .role("group")
+        .label_static(opencode_i18n::t!("model.presets.effort"))
+        .w_full()
+        .child(rune::hairline(p.border_muted).w_full())
+        .child(row().w_full().px(8.0).pt(8.0).pb(4.0).gap(8.0).center_y()
+            .child(text(opencode_i18n::t!("model.presets.effort")).font(HEADING).color(p.muted))
+            .child(text(model.name.to_string()).font(SMALL).color(p.muted).shrink().min_w(0.0).truncate_fade()));
+    for chunk in levels.chunks(4) {
+        let mut track = row().w_full().px(8.0).pb(8.0).gap(2.0);
+        for level in chunk {
+            let level = level.clone();
+            let model_key = selection.model.key();
+            let default = level == "default";
+            let on = if default {
+                opencode_kit::model::is_default_effort(&selection.model.variant)
+            } else {
+                selection.model.variant == level
+            };
+            track = track.child(level_button_face(p, &level, on, false)
+                .tab_index(0)
+                .on_press(move |s: &mut S, tx: &mut Tx| {
+                    if s.selection().model.key() != model_key
+                        || (!default && !s.picker_items_for(Kind::Effort).iter().any(|item| item.key == level))
+                    {
+                        return;
+                    }
+                    tx.instant();
+                    if s.apply_selection_for(Kind::Effort, &level) {
+                        let key = s.pickers().standard_key(&model_key);
+                        s.pickers_mut().preset_menu.tweak.retain(|_, preset| preset.key() != key);
+                    }
+                }));
+        }
+        control = control.child(track);
+    }
+    Some((control, 33.0 + rows as f32 * 32.0))
 }
 
 // Inline: a direct toggle and a price menu, including for one alternative.
