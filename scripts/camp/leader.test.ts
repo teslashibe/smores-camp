@@ -1,32 +1,103 @@
 import { test, expect } from "bun:test"
 import { CampLeaderPlugin } from "../../bundled/camp-leader/index"
+import { createWorkStore } from "../../bundled/camp-leader/work"
 import { validRoster } from "../../bundled/camp-leader/roster"
 
 function fixture() {
   const scope = "fixture-owner/workspace"
   const sessions: Record<string, any> = {
     root: { id: "root", agent: "camp-leader", metadata: { campLeader: true, campScope: scope } },
-    fork: { id: "fork", agent: "camp-leader", fork: { sessionID: "root" }, metadata: { campLeader: true, campScope: scope } },
+    fork: {
+      id: "fork",
+      agent: "camp-leader",
+      fork: { sessionID: "root" },
+      metadata: { campLeader: true, campScope: scope },
+    },
     scout: { id: "scout", agent: "camp-team-scout" },
     build: { id: "build", agent: "build" },
   }
   const stored = new Map()
   const hooks: Record<string, any> = {}
   const tools: Record<string, any> = {}
-  const member = { id: "scout", preset: "scout", name: "Scout", role: "Assistant", description: "Email and calendar", sessionId: "scout", directory: "/fixture/scout", capabilities: [], ready: true, ambiguous: false }
+  const member = {
+    id: "scout",
+    preset: "scout",
+    name: "Scout",
+    role: "Assistant",
+    description: "Email and calendar",
+    sessionId: "scout",
+    directory: "/fixture/scout",
+    capabilities: [],
+    ready: true,
+    ambiguous: false,
+  }
   let value = { scope, available: true, revision: 1, members: [member] }
   let handlers: any
   let online = true
   const ctx: any = {
-    storage: { get: async (key: string) => stored.get(key), set: async (key: string, value: unknown) => { stored.set(key, value) } },
-    session: { get: async ({ sessionID }: any) => sessions[sessionID], hook: async (name: string, fn: unknown) => { hooks[name] = fn; return { dispose: async () => {} } } },
-    rpc: { register: async (_definition: unknown, input: any) => {
-      handlers = input
-      return { dispose: async () => {}, events: { emit: async (_name: string, event: any) => { if (online) await handlers.publish({ ...event, roster: value }) } } }
-    } },
-    tool: { transform: async (register: any) => { register({ add: (value: any) => { tools[value.name] = value } }); return { dispose: async () => {} } } },
+    storage: {
+      get: async (key: string) => stored.get(key),
+      set: async (key: string, value: unknown) => {
+        stored.set(key, value)
+      },
+      remove: async (key: string) => {
+        stored.delete(key)
+      },
+      scan: async ({ prefix, after, limit = 100 }: any) => {
+        const keys = [...stored.keys()].filter((key) => key.startsWith(prefix) && (!after || key > after)).sort()
+        const selected = keys.slice(0, limit)
+        return {
+          entries: selected.map((key) => ({ key, value: stored.get(key) })),
+          next: keys.length > limit ? selected.at(-1) : undefined,
+        }
+      },
+    },
+    session: {
+      get: async ({ sessionID }: any) => sessions[sessionID],
+      hook: async (name: string, fn: unknown) => {
+        hooks[name] = fn
+        return { dispose: async () => {} }
+      },
+    },
+    rpc: {
+      register: async (_definition: unknown, input: any) => {
+        handlers = input
+        return {
+          dispose: async () => {},
+          events: {
+            emit: async (_name: string, event: any) => {
+              if (online) await handlers.publish({ ...event, roster: value })
+            },
+          },
+        }
+      },
+    },
+    tool: {
+      transform: async (register: any) => {
+        register({
+          add: (value: any) => {
+            tools[value.name] = value
+          },
+        })
+        return { dispose: async () => {} }
+      },
+    },
   }
-  return { ctx, sessions, scope, hooks, tools, handlers: () => handlers, setRoster: (next: any) => { value = next }, getRoster: () => value, offline: () => { online = false } }
+  return {
+    ctx,
+    sessions,
+    scope,
+    hooks,
+    tools,
+    handlers: () => handlers,
+    setRoster: (next: any) => {
+      value = next
+    },
+    getRoster: () => value,
+    offline: () => {
+      online = false
+    },
+  }
 }
 
 test("leader reads newly saved members on every relevant turn", async () => {
@@ -36,7 +107,11 @@ test("leader reads newly saved members on every relevant turn", async () => {
   const event = { sessionID: "root", agent: "camp-leader", system: [], tools: { camp_roster: {} } }
   await f.hooks.context(event)
   expect(JSON.stringify(event.system)).toContain("Scout")
-  f.setRoster({ ...f.getRoster(), revision: 2, members: [...f.getRoster().members, { ...f.getRoster().members[0], id: "penny", name: "Penny", role: "Books" }] })
+  f.setRoster({
+    ...f.getRoster(),
+    revision: 2,
+    members: [...f.getRoster().members, { ...f.getRoster().members[0], id: "penny", name: "Penny", role: "Books" }],
+  })
   const next = { ...event, system: [] }
   await f.hooks.context(next)
   expect(JSON.stringify(next.system)).toContain("Penny")
@@ -48,7 +123,11 @@ test("copied markers, Build and direct member chats do not acquire leader identi
   const f = fixture()
   await CampLeaderPlugin.setup(f.ctx)
   expect(await f.handlers().bind({ scope: f.scope, rootSessionID: "fork" })).toEqual({ ok: false })
-  for (const [sessionID, agent] of [["fork", "camp-leader"], ["build", "build"], ["scout", "camp-team-scout"]]) {
+  for (const [sessionID, agent] of [
+    ["fork", "camp-leader"],
+    ["build", "build"],
+    ["scout", "camp-team-scout"],
+  ]) {
     const event = { sessionID, agent, system: [], tools: { camp_roster: {} } }
     await f.hooks.context(event)
     expect(event.system).toEqual([])
@@ -69,9 +148,40 @@ test("an unavailable desktop bridge produces an explicit retryable state", async
 test("roster validation rejects foreign scope and duplicate IDs", () => {
   const f = fixture()
   expect(validRoster(f.getRoster(), "other-owner")).toBe(false)
-  expect(validRoster({ ...f.getRoster(), members: [f.getRoster().members[0], f.getRoster().members[0]] }, f.scope)).toBe(false)
+  expect(
+    validRoster({ ...f.getRoster(), members: [f.getRoster().members[0], f.getRoster().members[0]] }, f.scope),
+  ).toBe(false)
 })
 
 test("older plugin contexts fail safely without RPC support", async () => {
   await expect(CampLeaderPlugin.setup({} as any)).resolves.toBeUndefined()
+})
+
+test("camp_work exposes only the verified leader's scoped index", async () => {
+  const f = fixture()
+  await CampLeaderPlugin.setup(f.ctx)
+  await f.handlers().bind({ scope: f.scope, rootSessionID: "root" })
+  const own = createWorkStore(f.ctx.storage, f.scope)
+  const work = await own.create({
+    memberId: "scout",
+    ownerSessionId: "root",
+    childSessionId: "child",
+    attemptId: "one",
+    origin: { kind: "leader", key: "request" },
+  })
+  const other = createWorkStore(f.ctx.storage, "foreign-profile")
+  const foreign = await other.create({
+    memberId: "penny",
+    ownerSessionId: "other",
+    attemptId: "one",
+    origin: { kind: "direct", key: "request" },
+  })
+  const listed = JSON.parse((await f.tools.camp_work.execute({}, { sessionID: "root", agent: "camp-leader" })).content)
+  expect(listed.items.map((item: any) => item.id)).toEqual([work.id])
+  const hidden = JSON.parse(
+    (await f.tools.camp_work.execute({ workId: foreign.id }, { sessionID: "root", agent: "camp-leader" })).content,
+  )
+  expect(hidden.work).toBeNull()
+  const fork = await f.tools.camp_work.execute({}, { sessionID: "fork", agent: "camp-leader" })
+  expect(fork.content).toBe("Camp work unavailable for this session")
 })
