@@ -89,12 +89,13 @@ async function main() {
   Server.RequestAsync = originalRequest
   assert.notEqual(team.agentId({ id: "scout", scope: "owner-a" }), team.agentId({ id: "scout", scope: "owner-b" }))
   assert.notEqual(team.fixedSessionId({ id: "scout", preset: "scout", scope: "owner-a" }), team.fixedSessionId({ id: "scout", preset: "scout", scope: "owner-b" }))
+  let deferred = false
   const values = new Map()
   const Store = { Value(key, initial) {
     if (!values.has(key)) {
       let value = structuredClone(initial)
       const Changed = signal()
-      values.set(key, { Get: () => value, Set(next) { value = next; Changed.Fire(next) }, Changed })
+      values.set(key, { Get: () => value, Set(next) { value = next; if (!deferred) Changed.Fire() }, Changed })
     }
     return values.get(key)
   } }
@@ -128,6 +129,29 @@ async function main() {
   assert.equal(live.read().members.length, 0)
   const entry = Store.Value("camp-rosters", {}).Get().contexts[live.scope()]
   assert.equal(entry.removed[0].id, "fixture")
+  // The native host signals changes after the command returns, without a payload.
+  deferred = true
+  const both = { ...live.team(), members: [renamed.members[0], { ...renamed.members[0], id: "rivet", name: "Rivet" }] }
+  assert.equal(live.save(both), true)
+  assert.deepEqual(Array.from(live.read().members, (m) => m.id), ["fixture", "rivet"])
+  const committed = live.read().revision
+  store.Changed.Fire()
+  assert.equal(live.read().revision, committed)
+  assert.equal(live.save({ ...both, rosterScope: "other" }), false)
+  const check = live.refresh()
+  assert.equal(live.save(renamed), true)
+  await check
+  assert.equal(live.read().members.length, 1)
+  // Same-profile cold restore after a missing notification recovers the latest edit.
+  store.Set(both)
+  ctx.Disposing.Fire()
+  const reopened = roster.install(ctx, store)
+  assert.equal(reopened.read().members.length, 2)
+  server = "other"
+  assert.equal(reopened.read().members.length, 0)
+  store.Changed.Fire()
+  server = "local"
+  assert.equal(reopened.read().members.length, 2)
   const duplicated = roster.project({ members: [{ id: "a", name: "Sam" }, { id: "b", name: "sam" }] }, 1, true)
   assert.equal(duplicated.members[0].ambiguous, true)
   assert.equal(roster.project(ready.team, 1, false).members[0].ready, false)

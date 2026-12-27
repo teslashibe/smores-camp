@@ -498,7 +498,7 @@ function install(ctx, env) {
             const made = added.map((m) => /^own-(\d+)$/.exec(m.id)).filter(Boolean).map((m) => Number(m[1]));
             applied.team.stage = "done";
             applied.team.ownMade = Math.max(Number(previous.ownMade) || 0, ...made);
-            store.Set(applied.team);
+            if (!liveRoster.save(applied.team)) return { ok: false, error: "The camp changed during setup, try again" };
             pending.Set(null);
             owners.mark(applied.team);
             return applied;
@@ -591,7 +591,7 @@ function install(ctx, env) {
     owners.install(ctx);
     owners.mark(readTeam());
     // A team saved in another window is this window's team too.
-    store.Changed.Connect((saved) => {
+    store.Changed.Connect(() => {
         owners.mark(readTeam());
         bump();
     });
