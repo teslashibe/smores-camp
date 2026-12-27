@@ -396,6 +396,7 @@ function sayError(env, name, args) {
 async function syncMemberAsync(env, member) {
     const Server = env.Server;
     const model = env.model;
+    let needsBinding = true;
     member.ready = false;
     // A new member's session id is known before the session exists, so whoever saves it first (the
     // flow or addReadyTeam, in any window) makes the session and the rest find it, and a save the
@@ -416,6 +417,7 @@ async function syncMemberAsync(env, member) {
             return sayError(env, "session", { name: member.name });
         } else {
             const path = `/api/session/${Server.EncodeUri(member.sessionId)}`;
+            needsBinding = !have.json || !have.json.data || have.json.data.agent !== agentId(member);
             await Server.RequestAsync("PATCH", path, { title: member.name, archived: false }, { timeout: 15 });
             const current = have.json && have.json.data ? have.json.data.model : null;
             if (model && (!current || env.cannotRun(current.providerID, current.id))) await Server.RequestAsync("POST", `${path}/model`, { model });
@@ -427,6 +429,12 @@ async function syncMemberAsync(env, member) {
         if (!made) return sayError(env, "start", { name: member.name });
         member.sessionId = made;
         for (const theJob of member.jobs) theJob.automationId = "";
+    }
+    // Creation with a fixed id may return an older session unchanged. Repair the
+    // binding through switchAgent before declaring the member ready or syncing jobs.
+    if (needsBinding) {
+        const bound = await Server.RequestAsync("POST", `/api/session/${Server.EncodeUri(member.sessionId)}/agent`, { agent: agentId(member) }, { directory: member.dir, timeout: 15 });
+        if (!good(bound)) return sayError(env, "session", { name: member.name });
     }
     const extension = extensions[member.preset];
     if (extension && extension.setup) {

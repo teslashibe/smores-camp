@@ -55,6 +55,38 @@ async function main() {
   assert.equal(ready.ok, true)
   assert.equal(ready.team.members[0].ready, true)
   assert.equal(ready.team.members[0].capabilities[0], "receipts.read")
+
+  // A saved session can still be bound to Build. Repair it through switchAgent,
+  // since PATCHing session metadata cannot change the agent.
+  const originalRequest = Server.RequestAsync
+  let boundAgent = "build"
+  let refuseBinding = false
+  const bindings = []
+  Server.RequestAsync = async (method, url, body, options) => {
+    if (method === "GET" && url.startsWith("/api/session/")) return { ok: true, json: { data: { id: ready.team.members[0].sessionId, agent: boundAgent } } }
+    if (method === "PATCH") assert.equal(Object.hasOwn(body, "agent"), false)
+    if (method === "POST" && url.endsWith("/agent")) {
+      bindings.push({ url, body, options })
+      if (refuseBinding) return { ok: false, status: 503 }
+      boundAgent = body.agent
+    }
+    return { ok: true, json: { data: [] } }
+  }
+  const rebound = await team.applyAsync({ Server, Process, scope: "owner-a", previous: ready.team }, ready.team)
+  assert.equal(rebound.ok, true)
+  assert.equal(boundAgent, team.agentId(rebound.team.members[0]))
+  assert.equal(bindings.length, 1)
+  assert.equal(bindings[0].url, `/api/session/${encodeURIComponent(ready.team.members[0].sessionId)}/agent`)
+  assert.equal(bindings[0].options.directory, rebound.team.members[0].dir)
+  const retained = await team.applyAsync({ Server, Process, scope: "owner-a", previous: rebound.team }, rebound.team)
+  assert.equal(retained.ok, true)
+  assert.equal(bindings.length, 1)
+  boundAgent = "build"
+  refuseBinding = true
+  const refused = await team.applyAsync({ Server, Process, scope: "owner-a", previous: ready.team }, ready.team)
+  assert.equal(refused.ok, false)
+  assert.equal(refused.team.members[0].ready, false)
+  Server.RequestAsync = originalRequest
   assert.notEqual(team.agentId({ id: "scout", scope: "owner-a" }), team.agentId({ id: "scout", scope: "owner-b" }))
   assert.notEqual(team.fixedSessionId({ id: "scout", preset: "scout", scope: "owner-a" }), team.fixedSessionId({ id: "scout", preset: "scout", scope: "owner-b" }))
   const values = new Map()
@@ -99,6 +131,6 @@ async function main() {
   const duplicated = roster.project({ members: [{ id: "a", name: "Sam" }, { id: "b", name: "sam" }] }, 1, true)
   assert.equal(duplicated.members[0].ambiguous, true)
   assert.equal(roster.project(ready.team, 1, false).members[0].ready, false)
-  console.log("PASS registered setup/routine, failed readiness, scoped IDs, revisions, rename/removal, workspace/server isolation and duplicate-name disambiguation")
+  console.log("PASS registered setup/routine, failed readiness, direct agent rebinding/refusal, scoped IDs, revisions, rename/removal, workspace/server isolation and duplicate-name disambiguation")
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

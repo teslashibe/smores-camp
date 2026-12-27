@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
 	google "github.com/teslashibe/google-go"
 	googlemcp "github.com/teslashibe/google-go/mcp"
@@ -58,9 +57,10 @@ func scoutTools() ([]mcptool.Tool, error) {
 	return tools, nil
 }
 
-// serve implements google-go's legacy MCP handshake. Only the app-local Scout
-// grant is accepted; an ambient or multi-account manager fails closed.
-func serve(ctx context.Context, in io.Reader, out io.Writer, mgr *google.Manager) error {
+// serve implements google-go's legacy MCP handshake for an assigned teammate.
+// Its account, workspace, capabilities and receipt filters are checked on every call.
+// An ambient or multi-account manager fails closed.
+func serve(ctx context.Context, in io.Reader, out io.Writer, mgr *google.Manager, load func() (memberAccess, grant, error)) error {
 	if mgr == nil {
 		return errors.New("Scout Google account is required")
 	}
@@ -76,6 +76,29 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, mgr *google.Manager
 	for _, tool := range tools {
 		byName[tool.Name] = tool
 	}
+	dispatch := &accessDispatch{load: load, invoke: func(ctx context.Context, name string, args map[string]any) (any, error) {
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		if name == sendTool {
+			var msg outgoing
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&msg) != nil {
+				return nil, errCancelled
+			}
+			_, g, err := load()
+			if err != nil {
+				return nil, errAccess
+			}
+			if err := sendReviewed(ctx, mgr, g.Email, msg); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"sent": true}, nil
+		}
+		return byName[name].Invoke(ctx, mgr, raw)
+	}}
 	decoder := json.NewDecoder(bufio.NewReader(in))
 	encoder := json.NewEncoder(out)
 	for {
@@ -92,13 +115,13 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, mgr *google.Manager
 		if len(req.ID) == 0 || string(req.ID) == "null" {
 			continue
 		}
-		if err := encoder.Encode(scoutHandle(ctx, req, mgr, tools, byName)); err != nil {
+		if err := encoder.Encode(scoutHandle(ctx, req, dispatch, mgr, tools, byName)); err != nil {
 			return errors.New("MCP output failed")
 		}
 	}
 }
 
-func scoutHandle(ctx context.Context, req scoutRequest, mgr *google.Manager, tools []mcptool.Tool, byName map[string]mcptool.Tool) scoutResponse {
+func scoutHandle(ctx context.Context, req scoutRequest, dispatch *accessDispatch, mgr *google.Manager, tools []mcptool.Tool, byName map[string]mcptool.Tool) scoutResponse {
 	respond := func(value any) scoutResponse { return scoutResponse{JSONRPC: "2.0", ID: req.ID, Result: value} }
 	fail := func(code int, message string) scoutResponse {
 		return scoutResponse{JSONRPC: "2.0", ID: req.ID, Error: &scoutRPCError{Code: code, Message: message}}
@@ -112,8 +135,15 @@ func scoutHandle(ctx context.Context, req scoutRequest, mgr *google.Manager, too
 	case "ping":
 		return respond(map[string]any{})
 	case "tools/list":
+		a, g, err := dispatch.load()
+		if err != nil {
+			return respond(map[string]any{"tools": []any{}})
+		}
 		listed := make([]map[string]any, 0, len(tools))
 		for _, tool := range tools {
+			if !a.permits(g, tool.Name) {
+				continue
+			}
 			var schema any = tool.InputSchema
 			description := tool.Description
 			if tool.Name == sendTool {
@@ -135,48 +165,26 @@ func scoutHandle(ctx context.Context, req scoutRequest, mgr *google.Manager, too
 		if json.Unmarshal(req.Params, &params) != nil || params.Name == "" {
 			return fail(-32602, "invalid tool parameters")
 		}
-		tool, ok := byName[params.Name]
+		_, ok := byName[params.Name]
 		if !ok {
 			return respond(scoutToolError("Tool is unavailable"))
 		}
-		accounts := mgr.ListAccounts()
-		if len(accounts) != 1 || accounts[0].Alias != "scout" {
-			return respond(scoutToolError("Google account is unavailable"))
+		a, g, err := dispatch.load()
+		if err != nil || !a.permits(g, params.Name) {
+			return respond(scoutToolError("Google access is unavailable for this teammate"))
 		}
 		if params.Arguments == nil {
 			params.Arguments = map[string]any{}
 		}
-		if params.Name != "google_gmail_list_accounts" {
-			if value, exists := params.Arguments["account"]; exists {
-				account, valid := value.(string)
-				if !valid || (account != "" && account != "scout" && !strings.EqualFold(account, accounts[0].Email)) {
-					return respond(scoutToolError("Google account is unavailable"))
-				}
-			}
-			params.Arguments["account"] = "scout"
-		}
-		raw, err := json.Marshal(params.Arguments)
-		if err != nil {
-			return fail(-32602, "invalid tool arguments")
-		}
-		if params.Name == sendTool {
-			var msg outgoing
-			decoder := json.NewDecoder(bytes.NewReader(raw))
-			decoder.DisallowUnknownFields()
-			if decoder.Decode(&msg) != nil {
-				return fail(-32602, "Use one recipient and plain text only")
-			}
-			switch err := sendReviewed(ctx, mgr, accounts[0].Email, msg); {
-			case errors.Is(err, errCancelled):
-				return respond(scoutToolError("Email not sent. Do not retry without a new user request."))
-			case err != nil:
-				return respond(scoutToolError("Delivery unconfirmed. Do not retry. Check Sent in Gmail."))
-			}
-			return respond(map[string]any{"content": []map[string]string{{"type": "text", "text": "Gmail sent the approved email."}}})
-		}
-		value, err := tool.Invoke(ctx, mgr, raw)
+		value, err := dispatch.call(ctx, a, g, params.Name, params.Arguments)
 		// Provider errors may contain response bodies or credential diagnostics.
 		if err != nil {
+			if params.Name == sendTool {
+				if errors.Is(err, errCancelled) {
+					return respond(scoutToolError("Email not sent. Do not retry without a new user request."))
+				}
+				return respond(scoutToolError("Delivery unconfirmed. Do not retry. Check Sent in Gmail."))
+			}
 			return respond(scoutToolError("Google read failed; check the connection and request"))
 		}
 		body, err := json.Marshal(value)

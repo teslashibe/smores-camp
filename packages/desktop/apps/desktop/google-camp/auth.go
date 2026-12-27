@@ -35,14 +35,15 @@ const scopePrefix = "https://www.googleapis.com/auth/"
 
 var scoutScopes = []string{
 	scopePrefix + "gmail.readonly", scopePrefix + "gmail.send",
-	scopePrefix + "calendar.readonly", scopePrefix + "drive.readonly",
+	scopePrefix + "calendar.readonly", scopePrefix + "drive.readonly", "openid", "email",
 }
 
 type grant struct {
-	Token    *oauth2.Token `json:"token"`
-	Email    string        `json:"email"`
-	ClientID string        `json:"client_id"`
-	Scopes   string        `json:"scopes"`
+	ConnectionID string        `json:"connection_id,omitempty"`
+	Token        *oauth2.Token `json:"token"`
+	Email        string        `json:"email"`
+	ClientID     string        `json:"client_id"`
+	Scopes       string        `json:"scopes"`
 }
 
 // privateFile refuses links, foreign owners, permissive modes and oversized input.
@@ -280,27 +281,25 @@ waiting:
 		return err
 	}
 	scope, _ := tok.Extra("scope").(string)
-	return saveGrant(dir, grant{Token: tok, Email: email, ClientID: cfg.ClientID, Scopes: scope})
+	connectionID, err := randomString()
+	if err != nil {
+		return err
+	}
+	return saveGrant(dir, grant{ConnectionID: connectionID, Token: tok, Email: email, ClientID: cfg.ClientID, Scopes: scope})
 }
 
 func scopesOK(raw string) bool {
-	want := make(map[string]bool, len(scoutScopes))
-	for _, s := range scoutScopes {
-		want[s] = false
-	}
-	for _, s := range strings.Fields(raw) {
-		if _, ok := want[s]; ok {
-			want[s] = true
-		} else if s != "openid" && s != "email" && s != scopePrefix+"userinfo.email" {
+	service := false
+	for _, scope := range strings.Fields(raw) {
+		switch scope {
+		case scopePrefix + "gmail.readonly", scopePrefix + "gmail.send", scopePrefix + "calendar.readonly", scopePrefix + "drive.readonly":
+			service = true
+		case "openid", "email", scopePrefix + "userinfo.email":
+		default:
 			return false
 		}
 	}
-	for _, permitted := range want {
-		if !permitted {
-			return false
-		}
-	}
-	return true
+	return service
 }
 
 func validateGrant(ctx context.Context, tok *oauth2.Token) (string, error) {
@@ -310,23 +309,35 @@ func validateGrant(ctx context.Context, tok *oauth2.Token) (string, error) {
 	}
 	h := &http.Client{Timeout: 20 * time.Second}
 	hc := oauth2.NewClient(context.WithValue(ctx, oauth2.HTTPClient, h), oauth2.StaticTokenSource(tok))
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress", nil)
-	var profile struct {
-		Email string `json:"emailAddress"`
+	var identity struct {
+		Email        string `json:"email"`
+		EmailAddress string `json:"emailAddress"`
 	}
-	if readResponse(hc, req, &profile) != nil || profile.Email == "" {
+	endpoint := "https://www.googleapis.com/oauth2/v2/userinfo"
+	identityScope := false
+	for _, granted := range strings.Fields(scope) {
+		if granted == "email" || granted == scopePrefix+"userinfo.email" {
+			identityScope = true
+		}
+	}
+	// A mailbox-only consent can prove its address without an identity scope.
+	if !identityScope {
+		if !hasScope(grant{Scopes: scope}, "gmail.readonly") {
+			return "", errDenied
+		}
+		endpoint = "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress"
+	}
+	req, _ := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	if readResponse(hc, req, &identity) != nil {
 		return "", errAuthFailed
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1&fields=kind", nil)
-	var metadata map[string]any
-	if readResponse(hc, req, &metadata) != nil {
+	if identity.Email == "" {
+		identity.Email = identity.EmailAddress
+	}
+	if identity.Email == "" {
 		return "", errAuthFailed
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", "https://www.googleapis.com/drive/v3/about?fields=kind", nil)
-	if readResponse(hc, req, &metadata) != nil {
-		return "", errAuthFailed
-	}
-	return profile.Email, nil
+	return identity.Email, nil
 }
 
 func readResponse(h *http.Client, req *http.Request, out any) error {
@@ -354,20 +365,44 @@ type savedSource struct {
 func (s *savedSource) Token() (*oauth2.Token, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Share the browser flow's directory lock across teammate connector processes.
+	// A refresh started for an older connection must never replace a new account.
+	lock, err := os.Open(s.dir)
+	if err != nil {
+		return nil, errNoGrant
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return nil, errNoGrant
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	current, err := readGrant(s.dir)
+	if err != nil || accountID(current) != accountID(s.grant) {
+		return nil, errNoGrant
+	}
 	t, err := s.source.Token()
 	if err != nil {
 		return nil, errNoGrant
 	}
-	if scopes, ok := t.Extra("scope").(string); ok && !scopesOK(scopes) {
-		return nil, errNoGrant
+	scopes := s.grant.Scopes
+	if actual, ok := t.Extra("scope").(string); ok {
+		if !scopesOK(actual) {
+			return nil, errNoGrant
+		}
+		scopes = actual
 	}
 	copy := *t
 	if copy.RefreshToken == "" {
 		copy.RefreshToken = s.grant.Token.RefreshToken
 	}
-	if copy.AccessToken != s.grant.Token.AccessToken || !copy.Expiry.Equal(s.grant.Token.Expiry) || copy.RefreshToken != s.grant.Token.RefreshToken {
+	if copy.AccessToken != s.grant.Token.AccessToken || !copy.Expiry.Equal(s.grant.Token.Expiry) || copy.RefreshToken != s.grant.Token.RefreshToken || scopes != s.grant.Scopes {
+		current, err := readGrant(s.dir)
+		if err != nil || accountID(current) != accountID(s.grant) {
+			return nil, errNoGrant
+		}
 		g := s.grant
 		g.Token = &copy
+		g.Scopes = scopes
 		if saveGrant(s.dir, g) != nil {
 			return nil, errNoGrant
 		}
@@ -396,6 +431,13 @@ func client(ctx context.Context, dir string) (*google.Manager, error) {
 		return nil, errNoGrant
 	}
 	h := &http.Client{Timeout: 20 * time.Second}
+	if id := os.Getenv("CAMP_GOOGLE_ASSIGNMENT"); id != "" {
+		version := os.Getenv("CAMP_GOOGLE_ACCESS_VERSION")
+		h.Transport = &accessTransport{base: http.DefaultTransport, check: func() error {
+			_, _, err := servingAccess(dir, id, version)
+			return err
+		}}
+	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, h)
 	source := &savedSource{source: cfg.TokenSource(ctx, g.Token), dir: dir, grant: g}
 	if _, err = source.Token(); err != nil {

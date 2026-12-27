@@ -1,10 +1,9 @@
-// Camp's Mac helper. The desktop starts connect/status. Only Scout's local
-// workspace gets a stdio server, and only after an explicit browser grant.
+// Camp's Mac helper. Google sign-in and each teammate's access are separate.
+// An assigned workspace gets a restricted stdio server after explicit authorization.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -48,28 +47,9 @@ func main() {
 		case err != nil:
 			os.Exit(1)
 		}
-	case "status":
-		if _, err := os.Lstat(filepath.Join(dir, "grant.json")); os.IsNotExist(err) {
+	case "accounts", "labels", "folders", "grant-access", "status-access", "access-context":
+		if accessCommands(ctx, dir, home, os.Args[1]) != nil {
 			os.Exit(5)
-		}
-		if _, err := client(ctx, dir); err != nil {
-			os.Exit(5)
-		}
-		path, err := os.Executable()
-		if err != nil || !filepath.IsAbs(path) {
-			os.Exit(1)
-		}
-		// Return the installed command and paths only. Neither OAuth JSON
-		// nor the account address travels through the GUI or MCP config.
-		env := map[string]string{"HOME": home}
-		if path := os.Getenv("CAMP_GOOGLE_CLIENT_FILE"); filepath.IsAbs(path) {
-			env["CAMP_GOOGLE_CLIENT_FILE"] = path
-			if os.Getenv("CAMP_GOOGLE_REVIEW") == "1" {
-				env["CAMP_GOOGLE_REVIEW"] = "1"
-			}
-		}
-		if json.NewEncoder(os.Stdout).Encode(map[string]any{"command": []string{path, "serve"}, "environment": env}) != nil {
-			os.Exit(1)
 		}
 	case "check", "test-email":
 		manager, err := client(ctx, dir)
@@ -90,8 +70,14 @@ func main() {
 			os.Exit(1)
 		}
 	case "serve":
+		load := func() (memberAccess, grant, error) {
+			return servingAccess(dir, os.Getenv("CAMP_GOOGLE_ASSIGNMENT"), os.Getenv("CAMP_GOOGLE_ACCESS_VERSION"))
+		}
+		if _, _, err := load(); err != nil {
+			os.Exit(5)
+		}
 		manager, err := client(ctx, dir)
-		if err != nil || serve(ctx, os.Stdin, os.Stdout, manager) != nil {
+		if err != nil || serve(ctx, os.Stdin, os.Stdout, manager, load) != nil {
 			os.Exit(1)
 		}
 	default:
