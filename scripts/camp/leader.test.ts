@@ -186,3 +186,54 @@ test("camp_work exposes only the verified leader's scoped index", async () => {
   const fork = await f.tools.camp_work.execute({}, { sessionID: "fork", agent: "camp-leader" })
   expect(fork.content).toBe("Camp work unavailable for this session")
 })
+
+test("a leader sees the latest status of its own assignment without copying private results into context", async () => {
+  const f = fixture()
+  await CampLeaderPlugin.setup(f.ctx)
+  await f.handlers().bind({ scope: f.scope, rootSessionID: "root" })
+  const store = createWorkStore(f.ctx.storage, f.scope)
+  const input = {
+    memberId: "scout",
+    ownerSessionId: "scout",
+    childSessionId: "child",
+    attemptId: "one",
+    origin: { kind: "leader" as const, key: JSON.stringify(["root", "message", "call"]) },
+  }
+  const work = await store.create(input)
+  const context = async () => {
+    const event = { sessionID: "root", agent: "camp-leader", system: [], tools: {} }
+    await f.hooks.context(event)
+    return JSON.stringify(event.system)
+  }
+  await store.apply({
+    eventId: "started", type: "started", sequence: 1, workId: work.id, attemptId: "one", childSessionId: "child",
+    at: work.createdAt + 1, source: { type: "session.execution.started", sessionId: "child", eventId: "run" },
+  })
+  await store.apply({
+    eventId: "ask", type: "question", sequence: 2, workId: work.id, attemptId: "one", childSessionId: "child",
+    at: work.createdAt + 2, source: { type: "form.created", sessionId: "child", eventId: "question", after: "run" },
+    question: { kind: "form", id: "decision-1", text: "private-question" },
+  })
+  const blocked = await context()
+  expect(blocked).toContain("decision-1")
+  expect(blocked).not.toContain("private-question")
+  await store.apply({
+    eventId: "answer", type: "answered", sequence: 3, workId: work.id, attemptId: "one", childSessionId: "child",
+    at: work.createdAt + 3, source: { type: "form.replied", sessionId: "child", eventId: "answer", after: "run" },
+    questionId: "decision-1",
+  })
+  await store.apply({
+    eventId: "end", type: "completed", sequence: 4, workId: work.id, attemptId: "one", childSessionId: "child",
+    at: work.createdAt + 4, source: { type: "session.execution.succeeded", sessionId: "child", eventId: "end", after: "run" },
+    result: { kind: "answer", verified: true, messageId: "answer-1", summary: "private-result" },
+  })
+  const result = await context()
+  expect(result).toContain("answer-1")
+  expect(result).not.toContain("private-result")
+  expect(result).not.toContain("decision-1")
+  expect((await store.list()).items).toHaveLength(1)
+  f.setRoster({ ...f.getRoster(), revision: 2, members: [{ ...f.getRoster().members[0], sessionId: "replacement" }] })
+  expect(await context()).not.toContain("answer-1")
+  f.sessions.root.time = { archived: 1 }
+  expect(await context()).toBe("[]")
+})
