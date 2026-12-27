@@ -423,3 +423,21 @@ test("camp_decide explicit retry reuses the failed card and original brief with 
     await jobs.dispose()
   }
 })
+
+test("delegated work reports its finding and asks through the existing question tool", async () => {
+  const f = await fixture()
+  const jobs = await f.start()
+  try {
+    const job = await jobs.admit(f.request)
+    const event = { sessionID: job.childSessionId, agent: "scout", system: [], tools: { question: {}, bash: {} } }
+    await f.hooks.get("context")(event)
+    expect(JSON.stringify(event.system)).toContain("pending decision")
+    expect(Object.keys(event.tools)).toEqual(["question"])
+    const direct = await jobs.admit({ ...f.request, origin: { kind: "direct", key: "direct" } })
+    const other = { ...event, sessionID: direct.childSessionId, system: [] }
+    await f.hooks.get("context")(other)
+    expect(other.system).toEqual([])
+  } finally {
+    await jobs.dispose()
+  }
+})

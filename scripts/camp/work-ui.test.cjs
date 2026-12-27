@@ -60,6 +60,13 @@ test('Home Board and List share durable IDs and group two questions on one job',
     assert.equal(module.exports.needsYou(camp), 1); assert.equal(module.exports.memberState(camp, 'scout'), 'needs');
     const thread = board.find(node => node.type === 'button' && node.args[0].text === 'Open thread');
     thread.args[0].onPress(); assert.equal(opened[0][0], 'job-1');
+    records.push({ id: 'job-3', memberId: 'scout', state: 'done', updatedAt: Date.now(), origin: { kind: 'leader' },
+        result: { verified: true, kind: 'answer', messageId: 'message', summary: 'I need a source' } });
+    const reply = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
+    assert.ok(reply.some(node => node.type === 'text' && String(node.args[0]).startsWith('Replied · ')));
+    assert.ok(reply.some(node => node.type === 'button' && node.args[0].text === 'Open reply'));
+    assert.ok(!reply.some(node => node.type === 'button' && node.args[0].text === 'Open verified result'));
+    records.pop();
     values.set('home', { view: 'list', doneOpen: true });
     const list = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
     assert.deepEqual(list.filter(node => node.type === 'row' && node.args[0].key && node.args[0].key.startsWith('home-')).map(node => node.args[0].key).sort(), keys.sort());

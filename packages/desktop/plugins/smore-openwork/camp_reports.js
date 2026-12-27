@@ -43,6 +43,19 @@ function report(work) {
     return [work.state === "queued" ? "Queued" : "Working", work.title, false];
 }
 
+// Keep the opening finding. Further sections, code and source details
+// belong in the task, which the user can open from this card.
+function preview(content) {
+    const text = String(content || "").trim();
+    const body = text.replace(/^#{1,6}[ \t]+[^\n]*\n+/g, "").trim() || text;
+    const lead = body.split(/\n\s*(?:#{1,6}[ \t]+|`{3}|~{3})/)[0];
+    const plain = lead.replace(/^#{1,6}[ \t]+/, "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+    if (plain.length <= 260) return plain;
+    const cut = plain.slice(0, 257);
+    const space = cut.lastIndexOf(" ");
+    return (space > 180 ? cut.slice(0, space) : cut) + "…";
+}
+
 function install(camp) {
     const ctx = camp.ctx;
     const Server = ctx.GetService("Server");
@@ -115,7 +128,7 @@ function install(camp) {
         kit.begin(view);
         return ui.col({ gap: 8, w: "full" }, rows.map(({ member, work }) => {
             const [label, content, result] = report(work);
-            const summary = String(content || "").replace(/^#{1,6}\s+.*?\n+/g, "").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+            const summary = preview(content);
             const { id, attemptId, childSessionId, lastSequence } = work;
             const open = view.Handler(() => {
                 const live = root();
@@ -126,12 +139,12 @@ function install(camp) {
             });
             return kit.card({ kind: "saved", key: work.id }, [
                 ui.row({ gap: 8, align: "center", justify: "between", w: "full" }, [
-                    kit.text(member.name + " · " + label, "bodyMedium", "text-strong", { shrink: true, truncate: true }),
+                    kit.text("Latest from " + member.name + " · " + label, "bodyMedium", "text-strong", { shrink: true, truncate: true }),
                     work.childSessionId ? kit.button({ text: result ? "Open result" : "Open task", variant: "ghost", onPress: open }) : null,
                 ]),
-                kit.text(summary.length > 260 ? summary.slice(0, 257) + "…" : summary, "body", "text-muted", { wrap: true }),
+                kit.text(summary, "body", "text-muted", { wrap: true }),
             ]);
         }));
     } });
 }
-module.exports = { install, anchors, assignment, report };
+module.exports = { install, anchors, assignment, report, preview };
