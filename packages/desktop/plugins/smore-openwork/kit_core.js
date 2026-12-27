@@ -223,6 +223,7 @@ function press(o, props, kids) {
         p.focusable = true;
         p.cursor = "pointer";
         if (o.onPress) p.onPress = o.onPress;
+        if (o.onContextMenu) p.onContextMenu = o.onContextMenu;
     }
     return frame(p, kids);
 }
