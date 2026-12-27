@@ -88,9 +88,6 @@ impl Feature<App> for SidebarSelectionFeature {
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&SIDEBAR_SELECTION);
         builder.schedule(crate::tick::stage::REACT_SHELL, "sidebar-selection.poll", poll);
-        // The sidebar's other poll: what Sessions in the sidebar comes to while nobody has chosen.
-        builder.register_slot(&super::camp::LISTED);
-        builder.schedule(crate::tick::stage::REACT_SHELL, "sidebar-camp.poll", |s, _, _| super::camp::poll(s));
         builder.register_overlay(
             OverlayRegistration::<App>::new(BULK_DELETE_OVERLAY_ID)
                 .with_render(crate::overlays::layer::ACTION_DIALOG, view::delete_dialog)

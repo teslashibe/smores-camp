@@ -8,9 +8,8 @@
 // name), its connected platforms, its team as it was stored (members, their jobs, instructions,
 // folders and sessions; a Hoot made as the researcher stays one), every session, the work folder
 // (Documents/Camp stays where it is), the theme and the sidebar's width.
-// Two parts change, once per profile, in this order:
-//   sessions  "Sessions in the sidebar" gets a value: on when the profile has sessions of its own,
-//             off when it has none. A choice the person made is never changed.
+// Keep the session list preference untouched, even on a profile with prior chats.
+// One part changes on upgrade:
 //   team      a profile whose set-up is done and that has no team gets Scout and Hoot through
 //             camp_team.js's addReadyTeam, every job off, in Documents/Camp/Team, where the older
 //             build kept a team. A team with members, or one the person saved with nobody on it,
@@ -41,7 +40,7 @@ const campTeam = require("./camp_team");
 // higher level alone: that is a newer build's profile opened again by this one.
 const LEVEL = 1;
 // The parts, in the order they run. Each answers true when it is done, or has nothing to do.
-const PARTS = { sessions: sessionsAsync, team: teamAsync };
+const PARTS = { team: teamAsync };
 // At the top of the plugin's data folder: the host refuses a write into a folder that isn't there
 // yet ("parent directory unavailable"), whatever `createDirs` says.
 const BACKUP = `upgrade-before-level-${LEVEL}.json`;
@@ -99,7 +98,7 @@ function run(camp) {
     if (held === now) return;
     turn.Set(held);
     const give = () => turn.Set(turnStep(turn.Get() || TURN_FREE, { type: "give", since: held.since }));
-    upgradeAsync(camp, Date.now()).then(give, (err) => {
+    upgradeAsync(camp).then(give, (err) => {
         console.warn(`camp upgrade: stopped, the next start goes on from here: ${err && err.message ? err.message : err}`);
         give();
     });
@@ -121,9 +120,7 @@ function landing(camp, st) {
     return st.archive || connected || squad ? "models" : "ask";
 }
 
-// `startedAt` is when this window started the step: a session made after it, such as one the person
-// opens while the step runs, is not one the profile brought with it.
-async function upgradeAsync(camp, startedAt) {
+async function upgradeAsync(camp) {
     if (camp.readOnboarding().upgrade === undefined) {
         // Nothing has changed yet: a backup that fails leaves the profile as it was until the next start.
         if (!(await backUpAsync(camp))) return;
@@ -132,7 +129,7 @@ async function upgradeAsync(camp, startedAt) {
     }
     // A name in `left` that is not in PARTS has nothing to run, so it is marked done.
     for (const part of camp.readOnboarding().upgrade.left.slice()) {
-        if (PARTS[part] && !(await PARTS[part](camp, startedAt))) {
+        if (PARTS[part] && !(await PARTS[part](camp))) {
             console.warn(`camp upgrade: ${part} is left for the next start`);
             continue;
         }
@@ -155,50 +152,6 @@ async function backUpAsync(camp) {
     const saved = await App.WriteDataFileAsync(BACKUP, JSON.stringify(before, null, 2));
     if (saved && saved.ok) return true;
     console.warn(`camp upgrade: no backup, so nothing changes until the next start: ${(saved && saved.error) || "no answer"}`);
-    return false;
-}
-
-// "Sessions in the sidebar" for a profile that has never chosen it. Answers false when the app's
-// server couldn't list the sessions, so the next start asks again.
-async function sessionsAsync(camp, startedAt) {
-    const Layout = camp.ctx.GetService("Layout");
-    // A host without the call has no such choice: the profile keeps that app's own rule.
-    if (typeof Layout.SessionsSidebar !== "function" || typeof Layout.SetSessionsSidebar !== "function") return true;
-    if (Layout.SessionsSidebar() != null) return true;
-    const own = await ownSessionsAsync(camp, startedAt);
-    if (own === null) return false;
-    // The person can choose in Settings while the list is read.
-    if (Layout.SessionsSidebar() == null) {
-        Layout.SetSessionsSidebar(own);
-        console.log(`camp upgrade: sessions in the sidebar ${own ? "on" : "off"}`);
-    }
-    return true;
-}
-
-// Whether the profile has a session of its own: not a subagent's, not put away, not a team member's
-// or the camp leader's, and made before the step started. Null when the server could not say.
-async function ownSessionsAsync(camp, startedAt) {
-    const Server = camp.ctx.GetService("Server");
-    if (!Server || !Server.IsLive()) return null;
-    const team = campTeam.normalize(camp.ctx.GetService("Store").Value("camp", campTeam.DEFAULT_TEAM).Get());
-    const camps = team.members.map((m) => m.sessionId).concat([camp.readOnboarding().leaderSessionId]).filter(Boolean);
-    // The server leaves out subagents' and put-away sessions (the filters below). They are checked here
-    // as well, for a server that doesn't know those filters and lists everything.
-    const own = (s) => Boolean(s && s.id) && !s.parentID && !(s.time && s.time.archived) && !(s.time && s.time.created >= startedAt) &&
-        camps.indexOf(s.id) < 0 && !Object.keys(s.metadata || {}).some((key) => key.startsWith("camp"));
-    const until = Date.now() + ANSWER_MS;
-    // Newest first. What the filters let through and `own` passes over is the team's and the leader's
-    // sessions and any made since the step started, so the first page settles it unless it is all theirs.
-    // A cursor carries the first page's filters.
-    let cursor = "";
-    for (let page = 0; page < 5; page += 1) {
-        const path = cursor ? `/api/session?limit=100&cursor=${Server.EncodeUri(cursor)}` : "/api/session?limit=100&parentID=null&archived=false";
-        const res = await getAsync(Server, path, until);
-        if (!res || !res.ok || !res.json || !Array.isArray(res.json.data)) return null;
-        if (res.json.data.some(own)) return true;
-        cursor = (res.json.cursor && res.json.cursor.next) || "";
-        if (!cursor || res.json.data.length === 0) return false;
-    }
     return false;
 }
 

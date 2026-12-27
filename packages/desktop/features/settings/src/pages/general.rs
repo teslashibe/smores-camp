@@ -193,7 +193,7 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         ChoiceWrite::Host(pick_layout),
     )
     .keywords("tabs sessions navigation sidebar layout top side inbox vertical horizontal"),
-    gen_switch("settings-sessions-sidebar", "sessions-sidebar-switch", key!("rune.settings.general.row.sessionsSidebar.title"), key!("rune.settings.general.row.sessionsSidebar.description"), |s| s.sessions_sidebar.shown(false), |x, on| x.sessions_sidebar = x.sessions_sidebar.choose(on))
+    gen_switch("settings-sessions-sidebar", "sessions-sidebar-switch", key!("rune.settings.general.row.sessionsSidebar.title"), key!("rune.settings.general.row.sessionsSidebar.description"), |s| s.sessions_sidebar.shown(), |x, on| x.sessions_sidebar = x.sessions_sidebar.choose(on))
         .read_host(|h| h.sessions_in_sidebar())
         .keywords("sessions sidebar list folders new session hide show"),
     PreferenceRow::choice::<FollowUp>(

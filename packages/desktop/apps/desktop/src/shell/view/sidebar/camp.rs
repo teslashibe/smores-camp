@@ -2,10 +2,12 @@
 //! metrics, the row, heading, tile and mark every part of it shares, the Folders group and the
 //! foot with Settings and Help. The sessions list's own rows are in `shell/navigation`.
 
+use opencode_feature_projects::ProjectsHost;
 use opencode_i18n::{plural, t};
 
 use super::*;
-use crate::shell::navigation::model::{NavProject, Status, ViewInput};
+use crate::shell::navigation::{self as nav, model::{NavProject, NavSession, Status, ViewInput}};
+use crate::view::header::owner;
 
 /// `.oc-nav`, `.oc-srow`: 13/20 text, 500 on the selected row.
 pub(crate) const ROW: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0);
@@ -70,33 +72,10 @@ fn forced_list() -> Option<bool> {
     })
 }
 
-/// Whether the sidebar lists sessions: the Sessions in the sidebar choice. While nobody has
-/// chosen, a forced screen lists them where its board does, and any other run where the profile
-/// has a session the list would show ([`LISTED`]).
+/// Session history is opt-in. Creating or restoring a job cannot change the
+/// user's choice. Forced design screens still follow their own layout.
 pub(crate) fn sessions_on(s: &App) -> bool {
-    let choice = s.settings.sessions_sidebar;
-    choice.chosen().or_else(forced_list).unwrap_or_else(|| choice.shown(*s.kernel.slots.get(&LISTED)))
-}
-
-/// Whether the profile has a session the sessions list would show. The server's sessions are in
-/// the window's fields only during its turn (`windows::peer`), the window is also drawn outside
-/// it, and the list reads them untracked, so a sidebar drawn before they arrived never learnt of
-/// them: a tick in the window's turn works it out here, and the sidebar and Settings read it
-/// tracked.
-pub(crate) static LISTED: opencode_kernel::Slot<bool> = opencode_kernel::Slot::new();
-
-/// Keeps [`LISTED`] in step with the window's sessions while nobody has chosen, once a tick. A
-/// tick outside the window's turn sees none of them, which says nothing.
-pub(crate) fn poll(s: &mut App) -> bool {
-    if rune::Tracked::untracked(&s.settings).sessions_sidebar.chosen().is_some() || forced_list().is_some() || !crate::windows::peer::holds_copy(s) {
-        return false;
-    }
-    let listed = !crate::shell::navigation::cached_view(s).0.sessions.is_empty();
-    let changed = *s.kernel.slots.untracked(&LISTED) != listed;
-    if changed {
-        *s.kernel.slots.get_mut(&LISTED) = listed;
-    }
-    changed
+    s.settings.sessions_sidebar.chosen().or_else(forced_list).unwrap_or(false)
 }
 
 /// Whether sessions have a place on screen: the sidebar lists them, or their tabs run along the
@@ -211,12 +190,40 @@ pub(crate) fn mark(p: &Pal, status: Status) -> Option<(El, f32)> {
     }
 }
 
-/// The Folders heading with its Add a folder button, and a row for each folder with how many
-/// sessions it holds. A press starts a session there.
-pub(crate) fn folders(p: &Pal, input: &ViewInput) -> El {
+static FOLDED: Icon = glyph!("camp-folder-folded", r#"<path d="m9 6 6 6-6 6"/>"#);
+static UNFOLDED: Icon = glyph!("camp-folder-unfolded", r#"<path d="m6 9 6 6 6-6"/>"#);
+
+/// Keep ordinary sessions in their project and include a Camp job only under
+/// its actual owner. Project names alone cannot identify a teammate.
+pub(crate) fn folders(s: &App, p: &Pal, input: &ViewInput) -> El {
     let add = head_button(p, "nav-folder-add", &super::super::chrome::ROW_PLUS, t!("rune.sidebar.addFolder"), false)
         .on_press(|s: &mut App, tx: &mut Tx| s.open_project_dialog(tx));
-    let rows = input.projects.iter().map(|pr| folder_row(p, input, pr));
+    let mut pages = std::collections::HashMap::new();
+    if let Some(owners) = s.kernel.slots.try_untracked(&crate::plugin_host::services::session::owners::SESSION_OWNERS) {
+        for sid in owners.by_session.keys() {
+            let Some(info) = s.session_untracked(sid) else { continue };
+            if let Some(page) = owner::page(s, info) {
+                pages.insert((s.checkout.active_untracked().as_str(), info.project.as_str()), (sid, page));
+            }
+        }
+    }
+    let mut groups = std::collections::HashMap::<_, Vec<&NavSession>>::new();
+    for item in input.sessions.iter() {
+        if item.archived || item.hidden { continue; }
+        let Some(project) = item.project_id.as_deref() else { continue };
+        let key = (item.server.as_str(), project);
+        if let Some(parent) = item.parent_id.as_deref()
+            && !pages.get(&key).is_some_and(|(sid, _)| sid.as_str() == parent)
+        {
+            continue;
+        }
+        groups.entry(key).or_default().push(item);
+    }
+    let rows = input.projects.iter().map(|pr| {
+        let key = (pr.server.as_str(), pr.id.as_ref());
+        let page = pages.get(&key).map(|(_, page)| page);
+        folder_row(s, p, input, pr, page, groups.remove(&key).unwrap_or_default())
+    });
     // The rows scroll on their own once they outgrow their room, so they never run under the foot.
     let view = col().w_full().shrink().min_h(0.0);
     let view = match folders_room() { Some(room) => view.max_h(room), None => view };
@@ -241,18 +248,18 @@ fn folders_room() -> Option<f32> {
     Some((room - list.min(room / 2.0)).max(ROW_H))
 }
 
-fn folder_row(p: &Pal, input: &ViewInput, pr: &NavProject) -> El {
-    let count = input
-        .sessions
-        .iter()
-        .filter(|x| x.server == pr.server && x.project_id.as_deref() == Some(&*pr.id) && x.parent_id.is_none() && !x.archived && !x.hidden)
-        .count();
+fn folder_row(s: &App, p: &Pal, input: &ViewInput, pr: &NavProject, page: Option<&owner::Page<'_>>, mut entries: Vec<&NavSession>) -> El {
+    let folder = nav::nav_key(&pr.server, &pr.id);
+    let open = nav::state(s).expanded_folders.contains(&folder);
     let name = if pr.name.is_empty() { t!("navigation.section.noProject") } else { &*pr.name };
-    let (server, id) = (pr.server.clone(), pr.id.clone());
-    row()
+    let count = plural!("settings.workspaces.sessions.filtered", entries.len());
+    let glyph = page.map_or_else(|| tile(p, name, None), |page| owner::face(p, page, 20.0));
+    let header = row()
         .key(format!("nav-folder-{}", pr.id))
         .role("button")
+        .expanded(open)
         .label(name)
+        .help(count)
         .w_full()
         .h(ROW_H)
         .px(ROW_PAD)
@@ -261,13 +268,47 @@ fn folder_row(p: &Pal, input: &ViewInput, pr: &NavProject) -> El {
         .radius(RADIUS)
         .focus_inset(p)
         .hover(p.hover)
+        .on_press(move |s: &mut App, _: &mut Tx| {
+            let expanded = &mut nav::state_mut(s).expanded_folders;
+            if !expanded.remove(&folder) { expanded.insert(folder.clone()); }
+        })
+        .child(glyph)
+        .child(text(name.to_owned()).key("name").font(ROW).color(p.text).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto))
+        .child(text(entries.len().to_string()).key("count").font(META).color(p.faint))
+        .child(icon(if open { &UNFOLDED } else { &FOLDED }, 14.0).color(p.muted));
+    let group = col().key(format!("folder-{}-{}", pr.server.as_str(), pr.id)).w_full().gap(GROUP_ROW_GAP).child(header);
+    if !open { return group; }
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.activity));
+    let rows = entries.into_iter().map(|entry| {
+        let (server, id) = (entry.server.clone(), entry.id.clone());
+        let selected = input.selected.as_deref() == Some(&*entry.key);
+        let title = if entry.title.is_empty() { t!("rune.session.untitled") } else { &*entry.title };
+        row()
+            .key(format!("folder-session-{}", entry.uid))
+            .role("button")
+            .label(title)
+            .help(title)
+            .focus_selected(selected)
+            .w_full()
+            .h(CHILD_H)
+            .pl(CHILD_PAD + ROW_PAD)
+            .pr(ROW_PAD)
+            .radius(RADIUS)
+            .center_y()
+            .focus_inset(p)
+            .fill(if selected { p.layer3 } else { Color::TRANSPARENT })
+            .hover(if selected { p.layer3 } else { p.hover })
+            .on_press(move |s: &mut App, tx: &mut Tx| s.open_session(&server, &id, tx))
+            .child(text(title.to_owned()).font(if selected { ROW_ON } else { ROW }).color(p.text).truncate().shrink().min_w(0.0))
+    });
+    let (server, id) = (pr.server.clone(), pr.id.clone());
+    let new = nav_row(p, "folder-new", &NEW_SESSION, t!("command.session.new"), None, false)
+        .pl(CHILD_PAD + ROW_PAD)
         .on_press(move |s: &mut App, tx: &mut Tx| {
             let Some(pr) = s.project(&id).cloned() else { return };
             project_head::new_session(s, &server, &project_head::Place::Project(pr), tx);
-        })
-        .child(tile(p, name, None))
-        .child(text(name.to_owned()).key("name").font(ROW).color(p.text).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto))
-        .child(text(plural!("settings.workspaces.sessions.filtered", count)).key("count").font(META).color(p.faint))
+        });
+    group.children(rows).child(new)
 }
 
 /// `.oc-empty`: what the list says with no session in it.

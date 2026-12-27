@@ -12778,7 +12778,7 @@ interface LayoutService {
      */
     Focus(key: string): void;
     /**
-     * The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list shows only for a profile that already has sessions. A render that reads it runs again when the choice changes.
+     * The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list stays hidden even if the profile already has sessions. A render that reads it runs again when the choice changes.
      * @since 1.24
      */
     SessionsSidebar(): boolean | null;

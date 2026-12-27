@@ -39,10 +39,9 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn settings_pages(&self) -> &pages::State;
     fn settings_pages_mut(&mut self) -> &mut pages::State;
 
-    /// Whether the sidebar lists sessions now: the Sessions in the sidebar choice, or, while nobody
-    /// has chosen, whether the profile has any session.
+    /// Whether the sidebar lists sessions now.
     fn sessions_in_sidebar(&self) -> bool {
-        self.settings().sessions_sidebar.shown(false)
+        self.settings().sessions_sidebar.shown()
     }
     /// setprefs: whether this run draws a design board (`--openwork-screen`), whose lists show
     /// the board's sample and whose controls change nothing.
