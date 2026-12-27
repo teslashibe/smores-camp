@@ -55,16 +55,17 @@ function install(camp,connection) {
             const result=await reader.output(jobId);
             const body=result?.json;
             if(!current() || !result?.ok || !body || !Array.isArray(body.entries) ||
-                (body.job!==undefined && body.job!==jobId) || (body.session && !reader.matchesExecution(jobId,body.session)))return [];
+                (body.job!==undefined && body.job!==jobId) || (body.session && !reader.matchesExecution(jobId,body.session)))return null;
             return evidenceLinks(body.entries.map((entry)=>entry.text).join("\n"));
         }
         const links=await linksForExecution();
         if(!current())return;
+        if(!links)return Toast.Info("Evidence is restricted or unavailable");
         if(!links.length)return Toast.Info("No PR, check or deployment links are recorded in this job’s permitted output");
         const url=await Dialog.SelectAsync({title:"Open recorded evidence",body:"These source links are unverified, a PR link alone does not prove merge or deployment",options:links.map((link)=>({value:link.url,label:link.kind+" · "+link.url}))});
         if(!current() || !links.some((link)=>link.url===url))return;
         const fresh=await linksForExecution();
-        if(current() && fresh.some((link)=>link.url===url))System.OpenExternal(url);
+        if(current() && fresh?.some((link)=>link.url===url))System.OpenExternal(url);
     }
     ctx.AddCommand({id:"rivet-run",title:"Choose Rivet engineering location",section:"general",slash:{name:"rivet-run",description:"Choose approved local engineering or existing Cloud work"},run(){task.spawn(open);}});
     return {open,browse,evidence,navigation,launch};
