@@ -24,7 +24,9 @@ export interface WorkEvent {
   sequence: number
   eventId: string
   error?: string
+  report?: string
   type:
+    | "reported"
     | "rejected"
     | "cancelled"
     | "bound"
@@ -34,9 +36,11 @@ export interface WorkEvent {
     | "completed"
     | "failed"
     | "interrupted"
+    | "resume"
     | "retry"
   at: number
   childSessionId?: string
+  rebind?: boolean
   question?: WorkQuestion
   questionId?: string
   result?: WorkResult
@@ -53,8 +57,10 @@ export function normalizeEvent(input: WorkEvent): WorkEvent {
     eventId: input.eventId,
     type: input.type,
     error: input.error?.slice(0, 500),
+    report: input.report?.slice(0, 500),
     at: input.at,
     childSessionId: input.childSessionId,
+    rebind: input.rebind,
     questionId: input.questionId,
     question: input.question
       ? { id: input.question.id, kind: input.question.kind, text: input.question.text.slice(0, 2000) }
@@ -89,13 +95,18 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
   next.lastSequence = event.sequence
   next.lastEventId = event.eventId
   if (event.at < work.createdAt) return next
-  if (event.type === "retry") {
-    if (event.attemptId === work.attemptId || !TERMINAL.has(work.state)) return next
-    next.attemptId = event.attemptId
-    next.attempt += 1
+  if (event.type === "retry" || event.type === "resume") {
+    if (!TERMINAL.has(work.state)) return next
+    if (event.type === "retry") {
+      if (event.attemptId === work.attemptId) return next
+      next.attemptId = event.attemptId
+      next.attempt += 1
+      if (event.rebind) delete next.childSessionId
+      else next.childSessionId = event.childSessionId || work.childSessionId
+    } else if (work.attemptId !== event.attemptId || !work.childSessionId) return next
     next.state = "queued"
-    next.childSessionId = event.childSessionId || work.childSessionId
     delete next.error
+    delete next.report
     delete next.question
     next.questions = []
     delete next.result
@@ -103,7 +114,20 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     delete next.startedEventId
   } else {
     if (event.attemptId !== work.attemptId || TERMINAL.has(work.state)) return next
-    if (event.type === "rejected") {
+    if (event.type === "reported") {
+      if (
+        work.state !== "queued" ||
+        !work.childSessionId ||
+        event.childSessionId !== work.childSessionId ||
+        !event.report
+      )
+        return next
+      // An adapter receipt has no session.execution.succeeded or assistant
+      // message. Surface the report without minting completion evidence.
+      next.state = "verifying"
+      next.report = event.report
+      next.title = event.report.slice(0, 120)
+    } else if (event.type === "rejected") {
       if (work.state !== "queued") return next
       next.state = "failed"
       next.error = event.error || "Cannot start this task. Retry from Camp."
@@ -170,7 +194,14 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
   next.sourceLinks = [...new Set([...work.sourceLinks, ...(event.sourceLinks || [])])].slice(-64)
   next.history = [
     ...work.history,
-    { eventId: event.eventId, type: event.type, attemptId: event.attemptId, at: event.at, state: next.state },
+    {
+      eventId: event.eventId,
+      type: event.type,
+      attemptId: event.attemptId,
+      at: event.at,
+      state: next.state,
+      childSessionId: next.childSessionId,
+    },
   ].slice(-100)
   return next
 }
