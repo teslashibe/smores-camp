@@ -108,10 +108,17 @@ pub(super) fn stamp(s: &App, info: &SessionInfo) -> u64 {
 
 /// The camp leader's or a team member's header in place of a plain session's. The leader's is the face and the name. A member's adds the role, the session
 /// menu, the schedule line and the two buttons; while the member's page has no message yet it
-/// is the short one: face, name, role and schedule line.
+/// keeps the setup actions and omits the menu and terminal controls.
 pub(super) fn bar(s: &App, p: &Pal, info: &SessionInfo, page: &Page<'_>, t: Option<&Transcript>, status: Option<El>, find: Option<El>) -> El {
     let member = page.kind == OwnerKind::Member;
     let full = member && !t.is_some_and(|t| t.messages.is_empty());
+    // The member bar replaces the standard session header. Render its plugin
+    // actions even before the first turn so a new member can be set up here.
+    let actions = if member {
+        crate::plugin_host::slot_with_orders(s, p, "session.header", &info.id, true, true)
+    } else {
+        Vec::new()
+    };
     let (name, badge, note) = parts(p, page);
     let inner = row()
         .key("owner-head")
@@ -128,6 +135,16 @@ pub(super) fn bar(s: &App, p: &Pal, info: &SessionInfo, page: &Page<'_>, t: Opti
         .children(status)
         .children(find.map(|bar| bar.shrink().min_w(0.0)))
         .children(note)
+        .children((!actions.is_empty()).then(|| {
+            row()
+                .key("owner-actions")
+                .gap(8.0)
+                .center_y()
+                .shrink()
+                .min_w(0.0)
+                .no_window_drag()
+                .children(actions.into_iter().map(|(_, el)| el))
+        }))
         .children(if full { buttons(s, p, &info.id) } else { Vec::new() });
     let bar = row()
         .key("session-header")
