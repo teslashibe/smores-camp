@@ -39,7 +39,7 @@ async function main() {
   assert.equal(config.agents.build.system, "Keep original Build")
   assert.equal(config.agents["camp-leader"].mode, "primary")
   assert.equal(config.plugins.length, 1)
-  for (const file of ["index.ts", "roster.ts", "package.json"]) assert.equal(
+  for (const file of ["index.ts", "roster.ts", "work.ts", "events.ts", "package.json"]) assert.equal(
     fs.readFileSync(path.join(config.plugins[0], file), "utf8"), fs.readFileSync(path.join(root, "bundled/camp-leader", file), "utf8"),
   )
   const reservation = net.createServer().listen(0, "127.0.0.1")

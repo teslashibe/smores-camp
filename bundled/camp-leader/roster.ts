@@ -1,3 +1,5 @@
+import type { WorkStorage } from "./work.js"
+
 export interface Member {
   id: string
   preset: string
@@ -16,48 +18,95 @@ export interface Roster {
   revision: number
   members: Member[]
 }
-export interface Binding { scope: string; rootSessionID: string }
-export interface Storage {
-  get(key: string): Promise<any>
-  set(key: string, value: any): Promise<void>
+export interface Binding {
+  scope: string
+  rootSessionID: string
 }
+export interface Storage extends WorkStorage {}
 export interface Context {
   storage: Storage
   session: { get(input: { sessionID: string }): Promise<any> }
-  rpc: { register(definition: any, handlers: any): Promise<{ dispose(): Promise<void>; events: { emit(name: string, input: any): Promise<void> } }> }
+  rpc: {
+    register(
+      definition: any,
+      handlers: any,
+    ): Promise<{ dispose(): Promise<void>; events: { emit(name: string, input: any): Promise<void> } }>
+  }
 }
 const object = { type: "object", additionalProperties: true } as const
 const binding = {
-  type: "object", properties: { scope: { type: "string", minLength: 1, maxLength: 4096 }, rootSessionID: { type: "string", minLength: 1, maxLength: 200 } },
-  required: ["scope", "rootSessionID"], additionalProperties: false,
+  type: "object",
+  properties: {
+    scope: { type: "string", minLength: 1, maxLength: 4096 },
+    rootSessionID: { type: "string", minLength: 1, maxLength: 200 },
+  },
+  required: ["scope", "rootSessionID"],
+  additionalProperties: false,
 } as const
 export const RosterRpc = {
   id: "camp-leader",
   methods: {
     bind: { input: binding, output: object },
     publish: {
-      input: { type: "object", properties: { ...binding.properties, requestID: { type: "string", maxLength: 200 }, roster: object }, required: ["scope", "rootSessionID", "roster"], additionalProperties: false },
+      input: {
+        type: "object",
+        properties: { ...binding.properties, requestID: { type: "string", maxLength: 200 }, roster: object },
+        required: ["scope", "rootSessionID", "roster"],
+        additionalProperties: false,
+      },
       output: object,
     },
   },
-  events: { refresh: { schema: { ...binding, properties: { ...binding.properties, requestID: { type: "string" } }, required: ["scope", "rootSessionID", "requestID"] } } },
+  events: {
+    refresh: {
+      schema: {
+        ...binding,
+        properties: { ...binding.properties, requestID: { type: "string" } },
+        required: ["scope", "rootSessionID", "requestID"],
+      },
+    },
+  },
 } as const
 const key = (id: string) => `leader/binding/${encodeURIComponent(id)}`
 export async function isLeader(ctx: Context, value: Binding) {
   try {
     const data = await ctx.session.get({ sessionID: value.rootSessionID })
-    return Boolean(data && !data.parentID && !data.fork && data.agent === "camp-leader" && data.metadata?.campLeader === true && data.metadata?.campScope === value.scope)
-  } catch { return false }
+    return Boolean(
+      data &&
+        !data.parentID &&
+        !data.fork &&
+        data.agent === "camp-leader" &&
+        data.metadata?.campLeader === true &&
+        data.metadata?.campScope === value.scope,
+    )
+  } catch {
+    return false
+  }
 }
 export function validRoster(value: unknown, scope: string): value is Roster {
   if (!value || typeof value !== "object") return false
   const roster = value as Roster
-  if (roster.scope !== scope || typeof roster.available !== "boolean" || !Number.isSafeInteger(roster.revision) || roster.revision < 0 || !Array.isArray(roster.members) || roster.members.length > 1000) return false
+  if (
+    roster.scope !== scope ||
+    typeof roster.available !== "boolean" ||
+    !Number.isSafeInteger(roster.revision) ||
+    roster.revision < 0 ||
+    !Array.isArray(roster.members) ||
+    roster.members.length > 1000
+  )
+    return false
   const ids = new Set<string>()
   return roster.members.every((member) => {
     if (!member || typeof member.id !== "string" || !member.id || ids.has(member.id)) return false
     ids.add(member.id)
-    return [member.name, member.role, member.description, member.sessionId, member.directory].every((text) => typeof text === "string" && text.length <= 8192) && typeof member.ready === "boolean" && Array.isArray(member.capabilities) && member.capabilities.every((capability) => typeof capability === "string")
+    return (
+      [member.name, member.role, member.description, member.sessionId, member.directory].every(
+        (text) => typeof text === "string" && text.length <= 8192,
+      ) &&
+      typeof member.ready === "boolean" &&
+      Array.isArray(member.capabilities) &&
+      member.capabilities.every((capability) => typeof capability === "string")
+    )
   })
 }
 export async function createRosterBridge(ctx: Context) {
@@ -66,24 +115,35 @@ export async function createRosterBridge(ctx: Context) {
   const unavailable = (scope = ""): Roster => ({ scope, available: false, revision: 0, members: [] })
   const registration = await ctx.rpc.register(RosterRpc, {
     bind: async (value: Binding) => {
-      if (!await isLeader(ctx, value)) return { ok: false }
+      if (!(await isLeader(ctx, value))) return { ok: false }
       await ctx.storage.set(key(value.rootSessionID), value)
       return { ok: true }
     },
     publish: async (value: Binding & { roster: Roster; requestID?: string }) => {
-      const saved = await ctx.storage.get(key(value.rootSessionID)) as Binding | undefined
-      if (!saved || saved.scope !== value.scope || !validRoster(value.roster, value.scope) || !await isLeader(ctx, saved)) return { ok: false }
+      const saved = (await ctx.storage.get(key(value.rootSessionID))) as Binding | undefined
+      if (
+        !saved ||
+        saved.scope !== value.scope ||
+        !validRoster(value.roster, value.scope) ||
+        !(await isLeader(ctx, saved))
+      )
+        return { ok: false }
       if (value.requestID) {
         const request = pending.get(value.requestID)
-        if (!request || request.binding.rootSessionID !== value.rootSessionID || request.binding.scope !== value.scope) return { ok: false }
+        if (!request || request.binding.rootSessionID !== value.rootSessionID || request.binding.scope !== value.scope)
+          return { ok: false }
         request.resolve(value.roster)
       }
       return { ok: true }
     },
   })
+  async function binding(sessionID: string): Promise<Binding | undefined> {
+    const saved = (await ctx.storage.get(key(sessionID))) as Binding | undefined
+    return saved && (await isLeader(ctx, saved)) ? saved : undefined
+  }
   async function read(sessionID: string): Promise<Roster> {
-    const saved = await ctx.storage.get(key(sessionID)) as Binding | undefined
-    if (!saved || !await isLeader(ctx, saved)) return unavailable()
+    const saved = await binding(sessionID)
+    if (!saved) return unavailable()
     const requestID = `${Date.now().toString(36)}-${++counter}`
     let timer: ReturnType<typeof setTimeout>
     const result = new Promise<Roster>((resolve) => {
@@ -93,11 +153,12 @@ export async function createRosterBridge(ctx: Context) {
     try {
       await registration.events.emit("refresh", { ...saved, requestID })
       return await result
-    } catch { return unavailable(saved.scope) }
-    finally {
+    } catch {
+      return unavailable(saved.scope)
+    } finally {
       clearTimeout(timer!)
       pending.delete(requestID)
     }
   }
-  return { read, dispose: () => registration.dispose() }
+  return { read, binding, dispose: () => registration.dispose() }
 }
