@@ -104,9 +104,9 @@ except (OSError, ValueError, subprocess.SubprocessError) as error:
 `;
 
 function valid(spec) {
-    if (!spec || !/^engineering-[a-f0-9]{24}$/.test(spec.taskId) || !String(spec.repo || "").startsWith("/") || !spec.base || String(spec.base).startsWith("-")) return false;
-    if (!Array.isArray(spec.files) || !spec.files.length || spec.files.some((path) => !path || path.startsWith("/") || path.includes("\\") || path.split("/").some((part) => part === ".." || part === ".git") || /[\0\r\n*?]/.test(path))) return false;
-    if (!Array.isArray(spec.checks) || spec.checks.some((check) => !/^[a-z0-9-]+$/.test(check.id) || !check.program || !Array.isArray(check.args) || check.args.some((arg) => typeof arg !== "string") || !Number.isSafeInteger(check.timeout) || check.timeout < 1)) return false;
+    if (!spec || typeof spec.outcome !== "string" || !spec.outcome.trim() || !/^engineering-[a-f0-9]{24}$/.test(spec.taskId) || !String(spec.repo || "").startsWith("/") || !spec.base || String(spec.base).startsWith("-")) return false;
+    if (!Array.isArray(spec.files) || !spec.files.length || spec.files.some((path) => typeof path !== "string" || !path || path.startsWith("/") || path.includes("\\") || path.split("/").some((part) => part === ".." || part.toLowerCase() === ".git") || /[\0\r\n*?]/.test(path))) return false;
+    if (!Array.isArray(spec.checks) || !spec.checks.length || spec.checks.some((check) => !/^[a-z0-9-]+$/.test(check.id) || typeof check.program !== "string" || !check.program || !Array.isArray(check.args) || check.args.some((arg) => typeof arg !== "string") || !Number.isSafeInteger(check.timeout) || check.timeout < 1 || check.timeout > 90)) return false;
     if (!Array.isArray(spec.actions) || spec.actions.some((action) => !["read", "edit", "check"].includes(action))) return false;
     return Boolean(spec.budget && Number.isSafeInteger(spec.budget.maxWorkerRuns) && spec.budget.maxWorkerRuns > 0 && spec.budget.allowPaid === false);
 }
@@ -154,10 +154,12 @@ function create(ctx, options) {
         if (operation === "check" && typeof Process.Spawn === "function") {
             out = await new Promise((resolve) => {
                 const child = Process.Spawn(request);
-                active.set(taskId, child);
+                let didStop;
+                const stopped = new Promise((resolve) => { didStop = resolve; });
+                active.set(taskId, { child, stopped });
                 let stdout = "";
                 child.Output.Connect((stream, text) => { if (stream === "stdout") stdout = (stdout+text).slice(-65536); });
-                child.Exited.Connect((result) => task.defer(() => { active.delete(taskId); resolve({ ok: result.code === 0 && !result.killed, stdout }); }));
+                child.Exited.Connect((result) => task.defer(() => { active.delete(taskId); didStop(); resolve({ ok: result.code === 0 && !result.killed, stdout }); }));
             });
         } else if (operation === "check") return { ok: false, reason: "This helper cannot cancel checks, open the worktree to run the approved check locally" };
         else out = await Process.RunAsync(request);
@@ -174,7 +176,7 @@ function create(ctx, options) {
         prepare: (id, taskId) => call("prepare", id, taskId),
         patch: (id, taskId) => call("patch", id, taskId),
         check: (id, taskId, checkId) => call("check", id, taskId, { checkId }),
-        cancel(taskId) { const child = active.get(taskId); if (child && child.Running()) child.Kill(); },
+        async cancel(taskId) { const running = active.get(taskId); if (running) { if (running.child.Running()) running.child.Kill(); await running.stopped; } },
         finish(taskId) { const run = runs.Get()[taskId]; if (run && run.scope === scope()) runs.Set(Object.assign({}, runs.Get(), { [taskId]: Object.assign({}, run, { status: "done" }) })); },
     };
 }

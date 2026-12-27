@@ -1,4 +1,6 @@
 import { createBoardBridge } from "./board.js"
+import { installEngineeringRpc } from "./engineering_rpc.js"
+import type { EngineeringJobs } from "./engineering.js"
 import { createWorkStore, type WorkQuery } from "./work.js"
 import { createRosterBridge, type Context } from "./roster.js"
 
@@ -13,6 +15,7 @@ export const LEADER_INSTRUCTIONS = [
   "Only report work as completed when its recorded result and evidence confirm completion.",
 ].join(" ")
 interface PluginContext extends Context {
+  camp?: { jobs?: EngineeringJobs }
   session: Context["session"] & {
     hook(name: string, callback: (event: any) => Promise<void>): Promise<{ dispose(): Promise<void> }>
   }
@@ -24,6 +27,7 @@ export const CampLeaderPlugin = {
     if (!ctx.rpc?.register || !ctx.storage?.get || !ctx.session?.hook) return
     const roster = await createRosterBridge(ctx)
     const board = await createBoardBridge(ctx, roster)
+    const disposeEngineering = await installEngineeringRpc(ctx, roster, ctx.camp?.jobs)
     const hook = await ctx.session.hook("context", async (event) => {
       if (event.agent !== "camp-leader") {
         delete event.tools.camp_roster
@@ -99,7 +103,7 @@ export const CampLeaderPlugin = {
       })
     })
     return async () => {
-      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose(), board.dispose()])
+      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose(), board.dispose(), disposeEngineering()])
     }
   },
 }
