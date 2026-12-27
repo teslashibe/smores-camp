@@ -17,6 +17,7 @@ function install(camp) {
     const changed = ctx.CreateSignal();
     const scope = () => camp.team.roster.scope();
     const local = localModule.create(ctx, { scope });
+    const jobs = require("./rivet_engineering_jobs").install(camp, local);
     let selected = null;
     let state = { available: false, reason: "Checking local engineering availability" };
     let busy = false;
@@ -67,7 +68,7 @@ function install(camp) {
         const outcome = await Dialog.PromptAsync({ title: "What should Rivet deliver" });
         if (!outcome) return;
         const base = await Dialog.PromptAsync({ title: "Base revision", initial: "HEAD" });
-        const files = await Dialog.PromptAsync({ title: "Allowed files", body: "One relative file or directory per line, directories end with /" });
+        const files = await Dialog.PromptAsync({ title: "Files Rivet may edit", body: "One relative file or directory per line, directories end with /" });
         const checksText = await Dialog.PromptAsync({ title: "Acceptance checks", body: 'Enter a JSON list of approved commands, each with a timeout up to 90 seconds, for example [{"id":"test","program":"bun","args":["test"],"timeout":60}]' });
         const budget = await Dialog.PromptAsync({ title: "Maximum tracked worker runs", body: "Includes implementation, independent review and retries, paid calls remain disabled", initial: "4" });
         if (!base || !files || !checksText || !budget) return;
@@ -119,10 +120,13 @@ function install(camp) {
     Server.OnEvent("rpc.camp-engineering.native").Connect((event) => {
         if (event.serverId && event.serverId !== "local") return;
         const value = event.data;
-        if (!binding() || !value || value.scope !== scope() || !Array.isArray(value.args) || !["approval", "inspect", "prepare", "patch", "check", "cancel", "finish"].includes(value.operation)) return;
+        if (!binding() || !value || value.scope !== scope() || !Array.isArray(value.args) || !["approval", "inspect", "prepare", "patch", "check", "cancel", "finish", "jobs-status", "jobs-admit", "jobs-resume", "jobs-cancel", "jobs-read-result"].includes(value.operation)) return;
         task.spawn(async () => {
             let result;
-            try { result = await local[value.operation](...value.args); } catch (_) { result = { ok: false, reason: "The native operation did not complete" }; }
+            try {
+                const operation = { "jobs-status":"status", "jobs-admit":"admit", "jobs-resume":"resume", "jobs-cancel":"cancel", "jobs-read-result":"readResult" }[value.operation];
+                result = operation ? await jobs[operation](...value.args) : await local[value.operation](...value.args);
+            } catch (_) { result = { ok: false, error: "The native operation did not authorize or confirm this engineering action" }; }
             if (!disposed && value.scope === scope()) await rpc("reply", { requestID: value.requestID, value: result === undefined ? { ok: true } : result });
         });
     });

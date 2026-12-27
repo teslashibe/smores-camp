@@ -51,7 +51,8 @@ try:
     else:
         state = {"contract":contract,"worktree":str(work),"checks":[]}
         save(state)
-    if req["operation"] == "prepare":
+    if req["operation"] in ("prepare","verify"):
+        if req["operation"] == "verify" and not work.exists(): raise ValueError("The granted worktree is unavailable")
         if not work.exists():
             exists = subprocess.run([git,"-C",str(repo),"show-ref","--verify","--quiet","refs/heads/"+branch],env=clean_env).returncode == 0
             command(["worktree","add"]+([] if exists else ["-b",branch])+[str(work),branch if exists else base])
@@ -62,9 +63,20 @@ try:
         if common != original: raise ValueError("The worktree belongs to another repository")
         for name in spec["files"]:
             if not inside(name.rstrip("/")): raise ValueError("An approved path leaves this worktree")
+        for folder, directories, names in os.walk(work,followlinks=False):
+            directories[:] = [name for name in directories if name != ".git"]
+            for name in directories+names:
+                entry = Path(folder)/name
+                if entry.is_symlink() and not inside(str(entry.relative_to(work))): raise ValueError("A readable symlink leaves the granted worktree")
+        read_paths = sorted(entry.name for entry in work.iterdir() if entry.name != ".git")
+        if any(not inside(name) for name in read_paths): raise ValueError("A readable path leaves the granted worktree")
         save(state)
-        print(json.dumps({"ok":True,"taskId":spec["taskId"],"worktree":str(work),"base":base,"branch":branch,"manifest":str(manifest_path)})); sys.exit()
+        print(json.dumps({"ok":True,"readPaths":read_paths,"taskId":spec["taskId"],"worktree":str(work),"base":base,"branch":branch,"manifest":str(manifest_path)})); sys.exit()
     if not work.is_dir(): raise ValueError("Prepare the approved worktree first")
+    if req["operation"] == "evidence":
+        patch = root/"changes.patch"
+        logs = [{"id":c["id"],"ok":c["ok"],"log":(root/("check-"+c["id"]+".log")).read_text(errors="replace")[:65536]} for c in state["checks"]]
+        print(json.dumps({"ok":True,"patchText":patch.read_text(errors="replace")[:2097152] if patch.exists() else "","checks":logs})); sys.exit()
     if req["operation"] == "patch":
         tracked = command(["diff","--name-only","-z",base,"--"],work).decode("utf8","surrogateescape").split(chr(0))
         new = command(["ls-files","--others","--exclude-standard","-z"],work).decode("utf8","surrogateescape").split(chr(0))
@@ -112,7 +124,7 @@ function valid(spec) {
 }
 
 function approvalText(spec) {
-    return `Local engineering task\n${spec.outcome}\nRepository\n${spec.repo}\nBase revision\n${spec.base}\nFiles\n${spec.files.join(", ")}\nChecks\n${spec.checks.map((check) => [check.program].concat(check.args).join(" ")).join(", ")}\nUp to ${spec.budget.maxWorkerRuns} tracked worker runs, paid calls disabled\nChecks execute the selected project code under your Mac account\nWork stays in a separate checkout, with no automatic push, merge or cloud fallback`;
+    return `Local engineering task\n${spec.outcome}\nRepository\n${spec.repo}\nBase revision\n${spec.base}\nRead access\nThe selected repository checkout\nFiles Rivet may edit\n${spec.files.join(", ")}\nChecks\n${spec.checks.map((check) => [check.program].concat(check.args).join(" ")).join(", ")}\nUp to ${spec.budget.maxWorkerRuns} tracked worker runs, paid calls disabled\nChecks execute the selected project code under your Mac account\nWork stays in a separate checkout, with no automatic push, merge or cloud fallback`;
 }
 
 function create(ctx, options) {
@@ -175,6 +187,8 @@ function create(ctx, options) {
         inspect: (id, taskId) => call("inspect", id, taskId),
         prepare: (id, taskId) => call("prepare", id, taskId),
         patch: (id, taskId) => call("patch", id, taskId),
+        async verify(id, taskId) { const run = runs.Get()[taskId]; if (!run || run.scope !== scope() || run.status !== "ready") return { ok: false, reason: "Prepare the granted worktree before dispatch" }; return call("verify", id, taskId); },
+        evidence: (id, taskId) => call("evidence", id, taskId),
         check: (id, taskId, checkId) => call("check", id, taskId, { checkId }),
         async cancel(taskId) { const running = active.get(taskId); if (running) { if (running.child.Running()) running.child.Kill(); await running.stopped; } },
         finish(taskId) { const run = runs.Get()[taskId]; if (run && run.scope === scope()) runs.Set(Object.assign({}, runs.Get(), { [taskId]: Object.assign({}, run, { status: "done" }) })); },

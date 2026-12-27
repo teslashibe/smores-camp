@@ -39,6 +39,9 @@ export interface LocalEngineering {
 }
 export interface EngineeringAdmission {
   ownerSessionId: string
+  approvalId: string
+  taskId: string
+  workerRun: number
   memberId: string
   parentWorkId: string
   scope: string
@@ -62,6 +65,7 @@ export interface EngineeringTask {
   approvalId: string
   parentWorkId: string
   ownerSessionId: string
+  reportingSessionId?: string
   origin: WorkOrigin
   status: "preparing" | "implementing" | "checks-failed" | "reviewing" | "needs-decision" | "cancelled" | "done"
   reason?: string
@@ -134,6 +138,7 @@ export function createEngineeringService(deps: EngineeringDependencies) {
     spec: EngineeringSpec,
     role: "implementer" | "reviewer",
   ): EngineeringAdmission {
+    if (!task.reportingSessionId) throw new Error("Restore the verified reporting owner before dispatching this task")
     const reads = task.worktree! + "/**"
     const permissions: EngineeringAdmission["permissions"] = [
       { action: "*", resource: "*", effect: "deny" },
@@ -155,7 +160,10 @@ export function createEngineeringService(deps: EngineeringDependencies) {
         })
     return {
       scope: deps.scope,
-      ownerSessionId: task.ownerSessionId,
+      ownerSessionId: task.reportingSessionId,
+      approvalId: task.approvalId,
+      taskId: task.id,
+      workerRun: task.workerRunsUsed + 1,
       memberId: deps.memberId,
       parentWorkId: task.parentWorkId,
       origin: { kind: task.origin.kind, key: `${task.id}/${role}` },
@@ -256,6 +264,8 @@ export function createEngineeringService(deps: EngineeringDependencies) {
             !["preparing", "needs-decision"].includes(previous.status))
         )
           return previous
+        const parent = await work.get(input.parentWorkId)
+        task.reportingSessionId = parent!.ownerSessionId
         const spec = await approved(task)
         if (!spec || !spec.actions.includes("edit") || !spec.actions.includes("check"))
           return decision(task, "Approve the selected repository, files, checks and budget in Camp")

@@ -18,4 +18,17 @@ Run `bun test ./engineering.test.ts` from `scripts/camp`. The tests use temporar
 
 `installEngineeringRpc(ctx, roster, jobs?)` registers the separate `camp-engineering` namespace. Methods are `status`, `parents`, `plan`, `start`, `advance`, `cancel`, `resume` and `reply`. Host requests carry `scope`, `rootSessionID` and `memberId`. Task actions also carry the recorded `taskId` and `ownerSessionId`. The server validates the leader binding, live roster and selected Rivet parent. It derives the stable task origin itself.
 
-The server requests native operations through the `native` event. The desktop accepts only its local server, current scope and an allowlist of operations against existing grants. Responses require the exact random request ID and scope. Events cannot approve a grant or open a prompt. The initial plugin setup accepts the in-process dispatcher as `ctx.camp.jobs`. Until the host supplies the tracked admission adapter, the dialog reports that dispatch is unavailable and starts no work.
+The server requests native operations through the `native` event. The desktop accepts only its local server, current scope and an allowlist of operations against existing grants. Responses require the exact random request ID and scope. Events cannot approve a grant or open a prompt. The server coordinator requests job operations through its native event/reply bridge. The desktop registers `engineering` through `camp.jobs.register` and performs native grant verification before forwarding a translated request to the tracked dispatcher. Without that installed API, the dialog reports that dispatch is unavailable and starts no work.
+
+
+## Native job adapter contract
+
+The coordinator uses the active Rivet child as its caller context, while a worker's dispatcher owner is the reporting session recorded on that parent work. The native adapter translates `implementer` into `worker`, keeps `reviewer` read-only and supplies relative `{ read, write }` paths from the verified worktree. Patch and check evidence travel as task data, so a reviewer needs no file permission outside the checkout.
+
+A translated request carries `operation: { mode: "local", approvalId, taskId, run }` and `budget: { approved: true, maxWorkerRuns, allowPaid: false }`. `run` is the monotonic admission ordinal for the task, including reviews and retries. The native ledger binds each ordinal to its authorized request and deactivates earlier ordinals before a retry. A changed grant, directory, file set, role or budget fails authorization.
+
+A tracked retry requires `camp.jobs.resume({ scope, id, attemptId, childSessionId, request })`, where `request` is the fresh translated engineering request. The response retains the work ID and binds its new attempt and child. A bridge that silently reuses the previous request fails authorization because its ordinal is no longer active.
+
+The execution owner must enforce these contracts before enabling engineering jobs. It must use the verified worktree location, confine every tool's canonical file path to that checkout, apply the worker or reviewer permissions, enforce the approved run budget and disable paid provider calls. Native verification rejects existing escaping symlinks. Runtime path enforcement must also cover links created by the worker. Stop must confirm the selected attempt's terminal state, and review reads must return the exact result message ID.
+
+Run `node --test scripts/camp/engineering-jobs.test.cjs` for the adapter's synthetic contract tests. The Bun engineering suite also runs a full coordinator/native-helper/adapter round trip with synthetic tracked workers.

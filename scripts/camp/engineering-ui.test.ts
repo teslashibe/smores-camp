@@ -54,11 +54,18 @@ test("Rivet UI installs without prompts and rejects unsolicited approval or fore
   const root = join(import.meta.dir, "../../packages/desktop/plugins/smore-openwork")
   const runtime = { module: localModule, exports: localModule.exports, task: { defer: queueMicrotask } }
   vm.runInNewContext(readFileSync(join(root, "rivet_local.js"), "utf8"), runtime)
+  const jobsModule = { exports: {} as any }
+  vm.runInNewContext(readFileSync(join(root, "rivet_engineering_jobs.js"), "utf8"), {
+    module: jobsModule,
+    exports: jobsModule.exports,
+    task: { defer: queueMicrotask },
+  })
   const module = { exports: {} as any }
   vm.runInNewContext(readFileSync(join(root, "camp_rivet_local.js"), "utf8"), {
     module,
     exports: module.exports,
-    require: (name: string) => (name === "./rivet_local" ? localModule.exports : {}),
+    require: (name: string) =>
+      name === "./rivet_local" ? localModule.exports : name === "./rivet_engineering_jobs" ? jobsModule.exports : {},
     task: {
       spawn: (fn: () => Promise<any>) => {
         deferred.push(fn())

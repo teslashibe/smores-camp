@@ -137,3 +137,7 @@ page = "models"
 title = "Helper model"
 description = "The model every helper runs on"
 keywords = "squad team member helper worker model"
+
+[[stores]]
+name = "rivet-engineering-admissions"
+scope = "global"
