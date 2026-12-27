@@ -308,8 +308,14 @@ func (r *receiptEngine) add(s receiptSpec, data []byte, mime string, ref receipt
 		if readErr != nil || len(entries) > 502 {
 			return errReceipt
 		}
-		row = receiptRecord{ID: id, Untrusted: true, Business: s.Business, Mime: mime, Bytes: len(data), Fields: parseReceipt(data, mime)}
+		row = receiptRecord{ID: id, Untrusted: true, Business: s.Business}
 	}
+	// Fresh source bytes have already crossed the collection access checks.
+	// Reparse them with current rules even when this hash was seen before;
+	// old ambiguous metadata must not survive a corrected parser indefinitely.
+	row.Fields = parseReceipt(data, mime)
+	row.Mime = mime
+	row.Bytes = len(data)
 	if len(ref.Name) > 120 {
 		ref.Name = ref.Name[:120]
 	}
