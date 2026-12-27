@@ -5,6 +5,7 @@ const localModule = require("./rivet_local");
 function install(camp) {
     if (camp.forced || !camp.team || !camp.team.roster) return;
     const ctx = camp.ctx;
+    const App = ctx.GetService("App");
     const Store = ctx.GetService("Store");
     const Server = ctx.GetService("Server");
     const Dialog = ctx.GetService("Dialog");
@@ -67,6 +68,19 @@ function install(camp) {
             changed.Fire();
         }
     }
+    async function inspect() {
+        if (busy || disposed || App.Platform !== "macos" || App.Channel !== "dev") return;
+        busy = true;
+        changed.Fire();
+        try {
+            await require("./rivet_inspect").inspect(camp, () => disposed ? null : binding());
+        } catch (_) {
+            if (!disposed) Toast.Info("Couldn’t confirm the inspection, check the original board task before retrying");
+        } finally {
+            busy = false;
+            if (!disposed) changed.Fire();
+        }
+    }
     async function create() {
         if (busy) return;
         await refresh();
@@ -122,6 +136,7 @@ function install(camp) {
         const button = (text, handler, disabled) => ui.button({ text, variant: "outline", disabled: Boolean(disabled), onPress: view.Handler(() => task.spawn(handler)) });
         return ui.col({ gap: 12, w: "full" }, [
             kit.text(line, "body", "text-strong", { wrap: true }),
+            App.Platform === "macos" && App.Channel === "dev" ? button("Inspect repository · Read only", inspect, busy || !binding()) : null,
             ui.row({ gap: 8 }, [button("Refresh", refresh, busy), button("Approve a task", create, busy || !state.available)]),
             taskState ? ui.row({ gap: 8 }, [button("Check progress", () => act("advance"), busy), button("Resume", () => act("resume"), busy || !["checks-failed", "cancelled", "needs-decision"].includes(taskState.status)), button("Stop", () => act("cancel"), stopping || taskState.status === "done" || taskState.status === "cancelled")]) : null,
             taskState && taskState.implementation ? button("Open implementation", async () => { Dialog.Close(); Tabs.Open({ sessionId: taskState.implementation.childSessionId, server: "local" }); }, false) : null,

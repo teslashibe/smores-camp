@@ -239,7 +239,10 @@ function agentId(member) {
 function systemPrompt(member) {
     // What a person typed may end without a full stop; the rules after it start a new sentence.
     const does = String(member.does || "").trim().replace(/([^.!?])$/, "$1.");
-    const said = `You are ${member.name}, a team member in S’more Camp. ${does} ${RULES}`;
+    const inspection = member.preset === "rivet"
+        ? " For a read-only investigation without local tools, explain that a chat cannot grant file access. In Mac staging, the user can open Local engineering, choose Inspect repository and share committed excerpts with this task. Use any supplied snapshot as evidence without requesting shell access."
+        : "";
+    const said = `You are ${member.name}, a team member in S’more Camp. ${does} ${RULES}${inspection}`;
     if (!Array.isArray(member.tools)) return said;
     const names = member.tools.map((t) => t.name).filter(Boolean);
     return names.length
