@@ -314,11 +314,17 @@ func validateGrant(ctx context.Context, tok *oauth2.Token) (string, error) {
 		EmailAddress string `json:"emailAddress"`
 	}
 	endpoint := "https://www.googleapis.com/oauth2/v2/userinfo"
-	if !strings.Contains(scope, "email") {
-		return "", errDenied
+	identityScope := false
+	for _, granted := range strings.Fields(scope) {
+		if granted == "email" || granted == scopePrefix+"userinfo.email" {
+			identityScope = true
+		}
 	}
-	// Existing inbox grants can prove their address with Gmail's profile endpoint.
-	if !strings.Contains(scope, "openid") && !strings.Contains(scope, "userinfo.email") && hasScope(grant{Scopes: scope}, "gmail.readonly") {
+	// A mailbox-only consent can prove its address without an identity scope.
+	if !identityScope {
+		if !hasScope(grant{Scopes: scope}, "gmail.readonly") {
+			return "", errDenied
+		}
 		endpoint = "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress"
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", endpoint, nil)

@@ -7,6 +7,7 @@ import (
 	google "github.com/teslashibe/google-go"
 	"github.com/teslashibe/mcptool"
 	"golang.org/x/oauth2"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -401,5 +402,44 @@ func TestAccessRefreshRotationKeepsConnectionIdentity(t *testing.T) {
 	g.ConnectionID = "another-connection"
 	if accountID(g) == before {
 		t.Fatal("new consent reused a connection identity")
+	}
+}
+
+type syntheticHTTP func(*http.Request) (*http.Response, error)
+
+func (f syntheticHTTP) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+func TestAccessPartialConsentIdentity(t *testing.T) {
+	before := http.DefaultTransport
+	defer func() { http.DefaultTransport = before }()
+	for _, item := range []struct {
+		name, scope, path, body string
+		denied                  bool
+	}{
+		{"mailbox", scopePrefix + "gmail.readonly", "/gmail/v1/users/me/profile", `{"emailAddress":"owner@example.com"}`, false},
+		{"calendar", scopePrefix + "calendar.readonly email", "/oauth2/v2/userinfo", `{"email":"owner@example.com"}`, false},
+		{"sending", scopePrefix + "gmail.send email", "/oauth2/v2/userinfo", `{"email":"owner@example.com"}`, false},
+		{"no-identity", scopePrefix + "calendar.readonly", "", "", true},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			calls := 0
+			http.DefaultTransport = syntheticHTTP(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.URL.Path != item.path {
+					t.Fatalf("wrong identity endpoint %s", req.URL.Path)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(item.body)), Header: http.Header{}}, nil
+			})
+			token := (&oauth2.Token{AccessToken: "synthetic"}).WithExtra(map[string]any{"scope": item.scope})
+			email, err := validateGrant(context.Background(), token)
+			if item.denied {
+				if err == nil || calls != 0 {
+					t.Fatal("unprovable identity accepted")
+				}
+				return
+			}
+			if err != nil || email != "owner@example.com" || calls != 1 {
+				t.Fatal("partial consent identity failed", err)
+			}
+		})
 	}
 }
