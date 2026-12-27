@@ -1,0 +1,228 @@
+const stateModule = require("./rivet_cloud_state");
+const ui = require("@opencode/ui");
+const kit = require("./kit");
+
+// Secrets travel on stdin to a fixed HTTPS reader, never in arguments or models.
+const READER = `
+import base64,hashlib,json,sys,urllib.request,urllib.error,urllib.parse
+req=json.loads(sys.stdin.read())
+u=urllib.parse.urlsplit(req['base'])
+if u.scheme!='https' or not u.netloc or u.username or u.password or u.query or u.fragment: raise ValueError('HTTPS Camp API URL required')
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+opener=urllib.request.build_opener(NoRedirect)
+headers={'Authorization':'Bearer '+req['token'],'Accept':'text/event-stream' if req.get('stream') else 'application/json'}
+if req.get('since'): headers['Last-Event-ID']=req['since']
+try:
+    with opener.open(urllib.request.Request(req['base']+req['path'],headers=headers,method='GET'),timeout=45) as res:
+        if req.get('stream'):
+            event={'type':'state','id':'','data':[]}
+            for raw in res:
+                line=raw.decode('utf8').rstrip('\\r\\n')
+                if not line:
+                    if event['data']:
+                        try: print(json.dumps({'event':event['type'],'id':event['id'],'data':json.loads('\\n'.join(event['data']))}),flush=True)
+                        except ValueError: print(json.dumps({'reload':True}),flush=True)
+                    event={'type':'state','id':'','data':[]}
+                elif line.startswith('event:'): event['type']=line[6:].strip()
+                elif line.startswith('id:'): event['id']=line[3:].strip()
+                elif line.startswith('data:'): event['data'].append(line[5:].lstrip())
+        else:
+            raw=res.read((8<<20)+1)
+            if len(raw)>8<<20: raise ValueError('Read exceeds file preview limit')
+            text=raw.decode('utf8','replace')
+            try: value=json.loads(text)
+            except ValueError: value=None
+            if isinstance(value,dict) and isinstance(value.get('output'),dict) and value['output'].get('content_b64'):
+                content=base64.b64decode(value['output']['content_b64'])
+                if hashlib.sha256(content).hexdigest()!=value['output'].get('sha256'): raise ValueError('File checksum mismatch')
+                text=content.decode('utf8','replace')
+            print(json.dumps({'ok':True,'status':res.status,'json':value,'text':text[:65536],'truncated':len(text)>65536}))
+except urllib.error.HTTPError as error: print(json.dumps({'ok':False,'status':error.code}),flush=True)
+except (OSError,ValueError): print(json.dumps({'ok':False,'status':0}),flush=True)
+`;
+function validBase(value) { return typeof value === "string" && /^https:\/\/[^\s/@?#]+(?::[0-9]+)?(?:\/[^\s?#]*)?$/.test(value) && !value.includes("\\"); }
+function base(value) { return String(value || "").replace(/\/+$/, ""); }
+function jobPath(id) { return encodeURIComponent(id); }
+function validFile(path) { return typeof path === "string" && path.length <= 4096 && path.split("/").length <= 64 && path.split("/").every((part) => part && part !== "." && part !== ".." && part.length <= 255 && !/[\x00-\x1f\x7f\\]/.test(part)); }
+
+function createReader(options) {
+    const target = options.target;
+    const scope = JSON.stringify([target.profile, target.id, target.principal, target.team || ""]);
+    const state = stateModule.create(scope, options.cached);
+    let closed = false, stream = null, reading = false, generation = 0;
+    const pendingFiles = new Map();
+    function persist() { options.save(state.read()); options.changed(); }
+    function restricted() { generation++; if (stream) stream.close(); stream = null; pendingFiles.clear(); state.clear(true); persist(); }
+    function membership() { const doc = state.read().document; return doc && (!target.team || doc.teams.some((team) => team.id === target.team)); }
+    async function request(path) {
+        const version = generation;
+        const result = await options.request(path);
+        if (closed || version !== generation) return { ok: false, stale: true };
+        if (result.status === 401 || result.status === 403 && path.startsWith("/api/state")) { restricted(); return { ok: false, restricted: true }; }
+        return result;
+    }
+    function event(value) {
+        if (closed) return;
+        if (value.status === 401 || value.status === 403) return restricted();
+        if (value.status === 0) { state.offline(); persist(); return; }
+        const applied = value.reload ? { reload: true } : state.apply(value.event, value.data, value.id, options.now());
+        if (applied.reload) { if (stream) stream.close(); stream = null; state.offline(); persist(); options.reload(); return; }
+        if (!membership()) return restricted();
+        persist();
+    }
+    async function refresh() {
+        if (closed || reading) return;
+        reading = true;
+        try {
+            const result = await request("/api/state?view=live");
+            if (result.stale || result.restricted) return;
+            if (!result.ok || !result.json) { state.offline(); persist(); return; }
+            const doc = result.json;
+            const applied = state.apply("state", doc, `${doc.epoch}.${doc.sequence}.${doc.state_id}`, options.now());
+            if (applied.reload) { restricted(); return; }
+            if (!membership()) return restricted();
+            persist();
+            if (!stream && options.stream) {
+                const opened = await options.stream(state.read().lastEventId, event, () => { stream = null; if (!closed) { state.offline(); persist(); } });
+                if (closed) { if (opened) opened.close(); } else stream = opened;
+            }
+        } finally { reading = false; }
+    }
+    function known(id) { return state.read().document && membership() && state.read().document.jobs.some((row) => row.id === id && (!target.team || row.team === target.team)); }
+    return {
+        read: state.read, refresh, event,
+        records(memberId) { return stateModule.records(state.read(), target, memberId); },
+        async output(id) { await refresh(); if (closed || !state.read().online || !known(id)) return { ok: false, restricted: true }; return request("/api/output/"+jobPath(id)); },
+        async file(id, path) {
+            if (!validFile(path)) return { ok: false, restricted: true };
+            await refresh(); if (closed || !state.read().online || !known(id)) return { ok: false, restricted: true };
+            const key = JSON.stringify([id,path]), pending = pendingFiles.get(key);
+            const result = await request(pending ? "/api/requests/"+encodeURIComponent(pending) : "/api/sessions/"+jobPath(id)+"/files/"+path.split("/").map(encodeURIComponent).join("/"));
+            if (result.status === 202 && result.json && /^[a-zA-Z0-9_-]+$/.test(result.json.id)) pendingFiles.set(key,result.json.id);
+            if (result.json && ["done","failed","refused"].includes(result.json.state)) pendingFiles.delete(key);
+            return result;
+        },
+        close(clear) { closed = true; generation++; if (stream) stream.close(); stream = null; pendingFiles.clear(); if (clear) { state.clear(false); persist(); } },
+    };
+}
+
+function install(camp) {
+    if (camp.forced || !camp.team || !camp.work) return;
+    const ctx = camp.ctx;
+    const Store = ctx.GetService("Store"), Secrets = ctx.GetService("Secrets"), Process = ctx.GetService("Process"), Dialog = ctx.GetService("Dialog");
+    const Toast = ctx.GetService("Toast");
+    const targets = Store.Value("rivet-cloud-targets", []), cache = Store.Value("rivet-cloud-cache", null), selection = Store.Value("rivet-cloud-selected", "");
+    const changed = ctx.CreateSignal(), local = camp.work;
+    let reader = null, target = null, detail = "", selectedJob = "", disposed = false, timer = null;
+    const profile = () => camp.team.roster.scope();
+    function notify() { changed.Fire(); local.changed.Fire(); }
+    function clear() { if (reader) reader.close(true); reader = null; target = null; detail = ""; selectedJob = ""; cache.Set(null); notify(); }
+    async function transport(chosen, path, streaming, since, onEvent, onClose) {
+        const token = await Secrets.GetAsync(chosen.secret);
+        if (!token || disposed || chosen.profile !== profile()) return streaming ? null : { ok: false, status: 401 };
+        const input = JSON.stringify({ base: chosen.base, token, path, stream: Boolean(streaming), since: since || "" });
+        if (!streaming) {
+            const result = await Process.RunAsync({ program: "openwork-python", args: ["-I", "-c", READER], stdin: input, timeout: 50 });
+            try { return result.ok ? JSON.parse(result.stdout) : { ok: false, status: 0 }; } catch (_) { return { ok: false, status: 0 }; }
+        }
+        if (typeof Process.Spawn !== "function") return null;
+        const child = Process.Spawn({ program: "openwork-python", args: ["-I", "-u", "-c", READER], stdin: input });
+        let buffered = "";
+        child.Output.Connect((kind, text) => {
+            if (kind !== "stdout" || disposed || chosen.profile !== profile()) return;
+            buffered += text;
+            if (buffered.length > 16*1024*1024) { child.Kill(); buffered = ""; onEvent({ reload: true }); return; }
+            let split;
+            while ((split = buffered.indexOf("\n")) >= 0) {
+                const line = buffered.slice(0,split); buffered = buffered.slice(split+1);
+                try { onEvent(JSON.parse(line)); } catch (_) { onEvent({ reload: true }); }
+            }
+        });
+        child.Exited.Connect(() => onClose());
+        return { close() { if (child.Running()) child.Kill(); } };
+    }
+    async function activate(chosen) {
+        const cached = cache.Get();
+        clear();
+        if (!chosen || chosen.profile !== profile() || !validBase(chosen.base)) return;
+        target = chosen; selection.Set(chosen.id);
+        reader = createReader({ target: chosen, cached, save: (value) => { if (target === chosen && chosen.profile === profile()) cache.Set(value); }, changed: () => { if (reader && reader.read().restricted) { detail = ""; selectedJob = ""; } notify(); }, now: () => Date.now(), reload: () => task.defer(() => reader && reader.refresh()), request: (path) => transport(chosen,path,false), stream: (since,onEvent,onClose) => transport(chosen,"/api/events?view=live",true,since,onEvent,onClose) });
+        await reader.refresh(); notify();
+    }
+    async function connect() {
+        if (!Secrets.Available()) { Toast.Info("Secure local credential storage is unavailable"); return; }
+        const url = base(await Dialog.PromptAsync({ title: "Camp Cloud API URL", body: "Use the HTTPS API address for your existing Camp" }));
+        if (!validBase(url)) return;
+        const token = await Dialog.PromptAsync({ title: "Read-only Camp API key", body: "Use a personal key with board:read, sessions:read and optionally files:read, no new access is created", secret: true });
+        const match = /^camp_([a-zA-Z0-9_-]{12})_[a-zA-Z0-9_-]{43}$/.exec(token || "");
+        if (!match) { Toast.Info("Enter a valid personal Camp API key"); return; }
+        const chosen = { id: "cloud-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2), profile: profile(), base: url, principal: match[1], team: "", label: "Camp Cloud", secret: "" };
+        chosen.secret = "rivet.cloud."+chosen.id;
+        if (!await Secrets.SetAsync(chosen.secret,token)) return;
+        const result = await transport(chosen,"/api/state?view=live",false);
+        if (!result.ok || !result.json) { await Secrets.DeleteAsync(chosen.secret); Toast.Info("This key cannot read the selected Camp"); return; }
+        const teams = result.json.teams || [];
+        if (teams.length) {
+            const id = await Dialog.SelectAsync({ title: "Choose an authorized workspace", options: teams.map((team) => ({ value: team.id, label: team.name || team.id })) });
+            if (!id) { await Secrets.DeleteAsync(chosen.secret); return; }
+            chosen.team = id;
+        }
+        chosen.label = result.json.instance && result.json.instance.name || "Camp Cloud";
+        if (chosen.profile !== profile()) { await Secrets.DeleteAsync(chosen.secret); return; }
+        targets.Set(targets.Get().concat([chosen])); await activate(chosen);
+    }
+    async function pick() {
+        const available = targets.Get().filter((entry) => entry.profile === profile());
+        const id = await Dialog.SelectAsync({ title: "Rivet execution target", body: "Viewing a connected Camp is read-only and never starts a job", options: [{ value: "local", label: "This Mac" }, { value: "connect", label: "Connect an existing Camp Cloud" }].concat(available.map((entry) => ({ value: entry.id, label: entry.label+(entry.team ? " · "+entry.team : "") }))) });
+        if (id === "connect") await connect(); else if (id === "local") { clear(); selection.Set(""); } else if (id) await activate(available.find((entry) => entry.id === id));
+        Dialog.Open("rivet-cloud");
+    }
+    async function open(id) {
+        if (!reader || !target) return;
+        const item = reader.records("rivet").find((item) => item.id === id);
+        if (!item) return;
+        selectedJob = item.remoteId; detail = "Loading permitted output"; Dialog.Open("rivet-cloud"); notify();
+        const active = reader;
+        const result = await active.output(item.remoteId);
+        if (reader !== active) return;
+        detail = result.ok && result.json && Array.isArray(result.json.entries) ? result.json.entries.map((entry) => entry.text).join("\n\n") || "No output has been recorded" : "Output is restricted or unavailable for this account";
+        notify();
+    }
+    camp.work = { changed, read() {
+        if (target && target.profile !== profile()) clear();
+        const value = local.read();
+        const member = camp.team.read().members.find((member) => member.preset === "rivet");
+        return Object.assign({},value,{ available: value.available || Boolean(reader && reader.read().document && !reader.read().restricted), items: value.items.concat(reader && member ? reader.records(member.id) : []) });
+    }, refresh(more) { local.refresh(more); if (reader) task.spawn(() => reader.refresh()); }, open(id,result) { return String(id).startsWith("cloud:") ? task.spawn(() => open(id)) : local.open(id,result); } };
+    local.changed.Connect(() => changed.Fire());
+    ctx.AddCommand({ id: "rivet-cloud", title: "Rivet execution target", section: "general", slash: { name: "camp-target", description: "Choose this Mac or read an existing Camp Cloud" }, run() { task.spawn(pick); } });
+    ctx.AddDialog({ id: "rivet-cloud", title: "Camp Cloud work", size: "normal", render(view) {
+        kit.begin(view); changed.Version();
+        if (target && target.profile !== profile()) clear();
+        const current = reader && reader.read();
+        const status = !current ? "This Mac is selected" : current.restricted ? "Cloud access is restricted, reconnect with an authorized read-only key" : (current.online ? "Connected" : "Offline")+(current.lastSyncAt ? " · Last synced "+new Date(current.lastSyncAt).toLocaleString() : "");
+        const button = (text,fn) => ui.button({ text, variant: "outline", onPress: view.Handler(() => task.spawn(fn)) });
+        return ui.col({ gap: 12, w: "full" }, [kit.text(status,"body","text-strong",{wrap:true}), target ? kit.text(target.label+(target.team ? " · "+target.team : ""),"body","text-muted",{wrap:true}) : null,
+            button("Choose target",pick), reader ? button("Refresh",async () => { await reader.refresh(); }) : null,
+            detail ? kit.text(detail.slice(0,65536),"body","text-strong",{wrap:true}) : null,
+            reader && selectedJob ? button("Read a workspace file",async () => {
+                const path = await Dialog.PromptAsync({ title: "Workspace file path", body: "A relative path in this job, read access is checked again" });
+                if (!path || !reader) return;
+                const active = reader, result = await active.file(selectedJob,path);
+                if (reader !== active) return;
+                detail = result.ok && result.status !== 202 && !(result.json && ["queued","running","failed","refused"].includes(result.json.state)) ? result.text : result.status === 202 || result.json && ["queued","running"].includes(result.json.state) ? "The file read is pending, choose the same path again to check its result" : "This file is restricted or unavailable";
+                notify();
+            }) : null,
+            target ? button("Disconnect",async () => { const old = target; clear(); selection.Set(""); targets.Set(targets.Get().filter((entry) => entry.id !== old.id)); await Secrets.DeleteAsync(old.secret); }) : null,
+        ]);
+    } });
+    function tick() { if (disposed) return; if (target && target.profile !== profile()) clear(); if (reader) task.spawn(() => reader.refresh()); timer = task.delay(15,tick); }
+    const restore = targets.Get().find((entry) => entry.id === selection.Get() && entry.profile === profile());
+    if (restore) task.defer(() => activate(restore));
+    camp.team.changed.Connect(() => { if (target && target.profile !== profile()) clear(); });
+    ctx.Disposing.Connect(() => { disposed = true; if (timer) task.cancel(timer); if (reader) reader.close(false); });
+    tick();
+    return camp.work;
+}
+module.exports = { install, createReader, validBase, validFile };
