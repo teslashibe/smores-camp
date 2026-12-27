@@ -270,7 +270,7 @@ function partsPage(view, env) {
             cell("long web field", kit.webField({ key: slug("long web field"), label: LONG, value: LONG, hint: LONG }), 240),
             P("long pick", kit.pick, { kind: "radio", title: LONG, sub: LONG, value: true, w: 280 }),
             cell("long team card", kit.teamCard({ key: slug("long team card"), face: "deer", name: LONG, role: LONG, about: `${LONG} ${LONG}`, w: 184, h: 182, action: { key: slug("long team card add"), text: LONG, onPress: on("long team card add") } })),
-            cell("long team card free height", kit.teamCard({ key: slug("long team card free height"), face: "hare", name: LONG, role: LONG, about: LONG, w: 184, action: { key: slug("long team card free add"), text: "Add to team", onPress: on("long team card free add") } })),
+            cell("long team card free height", kit.teamCard({ key: slug("long team card free height"), face: "raccoon", name: LONG, role: LONG, about: LONG, w: 184, action: { key: slug("long team card free add"), text: "Add to team", onPress: on("long team card free add") } })),
             P("long platform tile", kit.platformTile, { text: LONG, mark: "openrouter", w: 120 }),
             P("long platform tile row", kit.platformTile, { text: LONG, mark: "ollama", row: true, w: 160 }),
             cell("long list", kit.list({ key: slug("long list") }, [

@@ -102,6 +102,7 @@ function register(extension) {
     extensions[preset.id] = extension;
 }
 for (const preset of PRESETS.slice()) register({ preset });
+register(require("./camp_rivet"));
 
 async function runRoutineAsync(env, member, theJob) {
     const extension = extensions[member.preset];

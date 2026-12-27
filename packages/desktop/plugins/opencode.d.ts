@@ -10096,7 +10096,7 @@ interface SessionOwnerSpec {
      */
     badge?: string;
     /**
-     * Whose page the session is: `"leader"` for the camp leader's or `"member"` for a team member's. The app then draws that page's header and empty state in place of a plain session's. Absent on a plain session. With `kind` set, `icon` is the face in the header and the empty state (`face:fox`, `face:hare`, `face:beaver`, `face:owl`, `face:deer` or `face:bird` for the app's own team faces; any other value draws the name's first letter on a tile) and `badge` is the role beside the name.
+     * Whose page the session is: `"leader"` for the camp leader's or `"member"` for a team member's. The app then draws that page's header and empty state in place of a plain session's. Absent on a plain session. With `kind` set, `icon` is the face in the header and the empty state (`face:fox`, `face:raccoon`, `face:beaver`, `face:owl`, `face:deer` or `face:bird` for the app's own team faces; any other value draws the name's first letter on a tile) and `badge` is the role beside the name.
      * @since 1.25
      */
     kind?: "leader" | "member";

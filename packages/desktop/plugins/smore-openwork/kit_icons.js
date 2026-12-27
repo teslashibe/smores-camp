@@ -73,7 +73,7 @@ exports.hasMark = function (name) {
     return Object.prototype.hasOwnProperty.call(MARK, name);
 };
 
-/** The SVG text of a camp team face (`"fox"`, `"owl"`, `"deer"`, `"bird"`, `"hare"`, `"beaver"`), or null. */
+/** The SVG text of a camp team face (`"fox"`, `"owl"`, `"deer"`, `"bird"`, `"raccoon"`, `"beaver"`), or null. */
 exports.faceSvg = function (name) {
     return faces.SVG[name] || null;
 };
