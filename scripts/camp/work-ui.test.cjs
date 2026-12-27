@@ -62,3 +62,21 @@ test('Home Board and List share durable IDs and group two questions on one job',
     const list = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
     assert.deepEqual(list.filter(node => node.type === 'row' && node.args[0].key && node.args[0].key.startsWith('home-')).map(node => node.args[0].key).sort(), keys.sort());
 });
+
+test("board and list identify the current member and role visibly and on thread actions", () => {
+    const module = { exports: {} };
+    const kit = {
+        text: text => ({ text }), face: props => props, rowMain: (title, text) => ({ title, text }),
+        button: props => props, card: (_, kids) => kids, row: (_, kids) => kids,
+    };
+    const source = fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_home.js'), 'utf8');
+    vm.runInNewContext(source + '\nmodule.exports = { boardCard, listRow };', {
+        module, require: name => name === './kit' ? kit : { row: (_, kids) => kids },
+    });
+    for (const render of [module.exports.boardCard, module.exports.listRow]) {
+        const card = { key: 'one', member: { name: 'Rivet', role: 'Engineering Manager', face: 'raccoon' }, title: 'Test', details: 'Local', status: 'Working' };
+        const nodes = render({}, 'working', card, true).flat().filter(Boolean);
+        assert.ok(nodes.some(n => n.text?.startsWith('Rivet · Engineering Manager')));
+        assert.ok(nodes.some(n => n.label === 'Open thread, Test, Rivet · Engineering Manager'));
+    }
+});

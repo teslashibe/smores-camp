@@ -209,15 +209,19 @@ function liveCards(e, view) {
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
+function memberLabel(member) {
+    return member.role ? member.name + " · " + member.role : member.name;
+}
+
 // The button says one word; read aloud it also says which card it belongs to.
 function actionButton(card, size) {
     const word = say(card.action === "answer" ? "answer" : "review");
-    return kit.button({ key: `home-act-${card.key}`, text: word, label: `${word}, ${card.title}, ${card.member.name}`, variant: "outline", size, onPress: card.open });
+    return kit.button({ key: `home-act-${card.key}`, text: word, label: `${word}, ${card.title}, ${memberLabel(card.member)}`, variant: "outline", size, onPress: card.open });
 }
 
 // `.oc-kcard`: a board card. Needs you cards carry a button; the others are pressed whole.
 function boardCard(view, kind, card) {
-    const foot = [kit.face({ name: card.member.face, size: 20 }), kit.text(card.member.name, "body", "text-muted", { truncate: true, grow: 1, minW: 0 })];
+    const foot = [kit.face({ name: card.member.face, size: 20 }), kit.text(memberLabel(card.member), "body", "text-muted", { wrap: true, maxLines: 2, grow: 1, minW: 0 })];
     if (kind === "needs") foot.push(actionButton(card, "sm"));
     if (kind === "working") foot.push(kit.text(card.status || say("working"), "meta", "text-faint", { noWrap: true }));
     if (kind === "done") foot.push(kit.text(card.time, "meta", "text-faint", { noWrap: true }));
@@ -227,7 +231,7 @@ function boardCard(view, kind, card) {
         card.questions ? kit.text(`${card.questions} waiting question${card.questions === 1 ? "" : "s"}`, "meta", "text-muted", { wrap: true }) : null,
         card.questionText ? kit.text(card.questionText, "body", "text-muted", { wrap: true, maxLines: 4, w: "full", minW: 0 }) : null,
         card.status ? kit.text(`${card.status} · ${card.time}`, "meta", "text-muted", { wrap: true }) : null,
-        card.details ? kit.button({ text: "Open thread", variant: "ghost", size: "sm", onPress: card.open }) : null,
+        card.details ? kit.button({ text: "Open thread", label: `Open thread, ${card.title}, ${memberLabel(card.member)}`, variant: "ghost", size: "sm", onPress: card.open }) : null,
         card.output ? kit.button({ text: "Open verified result", variant: "outline", size: "sm", onPress: card.output }) : null,
         card.parent ? kit.button({ text: "Open parent job", variant: "ghost", size: "sm", onPress: card.parent }) : null,
         ui.row({ w: "full", minH: 28, gap: 8, align: "center" }, foot),
@@ -235,7 +239,7 @@ function boardCard(view, kind, card) {
     const props = { key: `home-${kind}-${card.key}`, kind: "board", w: "full" };
     if (kind === "needs" || card.details) return kit.card(props, kids);
     const said = kind === "working" ? say("working") : card.time;
-    return kit.card(Object.assign(props, { role: "button", label: `${card.title}, ${card.member.name}, ${said}`, focusable: true, cursor: "pointer", onPress: card.open }), kids);
+    return kit.card(Object.assign(props, { role: "button", label: `${card.title}, ${memberLabel(card.member)}, ${said}`, focusable: true, cursor: "pointer", onPress: card.open }), kids);
 }
 
 function boardColumn(view, kind, title, cards, emptyLine) {
@@ -265,20 +269,20 @@ function board(view, cards, room) {
 
 // `.oc-row` of the list: the 28 face, the title over the member's name, then what the kind ends on.
 function listRow(view, kind, card, first) {
-    const kids = [kit.face({ name: card.member.face, size: 28 }), kit.rowMain(card.title, card.member.name + (card.details ? " · " + card.details : ""), { truncate: true })];
+    const kids = [kit.face({ name: card.member.face, size: 28 }), kit.rowMain(card.title, memberLabel(card.member) + (card.details ? " · " + card.details : ""), { truncate: true })];
     if (kind === "needs") kids.push(actionButton(card));
     if (card.status) kids.push(kit.text(card.status, "meta", "text-muted", { noWrap: true }));
     if (card.output) kids.push(kit.button({ text: "Result", variant: "outline", size: "sm", onPress: card.output }));
     if (kind === "done") kids.push(kit.text(card.time, "meta", "text-muted", { noWrap: true }));
     const key = `home-${kind}-${card.key}`;
     if (card.details) {
-        kids.push(kit.button({ text: "Open thread", variant: "ghost", size: "sm", onPress: card.open }));
+        kids.push(kit.button({ text: "Open thread", label: `Open thread, ${card.title}, ${memberLabel(card.member)}`, variant: "ghost", size: "sm", onPress: card.open }));
         if (card.parent) kids.push(kit.button({ text: "Parent", variant: "ghost", size: "sm", onPress: card.parent }));
         return kit.row({ key, first }, kids);
     }
     if (kind === "needs") return kit.row({ key, first }, kids);
     const said = kind === "working" ? say("working") : card.time;
-    return kit.row({ key, first, label: `${card.title}, ${card.member.name}, ${said}`, onPress: card.open }, kids);
+    return kit.row({ key, first, label: `${card.title}, ${memberLabel(card.member)}, ${said}`, onPress: card.open }, kids);
 }
 
 function listBox(view, kind, cards, emptyLine) {
