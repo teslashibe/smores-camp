@@ -35,8 +35,9 @@ function install(camp, options) {
         const fresh = current(value.member.id, value.routine.id);
         if (!fresh || fresh.team.scope !== value.team.scope || fresh.state.revision !== value.state.revision) return null;
         if (!result || !result.ready || !result.authorized || result.scope !== value.team.scope || !result.account || !result.version) return null;
-        const caps = value.routine.capabilities;
-        if (!caps.every((c) => result.capabilities.indexOf(c) >= 0)) return null;
+        const declared = value.routine.capabilities;
+        const caps = declared.filter((c) => result.capabilities.indexOf(c) >= 0);
+        if (!caps.length || (value.routine.capabilitiesMode !== "any" && caps.length !== declared.length)) return null;
         return { account: result.account, version: result.version, capabilities: caps.slice() };
     }
     function enabled(value) { return value.state.desired === undefined ? value.routine.defaultOn === true : value.state.desired; }
@@ -67,6 +68,10 @@ function install(camp, options) {
         const sourceKey = JSON.stringify([access.account, access.version]);
         const state = read(value.team.scope, value.member.id, value.routine.id);
         const previous = state.sources[sourceKey] || {};
+        if (!previous.initial && !previous.pending && value.routine.initial === false) {
+            write(value.team.scope, value.member.id, value.routine.id, Object.assign({}, state, { sources: Object.assign({}, state.sources, { [sourceKey]: { initial: true, window: slot ? slot.key : "" } }) }));
+            return;
+        }
         if (!previous.pending && previous.initial && (!slot || slot.key <= (previous.window || ""))) return;
         const pending = previous.pending || {
             window: slot ? slot.key : "",
@@ -95,7 +100,7 @@ function install(camp, options) {
                 if (!value || !enabled(value)) continue;
                 const access = await source(value);
                 if (!access || !operation(value)) continue;
-                await run(value, access, when.latestRun(when.scheduleOf(value.routine.schedule).cron, clock()));
+                await run(value, access, when.latestRun(when.scheduleOf(value.state.schedule || value.routine.schedule).cron, clock()));
             }
         } finally { if (lock.Get().owner === owner) lock.Set({ owner: "", until: 0 }); }
     }
@@ -114,6 +119,15 @@ function install(camp, options) {
         write(team.scope, memberId, routineId, Object.assign({}, previous, { desired, revision: previous.revision + 1, sources }));
         return reconcile();
     }
+    function reschedule(memberId, routineId, schedule) {
+        if (!when.scheduleOf(schedule)) throw new Error("Choose a supported schedule");
+        const team = roster();
+        const previous = read(team.scope, memberId, routineId);
+        const sources = {};
+        for (const id of Object.keys(previous.sources)) sources[id] = Object.assign({}, previous.sources[id], { pending: null });
+        write(team.scope, memberId, routineId, Object.assign({}, previous, { schedule, revision: previous.revision + 1, sources }));
+        return reconcile();
+    }
     async function status(memberId, routineId) {
         const value = current(memberId, routineId);
         if (!value) return { ready: false, blocker: "Teammate unavailable" };
@@ -122,7 +136,7 @@ function install(camp, options) {
         const mode = operation(value);
         return { desired: true, ready: Boolean(access && mode && camp.jobs && camp.jobs.admit), mode,
             blocker: !access ? "Connect the required account and access" : !mode ? "Background model use needs authorization" : !camp.jobs || !camp.jobs.admit ? "Board admission unavailable" : null,
-            budgetBlocked: value.routine.mode === "prompt" && mode !== "prompt", schedule: value.routine.schedule,
+            budgetBlocked: value.routine.mode === "prompt" && mode !== "prompt", schedule: value.state.schedule || value.routine.schedule, nextAt: when.nextRun(when.scheduleOf(value.state.schedule || value.routine.schedule).cron, clock()),
             state: read(value.team.scope, memberId, routineId) };
     }
     // Call from an admitted routine after each constrained source batch. S3 uses
@@ -146,7 +160,7 @@ function install(camp, options) {
     if (camp.team.changed) camp.team.changed.Connect(() => { Promise.resolve(reconcile()).catch(() => null); });
     if (camp.googleAccess && camp.googleAccess.changed) camp.googleAccess.changed.Connect(() => { Promise.resolve(reconcile()).catch(() => null); });
     camp.ctx.Disposing.Connect(() => { disposed = true; if (timer !== null) task.cancel(timer); });
-    const api = { register, configure, reconcile, authorize, status, observe, start, changed };
+    const api = { register, configure, reschedule, reconcile, authorize, status, observe, start, changed };
     camp.routines = api;
     return api;
 }

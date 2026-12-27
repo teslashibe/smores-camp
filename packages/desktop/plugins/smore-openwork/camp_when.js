@@ -101,6 +101,8 @@ function cronLabel(cron) {
     const minutes = /^\*\/(\d{1,2})$/.exec(f[0]);
     if (minutes && f[1] === "*" && rest === "* * *" && Number(minutes[1]) >= 2 && Number(minutes[1]) <= 59) return `Every ${Number(minutes[1])} minutes`;
     if (f.join(" ") === "0 * * * *") return "Every hour";
+    const daytime = /^(\d{1,2})-(\d{1,2})$/.exec(f[1]);
+    if (f[0] === "0" && rest === "* * *" && daytime && Number(daytime[1]) <= Number(daytime[2]) && Number(daytime[2]) <= 23) return `Hourly from ${clock(Number(daytime[1]), 0)} to ${clock(Number(daytime[2]), 0)}`;
     const hours = /^\*\/(\d{1,2})$/.exec(f[1]);
     if (hours && f[0] === "0" && rest === "* * *" && Number(hours[1]) >= 2 && Number(hours[1]) <= 23) return `Every ${Number(hours[1])} hours`;
     if (!/^\d{1,2}$/.test(f[0]) || !/^\d{1,2}$/.test(f[1]) || Number(f[0]) > 59 || Number(f[1]) > 23) return "";
