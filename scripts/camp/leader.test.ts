@@ -60,8 +60,8 @@ function fixture() {
       },
     },
     rpc: {
-      register: async (_definition: unknown, input: any) => {
-        handlers = input
+      register: async (definition: any, input: any) => {
+        if (definition.id === "camp-leader") handlers = input
         return {
           dispose: async () => {},
           events: {

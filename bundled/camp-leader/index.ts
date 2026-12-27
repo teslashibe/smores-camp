@@ -1,3 +1,4 @@
+import { createBoardBridge } from "./board.js"
 import { createWorkStore, type WorkQuery } from "./work.js"
 import { createRosterBridge, type Context } from "./roster.js"
 
@@ -22,6 +23,7 @@ export const CampLeaderPlugin = {
   async setup(ctx: PluginContext) {
     if (!ctx.rpc?.register || !ctx.storage?.get || !ctx.session?.hook) return
     const roster = await createRosterBridge(ctx)
+    const board = await createBoardBridge(ctx, roster)
     const hook = await ctx.session.hook("context", async (event) => {
       if (event.agent !== "camp-leader") {
         delete event.tools.camp_roster
@@ -97,7 +99,7 @@ export const CampLeaderPlugin = {
       })
     })
     return async () => {
-      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose()])
+      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose(), board.dispose()])
     }
   },
 }

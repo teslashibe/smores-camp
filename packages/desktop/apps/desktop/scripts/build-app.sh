@@ -732,7 +732,7 @@ cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.m
 if [ -d "$ROOT/../../bundled" ]; then
   rm -rf "$APP/Contents/Resources/openwork-bundled"
   cp -R "$ROOT/../../bundled" "$APP/Contents/Resources/openwork-bundled"
-  for entry in index.ts roster.ts work.ts events.ts package.json; do
+  for entry in index.ts roster.ts work.ts events.ts board.ts package.json; do
     [ -f "$APP/Contents/Resources/openwork-bundled/camp-leader/$entry" ] || {
       echo "Camp leader bundle is missing $entry" >&2; exit 1;
     }

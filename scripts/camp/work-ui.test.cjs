@@ -1,0 +1,64 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+function signal() { const callbacks = []; return { Connect(fn) { callbacks.push(fn); }, Fire() { callbacks.forEach(fn => fn()); }, Version() {} }; }
+async function fixture() {
+    const values = new Map(); const requests = []; const opened = []; const scrolled = []; const files = []; const toasts = [];
+    let scope = 'owner'; let hold = null;
+    values.set('camp-leaders', { owner: 'leader', other: 'other-leader' });
+    const Store = { Value(key, initial) { if (!values.has(key)) values.set(key, initial); return { Get: () => values.get(key), Changed: signal() }; } };
+    const services = { Store, Server: { IsLive: () => true, Connected: signal(), OnEvent: signal, async RpcAsync(id, method, input) {
+        requests.push({ id, method, input }); if (hold) await hold;
+        return { ok: true, json: { output: method === 'open' ? { available: true, sessionId: 'exact-child', messageId: 'exact-answer', path: '/synthetic/safe-answer' } : { available: true, items: [{ id: input.cursor ? 'old-work' : 'current-work' }], next: input.cursor ? null : 'page-2' } } };
+    } }, Tabs: { Open(input) { opened.push(input); return true; } }, Timeline: { ScrollToMessage(...args) { scrolled.push(args); } }, Workspace: { OpenFile(...args) { files.push(args); } }, Toast: { Info(text) { toasts.push(text); } } };
+    const camp = { ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() }, team: { changed: signal(), roster: { scope: () => scope } } };
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_work.js'), 'utf8'), { module, task: { spawn: fn => fn(), delay: () => 1, cancel() {} } });
+    const api = module.exports.install(camp); await new Promise(resolve => setImmediate(resolve));
+    return { api, camp, requests, opened, scrolled, files, toasts, scope: value => { scope = value; }, hold: value => { hold = value; } };
+}
+test('work bridge preserves loaded history on refresh and routes exact validated result', async () => {
+    const f = await fixture(); await f.api.refresh(true);
+    assert.equal(f.api.read().items.length, 2); await f.api.refresh();
+    assert.equal(f.api.read().items.length, 2);
+    await f.api.open('old-work', true);
+    assert.equal(f.opened[0].sessionId, 'exact-child');
+    assert.equal(f.scrolled[0][1], 'exact-answer'); assert.equal(f.files[0][1], '/synthetic/safe-answer');
+    assert.equal(f.requests.at(-1).input.workId, 'old-work');
+});
+test('scope changes clear rows immediately and discard in-flight navigation', async () => {
+    const f = await fixture(); let release; f.hold(new Promise(resolve => { release = resolve; }));
+    const opening = f.api.open('current-work'); f.scope('other');
+    assert.equal(f.api.read().items.length, 0); release(); await opening;
+    assert.equal(f.opened.length, 0); assert.equal(f.files.length, 0);
+    f.camp.ctx.Disposing.Fire(); await f.api.refresh(); assert.equal(f.api.read().items.length, 0);
+});
+test('Home Board and List share durable IDs and group two questions on one job', () => {
+    const make = type => (...args) => ({ type, args });
+    const kit = new Proxy({}, { get: (_, name) => make(name) });
+    const ui = new Proxy({}, { get: (_, name) => make(name) });
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_home.js'), 'utf8'), { module, require: id => id === '@opencode/ui' ? ui : id === './kit' ? kit : id === './camp_team' ? { normalize: raw => raw, DEFAULT_TEAM: { members: [] } } : {} });
+    const values = new Map(); const opened = [];
+    const records = [{ id: 'job-1', memberId: 'scout', state: 'needs-user', updatedAt: Date.now(), origin: { kind: 'direct' }, questions: [{ text: 'First decision' }, { text: 'Second decision' }] }, { id: 'job-2', memberId: 'scout', state: 'queued', updatedAt: Date.now(), origin: { kind: 'scheduled' }, questions: [] }];
+    const team = Array.from({ length: 100 }, (_, i) => ({ id: i ? 'member-' + i : 'scout', name: 'Synthetic ' + i, face: 'fox' }));
+    const ctx = { CreateSignal: signal, GetService(name) {
+        if (name === 'I18n') return { Has: () => false, Locale: () => ({ id: 'en' }) };
+        if (name === 'Store') return { Value(key, initial) { if (!values.has(key)) values.set(key, key === 'camp' ? { members: team } : initial); return { Get: () => values.get(key), Set: value => values.set(key, value) }; } };
+        return {};
+    } };
+    const camp = { ctx, work: { read: () => ({ items: records }), open: (...args) => opened.push(args) } };
+    const view = { Handler: fn => fn, reducedMotion: true };
+    function nodes(value, out = []) { if (!value || typeof value !== 'object') return out; if (value.type) out.push(value); for (const item of Object.values(value)) if (Array.isArray(item)) item.forEach(child => nodes(child, out)); else if (item && typeof item === 'object') nodes(item, out); return out; }
+    const board = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
+    const keys = board.filter(node => node.type === 'card').map(node => node.args[0].key);
+    assert.deepEqual(keys.sort(), ['home-needs-job-1', 'home-working-job-2']);
+    assert.equal(module.exports.needsYou(camp), 1); assert.equal(module.exports.memberState(camp, 'scout'), 'needs');
+    const thread = board.find(node => node.type === 'button' && node.args[0].text === 'Open thread');
+    thread.args[0].onPress(); assert.equal(opened[0][0], 'job-1');
+    values.set('home', { view: 'list', doneOpen: true });
+    const list = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
+    assert.deepEqual(list.filter(node => node.type === 'row' && node.args[0].key && node.args[0].key.startsWith('home-')).map(node => node.args[0].key).sort(), keys.sort());
+});
