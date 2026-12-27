@@ -1,8 +1,8 @@
 // Committed team state shared by setup, the sidebar and the leader bridge.
 // Store is already local-profile scoped. Account, server and work folder also
 // partition the saved teams, so changing context never routes to the old team.
-function context(onboarding, account, server) {
-    return JSON.stringify([onboarding.userId || "local", account.workspaceId || "local", server || "local", onboarding.workspaceDir || ""]);
+function context(onboarding, account, server, profile) {
+    return JSON.stringify([profile || "", onboarding.userId || "local", account.workspaceId || "local", server || "local", onboarding.workspaceDir || ""]);
 }
 
 function project(team, revision, available) {
@@ -34,7 +34,9 @@ function install(ctx, teamStore) {
     let disposed = false;
     let sequence = 0;
     let connected = Server.IsLive();
-    const current = () => context(onboarding.Get(), account.Get(), Servers.Current());
+    const profile = Store.Value("camp-profile-id", "");
+    if (!profile.Get()) profile.Set(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
+    const current = () => context(onboarding.Get(), account.Get(), Servers.Current(), profile.Get());
     const empty = () => ({ stage: "new", members: [] });
 
     function committed(team) {
@@ -98,7 +100,7 @@ function install(ctx, teamStore) {
                 Server.RequestAsync("GET", `/api/agent/${Server.EncodeUri(agent)}`, null, options),
                 Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`, null, options),
             ]);
-            const data = session && session.json && session.json.data;
+            const data = session && session.json;
             const ready = Boolean(registered && registered.ok && session && session.ok && data && data.agent === agent && !data.time?.archived);
             return Object.assign({}, member, { ready });
         }));

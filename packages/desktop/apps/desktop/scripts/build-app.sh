@@ -732,6 +732,11 @@ cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.m
 if [ -d "$ROOT/../../bundled" ]; then
   rm -rf "$APP/Contents/Resources/openwork-bundled"
   cp -R "$ROOT/../../bundled" "$APP/Contents/Resources/openwork-bundled"
+  for entry in index.ts roster.ts package.json; do
+    [ -f "$APP/Contents/Resources/openwork-bundled/camp-leader/$entry" ] || {
+      echo "Camp leader bundle is missing $entry" >&2; exit 1;
+    }
+  done
 fi
 
 # Only local staging can connect Scout to Google while data access is unverified.

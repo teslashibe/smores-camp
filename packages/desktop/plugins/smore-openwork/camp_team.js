@@ -796,6 +796,7 @@ async function forgetAsync(env, pending, team) {
 
 module.exports = {
     AGENT_PREFIX,
+    scopeId,
     register,
     runRoutineAsync,
     DEFAULT_TEAM,
