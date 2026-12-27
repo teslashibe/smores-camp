@@ -69,6 +69,18 @@ name = "scout-briefs"
 scope = "global"
 
 [[stores]]
+name = "rivet-local-approvals"
+scope = "global"
+
+[[stores]]
+name = "rivet-local-runs"
+scope = "global"
+
+[[stores]]
+name = "rivet-engineering-tasks"
+scope = "global"
+
+[[stores]]
 name = "camp-team-pending"
 scope = "global"
 

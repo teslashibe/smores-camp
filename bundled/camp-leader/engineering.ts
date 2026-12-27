@@ -54,7 +54,7 @@ export interface EngineeringJobs {
   admit(request: EngineeringAdmission): Promise<WorkerRef>
   cancel?(request: WorkerRef & { scope: string }): Promise<{ ok: boolean }>
   resume?(request: EngineeringAdmission & WorkerRef): Promise<WorkerRef>
-  readResult?(request: WorkerRef): Promise<{ messageId: string; text: string }>
+  readResult?(request: WorkerRef & { scope: string }): Promise<{ messageId: string; text: string }>
 }
 export interface EngineeringTask {
   id: string
@@ -313,7 +313,7 @@ export function createEngineeringService(deps: EngineeringDependencies) {
         if (task.status === "reviewing") {
           if (!deps.jobs.readResult)
             return decision(task, "Open the bound review result and confirm its decision before completing the task")
-          const result = await deps.jobs.readResult(ref)
+          const result = await deps.jobs.readResult({ ...ref, scope: deps.scope })
           if (result.messageId !== current.result.messageId)
             return decision(task, "The review result does not match its recorded source message")
           let review: any
@@ -402,9 +402,23 @@ export function createEngineeringService(deps: EngineeringDependencies) {
           return decision(task, "Approve more local worker runs before resuming")
         const pending = { ...task, workerRunsUsed: task.workerRunsUsed + 1 }
         await save(pending)
-        const ref = await deps.jobs.resume({ ...request(task, spec, "implementer"), ...task.implementation })
+        let ref: WorkerRef
+        try {
+          ref = await deps.jobs.resume({ ...request(task, spec, "implementer"), ...task.implementation })
+        } catch {
+          return decision(pending, "The retry is uncertain, inspect the existing board task before continuing")
+        }
         if (!ref?.id || ref.id !== task.implementation.id || !ref.attemptId || !ref.childSessionId)
           return decision(pending, "The retry must retain the same work card and bind its new attempt")
+        const latest = await get(id)
+        if (latest?.status === "cancelled") {
+          if (!deps.jobs.cancel || !(await deps.jobs.cancel({ ...ref, scope: deps.scope })).ok)
+            return decision(
+              { ...latest, implementation: ref },
+              "The retry started after cancellation, stop that selected worker before continuing",
+            )
+          return save({ ...latest, implementation: ref })
+        }
         return save({
           ...pending,
           implementation: ref,
