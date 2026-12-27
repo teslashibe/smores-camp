@@ -13,12 +13,12 @@ try:
     clean_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
     git = shutil.which("git")
     if not git: raise ValueError("Git is unavailable on this Mac")
-    
+
     def command(args, cwd=repo):
         out = subprocess.run([git,"--no-optional-locks","-c","core.fsmonitor=false","-c","core.hooksPath="+os.devnull,"-c","submodule.recurse=false", "-C",str(cwd)]+args, env=clean_env, capture_output=True, timeout=60)
         if out.returncode: raise ValueError(out.stderr.decode("utf8","replace")[-2000:] or "Git did not complete")
         return out.stdout
-    
+
     top = Path(command(["rev-parse","--show-toplevel"]).decode().strip()).resolve()
     if top != repo: raise ValueError("Select the repository root")
     base = command(["rev-parse","--verify","--end-of-options",spec["base"]+"^{commit}"]).decode().strip()
@@ -30,19 +30,19 @@ try:
     manifest_path = root/"manifest.json"
     branch = "rivet-"+spec["taskId"]
     contract = {"repo":str(repo),"base":base,"branch":branch,"files":spec["files"],"checks":spec["checks"]}
-    
+
     def save(value):
         with tempfile.NamedTemporaryFile(dir=root,delete=False,mode="w") as f:
             json.dump(value,f); tmp=f.name
         os.chmod(tmp,0o600); os.replace(tmp,manifest_path)
-    
+
     def inside(name):
         candidate = (work/name).resolve()
         return candidate == work.resolve() or work.resolve() in candidate.parents
-    
+
     def allowed(name):
         return any(name == value.rstrip("/") or value.endswith("/") and name.startswith(value) for value in spec["files"])
-    
+
     if req["operation"] == "inspect":
         print(json.dumps({"ok":True,"repo":str(repo),"base":base,"dirty":bool(command(["status","--porcelain=v1","--untracked-files=all"]))})); sys.exit()
     if manifest_path.exists():
