@@ -151,10 +151,11 @@ vendor.mkdir(exist_ok=True)
 target = vendor/"camp-leader"
 if target.is_symlink(): raise ValueError("Unsupported Camp leader folder")
 target.mkdir(exist_ok=True)
-for name in ("index.ts", "roster.ts", "work.ts", "events.ts", "package.json"):
+# Keep every server module beside the entry point, including new RPCs.
+modules = {item.name for item in source.glob("*.ts")} | {"index.ts", "package.json"}
+for name in sorted(modules - {"index.ts"}) + ["index.ts"]:
     src, dst = source/name, target/name
-    if not src.exists(): continue
-    if src.is_symlink() or dst.is_symlink(): raise ValueError("Unsupported Camp leader file")
+    if src.is_symlink() or not src.is_file() or dst.is_symlink(): raise ValueError("Unsupported Camp leader file")
     with tempfile.NamedTemporaryFile(dir=target, delete=False) as out:
         out.write(src.read_bytes())
         tmp = out.name

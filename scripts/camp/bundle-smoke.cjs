@@ -39,7 +39,7 @@ async function main() {
   assert.equal(config.agents.build.system, "Keep original Build")
   assert.equal(config.agents["camp-leader"].mode, "primary")
   assert.equal(config.plugins.length, 1)
-  for (const file of ["index.ts", "roster.ts", "work.ts", "events.ts", "package.json"]) assert.equal(
+  for (const file of fs.readdirSync(path.join(root, "bundled/camp-leader")).filter((name) => name.endsWith(".ts") || name === "package.json")) assert.equal(
     fs.readFileSync(path.join(config.plugins[0], file), "utf8"), fs.readFileSync(path.join(root, "bundled/camp-leader", file), "utf8"),
   )
   const reservation = net.createServer().listen(0, "127.0.0.1")
@@ -73,7 +73,13 @@ async function main() {
     const bound = await fetch(`http://127.0.0.1:${port}/api/rpc/camp-leader/bind`, { method: "POST", headers, body: JSON.stringify({ input: { scope, rootSessionID: session.id } }) })
     assert.ok(bound.ok, "Real CLI refused the Camp leader RPC")
     assert.equal((await bound.json()).output.ok, true)
-    console.log("PASS real locked setup, idempotent config, packaged files, isolated CLI registration and root binding", loaded.state?.status || "loaded")
+    const board = await fetch(`http://127.0.0.1:${port}/api/rpc/camp-work/list`, { method: "POST", headers, body: JSON.stringify({ input: { scope, rootSessionID: session.id } }) })
+    assert.ok(board.ok, "Real CLI refused the board RPC " + board.status)
+    const { output } = await board.json()
+    assert.equal(output.available, true)
+    assert.deepEqual(output.items, [])
+    assert.equal(output.next, null)
+    console.log("PASS real locked setup, idempotent config, packaged files, isolated CLI registration, root binding and board list", loaded.state?.status || "loaded")
   } finally {
     try { process.kill(-child.pid, "SIGTERM") } catch {}
     await Promise.race([once(child, "exit"), new Promise((resolve) => setTimeout(resolve, 2000))])

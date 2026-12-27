@@ -73,7 +73,7 @@ export async function createBoardBridge(
         (item) => item && item.scope === input.scope,
       )
       if (!(await store(input))) return { available: false, items: [] }
-      return { available: true, items, next: page.next }
+      return { available: true, items, next: page.next ?? null }
     },
     open: async (input: Binding & { workId: string; result?: boolean }) => {
       const work = await store(input)
@@ -89,7 +89,7 @@ export async function createBoardBridge(
       const target = {
         available: true,
         sessionId: item.childSessionId,
-        messageId: input.result && item.result?.verified ? item.result.messageId : undefined,
+        ...(input.result && item.result?.verified && item.result.messageId ? { messageId: item.result.messageId } : {}),
       }
       if (!input.result || !item.result?.verified || item.result.kind !== "file" || !item.result.path) return target
       // Never send an arbitrary file URL to the desktop. Canonicalize on the
