@@ -6,6 +6,7 @@ use opencode_feature_projects::ProjectsHost;
 use opencode_i18n::{plural, t};
 
 use super::*;
+use crate::plugin_host::services::session::owners;
 use crate::shell::navigation::{self as nav, model::{NavProject, NavSession, Status, ViewInput}};
 use crate::view::header::owner;
 
@@ -193,13 +194,60 @@ pub(crate) fn mark(p: &Pal, status: Status) -> Option<(El, f32)> {
 static FOLDED: Icon = glyph!("camp-folder-folded", r#"<path d="m9 6 6 6-6 6"/>"#);
 static UNFOLDED: Icon = glyph!("camp-folder-unfolded", r#"<path d="m6 9 6 6 6-6"/>"#);
 
+#[derive(Default)]
+pub(crate) struct FolderHistory {
+    source: (u64, u64),
+    server: String,
+    index: (u64, u64, u64),
+    requested: std::collections::HashSet<String>,
+}
+
+pub(crate) static HISTORY: opencode_kernel::Slot<FolderHistory> = opencode_kernel::Slot::new();
+
+/// The launch index only includes roots. The normal chat-open path lists
+/// children for the foreground chat, but folders need unopened owners too.
+/// Only request metadata while history is enabled, once per live owner.
+pub(crate) fn load_folder_history(s: &mut App) {
+    use rune::Tracked;
+    if !crate::windows::peer::holds_copy(s) { return; }
+    let history = s.kernel.slots.untracked(&HISTORY);
+    if !Tracked::untracked(&s.settings).sessions_sidebar.shown()
+        || !matches!(Tracked::untracked(&s.source), crate::Source::Live { requests: Some(_), .. })
+        || crate::launch::waiting(s)
+    {
+        if !history.server.is_empty() {
+            *s.kernel.slots.get_mut(&HISTORY) = FolderHistory::default();
+        }
+        return;
+    }
+    let server = s.checkout.active_untracked().as_str();
+    let source = (Tracked::id(&s.source), Tracked::version(&s.source));
+    let index = (Tracked::id(&s.sessions), Tracked::version(&s.sessions), s.kernel.slots.version(&owners::SESSION_OWNERS));
+    let same = history.server == server && history.source == source;
+    if same && history.index == index { return; }
+    let mut requested = std::collections::HashSet::new();
+    if let Some(slot) = s.kernel.slots.try_untracked(&owners::SESSION_OWNERS) {
+        for sid in slot.by_session.keys() {
+            if owners::kind_of(s, sid).is_none() || !s.session_untracked(sid).is_some_and(|info| !info.is_archived()) { continue; }
+            if (!same || !history.requested.contains(sid))
+                && !matches!(Tracked::untracked(&s.route), crate::Route::Session { server: on, id } if on.as_str() == server && id == sid)
+            {
+                s.list_children(sid);
+            }
+            requested.insert(sid.clone());
+        }
+    }
+    let next = FolderHistory { source, server: server.to_owned(), index, requested };
+    *s.kernel.slots.get_mut(&HISTORY) = next;
+}
+
 /// Keep ordinary sessions in their project and include a Camp job only under
 /// its actual owner. Project names alone cannot identify a teammate.
-pub(crate) fn folders(s: &App, p: &Pal, input: &ViewInput) -> El {
+pub(crate) fn folders(s: &App, p: &Pal, input: &ViewInput) -> (El, bool) {
     let add = head_button(p, "nav-folder-add", &super::super::chrome::ROW_PLUS, t!("rune.sidebar.addFolder"), false)
         .on_press(|s: &mut App, tx: &mut Tx| s.open_project_dialog(tx));
     let mut pages = std::collections::HashMap::new();
-    if let Some(owners) = s.kernel.slots.try_untracked(&crate::plugin_host::services::session::owners::SESSION_OWNERS) {
+    if let Some(owners) = s.kernel.slots.try_untracked(&owners::SESSION_OWNERS) {
         for sid in owners.by_session.keys() {
             let Some(info) = s.session_untracked(sid) else { continue };
             if let Some(page) = owner::page(s, info) {
@@ -219,22 +267,26 @@ pub(crate) fn folders(s: &App, p: &Pal, input: &ViewInput) -> El {
         }
         groups.entry(key).or_default().push(item);
     }
+    let mut has_history = false;
     let rows = input.projects.iter().map(|pr| {
         let key = (pr.server.as_str(), pr.id.as_ref());
         let page = pages.get(&key).map(|(_, page)| page);
-        folder_row(s, p, input, pr, page, groups.remove(&key).unwrap_or_default())
+        let entries = groups.remove(&key).unwrap_or_default();
+        has_history |= !entries.is_empty();
+        folder_row(s, p, pr, page, entries)
     });
     // The rows scroll on their own once they outgrow their room, so they never run under the foot.
     let view = col().w_full().shrink().min_h(0.0);
     let view = match folders_room() { Some(room) => view.max_h(room), None => view };
     let rows = opencode_ui::scroller::scroller("nav-folders-scroll").hidden(view, col().key("nav-folders-rows").w_full().gap(GROUP_ROW_GAP).children(rows));
-    col()
+    let folders = col()
         .key("nav-folders")
         .w_full()
         .gap(GAP)
         .pb(FOLDERS_BELOW)
         .child(head(p, "nav-folders-head", t!("rune.sidebar.folders"), add).mt(HEAD_ABOVE))
-        .child(rows)
+        .child(rows);
+    (folders, has_history)
 }
 
 /// How tall the folder rows may be, from the column as last laid out: what is left between the
@@ -248,7 +300,7 @@ fn folders_room() -> Option<f32> {
     Some((room - list.min(room / 2.0)).max(ROW_H))
 }
 
-fn folder_row(s: &App, p: &Pal, input: &ViewInput, pr: &NavProject, page: Option<&owner::Page<'_>>, mut entries: Vec<&NavSession>) -> El {
+fn folder_row(s: &App, p: &Pal, pr: &NavProject, page: Option<&owner::Page<'_>>, mut entries: Vec<&NavSession>) -> El {
     let folder = nav::nav_key(&pr.server, &pr.id);
     let open = nav::state(s).expanded_folders.contains(&folder);
     let name = if pr.name.is_empty() { t!("navigation.section.noProject") } else { &*pr.name };
@@ -281,7 +333,7 @@ fn folder_row(s: &App, p: &Pal, input: &ViewInput, pr: &NavProject, page: Option
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.activity));
     let rows = entries.into_iter().map(|entry| {
         let (server, id) = (entry.server.clone(), entry.id.clone());
-        let selected = input.selected.as_deref() == Some(&*entry.key);
+        let selected = matches!(&*s.route, crate::Route::Session { server: on, id: current } if on == &server && current == &id);
         let title = if entry.title.is_empty() { t!("rune.session.untitled") } else { &*entry.title };
         row()
             .key(format!("folder-session-{}", entry.uid))
