@@ -7,6 +7,7 @@ export interface WorkOrigin {
   key: string
 }
 export interface WorkInput {
+  title?: string
   id?: string
   memberId: string
   ownerSessionId: string
@@ -19,6 +20,7 @@ export interface Work extends WorkInput {
   id: string
   scope: string
   state: WorkState
+  error?: string
   attempt: number
   createdAt: number
   updatedAt: number
@@ -33,9 +35,14 @@ export interface Work extends WorkInput {
   history: { eventId: string; type: string; attemptId: string; at: number; state: WorkState }[]
 }
 export interface WorkSummary {
+  title?: string
+  attemptId: string
+  parentWorkId?: string
+  origin: WorkOrigin
   id: string
   memberId: string
   state: WorkState
+  error?: string
   attempt: number
   ownerSessionId: string
   childSessionId?: string
@@ -62,6 +69,11 @@ export interface WorkQuery {
 const part = encodeURIComponent
 const summary = (work: Work): WorkSummary => ({
   id: work.id,
+  title: work.title,
+  error: work.error,
+  attemptId: work.attemptId,
+  origin: work.origin,
+  parentWorkId: work.parentWorkId,
   memberId: work.memberId,
   state: work.state,
   attempt: work.attempt,
@@ -224,6 +236,7 @@ export class WorkStore {
       const work: Work = {
         id,
         scope: this.scope,
+        title: input.title?.slice(0, 120),
         memberId: input.memberId,
         ownerSessionId: input.ownerSessionId,
         childSessionId: input.childSessionId,

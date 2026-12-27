@@ -1,0 +1,97 @@
+import { expect, test } from "bun:test"
+import { createDispatch } from "../../bundled/camp-leader/dispatch"
+import { createWorkStore } from "../../bundled/camp-leader/work"
+
+async function fixture() {
+  const data = new Map<string, any>()
+  const storage = {
+    get: async (key: string) => structuredClone(data.get(key)),
+    set: async (key: string, value: any) => { data.set(key, structuredClone(value)) },
+    remove: async (key: string) => { data.delete(key) },
+    scan: async ({ prefix, after, limit = 100 }: any) => {
+      const keys = [...data.keys()].filter(k => k.startsWith(prefix) && (!after || k > after)).sort()
+      return { entries: keys.slice(0, limit).map(key => ({ key, value: structuredClone(data.get(key)) })),
+        next: keys.length > limit ? keys[limit - 1] : undefined }
+    },
+  }
+  const scope = "scope-a"
+  const db = createWorkStore(storage, scope)
+  const location = { directory: "/fixture/scout", workspaceID: "demo" }
+  const owner = { id: "owner", time: {}, location, agent: "scout", model: { providerID: "mock", id: "pair" }, metadata: { campTeam: "scout" } }
+  const sessions = new Map<string, any>([[owner.id, owner]])
+  const delivered = new Map<string, string>()
+  const config = { foreign: false, uncertain: false }
+  const dispose = async () => {}
+  const hook = async () => ({ dispose })
+  const ctx: any = {
+    storage,
+    session: {
+      hook,
+      get: async ({ sessionID }: any) => sessions.get(sessionID),
+      create: async (input: any) => {
+        const task = await db.get(input.metadata.campWorkId)
+        expect(task?.state).toBe("queued")
+        if (!sessions.has(input.id)) sessions.set(input.id, { ...input, location, time: {}, parentID: config.foreign ? "other" : input.parentID })
+        return sessions.get(input.id)
+      },
+      prompt: async ({ id, sessionID, metadata }: any) => {
+        const card = await db.get(metadata.campWorkId)
+        expect(card?.childSessionId).toBe(sessionID)
+        expect(card?.attemptId).toBe(metadata.campAttemptId)
+        expect(sessionID).not.toBe(owner.id)
+        delivered.set(id, sessionID)
+        if (config.uncertain) throw new Error("lost response")
+        return { type: "user", id, sessionID }
+      },
+    },
+    tool: { hook, transform: hook },
+    rpc: {
+      register: async (_: any, handlers: any) => ({ dispose, events: {
+        emit: async (kind: string, payload: any) => {
+          if (kind === "request" && payload.method === "authorize")
+            await handlers.reply({ requestID: payload.requestID, value: { agent: "scout", directory: location.directory } })
+        },
+      }}),
+    },
+    event: { async *subscribe() {} },
+  }
+  const request = { scope, memberId: "scout", ownerSessionId: owner.id, origin: { kind: "leader" as const, key: "one" }, brief: "Review the supplied example" }
+  const start = () => createDispatch(ctx, {} as any)
+  return { db, config, delivered, request, start }
+}
+test("reserve and bind two independent jobs before dispatching either to its own child", async () => {
+  const f = await fixture()
+  const jobs = await f.start()
+  try {
+    const [one, same, two] = await Promise.all([jobs.admit(f.request), jobs.admit(f.request), jobs.admit({ ...f.request, origin: { kind: "leader", key: "two" } })])
+    expect(one.id).toBe(same.id)
+    expect(two.id).not.toBe(one.id)
+    expect(two.childSessionId).not.toBe(one.childSessionId)
+    expect(f.delivered.size).toBe(2)
+    expect((await f.db.list({})).items).toHaveLength(2)
+  } finally { await jobs.dispose() }
+})
+test("an ambiguous submit reuses the same native inbox ID after restart", async () => {
+  const f = await fixture()
+  const first = await f.start()
+  f.config.uncertain = true
+  try { await expect(first.admit(f.request)).rejects.toThrow() } finally { await first.dispose() }
+  expect(f.delivered.size).toBe(1)
+  f.config.uncertain = false
+  const next = await f.start()
+  try {
+    await next.admit(f.request)
+    expect(f.delivered.size).toBe(1)
+    expect((await f.db.list({})).items).toHaveLength(1)
+  } finally { await next.dispose() }
+})
+test("a child belonging to a different reporting session never receives a prompt", async () => {
+  const f = await fixture()
+  f.config.foreign = true
+  const jobs = await f.start()
+  try {
+    await expect(jobs.admit(f.request)).rejects.toThrow()
+    expect(f.delivered.size).toBe(0)
+    expect((await f.db.list({})).items[0].state).toBe("failed")
+  } finally { await jobs.dispose() }
+})
