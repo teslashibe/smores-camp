@@ -127,6 +127,29 @@ func (r *receiptEngine) run(ctx context.Context, s receiptSpec) (any, error) {
 		return nil, errReceipt
 	}
 	switch s.Action {
+	case "status":
+		caps := []string{}
+		if s.Folder != "" {
+			if root, err := os.OpenRoot(s.Folder); err == nil {
+				root.Close()
+				caps = append(caps, "local_receipts")
+			}
+		}
+		if s.Version != "" {
+			if a, g, err := currentAccess(r.root, accessID(s.memberAccess()), s.Version); err == nil && a.Purpose == "receipts" && strings.EqualFold(g.Email, s.Account) {
+				for _, cap := range []string{"gmail_receipts", "drive_receipts"} {
+					if slices.Contains(a.Capabilities, cap) && capability(g, cap) {
+						caps = append(caps, cap)
+					}
+				}
+			}
+		}
+		encoded, _ := json.Marshal(struct {
+			Spec         receiptSpec
+			Capabilities []string
+		}{s.config(), caps})
+		sum := sha256.Sum256(encoded)
+		return map[string]any{"scope": s.Scope, "account": "business:" + s.Business, "version": hex.EncodeToString(sum[:]), "capabilities": caps, "ready": len(caps) > 0, "authorized": len(caps) > 0}, nil
 	case "collect":
 		return r.collect(ctx, s)
 	case "list":
