@@ -387,6 +387,9 @@ test("cancelling a selected check kills its child and keeps partial work for res
     await new Promise((resolve) => setTimeout(resolve, 900))
     expect(existsSync(join(task.worktree!, "finished.flag"))).toBe(false)
     const resumed = (await f.service.resume(task.id, f.context))!
+    expect(resumed.status).toBe("implementing")
+    expect(resumed.implementation?.attemptId).not.toBe(task.implementation?.attemptId)
+    expect((await f.work.get(resumed.implementation!.id))?.state).toBe("queued")
     expect(resumed.worktree).toBe(task.worktree)
     expect(readFileSync(join(task.worktree!, "hello.txt"), "utf8")).toBe("after\n")
     f.unchanged()
@@ -583,4 +586,31 @@ test("a stored native grant with duplicate check IDs cannot rerun the first comm
   } finally {
     f.cleanup()
   }
+})
+
+test("a second independent review binds a fresh child and cannot consume the prior findings", async () => {
+  const f = await fixture()
+  try {
+    const task = await f.service.start({ approvalId: await f.approve(), parentWorkId: "parent", origin: f.origin }, f.context)
+    writeFileSync(join(task.worktree!, "hello.txt"), "after\n")
+    await f.complete(task.implementation!)
+    const first = (await f.service.advance(task.id, f.context))!
+    await f.complete(first.review!)
+    const approve = f.jobs.readResult
+    f.jobs.readResult = async (ref) => ({ ...await approve(ref), text: JSON.stringify({ decision: "request-changes", findings: ["check the change"] }) })
+    expect((await f.service.advance(task.id, f.context))?.status).toBe("checks-failed")
+    f.jobs.readResult = approve
+    const next = (await f.service.resume(task.id, f.context))!
+    expect(next.status).toBe("implementing")
+    await f.complete(next.implementation!)
+    const review = (await f.service.advance(task.id, f.context))!
+    expect(review.status).toBe("reviewing")
+    expect(review.review?.id).toBe(first.review?.id)
+    expect(review.review?.attemptId).not.toBe(first.review?.attemptId)
+    expect(review.review?.childSessionId).not.toBe(first.review?.childSessionId)
+    expect((await f.service.advance(task.id, f.context))?.status).toBe("reviewing")
+    await f.complete(review.review!)
+    expect((await f.service.advance(task.id, f.context))?.status).toBe("done")
+    f.unchanged()
+  } finally { f.cleanup() }
 })

@@ -84,6 +84,7 @@ export interface EngineeringTask {
   workerRunsUsed: number
   implementation?: WorkerRef
   review?: WorkerRef
+  previousReview?: WorkerRef
   patch?: LocalEvidence
   checks: LocalEvidence[]
 }
@@ -214,8 +215,14 @@ export function createEngineeringService(deps: EngineeringDependencies) {
     }
     await save(pending)
     let ref: WorkerRef
+    const previous = role === "reviewer" ? task.previousReview : undefined
     try {
-      ref = await deps.jobs.admit(input)
+      if (previous) {
+        if (!deps.jobs.resume) return decision(pending, "Resume the existing review on the board")
+        ref = await deps.jobs.resume({ ...input, ...previous })
+        if (ref?.id !== previous.id || ref.attemptId === previous.attemptId || ref.childSessionId === previous.childSessionId)
+          return decision(pending, "The reviewer needs a fresh attempt and child on the existing card")
+      } else ref = await deps.jobs.admit(input)
     } catch {
       return decision(pending, "Worker admission is uncertain, inspect the existing board job before retrying")
     }
@@ -230,7 +237,7 @@ export function createEngineeringService(deps: EngineeringDependencies) {
         )
       return save({ ...latest, [role === "implementer" ? "implementation" : "review"]: ref })
     }
-    return save({ ...pending, [role === "implementer" ? "implementation" : "review"]: ref, reason: undefined })
+    return save({ ...pending, previousReview: undefined, [role === "implementer" ? "implementation" : "review"]: ref, reason: undefined })
   }
   async function boundResult(ref: WorkerRef, parentWorkId: string): Promise<Work | undefined> {
     const value = await work.get(ref.id)
@@ -407,6 +414,7 @@ export function createEngineeringService(deps: EngineeringDependencies) {
       return run(async () => {
         const task = await get(id)
         if (!task) return undefined
+        if (!["needs-decision", "cancelled", "checks-failed"].includes(task.status)) return task
         if (!(await parentAllowed(task.parentWorkId, context.sessionId)))
           return {
             ...task,
@@ -420,7 +428,9 @@ export function createEngineeringService(deps: EngineeringDependencies) {
           return decision(task, "Open the existing worker to resume, this bridge cannot confirm a tracked retry")
         if (task.workerRunsUsed >= spec.budget.maxWorkerRuns)
           return decision(task, "Approve more local worker runs before resuming")
-        const pending = { ...task, workerRunsUsed: task.workerRunsUsed + 1 }
+        // A cancellation recorded before Resume belongs to the old attempt.
+        // A later Stop can still cancel the replacement once it binds.
+        const pending = { ...task, status: "implementing" as const, reason: undefined, workerRunsUsed: task.workerRunsUsed + 1 }
         await save(pending)
         let ref: WorkerRef
         try {
@@ -428,7 +438,8 @@ export function createEngineeringService(deps: EngineeringDependencies) {
         } catch {
           return decision(pending, "The retry is uncertain, inspect the existing board task before continuing")
         }
-        if (!ref?.id || ref.id !== task.implementation.id || !ref.attemptId || !ref.childSessionId)
+        if (!ref?.id || ref.id !== task.implementation.id || !ref.attemptId || !ref.childSessionId ||
+            ref.attemptId === task.implementation.attemptId || ref.childSessionId === task.implementation.childSessionId)
           return decision(pending, "The retry must retain the same work card and bind its new attempt")
         const latest = await get(id)
         if (latest?.status === "cancelled") {
@@ -442,6 +453,7 @@ export function createEngineeringService(deps: EngineeringDependencies) {
         return save({
           ...pending,
           implementation: ref,
+          previousReview: task.review || task.previousReview,
           review: undefined,
           checks: [],
           status: "implementing",

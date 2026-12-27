@@ -21,6 +21,8 @@ function install(camp) {
     let selected = null;
     let state = { available: false, reason: "Checking local engineering availability" };
     let busy = false;
+    let stopping = false;
+    let revision = 0;
     let disposed = false;
     function binding() {
         const current = scope();
@@ -47,11 +49,21 @@ function install(camp) {
         changed.Fire();
     }
     async function act(method) {
-        if (busy || !selected) return;
-        busy = true; changed.Fire();
-        try { const result = await rpc(method, { taskId: selected.id, ownerSessionId: selected.ownerSessionId }); if (result.task) remember(result.task); else state = result; }
-        catch (_) { state = { available: false, reason: "The local service did not confirm this action, inspect the existing board task before retrying" }; }
-        finally { busy = false; changed.Fire(); }
+        const stop = method === "cancel";
+        if (!selected || stopping || (busy && !stop)) return;
+        const target = selected, request = ++revision;
+        if (stop) stopping = true; else busy = true;
+        changed.Fire();
+        try {
+            const result = await rpc(method, { taskId: target.id, ownerSessionId: target.ownerSessionId });
+            if (request !== revision || selected?.id !== target.id || target.scope !== scope()) return;
+            if (result.task) remember(result.task); else state = result;
+        } catch (_) {
+            if (request === revision) state = { available: false, reason: "The local service did not confirm this action, inspect the existing board task before retrying" };
+        } finally {
+            if (stop) stopping = false; else busy = false;
+            changed.Fire();
+        }
     }
     async function create() {
         if (busy) return;
@@ -109,10 +121,14 @@ function install(camp) {
         return ui.col({ gap: 12, w: "full" }, [
             kit.text(line, "body", "text-strong", { wrap: true }),
             ui.row({ gap: 8 }, [button("Refresh", refresh, busy), button("Approve a task", create, busy || !state.available)]),
-            taskState ? ui.row({ gap: 8 }, [button("Check progress", () => act("advance"), busy), button("Resume", () => act("resume"), busy || !["checks-failed", "cancelled", "needs-decision"].includes(taskState.status)), button("Stop", () => act("cancel"), taskState.status === "done" || taskState.status === "cancelled")]) : null,
+            taskState ? ui.row({ gap: 8 }, [button("Check progress", () => act("advance"), busy), button("Resume", () => act("resume"), busy || !["checks-failed", "cancelled", "needs-decision"].includes(taskState.status)), button("Stop", () => act("cancel"), stopping || taskState.status === "done" || taskState.status === "cancelled")]) : null,
             taskState && taskState.implementation ? button("Open implementation", async () => { Dialog.Close(); Tabs.Open({ sessionId: taskState.implementation.childSessionId, server: "local" }); }, false) : null,
             taskState && taskState.review ? button("Open independent review", async () => { Dialog.Close(); Tabs.Open({ sessionId: taskState.review.childSessionId, server: "local" }); }, false) : null,
             taskState && taskState.patch && taskState.patch.path ? button("Show patch evidence", async () => { System.Reveal(taskState.patch.path); }, false) : null,
+            ...(taskState?.checks || []).filter((check) => check.result?.path).map((check) =>
+                button("Show check log · " + check.result.id, async () => {
+                    if (selected?.id === taskState.id && taskState.scope === scope()) System.Reveal(check.result.path);
+                }, false)),
             taskState && taskState.worktree ? button("Open worktree", async () => { System.Reveal(taskState.worktree); }, false) : null,
             taskState && taskState.approvalId ? button("Revoke local access", async () => { local.revoke(taskState.approvalId); await refresh(); }, false) : null,
         ]);

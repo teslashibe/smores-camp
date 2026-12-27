@@ -68,7 +68,9 @@ try:
             for name in directories+names:
                 entry = Path(folder)/name
                 if entry.is_symlink() and not inside(str(entry.relative_to(work))): raise ValueError("A readable symlink leaves the granted worktree")
-        read_paths = sorted(entry.name for entry in work.iterdir() if entry.name != ".git")
+        # Keep the native grant stable when a worker creates an approved file.
+        roots = {name.rstrip("/") for name in spec["files"] if "/" not in name.rstrip("/")}
+        read_paths = sorted(roots | {entry.name for entry in work.iterdir() if entry.name != ".git"})
         if any(not inside(name) for name in read_paths): raise ValueError("A readable path leaves the granted worktree")
         save(state)
         print(json.dumps({"ok":True,"readPaths":read_paths,"taskId":spec["taskId"],"worktree":str(work),"base":base,"branch":branch,"manifest":str(manifest_path)})); sys.exit()
