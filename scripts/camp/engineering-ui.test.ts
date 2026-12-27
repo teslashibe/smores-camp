@@ -11,6 +11,7 @@ test("Rivet UI installs without prompts and rejects unsolicited approval or fore
     dialogs: any[] = [],
     slots: any[] = [],
     deferred: Promise<any>[] = []
+  const routes: string[] = []
   const values = new Map<string, any>([["camp-leaders", { fixture: "leader" }]])
   const signal = { Fire() {}, Version() {}, Connect() {} }
   const services: any = {
@@ -31,7 +32,10 @@ test("Rivet UI installs without prompts and rejects unsolicited approval or fore
           eventHandler = fn
         },
       }),
-      RpcAsync: async () => ({ ok: true, json: { output: { ok: true } } }),
+      RpcAsync: async (_plugin: string, method: string, _input: unknown, options: { directory: string }) => {
+        routes.push(method + ":" + options.directory)
+        return { ok: true, json: { output: { ok: true } } }
+      },
     },
     Dialog: {
       ConfirmAsync: async () => {
@@ -73,6 +77,7 @@ test("Rivet UI installs without prompts and rejects unsolicited approval or fore
     },
   })
   module.exports.install({
+    leaderDirectory: (scope: string, id: string) => scope === "fixture" && id === "leader" ? "/verified-root" : "",
     ctx: {
       GetService: (name: string) => services[name] || {},
       CreateSignal: () => signal,
@@ -99,6 +104,7 @@ test("Rivet UI installs without prompts and rejects unsolicited approval or fore
     },
   })
   await Promise.all(deferred)
+  expect(routes).toEqual(["reply:/verified-root"])
   expect(prompts).toBe(0)
   expect(operations).toBe(0)
 })

@@ -32,7 +32,9 @@ function install(camp) {
     async function rpc(method, input) {
         const bound = binding();
         if (!bound || typeof Server.RpcAsync !== "function") return { ok: false, available: false, reason: "Connect Rivet and the local Camp service to use engineering" };
-        const out = await Server.RpcAsync("camp-engineering", method, Object.assign({}, input || {}, bound), { server: "local", timeout: 130 });
+        const directory = camp.leaderDirectory?.(bound.scope, bound.rootSessionID);
+        if (!directory) return { ok: false, available: false, reason: "Reconnect the Camp leader to use local engineering" };
+        const out = await Server.RpcAsync("camp-engineering", method, Object.assign({}, input || {}, bound), { server: "local", directory, timeout: 130 });
         if (disposed || JSON.stringify(bound) !== JSON.stringify(binding())) return { ok: false, available: false, reason: "The selected Camp workspace changed" };
         return out && out.ok && out.json && out.json.output || { ok: false, available: false, reason: "The local engineering dispatcher is not installed yet" };
     }
