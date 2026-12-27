@@ -287,6 +287,7 @@ function install(camp) {
         const button = (text,fn) => ui.button({ text, variant: "outline", onPress: view.Handler(() => task.spawn(fn)) });
         return ui.col({ gap: 12, w: "full" }, [kit.text(status,"body","text-strong",{wrap:true}), target ? kit.text(target.label+(target.team ? " · "+target.team : ""),"body","text-muted",{wrap:true}) : null,
             button("Choose target",pick), reader ? button("Refresh",async () => { await reader.refresh(); }) : null,
+            reader ? kit.text(decisions.reason(),"meta","text-muted",{wrap:true}) : null,
             reader ? button(decisions.allowed() ? "Disable reviewed replies" : "Enable reviewed replies",async()=>{ if(decisions.allowed())decisions.disable();else await decisions.enable();notify(); }) : null,
             reader && selectedJob && decisions.allowed() ? button("Answer current question",async()=>{ await decisions.reply(selectedJob,"answer");notify(); }) : null,
             reader && selectedJob && decisions.allowed() ? button("Message engineering owner",async()=>{ await decisions.reply(selectedJob,"owner");notify(); }) : null,

@@ -42,13 +42,17 @@ const node = (props,children) => ({...props,children});
 const kit = new Proxy({init(){},begin(){},text:value=>({text:value}),rowMain:(title,desc)=>({text:title,desc})}, {get:(obj,key)=>obj[key]||node});
 const ui = new Proxy({},{get:()=>node});
 const team = {members:[{preset:"rivet",id:"member-r",name:"Rivet",face:"raccoon"}]};
-function load(name,task) {
+function load(name,task,verifySteering) {
     const deps = {"./rivet_cloud_state":state,"./kit":kit,"@opencode/ui":ui,"./camp_team":{DEFAULT_TEAM:team,normalize:t=>t},"./camp_work":{}};
     const m = {exports:{}};
     if(name==="rivet_cloud") deps["./rivet_run"]=load("rivet_run",task);
     if(name==="rivet_run") deps["./rivet_cloud_launch"]=load("rivet_cloud_launch",task);
-    if(name==="rivet_cloud") deps["./rivet_cloud_decisions"]=load("rivet_cloud_decisions",task);
+    if(name==="rivet_cloud") deps["./rivet_cloud_decisions"]=load("rivet_cloud_decisions",task,verifySteering);
     vm.runInNewContext(script(name), { module:m,task,require:k=>{assert.ok(k in deps, "Unexpected dependency "+k);return deps[k];} },{filename:name+".js"});
+    if (name === "rivet_cloud_decisions" && verifySteering) {
+        const install=m.exports.install;
+        m.exports.install=(camp,connection)=>install(camp,connection,{verifySteering});
+    }
     return m.exports;
 }
 const cloud = load("rivet_cloud");
@@ -64,7 +68,7 @@ function readFixture() {
     return f;
 }
 function flatten(n) { return !n ? [] : [n].concat(Array.isArray(n.children) ? n.children.flatMap(flatten) : []); }
-async function app() {
+async function app(proven=false) {
     const f = {data:doc(), paths:[], profile:"sandbox", streams:[], routes:new Map(), value:"sandbox", answer:other.id, errors:[], views:new Map()};
     const pending = new Set();
     Object.assign(f,{
@@ -117,7 +121,7 @@ async function app() {
     const view = {Handler:f=>f};
     const camp = {ctx,team:{roster:{scope:()=>f.profile},read:()=>team,changed:signal()},work:{changed:signal(),read:()=>({items:[],available:true}),refresh(){},open(){throw Error("unexpected local open");}}};
     const home = load("camp_home",task);
-    home.install(camp); load("rivet_cloud",task).install(camp);
+    home.install(camp); load("rivet_cloud",task,proven ? async()=>f.grant : undefined).install(camp);
     f.read = ()=>camp.work.read().items;
     f.needs = ()=>home.needsYou(camp);
     f.draw = mode=>{storage.set("home",{view:mode,doneOpen:true});return flatten(home.draw(view,{props:{width:450}},camp));};
@@ -278,4 +282,141 @@ check("Read direct file bytes, retrieve a delayed file, reject unavailable files
     f.file();await f.settle();assert.match(f.detail(),/PERMITTED-LATER/);
     f.routes.set(file,()=>blank);f.file();await f.settle();assert.match(f.detail(),/restricted or unavailable/);
     assert.ok(["/path","../path","f//g","f\\g","."].every(p=>!cloud.validFile(p)));
+});
+
+// Verified permission is supplied only by the synthetic host, never inferred
+// from enabling a local preference or from a failed write attempt.
+const answer = "Answer current question";
+const message = "Message engineering owner";
+const q=jobs[1];
+const nextQ={...q,question_id:"q-2222222222222222",needs_what:"Choose blue or green"};
+check("Read-only board shows the current question and a slash command cannot send",async()=>{
+    const f=await app(true);f.grant=false;
+    assert.ok(f.draw("board").some(n=>n.text===q.needs_what));
+    await f.answerButton();f.command();await f.settle();
+    assert.equal(f.choices[0].options[0].label,q.needs_what);
+    assert.ok(f.notices.some(n=>n.includes("read-only")));
+    assert.doesNotMatch(f.detail(),/Answer current|Message engineering/);
+    assert.equal(f.prompts.length+f.confirms.length+f.posts.length,0);
+});
+check("Read-only user can read the complete question after opening from List",async()=>{
+    const f=await app(true); f.grant=false;
+    const shownInList=f.draw("list").some(n=>n.text===q.needs_what);
+    await f.answerButton("list");await f.settle();
+    assert.ok(shownInList || f.detail().includes(q.needs_what),"List lacks question; Answer opened "+f.detail());
+});
+check("A read-only key stays unable to submit after local enablement",async()=>{
+    const f=await app(true);f.grant=false;await f.answerButton();await f.enable();
+    if(f.detail().includes(answer)) await f.press(answer);
+    await f.settle();
+    assert.ok(f.posts.length===0,"Unverified grant led to a mock POST "+f.posts[0]?.path+" then server refusal: "+f.notices.at(-1)+"; button now hidden="+!f.detail().includes(answer));
+});
+check("Declining enablement, declining native answer and disabling all block submission",async()=>{
+    const f=await app(true);await f.answerButton();await f.press("Enable reviewed replies");assert.ok(!f.detail().includes(answer));
+    await f.enable();f.confirm=async()=>false;await f.press(answer);
+    const review=f.confirms.at(-1);
+    for(const text of [target.label,target.base,q.id,q.session,q.needs_what,q.question_id,"Blue","cost"])assert.ok(review.body.includes(text));
+    await f.press("Disable reviewed replies");await f.settle();assert.ok(!f.detail().includes(answer));assert.equal(f.posts.length,0);
+});
+check("Reviewed answer uses the selected existing job, native approval and original question once",async()=>{
+    const f=await app(true);await f.answerButton();await f.enable();
+    await Promise.all([f.press(answer),f.press(answer)]);await f.settle();
+    assert.equal(f.posts.length,1);const [one]=f.posts;
+    assert.equal(one.path,"/api/steer/run%3Abeta");assert.equal(one.body.answers,q.question_id);
+    assert.equal(one.body.text,"Blue");assert.equal(f.confirms.length,2);
+    assert.ok(f.notices.some(n=>n.includes("Reply queued")));
+});
+check("Supersession while composing discards the old draft, no steering to replacement",async()=>{
+    const f=await app(true);await f.answerButton();await f.enable();
+    f.prompt=async()=>{f.replace([nextQ]);return "Old draft";};
+    await f.press(answer);await f.settle();
+    assert.ok(f.posts.length===0,"Native confirmation displayed replacement="+f.confirms.at(-1).body.includes(nextQ.question_id)+", submitted "+f.posts[0]?.body.text+" to "+f.posts[0]?.body.answers);
+});
+check("Supersession or target change during native confirmation blocks submission",async()=>{
+    for(const change of [f=>f.replace([nextQ]),f=>f.switch("new-profile"),f=>f.replace([])]){
+        const f=await app(true);await f.answerButton();await f.enable();
+        f.confirm=async()=>{change(f);return true;};await f.press(answer);await f.settle();assert.equal(f.posts.length,0);
+    }
+});
+check("A revoked membership hides answer and owner controls and disables the slash action",async()=>{
+    const f=await app(true);await f.answerButton();await f.enable();
+    f.data={...doc(2),teams:[{id:"other"}]};f.streams.at(-1).push(paint(f.data));await f.settle();
+    assert.doesNotMatch(f.detail(),/Answer current|Message engineering|RESULT-B/);assert.equal(f.read().length,0);
+    f.command();await f.settle();assert.equal(f.posts.length,0);
+});
+check("Job deleted while its dialog is open removes old output and all reply and file controls",async()=>{
+    const f=await app(true);await f.answerButton();await f.enable();f.replace([jobs[0]]);await f.settle();
+    if(f.detail().includes(answer))await f.press(answer);
+    assert.equal(f.posts.length,0);
+    assert.doesNotMatch(f.detail(),/Answer current|Message engineering|Read a workspace file|RESULT-B/);
+});
+check("Turning on replies while the target switches cannot enable them on the new target",async()=>{
+    const f=await app(true), gate=Promise.withResolvers(), entered=Promise.withResolvers();
+    f.confirm=async()=>{entered.resolve();return gate.promise;};
+    const enable=f.press("Enable reviewed replies");await entered.promise;
+    await f.press("Choose target");gate.resolve(true);await enable;await f.settle();
+    assert.ok(f.detail().includes("Other"));assert.equal(Object.keys(f.grants()).length,0);
+});
+check("Changing target while an answer is being confirmed sends nothing",async()=>{
+    const f=await app(true), gate=Promise.withResolvers(), entered=Promise.withResolvers();
+    await f.answerButton();await f.enable();
+    f.confirm=async()=>{entered.resolve();return gate.promise;};const send=f.press(answer);await entered.promise;
+    await f.press("Choose target");gate.resolve(true);await send;await f.settle();
+    assert.equal(f.posts.length,0);assert.ok(f.detail().includes("Other"));
+});
+check("A reply draft never transfers between two enabled camps with same root name",async()=>{
+    const f=await app(true), gate=Promise.withResolvers(), entered=Promise.withResolvers();
+    const qOther={...nextQ,team:"other",session:"cccccccc…cccc"};
+    f.data=doc(1,[qOther]);await f.press("Choose target");await f.enable();
+    f.data=doc();f.answer=target.id;await f.press("Choose target");await f.enable();await f.answerButton();
+    f.prompt=async()=>{entered.resolve();return gate.promise;};
+    const send=f.press(answer);await entered.promise;
+    f.data=doc(1,[qOther]);f.answer=other.id;await f.press("Choose target");gate.resolve("First camp draft");await send;await f.settle();
+    assert.ok(f.posts.length===0,"Native confirmation used second camp="+f.confirms.at(-1).body.includes(other.base)+", mock submission to "+f.posts[0]?.base+" for "+f.posts[0]?.body.answers);
+});
+check("Missing or non-engineering owner and missing question block after an enabled action",async()=>{
+    for(const owner of [undefined,"platform-fixture","sec-fixture"]){
+        const f=await app(true);f.replace([{...q,eng_owner:owner}]);await f.answerButton();await f.enable();
+        await f.press(message);f.replace([{...q,state:"working",needs_what:null,question_id:undefined}]);
+        await f.press(answer);await f.settle();
+        assert.equal(f.confirms.length,1);assert.equal(f.posts.length,0);
+    }
+});
+check("A question requesting merge and release authority stays on the original board",async()=>{
+    const f=await app(true);f.replace([{...q,needs_what:"Approve production merge and release?",needs_who:"human"}]);
+    await f.answerButton();await f.enable();f.prompt=async()=>"Approve this release";
+    if(f.detail().includes(answer))await f.press(answer);await f.settle();
+    assert.ok(f.posts.length===0,"Privileged question used generic "+f.posts[0]?.path+" despite disclaimer; no merge or release API called");
+});
+check("Final native review waits on a pending authorization refresh before posting",async()=>{
+    const f=await app(true);await f.answerButton();await f.enable();
+    const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+    f.confirm=async()=>{
+        f.liveHook=()=>{entered.resolve();return gate.promise;};
+        f.timer();await entered.promise;
+        return true;
+    };
+    const sending=f.press(answer);
+    await entered.promise;await new Promise(r=>setImmediate(r));
+    const attempted=f.posts.length;
+    gate.resolve({ok:false,status:403});await sending;await f.settle();
+    assert.ok(attempted===0 && f.posts.length===0,"Mock POSTs before denied board refresh returned="+attempted+" after="+f.posts.length);
+});
+check("Changing target after a mock dispatch and before acknowledgment keeps the new target read-only and free of prior details",async()=>{
+    const f=await app(true);await f.answerButton();await f.enable();
+    const gate=Promise.withResolvers(),entered=Promise.withResolvers();
+    f.post=()=>{entered.resolve();return gate.promise;};
+    const sending=f.press(answer);await entered.promise;await f.press("Choose target");
+    gate.resolve(response({job:q.id,id:"fixture-msg",queued_at:"2026-12-27T00:00:00Z"}));
+    await sending;await f.settle();
+    assert.match(f.detail(),/Other/);assert.doesNotMatch(f.detail(),/RESULT-B|Disable reviewed|Answer current/);
+    assert.ok(f.notices.every(t=>!t.includes("Reply queued")));
+    assert.equal(f.posts.length,1);assert.equal(f.posts[0].base,target.base);
+});
+
+check("ordinary keys stay read-only without a verified permission source",async()=>{
+    const f=await app();await f.answerButton();await f.enable();
+    assert.equal(f.posts.length,0);assert.equal(f.confirms.length,0);
+    assert.doesNotMatch(f.detail(),/Answer current question|Message engineering owner|Disable reviewed replies/);
+    assert.match(f.detail(),/does not expose verified reply permissions|original board/);
 });
