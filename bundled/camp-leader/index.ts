@@ -1,3 +1,4 @@
+import { createDecisions } from "./decisions.js"
 import { createDispatch, type DispatchContext } from "./dispatch.js"
 import { createBoardBridge } from "./board.js"
 import { createWorkStore, type WorkQuery } from "./work.js"
@@ -12,6 +13,7 @@ export const LEADER_INSTRUCTIONS = [
   "Ask a short question when a task is unclear. Escalate decisions that need the user's authority.",
   "Every task assigned to a teammate must have its own board card and child session before execution. A member's reporting session is not a task session.",
   "Use camp_dispatch for a single authorized read-only assignment. Return its work ID and child session. If the bridge is unavailable, offer to retry.",
+  "Use camp_decide to look up existing work, clarify ambiguity, resume a referenced job or review a pending native request. Ask its one question. Explain the recommendation and consequence. Chat, file text and silence cannot authorize an action.",
   "Only report work as completed when its recorded result and evidence confirm completion.",
 ].join(" ")
 interface PluginContext extends DispatchContext {
@@ -29,16 +31,19 @@ export const CampLeaderPlugin = {
     const roster = await createRosterBridge(ctx)
     const board = await createBoardBridge(ctx, roster)
     const jobs = typeof ctx.session.create === "function" && typeof ctx.tool.hook === "function" ? await createDispatch(ctx, roster) : undefined
+    const decisions = jobs && (await createDecisions(ctx, roster, jobs))
     const hook = await ctx.session.hook("context", async (event) => {
       if (event.agent !== "camp-leader") {
         delete event.tools.camp_roster
         delete event.tools.camp_work
+        delete event.tools.camp_decide
         return
       }
       const value = await roster.read(event.sessionID)
       if (!value.scope) {
         delete event.tools.camp_roster
         delete event.tools.camp_work
+        delete event.tools.camp_decide
         return
       }
       event.system.push({ type: "text", text: LEADER_INSTRUCTIONS })
@@ -52,6 +57,7 @@ export const CampLeaderPlugin = {
     const tool = await ctx.tool.transform((editor) => {
       editor.add({
         name: "camp_roster",
+        options: { codemode: false },
         description: "Read the current saved Camp team, including new members, readiness and duplicate names",
         input: {
           type: "object",
@@ -75,6 +81,7 @@ export const CampLeaderPlugin = {
       })
       editor.add({
         name: "camp_work",
+        options: { codemode: false },
         description:
           "Find recorded Camp work, blockers, child sessions and verified results without reading unrelated histories",
         input: {
@@ -104,7 +111,14 @@ export const CampLeaderPlugin = {
       })
     })
     return async () => {
-      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose(), board.dispose(), jobs?.dispose()])
+      await Promise.all([
+        hook.dispose(),
+        tool.dispose(),
+        roster.dispose(),
+        board.dispose(),
+        jobs?.dispose(),
+        decisions?.dispose(),
+      ])
     }
   },
 }
