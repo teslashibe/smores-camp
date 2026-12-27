@@ -65,6 +65,10 @@ name = "camp-routines"
 scope = "global"
 
 [[stores]]
+name = "scout-briefs"
+scope = "global"
+
+[[stores]]
 name = "camp-team-pending"
 scope = "global"
 
