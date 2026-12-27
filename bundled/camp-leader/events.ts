@@ -148,7 +148,11 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
         next.startedAt = event.at
         next.startedEventId = source.eventId
       } else {
-        if (!work.startedAt || event.at < work.startedAt || work.startedEventId !== source.after) return next
+        const nativeForm = work.origin.kind === "scheduled" && !!work.report && !work.startedEventId &&
+          (work.state === "verifying" || work.state === "needs-user") &&
+          ((event.type === "question" && event.question?.kind === "form" && source.type === "form.created") ||
+            (event.type === "answered" && source.type === "form.replied"))
+        if (!nativeForm && (!work.startedAt || event.at < work.startedAt || work.startedEventId !== source.after)) return next
         if (event.type === "question") {
           if (
             !event.question?.id ||
@@ -167,7 +171,7 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
             return next
           next.questions = work.questions.filter((question) => question.id !== event.questionId)
           next.question = next.questions[0]
-          next.state = next.questions.length ? "needs-user" : "running"
+          next.state = next.questions.length ? "needs-user" : nativeForm ? "verifying" : "running"
         } else if (event.type === "completed") {
           if (
             work.state !== "running" ||
