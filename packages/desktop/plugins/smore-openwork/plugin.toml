@@ -153,3 +153,11 @@ keywords = "squad team member helper worker model"
 [[stores]]
 name = "rivet-engineering-admissions"
 scope = "global"
+
+[[stores]]
+name = "rivet-cloud-reply-grants"
+scope = "global"
+
+[[stores]]
+name = "rivet-cloud-replies"
+scope = "global"
