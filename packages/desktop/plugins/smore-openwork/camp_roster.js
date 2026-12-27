@@ -45,10 +45,20 @@ function install(ctx, teamStore) {
         const state = saved.Get();
         const before = state.contexts[active] || { revision: 0, team: empty(), removed: [] };
         if (JSON.stringify(before.team) === JSON.stringify(team)) return;
+        sequence += 1; // A readiness check started before this edit must never undo it.
         const removed = before.removed.concat(before.team.members.filter((member) => !team.members.some((next) => next.id === member.id)));
         const entry = { revision: before.revision + 1, team, removed };
         saved.Set({ contexts: Object.assign({}, state.contexts, { [active]: entry }) });
         changed.Fire();
+    }
+
+    // Native Store.Changed signals are deferred invalidations with no value.
+    // Make the edit visible before navigation, including to readers in this turn.
+    function save(team) {
+        if (disposed || active !== current() || team.rosterScope !== active) return false;
+        teamStore.Set(team);
+        committed(teamStore.Get());
+        return true;
     }
 
     function activate() {
@@ -57,11 +67,15 @@ function install(ctx, teamStore) {
         if (active === key) return;
         const state = saved.Get();
         // Adopt an existing unpartitioned team only once, in the first context.
-        const first = !active && !Object.keys(state.contexts).length;
+        const local = teamStore.Get();
+        const first = !active && !local.rosterScope && !Object.keys(state.contexts).length;
+        // A previous run may have closed between the team write and its notification.
+        const recover = !active && local.rosterScope === key;
+        const next = recover || first ? local : state.contexts[key] ? state.contexts[key].team : empty();
         active = key;
         sequence += 1;
         switching = true;
-        teamStore.Set(Object.assign({}, state.contexts[key] ? state.contexts[key].team : first ? teamStore.Get() : empty(), { rosterScope: key }));
+        teamStore.Set(Object.assign({}, next, { rosterScope: key }));
         switching = false;
         committed(teamStore.Get());
         changed.Fire();
@@ -105,10 +119,10 @@ function install(ctx, teamStore) {
             return Object.assign({}, member, { ready });
         }));
         if (disposed || key !== current() || key !== active || turn !== sequence || JSON.stringify(before) !== JSON.stringify(team())) return;
-        teamStore.Set(Object.assign({}, before, { members }));
+        save(Object.assign({}, before, { members }));
     }
 
-    teamStore.Changed.Connect((team) => { committed(team); changed.Fire(); });
+    teamStore.Changed.Connect(() => committed(teamStore.Get()));
     saved.Changed.Connect(() => { changed.Fire(); });
     onboarding.Changed.Connect(activate);
     account.Changed.Connect(activate);
@@ -117,7 +131,7 @@ function install(ctx, teamStore) {
     for (const kind of ["agent.updated", "session.updated", "session.deleted"]) Server.OnEvent(kind).Connect(() => task.spawn(refresh));
     ctx.Disposing.Connect(() => { disposed = true; sequence += 1; });
     activate();
-    return { read, team, refresh, changed, scope: current, isCurrent: (key) => key === current() };
+    return { read, team, save, refresh, changed, scope: current, isCurrent: (key) => key === current() };
 }
 
 module.exports = { context, project, install };

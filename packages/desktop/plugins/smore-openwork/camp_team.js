@@ -722,7 +722,9 @@ async function addReadyTeamAsync(camp, Store, store) {
             owners.install(camp.ctx);
             owners.mark(result.team);
             if (result.ok && !settled()) {
-                store.Set(Object.assign({}, result.team, { stage: "done" }));
+                const completed = Object.assign({}, result.team, { stage: "done" });
+                if (camp.team && camp.team.roster) camp.team.roster.save(completed);
+                else store.Set(completed);
                 return;
             }
             if (!result.ok) console.warn(`camp team: the ready-made team was not added yet, so it is tried again in ${REST_S} s: ${result.error}`);
