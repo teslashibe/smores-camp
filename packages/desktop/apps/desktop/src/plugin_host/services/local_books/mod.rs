@@ -1,0 +1,161 @@
+mod contract;
+mod providers;
+mod receipts;
+mod store;
+mod transfer;
+mod vault;
+
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use opencode_plugin_runtime::bindings::{TypedCompleter, services::local_books as binding};
+use opencode_plugin_spec::{BookStatus, Platform, ServiceName};
+
+use super::{
+    HostCtx, JsError, JsResult, Val, arg_data, async_method, check_service_capability, spec_half,
+};
+use crate::App;
+use crate::plugin_host::runtime::lifecycle::{WINDOW_DISPOSE, WindowDisposePhase};
+use crate::plugin_host::ui::inspector::{InspectorState, PLUGIN_INSPECTOR};
+use crate::plugin_host::{Life, commands, cx, sources, tasks, vm};
+use contract::{Boundary, Caller, Checked, Owner, PLUGIN, Principal, Profile, Request, failure};
+
+static BOOKS: LazyLock<Boundary> = LazyLock::new(|| Boundary::new(leased));
+
+fn leased() -> bool {
+    crate::storage::is_ready() && opencode_storage::holds_profile() == Some(true)
+}
+
+pub(super) fn reap(instance: u64, keep_vm: Option<u64>) {
+    BOOKS.reap(instance, keep_vm);
+}
+
+fn owner(ctx: &HostCtx<'_>, vmx: &Rc<vm::Vmx>) -> Checked<Owner> {
+    if !vm::vmx_of(ctx).is_some_and(|active| Rc::ptr_eq(&active, vmx))
+        || vmx.vm.get() != ctx.vm_id()
+        || !vmx.half.is_builtin(PLUGIN)
+        || cx::with_app(|app| {
+            app.plugins
+                .list
+                .iter()
+                .any(|p| Rc::ptr_eq(&p.half, &vmx.half))
+        }) != Some(true)
+        || check_service_capability(&vmx.half, binding::SERVICE).is_err()
+    {
+        return Err(BookStatus::Denied);
+    }
+    let tools = commands::current_tool_scope_snapshot(ctx);
+    if tools.caller.is_some() || tools.target.is_some() || !tools.in_flight.is_empty() {
+        return Err(BookStatus::Denied);
+    }
+    Ok(Owner {
+        instance: vmx.half.instance_id,
+        vm: ctx.vm_id(),
+    })
+}
+
+fn live(app: &App, owner: Owner) -> Checked<Principal> {
+    let platform = if cfg!(target_os = "macos") {
+        Platform::Macos
+    } else if cfg!(target_os = "windows") {
+        Platform::Windows
+    } else {
+        return Err(BookStatus::Unavailable);
+    };
+    if crate::headless()
+        || crate::flag("--plugin-hot")
+        || super::launch_arg("--openwork-screen").is_some()
+        || app.plugins.is_disabled(PLUGIN)
+        || app.kernel.slots.try_untracked(&WINDOW_DISPOSE) != Some(&WindowDisposePhase::Running)
+        || app
+            .kernel
+            .slots
+            .try_untracked(&PLUGIN_INSPECTOR)
+            .is_some_and(|s| matches!(s.state, InspectorState::Open(_)))
+    {
+        return Err(BookStatus::Denied);
+    }
+    let current = app
+        .plugins
+        .list
+        .iter()
+        .find(|p| p.half.instance_id == owner.instance)
+        .ok_or(BookStatus::Denied)?;
+    let builtin = sources::builtin_by_id(PLUGIN).ok_or(BookStatus::Denied)?;
+    if !current.half.is_builtin(PLUGIN)
+        || current.tier != current.half.tier
+        || check_service_capability(&current.half, binding::SERVICE).is_err()
+    {
+        return Err(BookStatus::Denied);
+    }
+    if !leased() || !crate::storage::on_disk() {
+        return Err(BookStatus::Unavailable);
+    }
+    let dirs = crate::dirs::app().ok_or(BookStatus::Unavailable)?;
+    let profile = Profile {
+        channel: format!(
+            "{}:{}",
+            option_env!("OPENCODE_RUNE_BUNDLE_ID").unwrap_or("smore-openwork"),
+            crate::updater::build_channel()
+        ),
+        root: dirs.state().to_owned(),
+        legacy: dirs.data().to_owned(),
+    };
+    Caller {
+        owner,
+        platform,
+        half: spec_half(current.half.kind),
+        tier: current.tier,
+        manifest: &current.manifest,
+        origin: &current.origin,
+        server: current.half.server.as_deref(),
+        adopted: current.adopted_script().and_then(|script| script.vm_id()),
+        trusted: current.trust.allows() && matches!(current.life, Life::Running(_)),
+        tool: false,
+    }
+    .authorize(&builtin, profile)
+}
+
+pub(super) fn acquire(ctx: &HostCtx<'_>, vmx: &Rc<vm::Vmx>) -> JsResult<()> {
+    owner(ctx, vmx)
+        .and_then(|id| cx::with_app(|app| live(app, id)).ok_or(BookStatus::Denied)?)
+        .map(|_| ())
+        .map_err(|status| JsError::runtime(status.as_str()))
+}
+
+pub(super) fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<vm::Vmx>, obj: Val) -> JsResult<()> {
+    for &method in ServiceName::LocalBooks.members() {
+        let vmx = vmx.clone();
+        async_method(ctx, obj, method, move |ctx, args, done| {
+            let done = TypedCompleter::new(done);
+            let start = || {
+                let id = owner(ctx, &vmx)?;
+                if args.len() != 1 {
+                    return Err(BookStatus::Denied);
+                }
+                let input = arg_data(ctx, args, 0)
+                    .map_err(|_| BookStatus::Denied)?
+                    .to_json();
+                let request = Request::decode(method, &input)?;
+                cx::with_app(|app| {
+                    let permit = BOOKS.begin(live(app, id)?, request)?;
+                    let deliver: Box<dyn FnOnce(crate::jobs::Apply) + Send> =
+                        Box::new(app.deliverer());
+                    Ok((id, permit, deliver))
+                })
+                .ok_or(BookStatus::Denied)?
+            };
+            match start() {
+                Ok((id, permit, deliver)) => tasks::run(move || {
+                    let output = permit.dispatch();
+                    deliver(Box::new(move |app, _| {
+                        done.resolve(permit.finish(live(app, id), output));
+                    }));
+                }),
+                Err(status) => done.resolve(failure(status)),
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}

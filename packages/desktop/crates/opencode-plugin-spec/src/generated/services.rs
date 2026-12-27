@@ -764,6 +764,31 @@ pub static SECRETS_SERVICE: ServiceSpec = ServiceSpec {
     signals: &[],
 };
 
+/// Static contract descriptor for the `LocalBooks` service.
+pub static LOCAL_BOOKS_SERVICE: ServiceSpec = ServiceSpec {
+    name: "LocalBooks",
+    halves: &[Half::Window],
+    fields: &[],
+    methods: &[
+        MethodSpec { name: "ListBusinessesAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookRequest", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "CreateBusinessAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookCreate", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "OpenAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookOpen", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "RecoverLegacyAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookRecover", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "CapabilitiesAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookScope", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "GrantAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookGrant", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ImportPreviewAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookPreview", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ImportCommitAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookSelection", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ReceiptsAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookReceipts", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ReviewAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookReview", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ResolveAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookResolution", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "EvidenceAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookWork", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ExportAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookSelection", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "DisconnectAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookSelection", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "DeleteAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookScope", optional: false }], ret: "BookReply" },
+    ],
+    signals: &[],
+};
+
 impl ServiceName {
     /// Static contract descriptor for this service.
     pub fn spec(self) -> &'static ServiceSpec {
@@ -812,6 +837,7 @@ impl ServiceName {
             Self::Comments => &COMMENTS_SERVICE,
             Self::Shaders => &SHADERS_SERVICE,
             Self::Secrets => &SECRETS_SERVICE,
+            Self::LocalBooks => &LOCAL_BOOKS_SERVICE,
         }
     }
 
@@ -902,6 +928,7 @@ impl ServiceName {
             },
             Self::Shaders => &[],
             Self::Secrets => &[],
+            Self::LocalBooks => &[],
         }
     }
 
@@ -918,13 +945,14 @@ impl ServiceName {
             Self::Embeds => Some(Capability::Embeds),
             Self::Windows => Some(Capability::Windows),
             Self::Secrets => Some(Capability::Secrets),
+            Self::LocalBooks => Some(Capability::Secrets),
             _ => None,
         }
     }
 
     /// Whether acquiring this service requires a built-in/privileged plugin tier.
     pub fn requires_builtin_tier(self) -> bool {
-        matches!(self, Self::Updater)
+        matches!(self, Self::Updater | Self::LocalBooks)
     }
 
     /// Static read-only field property names on this service.
@@ -974,6 +1002,7 @@ impl ServiceName {
             Self::Comments => &[],
             Self::Shaders => &[],
             Self::Secrets => &[],
+            Self::LocalBooks => &[],
         }
     }
 }

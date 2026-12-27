@@ -11,6 +11,148 @@ use serde_json::Value;
 use super::*;
 use crate::{ColorSpec, impl_record};
 
+/// An element the user picked in a page with the element picker.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPick {
+    /// The page.
+    pub tab_id: String,
+    /// The element's `@eN` reference.
+    pub r#ref: String,
+    /// A CSS selector for it.
+    pub selector: String,
+}
+impl_record!(BrowserPick, ["tabId", "ref", "selector"], [], []);
+
+/// An Office file the host opened, laid out on a thread of its own. `ui.officePages` and `ui.officeSheet` draw it; `Office.Close` releases it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfficeDocument {
+    /// The host's id for it.
+    pub id: i64,
+    /// Its format.
+    pub kind: OfficeKind,
+    /// Pages or slides; 0 for a workbook.
+    pub pages: i64,
+    /// A workbook's sheet names, in order.
+    #[serde(deserialize_with = "crate::lenient::seq")]
+    pub sheets: Vec<String>,
+}
+impl_record!(OfficeDocument, ["id", "kind", "pages", "sheets"], [], []);
+
+/// What `Office.OpenAsync` found: the file's size and first bytes, and the document when they are an Office Open XML package that opened.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfficeFile {
+    /// The file's size in bytes.
+    pub size: i64,
+    /// What its first bytes are.
+    pub signature: OfficeSignature,
+    /// The opened document; `null | undefined` when the bytes are no package or the engine failed.
+    pub document: Option<OfficeDocument>,
+    /// Why it did not open.
+    pub error: Option<String>,
+}
+impl_record!(OfficeFile, ["size", "signature", "document", "error"], [], []);
+
+/// Where the app updater stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdaterState {
+    /// The phase.
+    pub phase: UpdaterPhase,
+    /// The available version.
+    pub version: Option<String>,
+    /// How far the staging step (`stage`) is, 0 to 1. Missing while it can't say.
+    pub progress: Option<f64>,
+    /// The release notes, as Markdown.
+    pub notes: Option<String>,
+    /// Why it failed.
+    pub error: Option<String>,
+    /// The step a release staging now is at: while `downloading`, or behind a `ready` update a newer one replaces.
+    pub stage: Option<UpdaterStage>,
+    /// While `stage` is `downloading`: the bytes so far.
+    pub bytes_downloaded: Option<i64>,
+    /// While `stage` is `downloading`: the download's size in bytes.
+    pub total_bytes: Option<i64>,
+    /// The release staging now: `version` while downloading, or a newer one behind a `ready` update.
+    pub staging_version: Option<String>,
+    /// Whether this install supports staging and installing updates automatically on quit (macOS, Windows, and self-updatable Linux installs such as writable AppImages).
+    pub supports_install_on_quit: bool,
+}
+impl_record!(UpdaterState, ["phase", "version", "progress", "notes", "error", "stage", "bytesDownloaded", "totalBytes", "stagingVersion", "supportsInstallOnQuit"], [], []);
+
+/// A QR code's module matrix.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrCode {
+    /// Modules per side.
+    pub size: i64,
+    /// `size * size` modules, row by row: true is dark.
+    #[serde(deserialize_with = "crate::lenient::seq")]
+    pub modules: Vec<bool>,
+    /// Its dark modules inside a 4-module quiet zone, as an icon `ui.icon` draws crisp at any size in its color.
+    pub icon: String,
+}
+impl_record!(QrCode, ["size", "modules", "icon"], [], []);
+
+/// Where an image stands, from `Images.State`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageState {
+    /// Loading, loaded or failed.
+    pub status: ImageStatus,
+    /// Its width in pixels, once loaded.
+    pub width: Option<f64>,
+    /// Its height in pixels, once loaded.
+    pub height: Option<f64>,
+    /// Why it failed.
+    pub error: Option<String>,
+}
+impl_record!(ImageState, ["status", "width", "height", "error"], [], []);
+
+/// Initial playback options for `Video.Open`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoOpenOptions {
+    /// Start playing immediately. Defaults to false.
+    pub playing: Option<bool>,
+    /// Start muted. Defaults to false.
+    pub muted: Option<bool>,
+    /// Loop playback at end-of-stream. Defaults to false.
+    pub r#loop: Option<bool>,
+    /// Initial audio gain in `[0, 1]`. Defaults to 1.
+    pub volume: Option<f64>,
+}
+impl_record!(VideoOpenOptions, ["playing", "muted", "loop", "volume"], [], []);
+
+/// Playback state and metadata of a video handle, from `Video.State`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoState {
+    /// Explicit playback lifecycle state.
+    pub status: VideoStatus,
+    /// Whether the player is currently playing.
+    pub playing: bool,
+    /// Whether audio is muted.
+    pub muted: bool,
+    /// Whether playback loops.
+    pub r#loop: bool,
+    /// Current audio gain in `[0, 1]`.
+    pub volume: f64,
+    /// Current playback position in seconds.
+    pub time: f64,
+    /// Total duration in seconds, or 0 until known.
+    pub duration: f64,
+    /// Natural video width in pixels, or 0 until known.
+    pub width: i64,
+    /// Natural video height in pixels, or 0 until known.
+    pub height: i64,
+    /// Failure message when `status` is `failed`.
+    pub error: Option<String>,
+}
+impl_record!(VideoState, ["status", "playing", "muted", "loop", "volume", "time", "duration", "width", "height", "error"], [], []);
+
 /// Options for `Audio.SpeakAsync`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

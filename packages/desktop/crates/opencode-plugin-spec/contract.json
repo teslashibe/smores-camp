@@ -1,6 +1,5 @@
 {
-  "$comment": "The OpenCode plugin contract: the single source of truth for TypeScript plugin declarations (plugins/opencode.d.ts), plugin.toml schema, API docs and the host's Rust decoders. Edit this file, then run `cargo run -p opencode-plugin-spec -- --write`. Type strings use the canonical contract DSL; `integer` is a whole number (JS `number`), `buffer` maps to `Uint8Array`, and `*Async` methods return `Promise<T>`.",
-  "contract": "1.26",
+  "contract": "1.27",
   "versioning": {
     "format": "MAJOR.MINOR",
     "rules": [
@@ -71,6 +70,41 @@
     { "name": "markdown-code", "group": "markdown", "since": "1.15", "fallback": "text-interactive", "doc": "Markdown inline code text color." }
   ],
   "enums": [
+    { "name": "BookStatus", "rust": true, "doc": "Local operation outcome. Only ok releases a result.", "values": [
+      { "value": "unavailable", "doc": "The native implementation or route is absent." },
+      { "value": "locked", "doc": "Unlock this user's system vault and try again." },
+      { "value": "denied", "doc": "The caller or selection has no access." },
+      { "value": "stale", "doc": "Refresh the active selection before continuing." },
+      { "value": "cancelled", "doc": "The request was cancelled or paused." },
+      { "value": "incomplete", "doc": "Work is pending. Check its state before retrying." },
+      { "value": "ok", "doc": "The host verified this result." }
+    ] },
+    { "name": "BookRecovery", "rust": true, "doc": "Actions available before opening any business.", "values": [
+      { "value": "inventory", "doc": "Check for earlier local records." },
+      { "value": "import", "doc": "Copy to the selected destination and verify before retiring originals." },
+      { "value": "remove", "doc": "Ask for native confirmation to retire owned originals." },
+      { "value": "resume", "doc": "Continue a previously confirmed cleanup." }
+    ] },
+    { "name": "BookSource", "rust": true, "doc": "Source kind, independent of direct access eligibility.", "values": [
+      { "value": "manual", "doc": "Offline statement with user-selected columns." },
+      { "value": "quickbooks", "doc": "QuickBooks Online." },
+      { "value": "brex", "doc": "Brex." },
+      { "value": "rho", "doc": "Rho." },
+      { "value": "ramp", "doc": "Ramp." },
+      { "value": "mercury", "doc": "Mercury." },
+      { "value": "folder", "doc": "Local receipt folder." },
+      { "value": "gmail", "doc": "Receipt access to Gmail." },
+      { "value": "drive", "doc": "Receipt access to Drive." }
+    ] },
+    { "name": "BookGrantAction", "rust": true, "doc": "Local access controls. External access always needs a separate foreground choice.", "values": [
+      { "value": "status", "doc": "Check access without refreshing it." },
+      { "value": "connect", "doc": "Ask the user to authorize a verified direct route." },
+      { "value": "pause", "doc": "Cancel active work and suspend checks." },
+      { "value": "resume", "doc": "Resume the selected books." },
+      { "value": "revoke", "doc": "Block access immediately and request provider revocation." },
+      { "value": "retry", "doc": "Explicitly retry a pending revocation." },
+      { "value": "purge", "doc": "Request separate native confirmation for local removal only." }
+    ] },
     { "name": "Half", "rust": true, "doc": "Which half of a plugin runs the code.", "values": [
       { "value": "window", "doc": "One instance per window: the plugin's UI." },
       { "value": "app", "doc": "One instance per process: workers, processes and shared state." }
@@ -631,6 +665,91 @@
     ] }
   ],
   "types": [
+    { "name": "BookRequest", "kind": "record", "rust": true, "doc": "A request in the host-selected desktop profile. Replaying an admitted operation returns stale. Conflicting work returns incomplete. Retry only after checking the result, with a new operation ID.", "fields": [
+      { "name": "operationId", "type": "string", "doc": "Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations." }
+    ] },
+    { "name": "BookCreate", "kind": "record", "rust": true, "extends": ["BookRequest"], "doc": "Start separate local books.", "fields": [
+      { "name": "name", "type": "string", "doc": "Local display label only. Names never select a business." }
+    ] },
+    { "name": "BookOpen", "kind": "record", "rust": true, "extends": ["BookRequest"], "doc": "Choose a business from this profile's list.", "fields": [
+      { "name": "business", "type": "string", "doc": "Opaque native selector." }
+    ] },
+    { "name": "BookRecover", "kind": "record", "rust": true, "extends": ["BookRequest"], "doc": "Only recovery can run while earlier local data is quarantined.", "fields": [
+      { "name": "action", "type": "BookRecovery", "doc": "Inventory first. Retirement requires confirmation in native UI." },
+      { "name": "ticket", "type": "string?", "doc": "Host inventory reference required after inventory." },
+      { "name": "destination", "type": "string?", "doc": "Explicit business selector required only for import." }
+    ] },
+    { "name": "BookScope", "kind": "record", "rust": true, "extends": ["BookRequest"], "doc": "The active host selection. Requests fail before access and at completion if this changes.", "fields": [
+      { "name": "scope", "type": "string", "doc": "Opaque handle returned by Open. Carries no authority." },
+      { "name": "revision", "type": "integer", "doc": "Expected current revision, a positive safe integer. Each successful mutation advances it by one." }
+    ] },
+    { "name": "BookGrant", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Inspect or change a native grant. No credentials enter the plugin.", "fields": [
+      { "name": "action", "type": "BookGrantAction", "doc": "Pause and resume apply to the active business." },
+      { "name": "source", "type": "BookSource?", "doc": "Requested source for direct authorization." },
+      { "name": "grant", "type": "string?", "doc": "Opaque reference to an existing grant." }
+    ] },
+    { "name": "BookPreview", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Ask the native picker for a statement or preview an eligible direct source.", "fields": [
+      { "name": "source", "type": "BookSource", "doc": "Statement format, independent of direct access." },
+      { "name": "period", "type": "string", "doc": "Selected month as YYYY-MM." },
+      { "name": "account", "type": "string?", "doc": "Opaque local account selector." },
+      { "name": "grant", "type": "string?", "doc": "Existing authorized direct grant. Omit for offline import." },
+      { "name": "columns", "type": "{integer}?", "doc": "Manual zero-based date, description, amount and currency column indices." }
+    ] },
+    { "name": "BookSelection", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "A host-owned selection at the expected revision.", "fields": [
+      { "name": "selection", "type": "string", "doc": "Opaque preview, reviewed selection or source reference specific to the operation." }
+    ] },
+    { "name": "BookReceipts", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Native receipt access.", "fields": [
+      { "name": "action", "type": "\"choose\" | \"scan\" | \"release\"", "doc": "Choose a directory, read through its grant or release it." },
+      { "name": "grant", "type": "string?", "doc": "Existing receipt grant for scan or release." }
+    ] },
+    { "name": "BookWork", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "The exact admitted local job. The host checks these references against the saved result.", "fields": [
+      { "name": "work", "type": "string", "doc": "Opaque work reference." },
+      { "name": "attempt", "type": "string", "doc": "Opaque attempt reference." },
+      { "name": "child", "type": "string", "doc": "Opaque reference to the admitted child." },
+      { "name": "evidenceVersion", "type": "integer", "doc": "Expected version of the protected evidence." }
+    ] },
+    { "name": "BookReview", "kind": "record", "rust": true, "extends": ["BookWork"], "doc": "Open saved local evidence or request a read-only check for the admitted child. Only the host determines the result.", "fields": [
+      { "name": "check", "type": "\"first\" | \"source\" | \"daily\" | \"weekly\" | \"monthly\" | \"manual\"?", "doc": "Omit to open the protected review. A check saves evidence for this job and returns only a count, leaving the books revision unchanged." }
+    ] },
+    { "name": "BookResolution", "kind": "record", "rust": true, "extends": ["BookWork"], "doc": "Apply one local review decision.", "fields": [
+      { "name": "selection", "type": "string", "doc": "Opaque decision reference." },
+      { "name": "decision", "type": "\"accept\" | \"reject\" | \"skip\"", "doc": "Local decision only." }
+    ] },
+    { "name": "BookBusiness", "kind": "record", "rust": true, "doc": "A business in the active profile.", "fields": [
+      { "name": "business", "type": "string", "doc": "Opaque selector." },
+      { "name": "name", "type": "string", "doc": "Private display label for this local view only." }
+    ] },
+    { "name": "BookAttestation", "kind": "record", "rust": true, "doc": "Verified by the host against the persisted result in the returned scope and revision.", "fields": [
+      { "name": "work", "type": "string", "doc": "Saved work reference." },
+      { "name": "attempt", "type": "string", "doc": "Saved attempt reference." },
+      { "name": "child", "type": "string", "doc": "Saved child reference." },
+      { "name": "evidenceVersion", "type": "integer", "doc": "Saved version." },
+      { "name": "outcome", "type": "\"verified\" | \"needs-you\"", "doc": "A verified check can still have incomplete source coverage." }
+    ] },
+    { "name": "BookEntry", "kind": "record", "rust": true, "doc": "Private, read-only view data. Never copy to shared state.", "fields": [
+      { "name": "selection", "type": "string", "doc": "Opaque row reference." },
+      { "name": "date", "type": "string", "doc": "Local accounting date." },
+      { "name": "description", "type": "string", "doc": "Untrusted plain text." },
+      { "name": "amountMinor", "type": "integer", "doc": "Signed minor units." },
+      { "name": "currency", "type": "string", "doc": "Currency code." }
+    ] },
+    { "name": "BookReply", "kind": "record", "rust": true, "doc": "LocalBooks v1. Failures contain only status and, for interrupted cleanup, recovery metadata.", "fields": [
+      { "name": "status", "type": "BookStatus", "doc": "Closed outcome code." },
+      { "name": "businesses", "type": "{BookBusiness}?", "doc": "Private choices for list and recovery." },
+      { "name": "business", "type": "string?", "doc": "Selected or created business." },
+      { "name": "scope", "type": "string?", "doc": "Host selection, replaced on each open." },
+      { "name": "revision", "type": "integer?", "doc": "Current committed version." },
+      { "name": "recovery", "type": "\"clean\" | \"quarantined\" | \"pending\"?", "doc": "Recovery gate, also returned on interruption." },
+      { "name": "ticket", "type": "string?", "doc": "Opaque recovery reference." },
+      { "name": "features", "type": "{string}?", "doc": "Implemented operations only. Missing features are unavailable." },
+      { "name": "direct", "type": "{BookSource}?", "doc": "Only currently verified eligible direct routes." },
+      { "name": "grantState", "type": "\"active\" | \"paused\" | \"revoking\" | \"revoked\"?", "doc": "Pending revocation prevents reads and refresh." },
+      { "name": "selection", "type": "string?", "doc": "Opaque reference for the next scoped action." },
+      { "name": "count", "type": "integer?", "doc": "Safe item count." },
+      { "name": "rejected", "type": "integer?", "doc": "Rejected item count." },
+      { "name": "entries", "type": "{BookEntry}?", "doc": "Private preview or review rows." },
+      { "name": "attestation", "type": "BookAttestation?", "doc": "Host-verified Evidence result only." }
+    ] },
     { "name": "SemanticToken", "kind": "tokens", "doc": "A theme color by meaning. The host resolves it for the current theme and color scheme." },
     { "name": "HexColor", "kind": "alias", "type": "`#${string}`", "doc": "A literal `#RRGGBB` or `#RRGGBBAA` color string (or validated via `ui.hex(...)`). Prefer a `SemanticToken`: a literal color does not follow the theme." },
     { "name": "Color", "kind": "alias", "type": "SemanticToken | HexColor", "doc": "A semantic token, or a literal `#RRGGBB` / `#RRGGBBAA` hex color." },
@@ -3493,6 +3612,23 @@
       { "name": "GetAsync", "kind": "method", "sig": "(key: string) -> string?", "yields": true, "since": "1.15", "doc": "Reads a secret stored under `key` (`[A-Za-z0-9._-]`, 1..128 bytes) in this plugin's namespace (`opencode.plugin.<id>`), or `null | undefined` when absent or unavailable." },
       { "name": "SetAsync", "kind": "method", "sig": "(key: string, value: string) -> boolean", "yields": true, "since": "1.15", "doc": "Stores a secret (up to 2560 bytes) under `key` (`[A-Za-z0-9._-]`, 1..128 bytes) in this plugin's namespace. Returns false if unavailable, oversized, or refused." },
       { "name": "DeleteAsync", "kind": "method", "sig": "(key: string) -> boolean", "yields": true, "since": "1.15", "doc": "Deletes a secret stored under `key` in this plugin's namespace. Returns false if absent or unavailable." }
+    ] },
+    { "name": "LocalBooks", "halves": ["window"], "rust": true, "platforms": ["desktop"], "tier": "bundled", "capability": "secrets", "since": "1.27", "doc": "Penny's bundled desktop view only. The native host selects the profile, vault and business. No sign-in or network access on startup.", "members": [
+      { "name": "ListBusinessesAsync", "kind": "method", "sig": "(request: BookRequest) -> BookReply", "yields": true, "doc": "List local choices before opening books." },
+      { "name": "CreateBusinessAsync", "kind": "method", "sig": "(request: BookCreate) -> BookReply", "yields": true, "doc": "Create local books and return their selector." },
+      { "name": "OpenAsync", "kind": "method", "sig": "(request: BookOpen) -> BookReply", "yields": true, "doc": "Open a listed or newly created business, invalidating the old scope." },
+      { "name": "RecoverLegacyAsync", "kind": "method", "sig": "(request: BookRecover) -> BookReply", "yields": true, "doc": "Inventory first. Import or remove a quarantined selection, or resume an interrupted confirmed retirement." },
+      { "name": "CapabilitiesAsync", "kind": "method", "sig": "(request: BookScope) -> BookReply", "yields": true, "doc": "List usable features and verified direct routes at this revision. Offline import needs no direct route." },
+      { "name": "GrantAsync", "kind": "method", "sig": "(request: BookGrant) -> BookReply", "yields": true, "doc": "Inspect or change native access. Only status is read-only. Connect requires a current offer and separate informed consent." },
+      { "name": "ImportPreviewAsync", "kind": "method", "sig": "(request: BookPreview) -> BookReply", "yields": true, "doc": "Preview a bounded selection locally." },
+      { "name": "ImportCommitAsync", "kind": "method", "sig": "(request: BookSelection) -> BookReply", "yields": true, "doc": "Commit the exact preview once, advancing the revision." },
+      { "name": "ReceiptsAsync", "kind": "method", "sig": "(request: BookReceipts) -> BookReply", "yields": true, "doc": "Choose or release a grant to advance the revision. Scan reads local evidence." },
+      { "name": "ReviewAsync", "kind": "method", "sig": "(request: BookReview) -> BookReply", "yields": true, "doc": "Run a read-only local check for admitted work or read its saved review in the protected view." },
+      { "name": "ResolveAsync", "kind": "method", "sig": "(request: BookResolution) -> BookReply", "yields": true, "doc": "Record a local review decision and advance the revision." },
+      { "name": "EvidenceAsync", "kind": "method", "sig": "(request: BookWork) -> BookReply", "yields": true, "doc": "Attest the saved result for this exact work, attempt, child and version." },
+      { "name": "ExportAsync", "kind": "method", "sig": "(request: BookSelection) -> BookReply", "yields": true, "doc": "Ask for a destination for reviewed entries." },
+      { "name": "DisconnectAsync", "kind": "method", "sig": "(request: BookSelection) -> BookReply", "yields": true, "doc": "Stop using a source, advance the revision and keep the books." },
+      { "name": "DeleteAsync", "kind": "method", "sig": "(request: BookScope) -> BookReply", "yields": true, "doc": "Request separate native confirmation for this business and revision. Success retires the scope." }
     ] }
   ],
   "events": [

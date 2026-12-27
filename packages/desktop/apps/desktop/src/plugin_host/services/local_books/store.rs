@@ -1,0 +1,56 @@
+use opencode_plugin_spec::{BookSource, BookStatus};
+
+use super::contract::{Business, Checked, Output, Permit};
+
+pub fn dispatch(_: &Permit) -> Checked<Output> {
+    Err(BookStatus::Unavailable)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct VaultScope {
+    pub business: Business,
+    pub provider: BookSource,
+    pub grant: String,
+}
+
+pub struct SealedGrant {
+    pub scope: VaultScope,
+    pub version: u64,
+    pub nonce: [u8; 12],
+    pub ciphertext: Vec<u8>,
+}
+
+pub trait GrantStore {
+    fn put(&self, sealed: SealedGrant) -> Checked<()>;
+    fn read(&self, scope: &VaultScope, version: u64) -> Checked<SealedGrant>;
+    fn rotate(&self, scope: &VaultScope, expected: u64, replacement: SealedGrant) -> Checked<()>;
+    fn purge(&self, scope: &VaultScope, expected: u64) -> Checked<()>;
+}
+
+pub struct Grants;
+
+impl GrantStore for Grants {
+    fn put(&self, _: SealedGrant) -> Checked<()> {
+        Err(BookStatus::Unavailable)
+    }
+
+    fn read(&self, _: &VaultScope, _: u64) -> Checked<SealedGrant> {
+        Err(BookStatus::Unavailable)
+    }
+
+    fn rotate(&self, _: &VaultScope, _: u64, _: SealedGrant) -> Checked<()> {
+        Err(BookStatus::Unavailable)
+    }
+
+    fn purge(&self, _: &VaultScope, _: u64) -> Checked<()> {
+        Err(BookStatus::Unavailable)
+    }
+}
+
+pub mod access {
+    use super::{BookStatus, Checked, Permit};
+
+    pub fn open(_: &Permit, _: &str) -> Checked<impl std::io::Read> {
+        Err::<std::fs::File, _>(BookStatus::Unavailable)
+    }
+}

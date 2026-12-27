@@ -4,9 +4,9 @@
 use crate::{Half, string_enum};
 
 /// The contract version this crate describes.
-pub const CONTRACT: &str = "1.26";
+pub const CONTRACT: &str = "1.27";
 pub const CONTRACT_MAJOR: u16 = 1;
-pub const CONTRACT_MINOR: u16 = 26;
+pub const CONTRACT_MINOR: u16 = 27;
 
 string_enum! {
     /// A contribution kind, by its contract name.
@@ -225,6 +225,8 @@ string_enum! {
         Shaders = "Shaders",
         /// OS-backed encrypted secret storage (macOS Keychain, Windows Credential Manager, Linux Secret Service), namespaced per plugin (`opencode.plugin.<id>`) at the API boundary. Fail-closed: never falls back to plaintext files. Keys must match `[A-Za-z0-9._-]` (1..128 bytes, no leading `-`), and values are capped uniformly at 2560 bytes.
         Secrets = "Secrets",
+        /// Penny's bundled desktop view only. The native host selects the profile, vault and business. No sign-in or network access on startup.
+        LocalBooks = "LocalBooks",
     }
 }
 
@@ -276,6 +278,7 @@ impl ServiceName {
             Self::Comments => &[Half::Window],
             Self::Shaders => &[Half::Window],
             Self::Secrets => &[Half::Window, Half::App],
+            Self::LocalBooks => &[Half::Window],
         }
     }
 
@@ -326,6 +329,7 @@ impl ServiceName {
             Self::Comments => &["List", "Add", "Update", "Remove", "Focused", "SetFocused", "Changed"],
             Self::Shaders => &["Create", "Load", "Release", "Status", "Uniforms", "SetUniforms", "ReleaseUniforms", "SetWindowShader", "SetWindowFilter"],
             Self::Secrets => &["Available", "GetAsync", "SetAsync", "DeleteAsync"],
+            Self::LocalBooks => &["ListBusinessesAsync", "CreateBusinessAsync", "OpenAsync", "RecoverLegacyAsync", "CapabilitiesAsync", "GrantAsync", "ImportPreviewAsync", "ImportCommitAsync", "ReceiptsAsync", "ReviewAsync", "ResolveAsync", "EvidenceAsync", "ExportAsync", "DisconnectAsync", "DeleteAsync"],
         }
     }
 }

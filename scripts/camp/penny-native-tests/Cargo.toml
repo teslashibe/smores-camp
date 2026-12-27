@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "penny-native-tests"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+base64 = "0.23"
+csv = "1.4"
+getrandom = "0.4"
+net-trust = { path = "../../../packages/desktop/crates/net-trust" }
+opencode-plugin-runtime = { path = "../../../packages/desktop/crates/opencode-plugin-runtime" }
+opencode-plugin-spec = { path = "../../../packages/desktop/crates/opencode-plugin-spec" }
+opencode-storage = { path = "../../../packages/desktop/crates/opencode-storage" }
+ring = "0.17"
+rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+ureq = { version = "3.4", default-features = false, features = ["rustls"] }
+url = "2"
+zeroize = "1"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }
+lopdf = { version = "0.48", default-features = false }
+oauth2 = { version = "5", default-features = false }
+png = "0.18"
+rfd = { version = "0.17", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSError", "NSString", "NSURL", "NSArray"] }
+security-framework = { version = "=3.7.0", features = ["OSX_10_15", "sync-keychain"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "be9106a4ece0e1b6c0dcfface706f5f8272f8732", default-features = false, features = ["desktop-shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Memory", "Win32_System_Threading", "Win32_UI_Shell"] }

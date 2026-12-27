@@ -1,4 +1,4 @@
-// OpenCode plugin contract 1.26: TypeScript ambient declarations for Psychoscript JS plugins.
+// OpenCode plugin contract 1.27: TypeScript ambient declarations for Psychoscript JS plugins.
 // Generated from crates/opencode-plugin-spec/contract.json by `cargo run -p opencode-plugin-spec -- --write`. Do not edit.
 // Type-check plugins with `tsc --noEmit -p plugins/tsconfig.json`.
 
@@ -65,6 +65,18 @@ type SemanticToken =
 ;
 
 // Enums -------------------------------------------------------------------------------------------
+
+/** Local operation outcome. Only ok releases a result. */
+type BookStatus = "unavailable" | "locked" | "denied" | "stale" | "cancelled" | "incomplete" | "ok";
+
+/** Actions available before opening any business. */
+type BookRecovery = "inventory" | "import" | "remove" | "resume";
+
+/** Source kind, independent of direct access eligibility. */
+type BookSource = "manual" | "quickbooks" | "brex" | "rho" | "ramp" | "mercury" | "folder" | "gmail" | "drive";
+
+/** Local access controls. External access always needs a separate foreground choice. */
+type BookGrantAction = "status" | "connect" | "pause" | "resume" | "revoke" | "retry" | "purge";
 
 /** Which half of a plugin runs the code. */
 type Half = "window" | "app";
@@ -356,6 +368,242 @@ interface PluginHalf {
 }
 
 // Aliases, records and host objects ---------------------------------------------------------------
+
+/** A request in the host-selected desktop profile. Replaying an admitted operation returns stale. Conflicting work returns incomplete. Retry only after checking the result, with a new operation ID. */
+interface BookRequest {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+}
+
+/** Start separate local books. */
+interface BookCreate {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Local display label only. Names never select a business. */
+    name: string;
+}
+
+/** Choose a business from this profile's list. */
+interface BookOpen {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque native selector. */
+    business: string;
+}
+
+/** Only recovery can run while earlier local data is quarantined. */
+interface BookRecover {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Inventory first. Retirement requires confirmation in native UI. */
+    action: BookRecovery;
+    /** Host inventory reference required after inventory. */
+    ticket?: string;
+    /** Explicit business selector required only for import. */
+    destination?: string;
+}
+
+/** The active host selection. Requests fail before access and at completion if this changes. */
+interface BookScope {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+}
+
+/** Inspect or change a native grant. No credentials enter the plugin. */
+interface BookGrant {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Pause and resume apply to the active business. */
+    action: BookGrantAction;
+    /** Requested source for direct authorization. */
+    source?: BookSource;
+    /** Opaque reference to an existing grant. */
+    grant?: string;
+}
+
+/** Ask the native picker for a statement or preview an eligible direct source. */
+interface BookPreview {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Statement format, independent of direct access. */
+    source: BookSource;
+    /** Selected month as YYYY-MM. */
+    period: string;
+    /** Opaque local account selector. */
+    account?: string;
+    /** Existing authorized direct grant. Omit for offline import. */
+    grant?: string;
+    /** Manual zero-based date, description, amount and currency column indices. */
+    columns?: number[];
+}
+
+/** A host-owned selection at the expected revision. */
+interface BookSelection {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Opaque preview, reviewed selection or source reference specific to the operation. */
+    selection: string;
+}
+
+/** Native receipt access. */
+interface BookReceipts {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Choose a directory, read through its grant or release it. */
+    action: "choose" | "scan" | "release";
+    /** Existing receipt grant for scan or release. */
+    grant?: string;
+}
+
+/** The exact admitted local job. The host checks these references against the saved result. */
+interface BookWork {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Opaque work reference. */
+    work: string;
+    /** Opaque attempt reference. */
+    attempt: string;
+    /** Opaque reference to the admitted child. */
+    child: string;
+    /** Expected version of the protected evidence. */
+    evidenceVersion: number;
+}
+
+/** Open saved local evidence or request a read-only check for the admitted child. Only the host determines the result. */
+interface BookReview {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Opaque work reference. */
+    work: string;
+    /** Opaque attempt reference. */
+    attempt: string;
+    /** Opaque reference to the admitted child. */
+    child: string;
+    /** Expected version of the protected evidence. */
+    evidenceVersion: number;
+    /** Omit to open the protected review. A check saves evidence for this job and returns only a count, leaving the books revision unchanged. */
+    check?: "first" | "source" | "daily" | "weekly" | "monthly" | "manual";
+}
+
+/** Apply one local review decision. */
+interface BookResolution {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Opaque work reference. */
+    work: string;
+    /** Opaque attempt reference. */
+    attempt: string;
+    /** Opaque reference to the admitted child. */
+    child: string;
+    /** Expected version of the protected evidence. */
+    evidenceVersion: number;
+    /** Opaque decision reference. */
+    selection: string;
+    /** Local decision only. */
+    decision: "accept" | "reject" | "skip";
+}
+
+/** A business in the active profile. */
+interface BookBusiness {
+    /** Opaque selector. */
+    business: string;
+    /** Private display label for this local view only. */
+    name: string;
+}
+
+/** Verified by the host against the persisted result in the returned scope and revision. */
+interface BookAttestation {
+    /** Saved work reference. */
+    work: string;
+    /** Saved attempt reference. */
+    attempt: string;
+    /** Saved child reference. */
+    child: string;
+    /** Saved version. */
+    evidenceVersion: number;
+    /** A verified check can still have incomplete source coverage. */
+    outcome: "verified" | "needs-you";
+}
+
+/** Private, read-only view data. Never copy to shared state. */
+interface BookEntry {
+    /** Opaque row reference. */
+    selection: string;
+    /** Local accounting date. */
+    date: string;
+    /** Untrusted plain text. */
+    description: string;
+    /** Signed minor units. */
+    amountMinor: number;
+    /** Currency code. */
+    currency: string;
+}
+
+/** LocalBooks v1. Failures contain only status and, for interrupted cleanup, recovery metadata. */
+interface BookReply {
+    /** Closed outcome code. */
+    status: BookStatus;
+    /** Private choices for list and recovery. */
+    businesses?: BookBusiness[];
+    /** Selected or created business. */
+    business?: string;
+    /** Host selection, replaced on each open. */
+    scope?: string;
+    /** Current committed version. */
+    revision?: number;
+    /** Recovery gate, also returned on interruption. */
+    recovery?: "clean" | "quarantined" | "pending";
+    /** Opaque recovery reference. */
+    ticket?: string;
+    /** Implemented operations only. Missing features are unavailable. */
+    features?: string[];
+    /** Only currently verified eligible direct routes. */
+    direct?: BookSource[];
+    /** Pending revocation prevents reads and refresh. */
+    grantState?: "active" | "paused" | "revoking" | "revoked";
+    /** Opaque reference for the next scoped action. */
+    selection?: string;
+    /** Safe item count. */
+    count?: number;
+    /** Rejected item count. */
+    rejected?: number;
+    /** Private preview or review rows. */
+    entries?: BookEntry[];
+    /** Host-verified Evidence result only. */
+    attestation?: BookAttestation;
+}
 
 /** A literal `#RRGGBB` or `#RRGGBBAA` color string (or validated via `ui.hex(...)`). Prefer a `SemanticToken`: a literal color does not follow the theme. */
 type HexColor = `#${string}`;
@@ -13883,6 +14131,45 @@ interface SecretsService {
     DeleteAsync(key: string): Promise<boolean>;
 }
 
+/**
+ * Penny's bundled desktop view only. The native host selects the profile, vault and business. No sign-in or network access on startup. The window half only: `ctx.GetService("LocalBooks")`.
+ * @capability secrets
+ * @tier bundled
+ * @platform desktop
+ */
+interface LocalBooksService {
+    /** List local choices before opening books. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ListBusinessesAsync(request: BookRequest): Promise<BookReply>;
+    /** Create local books and return their selector. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    CreateBusinessAsync(request: BookCreate): Promise<BookReply>;
+    /** Open a listed or newly created business, invalidating the old scope. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    OpenAsync(request: BookOpen): Promise<BookReply>;
+    /** Inventory first. Import or remove a quarantined selection, or resume an interrupted confirmed retirement. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    RecoverLegacyAsync(request: BookRecover): Promise<BookReply>;
+    /** List usable features and verified direct routes at this revision. Offline import needs no direct route. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    CapabilitiesAsync(request: BookScope): Promise<BookReply>;
+    /** Inspect or change native access. Only status is read-only. Connect requires a current offer and separate informed consent. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    GrantAsync(request: BookGrant): Promise<BookReply>;
+    /** Preview a bounded selection locally. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ImportPreviewAsync(request: BookPreview): Promise<BookReply>;
+    /** Commit the exact preview once, advancing the revision. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ImportCommitAsync(request: BookSelection): Promise<BookReply>;
+    /** Choose or release a grant to advance the revision. Scan reads local evidence. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ReceiptsAsync(request: BookReceipts): Promise<BookReply>;
+    /** Run a read-only local check for admitted work or read its saved review in the protected view. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ReviewAsync(request: BookReview): Promise<BookReply>;
+    /** Record a local review decision and advance the revision. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ResolveAsync(request: BookResolution): Promise<BookReply>;
+    /** Attest the saved result for this exact work, attempt, child and version. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    EvidenceAsync(request: BookWork): Promise<BookReply>;
+    /** Ask for a destination for reviewed entries. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ExportAsync(request: BookSelection): Promise<BookReply>;
+    /** Stop using a source, advance the revision and keep the books. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    DisconnectAsync(request: BookSelection): Promise<BookReply>;
+    /** Request separate native confirmation for this business and revision. Success retires the scope. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    DeleteAsync(request: BookScope): Promise<BookReply>;
+}
+
 // Plugin contexts ---------------------------------------------------------------------------------
 
 /** Lazy host services available in the window half (`const { Server, I18n } = ctx.services`). The app half alone has: Askpass. */
@@ -14037,6 +14324,14 @@ interface WindowServices {
      * @since 1.15
      */
     readonly Secrets: SecretsService;
+    /**
+     * Penny's bundled desktop view only. The native host selects the profile, vault and business. No sign-in or network access on startup.
+     * @capability secrets
+     * @tier bundled
+     * @platform desktop
+     * @since 1.27
+     */
+    readonly LocalBooks: LocalBooksService;
 }
 
 /** What a plugin half's setup function receives. The window half's: see `plugin.defineWindow`. */
@@ -14179,6 +14474,11 @@ interface WindowContext<TOptions = Record<string, unknown>> {
      * @since 1.15
      */
     GetService(name: "Secrets"): SecretsService;
+    /**
+     * Returns a host service by name; each overload narrows the type. The app half alone has: Askpass.
+     * @since 1.27
+     */
+    GetService(name: "LocalBooks"): LocalBooksService;
     /** Adds a command to the palette, its keybind and its slash command. */
     AddCommand(spec: CommandSpec): Contribution;
     /** Adds a panel: tabs in the session's side region. */
@@ -14233,7 +14533,7 @@ interface WindowContext<TOptions = Record<string, unknown>> {
     readonly FocusChanged: Signal<[boolean]>;
 }
 
-/** Lazy host services available in the app half (`const { Server, I18n } = ctx.services`). The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+/** Lazy host services available in the app half (`const { Server, I18n } = ctx.services`). The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
 interface AppServices {
     /** The sessions the app holds. */
     readonly Sessions: SessionsService;
@@ -14337,64 +14637,64 @@ interface AppContext<TOptions = Record<string, unknown>> {
     CreateSignal<T extends unknown[] = any[]>(): ScriptSignal<T>;
     /** Carries plain data across a hot reload: the host calls `save` on the old code and `load` on the new. */
     BindHotState<T = any>(save: () => T, load: (state: T) => void): void;
-    /** Lazy host services map: destructure services (`const { Server, I18n } = ctx.services`) without eagerly initializing unused ones. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Lazy host services map: destructure services (`const { Server, I18n } = ctx.services`) without eagerly initializing unused ones. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     readonly services: AppServices;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Sessions"): SessionsService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Models"): ModelsService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Server"): ServerService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Servers"): ServersService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Http"): HttpService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Process"): ProcessService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Store"): StoreService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Contracts"): ContractsService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Console"): ConsoleService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Toast"): ToastService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Theme"): ThemeService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "App"): AppService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "System"): SystemService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Notifications"): NotificationsService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Workspace"): WorkspaceService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Terminal"): TerminalService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Updater"): UpdaterService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Diagnostics"): DiagnosticsService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Power"): PowerService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Qr"): QrService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "Askpass"): AskpassService;
-    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders. */
+    /** Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks. */
     GetService(name: "I18n"): I18nService;
     /**
-     * Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders.
+     * Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks.
      * @since 1.14
      */
     GetService(name: "WebSocket"): WebSocketService;
     /**
-     * Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders.
+     * Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks.
      * @since 1.14
      */
     GetService(name: "Plugins"): PluginsService;
     /**
-     * Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders.
+     * Returns a host service by name; each overload narrows the type. The window half alone has: Popover, Dialog, Tabs, Menu, Layout, Links, Commands, Diff, Browser, Composer, Office, Images, Video, Audio, Embeds, Windows, Timeline, Comments, Shaders, LocalBooks.
      * @since 1.15
      */
     GetService(name: "Secrets"): SecretsService;

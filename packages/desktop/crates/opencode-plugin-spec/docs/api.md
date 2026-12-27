@@ -1,4 +1,4 @@
-# OpenCode plugin API reference (contract 1.26)
+# OpenCode plugin API reference (contract 1.27)
 
 > Generated from crates/opencode-plugin-spec/contract.json by `cargo run -p opencode-plugin-spec -- --write`. Do not edit. For a walkthrough, read [Writing a plugin](writing-a-plugin.md).
 
@@ -6,7 +6,7 @@ Contents: [Versioning](#versioning) · [Modules and globals](#modules-and-global
 
 ## Versioning
 
-Contract versions are `MAJOR.MINOR`. This is contract `1.26`.
+Contract versions are `MAJOR.MINOR`. This is contract `1.27`.
 
 - A plugin names the contract it targets in plugin.toml: `contract = "1.0"`.
 - Minor versions (1.1, 1.2, …) only add: new optional properties on `ui.*` nodes and specs, new semantic tokens (each with a 1.0 fallback token), new services, methods, signals, contribution kinds and enum values. A plugin that targets 1.0 runs unchanged on every 1.x host.
@@ -70,7 +70,7 @@ What a plugin half's setup function receives.
 | `CreateEditor` | `(initial?: string) => Editor` | A host-owned text field's content. The n-th editor a setup creates is the same field after a hot reload. |
 | `BindHotState` | `(save: () => any, load: (state: any) => void) => void` | Carries plain data across a hot reload: the host calls `save` on the old code and `load` on the new. |
 | `services` | `WindowServices` | Lazy host services map for destructuring (`const { Server, I18n } = ctx.services`). |
-| `GetService` | `(name) => <Name>Service` | One of: [`Sessions`](#sessions), [`Models`](#models), [`Server`](#server), [`Servers`](#servers), [`Http`](#http), [`Process`](#process), [`Store`](#store), [`Contracts`](#contracts), [`Console`](#console), [`Toast`](#toast), [`Popover`](#popover), [`Dialog`](#dialog), [`Tabs`](#tabs), [`Menu`](#menu), [`Layout`](#layout), [`Links`](#links), [`Commands`](#commands), [`Theme`](#theme), [`App`](#app), [`System`](#system), [`Notifications`](#notifications), [`Workspace`](#workspace), [`Diff`](#diff), [`Terminal`](#terminal), [`Browser`](#browser), [`Composer`](#composer), [`Office`](#office), [`Updater`](#updater), [`Diagnostics`](#diagnostics), [`Power`](#power), [`Qr`](#qr), [`Images`](#images), [`Video`](#video), [`Audio`](#audio), [`I18n`](#i18n), [`WebSocket`](#websocket), [`Plugins`](#plugins), [`Embeds`](#embeds), [`Windows`](#windows), [`Timeline`](#timeline), [`Comments`](#comments), [`Shaders`](#shaders), [`Secrets`](#secrets). |
+| `GetService` | `(name) => <Name>Service` | One of: [`Sessions`](#sessions), [`Models`](#models), [`Server`](#server), [`Servers`](#servers), [`Http`](#http), [`Process`](#process), [`Store`](#store), [`Contracts`](#contracts), [`Console`](#console), [`Toast`](#toast), [`Popover`](#popover), [`Dialog`](#dialog), [`Tabs`](#tabs), [`Menu`](#menu), [`Layout`](#layout), [`Links`](#links), [`Commands`](#commands), [`Theme`](#theme), [`App`](#app), [`System`](#system), [`Notifications`](#notifications), [`Workspace`](#workspace), [`Diff`](#diff), [`Terminal`](#terminal), [`Browser`](#browser), [`Composer`](#composer), [`Office`](#office), [`Updater`](#updater), [`Diagnostics`](#diagnostics), [`Power`](#power), [`Qr`](#qr), [`Images`](#images), [`Video`](#video), [`Audio`](#audio), [`I18n`](#i18n), [`WebSocket`](#websocket), [`Plugins`](#plugins), [`Embeds`](#embeds), [`Windows`](#windows), [`Timeline`](#timeline), [`Comments`](#comments), [`Shaders`](#shaders), [`Secrets`](#secrets), [`LocalBooks`](#localbooks). |
 | `AddCommand` | `(spec: CommandSpec) => Contribution` | Adds a command to the palette, its keybind and its slash command. |
 | `AddPanel` | `(spec: PanelSpec) => Contribution` | Adds a panel: tabs in the session's side region. |
 | `AddSetting` | `(spec: SettingSpec) => Contribution` | Adds a row to Settings › Plugins. |
@@ -806,6 +806,28 @@ OS-backed encrypted secret storage (macOS Keychain, Windows Credential Manager, 
 | `.SetAsync` | `(key: string, value: string) => Promise<boolean>` | Stores a secret (up to 2560 bytes) under `key` (`[A-Za-z0-9._-]`, 1..128 bytes) in this plugin's namespace. Returns false if unavailable, oversized, or refused. Async (`Promise`). Since 1.15. |
 | `.DeleteAsync` | `(key: string) => Promise<boolean>` | Deletes a secret stored under `key` in this plugin's namespace. Returns false if absent or unavailable. Async (`Promise`). Since 1.15. |
 
+### LocalBooks
+
+Penny's bundled desktop view only. The native host selects the profile, vault and business. No sign-in or network access on startup. Halves: window. Since 1.27. Requires capability: `"secrets"`. Bundled plugins only. Desktop only.
+
+| Member | Type | Description |
+|---|---|---|
+| `.ListBusinessesAsync` | `(request: BookRequest) => Promise<BookReply>` | List local choices before opening books. Async (`Promise`). |
+| `.CreateBusinessAsync` | `(request: BookCreate) => Promise<BookReply>` | Create local books and return their selector. Async (`Promise`). |
+| `.OpenAsync` | `(request: BookOpen) => Promise<BookReply>` | Open a listed or newly created business, invalidating the old scope. Async (`Promise`). |
+| `.RecoverLegacyAsync` | `(request: BookRecover) => Promise<BookReply>` | Inventory first. Import or remove a quarantined selection, or resume an interrupted confirmed retirement. Async (`Promise`). |
+| `.CapabilitiesAsync` | `(request: BookScope) => Promise<BookReply>` | List usable features and verified direct routes at this revision. Offline import needs no direct route. Async (`Promise`). |
+| `.GrantAsync` | `(request: BookGrant) => Promise<BookReply>` | Inspect or change native access. Only status is read-only. Connect requires a current offer and separate informed consent. Async (`Promise`). |
+| `.ImportPreviewAsync` | `(request: BookPreview) => Promise<BookReply>` | Preview a bounded selection locally. Async (`Promise`). |
+| `.ImportCommitAsync` | `(request: BookSelection) => Promise<BookReply>` | Commit the exact preview once, advancing the revision. Async (`Promise`). |
+| `.ReceiptsAsync` | `(request: BookReceipts) => Promise<BookReply>` | Choose or release a grant to advance the revision. Scan reads local evidence. Async (`Promise`). |
+| `.ReviewAsync` | `(request: BookReview) => Promise<BookReply>` | Run a read-only local check for admitted work or read its saved review in the protected view. Async (`Promise`). |
+| `.ResolveAsync` | `(request: BookResolution) => Promise<BookReply>` | Record a local review decision and advance the revision. Async (`Promise`). |
+| `.EvidenceAsync` | `(request: BookWork) => Promise<BookReply>` | Attest the saved result for this exact work, attempt, child and version. Async (`Promise`). |
+| `.ExportAsync` | `(request: BookSelection) => Promise<BookReply>` | Ask for a destination for reviewed entries. Async (`Promise`). |
+| `.DisconnectAsync` | `(request: BookSelection) => Promise<BookReply>` | Stop using a source, advance the revision and keep the books. Async (`Promise`). |
+| `.DeleteAsync` | `(request: BookScope) => Promise<BookReply>` | Request separate native confirmation for this business and revision. Success retires the scope. Async (`Promise`). |
+
 ## UI nodes
 
 `ui.*` constructors build host elements straight into the frame's arena. Wrap subtrees in `view.Memo` so unchanged frames call no JavaScript at all.
@@ -963,6 +985,61 @@ A `Color` is one of these tokens, or `ui.hex("#RRGGBB")`. The host resolves toke
 | `markdown-code` | markdown | Markdown inline code text color. Falls back to `text-interactive` on older hosts. Since 1.15. |
 
 ## Enums
+
+### BookStatus
+
+Local operation outcome. Only ok releases a result.
+
+| Value | Meaning |
+|---|---|
+| `"unavailable"` | The native implementation or route is absent. |
+| `"locked"` | Unlock this user's system vault and try again. |
+| `"denied"` | The caller or selection has no access. |
+| `"stale"` | Refresh the active selection before continuing. |
+| `"cancelled"` | The request was cancelled or paused. |
+| `"incomplete"` | Work is pending. Check its state before retrying. |
+| `"ok"` | The host verified this result. |
+
+### BookRecovery
+
+Actions available before opening any business.
+
+| Value | Meaning |
+|---|---|
+| `"inventory"` | Check for earlier local records. |
+| `"import"` | Copy to the selected destination and verify before retiring originals. |
+| `"remove"` | Ask for native confirmation to retire owned originals. |
+| `"resume"` | Continue a previously confirmed cleanup. |
+
+### BookSource
+
+Source kind, independent of direct access eligibility.
+
+| Value | Meaning |
+|---|---|
+| `"manual"` | Offline statement with user-selected columns. |
+| `"quickbooks"` | QuickBooks Online. |
+| `"brex"` | Brex. |
+| `"rho"` | Rho. |
+| `"ramp"` | Ramp. |
+| `"mercury"` | Mercury. |
+| `"folder"` | Local receipt folder. |
+| `"gmail"` | Receipt access to Gmail. |
+| `"drive"` | Receipt access to Drive. |
+
+### BookGrantAction
+
+Local access controls. External access always needs a separate foreground choice.
+
+| Value | Meaning |
+|---|---|
+| `"status"` | Check access without refreshing it. |
+| `"connect"` | Ask the user to authorize a verified direct route. |
+| `"pause"` | Cancel active work and suspend checks. |
+| `"resume"` | Resume the selected books. |
+| `"revoke"` | Block access immediately and request provider revocation. |
+| `"retry"` | Explicitly retry a pending revocation. |
+| `"purge"` | Request separate native confirmation for local removal only. |
 
 ### Half
 
@@ -1968,6 +2045,193 @@ Placement mode for an auxiliary shader texture inside the element bounds.
 | `"stretch"` | Stretch to fill `0..1` UV space. Since 1.22. |
 
 ## Types
+
+### BookRequest
+
+A request in the host-selected desktop profile. Replaying an admitted operation returns stale. Conflicting work returns incomplete. Retry only after checking the result, with a new operation ID.
+
+| Field | Type | Description |
+|---|---|---|
+| `operationId` | `string` | Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. |
+
+### BookCreate
+
+Start separate local books.
+
+Also takes every field of [`BookRequest`](#bookrequest).
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `string` | Local display label only. Names never select a business. |
+
+### BookOpen
+
+Choose a business from this profile's list.
+
+Also takes every field of [`BookRequest`](#bookrequest).
+
+| Field | Type | Description |
+|---|---|---|
+| `business` | `string` | Opaque native selector. |
+
+### BookRecover
+
+Only recovery can run while earlier local data is quarantined.
+
+Also takes every field of [`BookRequest`](#bookrequest).
+
+| Field | Type | Description |
+|---|---|---|
+| `action` | `BookRecovery` | Inventory first. Retirement requires confirmation in native UI. |
+| `ticket` | `string \| undefined` | Host inventory reference required after inventory. |
+| `destination` | `string \| undefined` | Explicit business selector required only for import. |
+
+### BookScope
+
+The active host selection. Requests fail before access and at completion if this changes.
+
+Also takes every field of [`BookRequest`](#bookrequest).
+
+| Field | Type | Description |
+|---|---|---|
+| `scope` | `string` | Opaque handle returned by Open. Carries no authority. |
+| `revision` | `number` | Expected current revision, a positive safe integer. Each successful mutation advances it by one. |
+
+### BookGrant
+
+Inspect or change a native grant. No credentials enter the plugin.
+
+Also takes every field of [`BookScope`](#bookscope).
+
+| Field | Type | Description |
+|---|---|---|
+| `action` | `BookGrantAction` | Pause and resume apply to the active business. |
+| `source` | `BookSource \| undefined` | Requested source for direct authorization. |
+| `grant` | `string \| undefined` | Opaque reference to an existing grant. |
+
+### BookPreview
+
+Ask the native picker for a statement or preview an eligible direct source.
+
+Also takes every field of [`BookScope`](#bookscope).
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `BookSource` | Statement format, independent of direct access. |
+| `period` | `string` | Selected month as YYYY-MM. |
+| `account` | `string \| undefined` | Opaque local account selector. |
+| `grant` | `string \| undefined` | Existing authorized direct grant. Omit for offline import. |
+| `columns` | `number[] \| undefined` | Manual zero-based date, description, amount and currency column indices. |
+
+### BookSelection
+
+A host-owned selection at the expected revision.
+
+Also takes every field of [`BookScope`](#bookscope).
+
+| Field | Type | Description |
+|---|---|---|
+| `selection` | `string` | Opaque preview, reviewed selection or source reference specific to the operation. |
+
+### BookReceipts
+
+Native receipt access.
+
+Also takes every field of [`BookScope`](#bookscope).
+
+| Field | Type | Description |
+|---|---|---|
+| `action` | `"choose" \| "scan" \| "release"` | Choose a directory, read through its grant or release it. |
+| `grant` | `string \| undefined` | Existing receipt grant for scan or release. |
+
+### BookWork
+
+The exact admitted local job. The host checks these references against the saved result.
+
+Also takes every field of [`BookScope`](#bookscope).
+
+| Field | Type | Description |
+|---|---|---|
+| `work` | `string` | Opaque work reference. |
+| `attempt` | `string` | Opaque attempt reference. |
+| `child` | `string` | Opaque reference to the admitted child. |
+| `evidenceVersion` | `number` | Expected version of the protected evidence. |
+
+### BookReview
+
+Open saved local evidence or request a read-only check for the admitted child. Only the host determines the result.
+
+Also takes every field of [`BookWork`](#bookwork).
+
+| Field | Type | Description |
+|---|---|---|
+| `check` | `"first" \| "source" \| "daily" \| "weekly" \| "monthly" \| "manual" \| undefined` | Omit to open the protected review. A check saves evidence for this job and returns only a count, leaving the books revision unchanged. |
+
+### BookResolution
+
+Apply one local review decision.
+
+Also takes every field of [`BookWork`](#bookwork).
+
+| Field | Type | Description |
+|---|---|---|
+| `selection` | `string` | Opaque decision reference. |
+| `decision` | `"accept" \| "reject" \| "skip"` | Local decision only. |
+
+### BookBusiness
+
+A business in the active profile.
+
+| Field | Type | Description |
+|---|---|---|
+| `business` | `string` | Opaque selector. |
+| `name` | `string` | Private display label for this local view only. |
+
+### BookAttestation
+
+Verified by the host against the persisted result in the returned scope and revision.
+
+| Field | Type | Description |
+|---|---|---|
+| `work` | `string` | Saved work reference. |
+| `attempt` | `string` | Saved attempt reference. |
+| `child` | `string` | Saved child reference. |
+| `evidenceVersion` | `number` | Saved version. |
+| `outcome` | `"verified" \| "needs-you"` | A verified check can still have incomplete source coverage. |
+
+### BookEntry
+
+Private, read-only view data. Never copy to shared state.
+
+| Field | Type | Description |
+|---|---|---|
+| `selection` | `string` | Opaque row reference. |
+| `date` | `string` | Local accounting date. |
+| `description` | `string` | Untrusted plain text. |
+| `amountMinor` | `number` | Signed minor units. |
+| `currency` | `string` | Currency code. |
+
+### BookReply
+
+LocalBooks v1. Failures contain only status and, for interrupted cleanup, recovery metadata.
+
+| Field | Type | Description |
+|---|---|---|
+| `status` | `BookStatus` | Closed outcome code. |
+| `businesses` | `BookBusiness[] \| undefined` | Private choices for list and recovery. |
+| `business` | `string \| undefined` | Selected or created business. |
+| `scope` | `string \| undefined` | Host selection, replaced on each open. |
+| `revision` | `number \| undefined` | Current committed version. |
+| `recovery` | `"clean" \| "quarantined" \| "pending" \| undefined` | Recovery gate, also returned on interruption. |
+| `ticket` | `string \| undefined` | Opaque recovery reference. |
+| `features` | `string[] \| undefined` | Implemented operations only. Missing features are unavailable. |
+| `direct` | `BookSource[] \| undefined` | Only currently verified eligible direct routes. |
+| `grantState` | `"active" \| "paused" \| "revoking" \| "revoked" \| undefined` | Pending revocation prevents reads and refresh. |
+| `selection` | `string \| undefined` | Opaque reference for the next scoped action. |
+| `count` | `number \| undefined` | Safe item count. |
+| `rejected` | `number \| undefined` | Rejected item count. |
+| `entries` | `BookEntry[] \| undefined` | Private preview or review rows. |
+| `attestation` | `BookAttestation \| undefined` | Host-verified Evidence result only. |
 
 ### HexColor
 

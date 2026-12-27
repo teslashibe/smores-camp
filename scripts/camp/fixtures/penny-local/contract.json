@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "contract": "1.27",
+  "service": "LocalBooks",
+  "status": ["unavailable", "locked", "denied", "stale", "cancelled", "incomplete", "ok"],
+  "methods": {
+    "ListBusinesses": "BookRequest",
+    "CreateBusiness": "BookCreate",
+    "Open": "BookOpen",
+    "RecoverLegacy": "BookRecover",
+    "Capabilities": "BookScope",
+    "Grant": "BookGrant",
+    "ImportPreview": "BookPreview",
+    "ImportCommit": "BookSelection",
+    "Receipts": "BookReceipts",
+    "Review": "BookReview",
+    "Resolve": "BookResolution",
+    "Evidence": "BookWork",
+    "Export": "BookSelection",
+    "Disconnect": "BookSelection",
+    "Delete": "BookScope"
+  },
+  "records": {
+    "BookRequest": ["operationId:string"],
+    "BookCreate": ["BookRequest", "name:string"],
+    "BookOpen": ["BookRequest", "business:string"],
+    "BookRecover": ["BookRequest", "action:BookRecovery", "ticket:string?", "destination:string?"],
+    "BookScope": ["BookRequest", "scope:string", "revision:integer"],
+    "BookGrant": ["BookScope", "action:BookGrantAction", "source:BookSource?", "grant:string?"],
+    "BookPreview": ["BookScope", "source:BookSource", "period:string", "account:string?", "grant:string?", "columns:{integer}?"],
+    "BookSelection": ["BookScope", "selection:string"],
+    "BookReceipts": ["BookScope", "action:\"choose\" | \"scan\" | \"release\"", "grant:string?"],
+    "BookWork": ["BookScope", "work:string", "attempt:string", "child:string", "evidenceVersion:integer"],
+    "BookReview": ["BookWork", "check:\"first\" | \"source\" | \"daily\" | \"weekly\" | \"monthly\" | \"manual\"?"],
+    "BookResolution": ["BookWork", "selection:string", "decision:\"accept\" | \"reject\" | \"skip\""],
+    "BookBusiness": ["business:string", "name:string"],
+    "BookAttestation": ["work:string", "attempt:string", "child:string", "evidenceVersion:integer", "outcome:\"verified\" | \"needs-you\""],
+    "BookEntry": ["selection:string", "date:string", "description:string", "amountMinor:integer", "currency:string"],
+    "BookReply": ["status:BookStatus", "businesses:{BookBusiness}?", "business:string?", "scope:string?", "revision:integer?", "recovery:\"clean\" | \"quarantined\" | \"pending\"?", "ticket:string?", "features:{string}?", "direct:{BookSource}?", "grantState:\"active\" | \"paused\" | \"revoking\" | \"revoked\"?", "selection:string?", "count:integer?", "rejected:integer?", "entries:{BookEntry}?", "attestation:BookAttestation?"]
+  },
+  "enums": {
+    "BookSource": ["manual", "quickbooks", "brex", "rho", "ramp", "mercury", "folder", "gmail", "drive"],
+    "BookGrantAction": ["status", "connect", "pause", "resume", "revoke", "retry", "purge"],
+    "BookRecovery": ["inventory", "import", "remove", "resume"]
+  },
+  "operation": { "format": "hex128", "replay": "stale", "conflict": "incomplete", "retry": "fresh-id" },
+  "interruption": [
+    { "method": "Open", "input": { "business": "cccccccccccccccccccccccccccccccc" }, "reply": { "status": "ok", "business": "cccccccccccccccccccccccccccccccc", "scope": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "revision": 1, "grantState": "active" } },
+    { "method": "Grant", "input": { "action": "pause" }, "reply": { "status": "ok", "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "revision": 2, "grantState": "paused" } },
+    { "method": "Grant", "input": { "action": "revoke", "grant": "dddddddddddddddddddddddddddddddd" }, "reply": { "status": "incomplete" } }
+  ],
+  "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "other": "cccccccccccccccccccccccccccccccc",
+  "source": "dddddddddddddddddddddddddddddddd",
+  "work": {
+    "work": "11111111111111111111111111111111",
+    "attempt": "22222222222222222222222222222222",
+    "child": "33333333333333333333333333333333",
+    "evidenceVersion": 4
+  },
+  "recovery": [
+    { "method": "RecoverLegacy", "input": { "action": "inventory" }, "reply": { "status": "ok", "recovery": "quarantined", "ticket": "ffffffffffffffffffffffffffffffff", "businesses": [{ "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "Fixture" }] } },
+    { "method": "RecoverLegacy", "input": { "action": "import", "destination": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, "ticket": "ffffffffffffffffffffffffffffffff", "reply": { "status": "incomplete", "recovery": "pending", "ticket": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" } },
+    { "method": "RecoverLegacy", "input": { "action": "resume" }, "ticket": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "reply": { "status": "ok", "recovery": "clean" } },
+    { "method": "RecoverLegacy", "input": { "action": "inventory" }, "reply": { "status": "ok", "recovery": "quarantined", "ticket": "ffffffffffffffffffffffffffffffff", "businesses": [] } },
+    { "method": "RecoverLegacy", "input": { "action": "remove" }, "ticket": "ffffffffffffffffffffffffffffffff", "reply": { "status": "cancelled" } },
+    { "method": "RecoverLegacy", "input": { "action": "remove" }, "ticket": "ffffffffffffffffffffffffffffffff", "reply": { "status": "ok", "recovery": "clean" } }
+  ],
+  "flow": [
+    { "method": "RecoverLegacy", "input": { "action": "inventory" }, "reply": { "status": "ok", "recovery": "clean" } },
+    { "method": "ListBusinesses", "input": {}, "reply": { "status": "ok", "businesses": [] } },
+    { "method": "CreateBusiness", "input": { "name": "Fixture" }, "reply": { "status": "ok", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } },
+    { "method": "ListBusinesses", "input": {}, "reply": { "status": "ok", "businesses": [{ "name": "Fixture", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }] } },
+    { "method": "Open", "input": { "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, "reply": { "status": "ok", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "revision": 1, "grantState": "active" } },
+    { "method": "Capabilities", "input": {}, "revision": 1, "reply": { "status": "ok", "revision": 1, "features": ["ImportPreview", "ImportCommit"], "direct": [] } },
+    { "method": "Grant", "input": { "action": "connect", "source": "brex" }, "revision": 1, "reply": { "status": "unavailable" } },
+    { "method": "ImportPreview", "input": { "source": "manual", "period": "2026-03", "columns": [0, 1, 2, 3] }, "revision": 1, "reply": { "status": "ok", "revision": 1, "selection": "dddddddddddddddddddddddddddddddd", "count": 1, "rejected": 0 } },
+    { "method": "ImportCommit", "input": { "selection": "dddddddddddddddddddddddddddddddd" }, "revision": 1, "reply": { "status": "ok", "revision": 2, "count": 1 } },
+    { "method": "Receipts", "input": { "action": "choose" }, "revision": 2, "reply": { "status": "cancelled" } },
+    { "method": "Review", "input": { "check": "first", "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "count": 1 } },
+    { "method": "Review", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "entries": [{ "selection": "dddddddddddddddddddddddddddddddd", "date": "2026-03-01", "description": "Synthetic marker", "amountMinor": -42, "currency": "JPY" }] } },
+    { "method": "Resolve", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 4, "selection": "dddddddddddddddddddddddddddddddd", "decision": "accept" }, "revision": 2, "reply": { "status": "ok", "revision": 3 } },
+    { "method": "Evidence", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 5 }, "revision": 3, "reply": { "status": "ok", "revision": 3, "attestation": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 5, "outcome": "verified" } } },
+    { "method": "Export", "input": { "selection": "dddddddddddddddddddddddddddddddd" }, "revision": 3, "reply": { "status": "locked" } },
+    { "method": "Disconnect", "input": { "selection": "dddddddddddddddddddddddddddddddd" }, "revision": 3, "reply": { "status": "ok", "revision": 4 } },
+    { "method": "Delete", "input": {}, "revision": 4, "reply": { "status": "denied" } },
+    { "method": "Delete", "input": {}, "revision": 4, "reply": { "status": "ok", "revision": 4 } }
+  ]
+}

@@ -10,6 +10,22 @@ use rune_psychoscript::bridge::{HostCtx, Val};
 
 use crate::bindings::{EncodeData, EncodeVal};
 
+#[cfg(not(target_arch = "wasm32"))]
+impl EncodeData for spec::BookSource {
+    #[inline]
+    fn encode_data(self) -> Data {
+        Data::String(self.as_str().to_owned())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl EncodeData for spec::BookStatus {
+    #[inline]
+    fn encode_data(self) -> Data {
+        Data::String(self.as_str().to_owned())
+    }
+}
+
 impl EncodeVal for spec::ColorScheme {
     #[inline]
     fn encode_val(self, ctx: &mut HostCtx<'_>) -> Val {
