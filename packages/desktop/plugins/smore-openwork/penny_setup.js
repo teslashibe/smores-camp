@@ -97,6 +97,7 @@ function install(camp) {
                     { value: "folder", label: current.folder ? "Change local receipt folder" : "Choose local receipt folder" },
                     ...(current.folder ? [{ value: "reveal", label: "Show receipt folder in Finder" }] : []),
                     { value: "period", label: "Confirm period and initial lookback" },
+                    ...(camp.pennyReceipts ? [{ value: "collect", label: "Collect receipt candidates" }, { value: "receipts", label: "Review receipt candidates" }] : []),
                     ...state.sources.map((p) => ({ value: p.id, label: p.name + " · " + p.status + (p.choice === "selected" ? " · selected" : " · skipped") })),
                     { value: "pause", label: current.paused ? "Keep automatic collection paused" : "Pause future automatic collection" },
                     { value: "done", label: "Done for now" },
@@ -110,6 +111,8 @@ function install(camp) {
                 }
                 if (action === "reveal") { System.Reveal(current.folder); continue; }
                 if (action === "period") { await period(context, current); continue; }
+                if (action === "collect") { await camp.pennyReceipts.collect(); continue; }
+                if (action === "receipts") { await camp.pennyReceipts.open(); continue; }
                 if (action === "pause") { update(context, current.id, { paused: true }); continue; }
                 await configureSource(context, current, action);
             }

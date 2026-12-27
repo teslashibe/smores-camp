@@ -21,6 +21,10 @@ func main() {
 	dir := filepath.Join(home, "Library", "Application Support", "Smore Camp Staging", "Scout Google")
 	ctx := context.Background()
 	switch os.Args[1] {
+	case "receipts":
+		if receiptsCommand(ctx, dir) != nil {
+			os.Exit(5)
+		}
 	case "check-client":
 		if _, err := desktopConfig(); err != nil {
 			os.Exit(2)

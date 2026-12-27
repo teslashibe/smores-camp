@@ -50,6 +50,7 @@ const MODULES = {
     camp_google: require("./camp_google"),
     camp_routines: require("./camp_routines"),
     penny_setup: require("./penny_setup"),
+    penny_receipts: require("./penny_receipts"),
     camp_tour: require("./camp_tour"),
     camp_files: require("./camp_files"),
     camp_sidebar: require("./camp_sidebar"),

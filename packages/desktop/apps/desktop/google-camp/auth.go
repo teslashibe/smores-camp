@@ -412,6 +412,10 @@ func (s *savedSource) Token() (*oauth2.Token, error) {
 }
 
 func client(ctx context.Context, dir string) (*google.Manager, error) {
+	return clientWithAccess(ctx, dir, os.Getenv("CAMP_GOOGLE_ASSIGNMENT"), os.Getenv("CAMP_GOOGLE_ACCESS_VERSION"))
+}
+
+func clientWithAccess(ctx context.Context, dir, id, version string) (*google.Manager, error) {
 	if privateDir(dir) != nil {
 		return nil, errNoGrant
 	}
@@ -431,8 +435,7 @@ func client(ctx context.Context, dir string) (*google.Manager, error) {
 		return nil, errNoGrant
 	}
 	h := &http.Client{Timeout: 20 * time.Second}
-	if id := os.Getenv("CAMP_GOOGLE_ASSIGNMENT"); id != "" {
-		version := os.Getenv("CAMP_GOOGLE_ACCESS_VERSION")
+	if id != "" {
 		h.Transport = &accessTransport{base: http.DefaultTransport, check: func() error {
 			_, _, err := servingAccess(dir, id, version)
 			return err

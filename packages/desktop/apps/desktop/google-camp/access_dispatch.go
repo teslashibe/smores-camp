@@ -3,17 +3,28 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
+	"time"
 
 	google "github.com/teslashibe/google-go"
 	"github.com/teslashibe/mcptool"
 )
 
 type accessDispatch struct {
-	load     func() (memberAccess, grant, error)
-	invoke   func(context.Context, string, map[string]any) (any, error)
-	messages map[string]string
-	files    map[string]bool
+	load         func() (memberAccess, grant, error)
+	invoke       func(context.Context, string, map[string]any) (any, error)
+	messages     map[string]string
+	files        map[string]bool
+	receiptAfter int64
+}
+
+func (r *accessDispatch) receiptSearchQuery(a memberAccess) string {
+	query := a.receiptQuery(false)
+	if r.receiptAfter > 0 {
+		query += " after:" + strconv.FormatInt(r.receiptAfter, 10)
+	}
+	return query
 }
 
 func decodeAccessValue(value any, out any) error {
@@ -56,7 +67,7 @@ func (r *accessDispatch) receiptCall(ctx context.Context, a memberAccess, name s
 	cursor, _ := args["cursor"].(string)
 	switch name {
 	case "google_gmail_search":
-		args["query"] = a.receiptQuery(false)
+		args["query"] = r.receiptSearchQuery(a)
 		args["limit"] = 100
 		value, err := r.invoke(ctx, name, args)
 		if err != nil {
@@ -84,7 +95,7 @@ func (r *accessDispatch) receiptCall(ctx context.Context, a memberAccess, name s
 		if !known || id == "" {
 			return nil, errAccess
 		}
-		value, err := r.invoke(ctx, "google_gmail_search", map[string]any{"account": "scout", "query": a.receiptQuery(false), "cursor": before, "limit": 100})
+		value, err := r.invoke(ctx, "google_gmail_search", map[string]any{"account": "scout", "query": r.receiptSearchQuery(a), "cursor": before, "limit": 100})
 		if err != nil {
 			return nil, err
 		}
@@ -105,6 +116,9 @@ func (r *accessDispatch) receiptCall(ctx context.Context, a memberAccess, name s
 		return r.invoke(ctx, name, args)
 	case "google_drive_list":
 		args["query"] = a.receiptQuery(true)
+		if r.receiptAfter > 0 {
+			args["query"] = args["query"].(string) + " and modifiedTime > '" + time.Unix(r.receiptAfter, 0).UTC().Format(time.RFC3339) + "'"
+		}
 		args["limit"] = 100
 		value, err := r.invoke(ctx, name, args)
 		if err != nil {
