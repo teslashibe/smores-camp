@@ -2,6 +2,7 @@
 // Durable reservations, inbox IDs and work state belong to the server plugin.
 const team = require("./camp_team");
 const local = { server: "local", timeout: 15 };
+const freeOnly = "The selected model is not confirmed free. Check this job’s budget.";
 const unavailable = "Camp could not reach the work board. Reconnect and retry.";
 
 function install(camp) {
@@ -28,11 +29,16 @@ function install(camp) {
         const member = roster.read().members.find((m) => m.id === request.memberId);
         const saved = roster.team().members.find((m) => m.id === request.memberId);
         if (!current(scope) || !Server.CanWrite() || !leaders.Get()[scope] || !member || !member.ready || !saved || !member.directory ||
-            member.sessionId !== request.ownerSessionId || saved.sessionId !== member.sessionId ||
-            !model || camp.models.cannotRun(model.providerID, model.id)) return null;
-        if (request.origin.kind === "scheduled" &&
-            (!camp.routines || !await camp.routines.authorize(request))) return null;
-        if (request.operation || request.role || request.source || request.parentWorkId) {
+            member.sessionId !== request.ownerSessionId || saved.sessionId !== member.sessionId) return null;
+        const native = ["deterministic", "cloud"].includes(request.operation?.mode);
+        if (!native && (!model || camp.models.cannotRun(model.providerID, model.id))) return null;
+        if (!native && request.budget && request.budget.allowPaid !== true) {
+            const models = camp.ctx.GetService("Models").List();
+            if (!models.some((entry) => entry.providerId === model.providerID && entry.modelId === model.id && entry.free === true))
+                throw new Error(freeOnly);
+        }
+        if (request.operation || request.role || request.source || request.parentWorkId || request.permissions || request.budget ||
+            request.task || request.directory || request.origin.kind === "scheduled") {
             if (!camp.jobs || !await camp.jobs.authorize(request, phase)) return null;
         }
         if (!current(scope) || !roster.read().members.some((m) => m.id === member.id &&
@@ -43,14 +49,34 @@ function install(camp) {
         const data = event.data;
         if (!data || disposed || event.serverId && event.serverId !== "local") return;
         const { method, input, requestID } = data;
-        const scope = input.request ? input.request.scope : input.scope;
+        const scope = method === "direct" ? roster.scope() : input.request ? input.request.scope : input.scope;
         if (scope !== roster.scope()) return;
         const answer = { requestID };
         try {
             if (method === "authorize") answer.value = await authorize(input.request, input.phase, input.model);
             if (method === "history") answer.value = await history(Server, input);
+            if (method === "direct" && camp.jobs) answer.value = await camp.jobs.direct(input);
+            if (method === "execute" && camp.jobs) {
+                const result = await camp.jobs.execute(input.request, input.receipt);
+                if (!result) return; // A different desktop window owns the reply.
+                const report = result.report;
+                // Keep provider content inside the authorized native adapter.
+                // Its status is not a verified assistant message.
+                answer.value = { receipt: result.receipt };
+                if (!report || report.blocked || report.stale)
+                    answer.value.error = report?.reason || "The source check was blocked or incomplete.";
+                else answer.value.summary = String(report.summary || "Native run submitted. Check the original run for evidence.").slice(0, 500);
+            }
+            if (method === "result") {
+                const path = "/api/session/" + Server.EncodeUri(input.childSessionId) + "/message/" + Server.EncodeUri(input.messageId);
+                const result = await Server.RequestAsync("GET", path, null, local);
+                const message = result.ok && result.json?.data;
+                if (message && message.type === "assistant" && message.id === input.messageId && message.agent === input.agent &&
+                    message.finish === "stop" && !message.error && message.time.completed)
+                    answer.value = { messageId: message.id, text: textOf(message) };
+            }
             if (!current(scope) || !answer.value) answer.error = "Check this teammate’s access, model and current Camp before retrying.";
-        } catch (_error) { answer.error = unavailable; }
+        } catch (error) { answer.error = error.message === freeOnly ? freeOnly : unavailable; }
         const directory = event.directory || data.directory;
         await Server.RpcAsync("camp-dispatch", "reply", answer, directory ? Object.assign({}, local, { directory }) : local);
     }
@@ -59,6 +85,10 @@ function install(camp) {
         get: (ref) => call("get", ref),
         list: (query) => call("list", query),
         admit: (request) => call("admit", request),
+        retry: (ref) => call("retry", ref),
+        resume: (ref) => call("resume", ref),
+        cancel: (ref) => call("cancel", ref),
+        readResult: (ref) => call("readResult", ref),
         sync: (childSessionId) => call("sync", { childSessionId }),
         recover: () => call("recover"),
     };

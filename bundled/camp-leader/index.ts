@@ -1,3 +1,4 @@
+import { installTeamJobs } from "./team-jobs.js"
 import { createDecisions } from "./decisions.js"
 import { createDispatch, type DispatchContext } from "./dispatch.js"
 import { createBoardBridge } from "./board.js"
@@ -32,6 +33,7 @@ export const CampLeaderPlugin = {
     const roster = await createRosterBridge(ctx)
     const board = await createBoardBridge(ctx, roster)
     const jobs = typeof ctx.session.create === "function" && typeof ctx.tool.hook === "function" ? await createDispatch(ctx, roster) : undefined
+    const teamJobs = jobs && (await installTeamJobs(ctx, jobs))
     const decisions = jobs && (await createDecisions(ctx, roster, jobs))
     const disposeEngineering = await installEngineeringRpc(ctx, roster)
     const hook = await ctx.session.hook("context", async (event) => {
@@ -91,7 +93,7 @@ export const CampLeaderPlugin = {
           properties: {
             workId: { type: "string" },
             memberId: { type: "string" },
-            state: { type: "string", enum: ["queued", "running", "needs-user", "done", "failed", "interrupted"] },
+            state: { type: "string", enum: ["queued", "verifying", "running", "needs-user", "done", "failed", "interrupted"] },
             cursor: { type: "string" },
             limit: { type: "integer", minimum: 1, maximum: 100 },
           },
@@ -119,6 +121,7 @@ export const CampLeaderPlugin = {
         roster.dispose(),
         board.dispose(),
         jobs?.dispose(),
+        teamJobs?.dispose(),
         decisions?.dispose(),
         disposeEngineering(),
       ])

@@ -717,6 +717,7 @@ function install(camp) {
 
     require("./camp_dispatch").install(camp);
     require("./camp_decision").install(camp);
+    require("./camp_jobs").install(camp);
     // The window has restored its tabs by now: the route it opened on.
     env.landing = routeKey(env.App.Route());
     // The leader made in another window is marked in this one too.

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { normalizeEvent, reduceWork, type WorkEvent, type WorkQuestion, type WorkResult } from "./events.js"
 
-export type WorkState = "queued" | "running" | "needs-user" | "done" | "failed" | "interrupted"
+export type WorkState = "verifying" | "queued" | "running" | "needs-user" | "done" | "failed" | "interrupted"
 export interface WorkOrigin {
   kind: "leader" | "direct" | "scheduled"
   key: string
@@ -21,6 +21,7 @@ export interface Work extends WorkInput {
   scope: string
   state: WorkState
   error?: string
+  report?: string
   attempt: number
   createdAt: number
   updatedAt: number
@@ -32,7 +33,7 @@ export interface Work extends WorkInput {
   questions: WorkQuestion[]
   result?: WorkResult
   sourceLinks: string[]
-  history: { eventId: string; type: string; attemptId: string; at: number; state: WorkState }[]
+  history: { eventId: string; type: string; attemptId: string; childSessionId?: string; at: number; state: WorkState }[]
 }
 export interface WorkSummary {
   title?: string
@@ -43,6 +44,7 @@ export interface WorkSummary {
   memberId: string
   state: WorkState
   error?: string
+  report?: string
   attempt: number
   ownerSessionId: string
   childSessionId?: string
@@ -71,6 +73,7 @@ const summary = (work: Work): WorkSummary => ({
   id: work.id,
   title: work.title,
   error: work.error,
+  report: work.report,
   attemptId: work.attemptId,
   origin: work.origin,
   parentWorkId: work.parentWorkId,
