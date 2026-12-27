@@ -125,7 +125,7 @@ async function fixture() {
     origin: { kind: "leader" as const, key: "one" },
     brief: "Review the supplied example",
   }
-  const start = () => createDispatch(ctx, {} as any)
+  const start = (roster:any={}) => createDispatch(ctx, roster)
   return { db, config, delivered, request, start, owner, sessions, hooks, ctx, tools, prompts }
 }
 test("reserve and bind two independent jobs before dispatching either to its own child", async () => {
@@ -422,4 +422,17 @@ test("camp_decide explicit retry reuses the failed card and original brief with 
     await decisions.dispose()
     await jobs.dispose()
   }
+})
+
+test("top-level leader delivery retains its original recipient across a linked retry",async()=>{
+ const f=await fixture(),jobs=await f.start({binding:async(id:string)=>id==="original-leader"?{scope:f.request.scope,rootSessionID:id}:undefined})
+ try{
+  let work=await jobs.admit({...f.request,rootSessionID:"original-leader"})
+  const key="dispatch/"+encodeURIComponent(work.scope)+"/record/"+work.id
+  expect((await f.ctx.storage.get(key)).leaderSessionId).toBe("original-leader")
+  work=await f.db.apply({type:"rejected",workId:work.id,attemptId:work.attemptId,sequence:work.lastSequence+1,eventId:"failed-recipient-fixture",at:Date.now(),error:"Synthetic failure"})
+  const next=await jobs.retry({scope:work.scope,id:work.id,attemptId:work.attemptId,childSessionId:work.childSessionId,key:"explicit-retry"})
+  expect(next.id).toBe(work.id);expect((await f.ctx.storage.get(key)).leaderSessionId).toBe("original-leader")
+  expect([...f.delivered.values()].includes("original-leader")).toBe(false)
+ }finally{await jobs.dispose()}
 })

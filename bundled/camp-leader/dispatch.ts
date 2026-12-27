@@ -93,6 +93,7 @@ interface Continuation extends Ref {
   brief?: string
 }
 interface Delivery {
+  leaderSessionId?:string
   request: DispatchRequest
   id: string
   attemptId: string
@@ -455,7 +456,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
   }
   async function admit(input: DispatchRequest & { rootSessionID?: string }) {
     // The local RPC envelope is not part of an adapter's signed-off request.
-    const { rootSessionID: _binding, ...request } = input
+    const { rootSessionID: originLeader, ...request } = input
     if (
       !request.scope ||
       !request.memberId ||
@@ -484,7 +485,9 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       await parentJob(request)
       await parent(request, "reserve")
       const attemptId = hash(id, "1")
+      const leaderBinding=originLeader&&await roster.binding(originLeader)
       const d: Delivery = {
+        ...(request.origin.kind==="leader"&&!request.parentWorkId&&leaderBinding?.scope===scope?{leaderSessionId:originLeader}:{}),
         request,
         id,
         attemptId,
@@ -783,6 +786,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       await parentJob(request)
       await parent(request, kind)
       const next: Delivery = {
+        leaderSessionId:before.leaderSessionId,
         request,
         id: work.id,
         attemptId,
@@ -945,6 +949,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
           }
           if (outcome.action !== "start") return { content: JSON.stringify(outcome) }
           const work = await admit({
+            rootSessionID:call.sessionID,
             scope: team.scope,
             memberId: member.id,
             ownerSessionId: member.sessionId,

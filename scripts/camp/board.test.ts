@@ -2,7 +2,7 @@ import { test, expect } from "bun:test"
 import { mkdtemp, mkdir, writeFile, symlink, rm, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createBoardBridge } from "../../bundled/camp-leader/board"
+import { createBoardBridge,leaderReceipt,leaderWork } from "../../bundled/camp-leader/board"
 import { createWorkStore } from "../../bundled/camp-leader/work"
 async function fixture() {
   const values = new Map<string, any>()
@@ -135,4 +135,49 @@ test("unverified native work remains visible when newer jobs fill the page", asy
     const page = await f.handlers.list({ ...f.input, limit: 1 })
     expect(page.items.filter((item: any) => item.id === f.work.id && item.state === "verifying")).toHaveLength(1)
   } finally { await f.cleanup() }
+})
+
+test("leader receipts are durable scoped read projections, not model prompts or child-content copies",async()=>{
+ const f=await fixture()
+ try{
+  const values=f.values,ctx:any={storage:{get:async(key:string)=>structuredClone(values.get(key))},session:{get:async()=>({agent:"camp-leader",metadata:{campLeader:true,campScope:f.work.scope}})}}
+  const work:any={...f.work,origin:{kind:"leader",key:JSON.stringify(["leader","message","tool"])},state:"done",lastEventId:"terminal-one",result:{verified:true,kind:"answer",messageId:"answer-one",summary:"Which private repository contains API_KEY=synthetic-secret?"},error:"private-secret",report:"private-child-text",sourceLinks:["file:///private/fixture-secret"]}
+  const key="dispatch/"+encodeURIComponent(work.scope)+"/record/"+work.id
+  const delivery={id:work.id,attemptId:work.attemptId,childSessionId:work.childSessionId,leaderSessionId:"leader",request:{scope:work.scope,origin:work.origin,memberId:work.memberId,ownerSessionId:work.ownerSessionId}}
+  values.set(key,delivery)
+  const first=await leaderWork(ctx,"leader",work),again=await leaderWork(ctx,"leader",work)
+  expect(first.leaderReceipt).toEqual(again.leaderReceipt)
+  expect(first.leaderReceipt).toMatchObject({kind:"response-ready",rootSessionID:"leader",workId:work.id,attemptId:work.attemptId,childSessionId:work.childSessionId,resultMessageId:"answer-one",completionVerified:false})
+  expect(JSON.stringify(first)).not.toContain("private")
+  expect(JSON.stringify(first)).not.toContain("API_KEY")
+  expect(await leaderReceipt(ctx,"replacement-leader",work)).toBeUndefined()
+  const liveGet=ctx.session.get;ctx.session.get=async()=>({agent:"camp-leader",time:{archived:1},metadata:{campLeader:true,campScope:work.scope}});expect(await leaderReceipt(ctx,"leader",work)).toBeUndefined();ctx.session.get=liveGet
+  values.set(key,{...delivery,leaderSessionId:"replacement-leader"})
+  expect(await leaderReceipt(ctx,"replacement-leader",work)).toBeUndefined()
+  values.set(key,{...delivery,leaderSessionId:undefined})
+  expect(await leaderReceipt(ctx,"leader",work)).toEqual(first.leaderReceipt)
+  work.state="needs-user";work.question={id:"form-one",kind:"form",text:"Private receipt contents"};work.questions=[work.question];work.lastEventId="asked-one";delete work.result
+  const blocker=await leaderWork(ctx,"leader",work)
+  expect(blocker.leaderReceipt).toMatchObject({kind:"blocker",questionId:"form-one",questionKind:"form"})
+  expect(JSON.stringify(blocker)).not.toContain("Private receipt")
+  work.state="failed";delete work.question;work.questions=[];work.error="Private provider key";work.lastEventId="failed-one"
+  expect((await leaderWork(ctx,"leader",work)).leaderReceipt?.kind).toBe("failure")
+ }finally{await f.cleanup()}
+})
+test("same-card resume produces a new correlated receipt without retargeting leader or launching work",async()=>{
+ const f=await fixture()
+ try{
+  const work:any={...f.work,origin:{kind:"leader",key:JSON.stringify(["leader","message","tool"])},state:"done",lastEventId:"terminal-one",result:{verified:true,kind:"answer",messageId:"old-answer"}}
+  const key="dispatch/"+encodeURIComponent(work.scope)+"/record/"+work.id
+  const record={id:work.id,attemptId:work.attemptId,childSessionId:work.childSessionId,leaderSessionId:"leader",request:{scope:work.scope,origin:work.origin,memberId:work.memberId,ownerSessionId:work.ownerSessionId}}
+  f.values.set(key,record);const ctx:any={storage:{get:async(key:string)=>structuredClone(f.values.get(key))},session:{get:async()=>({agent:"camp-leader",metadata:{campLeader:true,campScope:work.scope}})}}
+  const first=await leaderReceipt(ctx,"leader",work)
+  const resumed={...work,state:"running",lastEventId:"resumed",result:undefined}
+  expect(await leaderReceipt(ctx,"leader",resumed)).toBeUndefined()
+  const finished={...resumed,state:"done",lastSequence:work.lastSequence+3,lastEventId:"terminal-two",result:{verified:true,kind:"answer",messageId:"new-answer"}}
+  const second=await leaderReceipt(ctx,"leader",finished)
+  expect(second?.id).not.toBe(first?.id);expect(second?.resultMessageId).toBe("new-answer");expect(second?.rootSessionID).toBe("leader")
+  f.values.set(key,{...record,request:{...record.request,parentWorkId:work.id,role:"worker"}})
+  expect(await leaderReceipt(ctx,"leader",finished)).toBeUndefined()
+ }finally{await f.cleanup()}
 })
