@@ -131,9 +131,27 @@ function install(camp, options) {
             const payee=action.slice(6);const selected=await Dialog.SelectAsync({title:payee,options:visibleRows(review).filter((r)=>r.payee===payee).map((r)=>({value:r.id,label:(r.source?r.source.currency+" "+(Math.abs(r.source.amount)/100).toFixed(2):"Receipt")+" · "+(r.manual?.state|| (r.skipped?"Skipped":r.stale?"Changed":r.selected?"Selected":r.proposal.state))}))});if(selected)await rowMenu(selected);
         }
     }
-    const api={open,refresh,freeze:freezeActive,currentPreview};camp.pennyReview=api;
+    function linkedItems(sessionId){
+        const books=camp.pennyBooks.read(),member=camp.team.roster.read().members.find((m)=>m.preset==="penny");
+        if(!member || member.ready===false || typeof camp.pennyRoutines?.state!=="function")return [];
+        return books.businesses.flatMap((business)=>Object.values(camp.pennyRoutines.state(business.id)?.items||{}).filter((item)=>!item.cleared&&item.form?.confirmed&&item.form.childSessionId===sessionId&&item.form.fingerprint===item.fingerprint).map((item)=>({scope:books.scope,businessId:business.id,issueKey:item.key,fingerprint:item.fingerprint,workId:item.form.workId,attemptId:item.form.attemptId,childSessionId:item.form.childSessionId,questionId:item.form.id,memberId:member.id,ownerSessionId:member.sessionId,title:item.title})));
+    }
+    async function openLinked(input){
+        if(!input || disposed)return false;
+        const item=linkedItems(input.childSessionId).find((value)=>["scope","businessId","issueKey","fingerprint","workId","attemptId","childSessionId","questionId","memberId","ownerSessionId"].every((key)=>typeof input[key]==="string"&&input[key]===value[key]));
+        if(!item){Toast.Info("This linked item changed, reopen Penny’s current review");return false;}
+        await open({businessId:item.businessId,issueKey:item.issueKey,workId:item.workId});return true;
+    }
+    async function openChild(sessionId){
+        const items=linkedItems(sessionId);
+        if(!items.length){Toast.Info("There is no current review item linked to this session");return;}
+        let selected=items[0];
+        if(items.length>1){const choice=await Dialog.SelectAsync({title:"Choose the linked bookkeeping item",options:items.map((item,index)=>({value:String(index),label:item.title}))});selected=items.find((item,index)=>String(index)===choice);}
+        if(selected)await openLinked(selected);
+    }
+    const api={open,openLinked,refresh,freeze:freezeActive,currentPreview};camp.pennyReview=api;
     ctx.AddCommand({id:"penny-review",title:"Review Penny’s books",section:"general",run:()=>task.spawn(()=>open())});
-    ctx.AddSlot({id:"penny-review",at:"session.header",render(view,props){const member=camp.team.roster.read().members.find((m)=>m.preset==="penny");if(!member || member.directory!==props.directory)return null;const books=camp.pennyBooks.read();const related=books.businesses.find((b)=>{const state=camp.pennyRoutines?.state(b.id);return state?.output?.childSessionId===props.sessionId || Object.values(state?.items||{}).some((item)=>item.form?.childSessionId===props.sessionId);});if(member.sessionId!==props.sessionId&&!related)return null;kit.begin(view);return kit.button({text:"Review books",variant:"outline",onPress:view.Handler(()=>task.spawn(()=>open(related?{businessId:related.id}:{})))});}});
+    ctx.AddSlot({id:"penny-review",at:"session.header",render(view,props){const member=camp.team.roster.read().members.find((m)=>m.preset==="penny");if(!member || member.directory!==props.directory)return null;const books=camp.pennyBooks.read();const related=books.businesses.find((b)=>{const state=camp.pennyRoutines?.state(b.id);return state?.output?.childSessionId===props.sessionId || Object.values(state?.items||{}).some((item)=>item.form?.childSessionId===props.sessionId);});if(member.sessionId!==props.sessionId&&!related)return null;kit.begin(view);return kit.button({text:"Review books",variant:"outline",onPress:view.Handler(()=>task.spawn(()=>related?openChild(props.sessionId):open()))});}});
     ctx.Disposing.Connect(()=>{disposed=true;});return api;
 }
 module.exports={create,edit,exclusions,freeze,reviewKey,install};

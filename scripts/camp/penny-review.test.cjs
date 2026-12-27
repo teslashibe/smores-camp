@@ -79,3 +79,24 @@ test('unresolved review shows only requested current rows and rejects another co
  f.dialogs.length=0;await f.camp.pennyReview.open({businessId:'business-a',binding:{...snapshot().binding,company:'other-company'},issueKeys:[key]});assert.equal(f.dialogs.some((dialog)=>dialog.options?.some((option)=>option.value==='payee:Beta Shop')),false);
  f.dialogs.length=0;await f.camp.pennyReview.open({businessId:'business-a',binding:snapshot().binding,issueKeys:['stale-row']});assert.equal(f.dialogs.some((dialog)=>Array.isArray(dialog.options)&&dialog.options.length===0),false);
 });
+
+function pendingReceipt(f){const key='receipt:'+'a'.repeat(64),item={key,title:'Review fixture receipt',fingerprint:'current-fingerprint',form:{id:'form-one',workId:'work-one',attemptId:'attempt-one',childSessionId:'child-one',fingerprint:'current-fingerprint',confirmed:true}};f.camp.pennyRoutines={state:(id)=>id==='business-a'?({items:{[key]:item},output:{childSessionId:'child-one'}}):({items:{}})};return {scope:'synthetic-scope',businessId:'business-a',issueKey:key,fingerprint:item.fingerprint,workId:item.form.workId,attemptId:item.form.attemptId,childSessionId:item.form.childSessionId,questionId:item.form.id,memberId:'penny',ownerSessionId:'owner'};}
+test('child header opens its exact current receipt without a finance bridge',async()=>{
+ const f=fixture({noBridge:true});pendingReceipt(f);f.choices.push('0');f.confirm.push(true);
+ const slot=f.slots.find((value)=>value.id==='penny-review');const button=slot.render({Handler:(fn)=>fn},{sessionId:'child-one',directory:'/synthetic/penny'});assert.ok(button);await button.onPress();
+ assert.deepEqual(f.calls.filter((call)=>call.preview),[{preview:'a'.repeat(64),index:0}]);assert.equal(f.dialogs.some((dialog)=>dialog.title==='Review books manually'),false);
+});
+test('leader decision reply routes the exact saved Penny form to its receipt and ignores Later',async()=>{
+ for(const answer of ['0','1']){
+ const f=fixture({noBridge:true}),link=pendingReceipt(f);const services=f.camp.ctx.GetService;const listeners={};let replies=0;
+ const request={id:link.questionId,sessionID:link.childSessionId,state:{status:'pending'},metadata:{pennyBusiness:link.businessId,pennyIssue:link.issueKey,fingerprint:link.fingerprint},fields:[{key:'next',type:'string',options:[{value:'review',label:'Review this item'},{value:'later',label:'Later'}]}]};
+ const value={...link,workId:link.workId,version:'v1',kind:'form',recommendation:'',consequence:''};
+ const server={IsLocal:()=>true,IsLive:()=>true,CanWrite:()=>true,EncodeUri:encodeURIComponent,OnEvent:(name)=>({Connect:(fn)=>listeners[name]=fn}),RpcAsync:async()=>({ok:true,json:{output:value}}),RequestAsync:async(method)=>{if(method==='POST'){replies++;return{ok:true}};return{ok:true,json:{data:plain(request)}}}};
+ f.camp.ctx.CreateSignal=()=>({Fire(){}});f.camp.ctx.GetService=(name)=>name==='Server'?server:services(name);f.values.set('camp-leaders',{'synthetic-scope':'leader'});f.camp.team.roster.scope=()=>link.scope;f.camp.team.roster.isCurrent=(scope)=>scope===link.scope;f.camp.team.roster.read=()=>({scope:link.scope,available:true,members:[{id:'penny',name:'Penny',preset:'penny',ready:true,directory:'/synthetic/penny',sessionId:'owner'}]});
+ const decisions=load('camp_decision').install(f.camp);f.choices.push(answer,'0');f.confirm.push(true);await decisions.open({...link,rootSessionID:'leader'});
+ assert.equal(replies,1);assert.equal(f.calls.filter((call)=>call.preview).length,answer==='0'?1:0);if(answer==='0')assert.equal(f.calls.find((call)=>call.preview).preview,'a'.repeat(64));
+ }
+});
+test('linked review rejects superseded form fingerprint, work attempt and member identity',async()=>{
+ const f=fixture({noBridge:true}),link=pendingReceipt(f);for(const change of [{fingerprint:'old'},{attemptId:'old'},{memberId:'replacement'},{questionId:'old-form'}])assert.equal(await f.camp.pennyReview.openLinked({...link,...change}),false);assert.equal(f.calls.some((call)=>call.preview),false);
+});
