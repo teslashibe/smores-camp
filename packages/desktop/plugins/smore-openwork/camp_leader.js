@@ -182,7 +182,7 @@ async function leaderIdAsync(camp) {
     // A timed request keeps the 404 of a session that isn't there (a plain one answers every refusal as 0).
     const have = await answeredAsync(() => Server.RequestAsync("GET", path, null, LOCAL));
     if (have.ok) {
-        const data = have.json || {};
+        const data = have.json && (have.json.data || have.json) || {};
         if (data.parentID || data.fork || data.metadata?.campScope && data.metadata.campScope !== scope) return "";
         const switched = await Server.RequestAsync("POST", `${path}/agent`, { agent: "camp-leader" }, LOCAL);
         if (!switched.ok) return "";
@@ -229,13 +229,13 @@ async function bindRosterAsync(camp, id) {
     return ok;
 }
 
-async function publishRosterAsync(camp, value) {
+async function publishRosterAsync(camp, value, directory) {
     if (typeof env.Server.RpcAsync !== "function") return;
     const scope = camp.team.roster.scope();
     if (!value || value.scope !== scope || env.leaders.Get()[scope] !== value.rootSessionID) return;
     await env.Server.RpcAsync("camp-leader", "publish", {
         scope, rootSessionID: value.rootSessionID, requestID: value.requestID, roster: camp.team.roster.read(),
-    }, LOCAL);
+    }, Object.assign({}, LOCAL, directory ? { directory } : {}));
 }
 
 // A request's answer, asked again once a second while the server refuses the connection (status 0 at once), for
@@ -697,7 +697,7 @@ function install(camp) {
     };
     env.Server.OnEvent("rpc.camp-leader.refresh").Connect((event) => {
         if (event.serverId && event.serverId !== "local") return;
-        task.spawn(() => publishRosterAsync(camp, event.data));
+        task.spawn(() => publishRosterAsync(camp, event.data, event.directory));
     });
     ctx.AddSlot({ id: "leader-meet", at: "session.empty", render: (view, props) => meetBlock(view, camp, props) });
     Object.keys(TIPS).forEach((which) => {
@@ -715,6 +715,7 @@ function install(camp) {
         return;
     }
 
+    require("./camp_dispatch").install(camp);
     // The window has restored its tabs by now: the route it opened on.
     env.landing = routeKey(env.App.Route());
     // The leader made in another window is marked in this one too.

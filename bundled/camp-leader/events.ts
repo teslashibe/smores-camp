@@ -23,7 +23,18 @@ export interface WorkEvent {
   attemptId: string
   sequence: number
   eventId: string
-  type: "bound" | "started" | "question" | "answered" | "completed" | "failed" | "interrupted" | "retry"
+  error?: string
+  type:
+    | "rejected"
+    | "cancelled"
+    | "bound"
+    | "started"
+    | "question"
+    | "answered"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "retry"
   at: number
   childSessionId?: string
   question?: WorkQuestion
@@ -41,6 +52,7 @@ export function normalizeEvent(input: WorkEvent): WorkEvent {
     sequence: input.sequence,
     eventId: input.eventId,
     type: input.type,
+    error: input.error?.slice(0, 500),
     at: input.at,
     childSessionId: input.childSessionId,
     questionId: input.questionId,
@@ -83,6 +95,7 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     next.attempt += 1
     next.state = "queued"
     next.childSessionId = event.childSessionId || work.childSessionId
+    delete next.error
     delete next.question
     next.questions = []
     delete next.result
@@ -90,7 +103,16 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     delete next.startedEventId
   } else {
     if (event.attemptId !== work.attemptId || TERMINAL.has(work.state)) return next
-    if (event.type === "bound") {
+    if (event.type === "rejected") {
+      if (work.state !== "queued") return next
+      next.state = "failed"
+      next.error = event.error || "Cannot start this task. Retry from Camp."
+    } else if (event.type === "cancelled") {
+      next.state = "interrupted"
+      next.error = "Cancelled"
+      next.questions = []
+      delete next.question
+    } else if (event.type === "bound") {
       if (work.state !== "queued" || !event.childSessionId) return next
       next.childSessionId = event.childSessionId
     } else {

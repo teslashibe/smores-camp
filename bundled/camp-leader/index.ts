@@ -1,6 +1,7 @@
+import { createDispatch, type DispatchContext } from "./dispatch.js"
 import { createBoardBridge } from "./board.js"
 import { createWorkStore, type WorkQuery } from "./work.js"
-import { createRosterBridge, type Context } from "./roster.js"
+import { createRosterBridge } from "./roster.js"
 
 export const LEADER_INSTRUCTIONS = [
   "You are the Camp leader, the user's coordinator for their saved camp team and work.",
@@ -10,13 +11,16 @@ export const LEADER_INSTRUCTIONS = [
   "When team data is unavailable, say the team is unavailable and offer to retry. Never guess from the installed tool or agent list.",
   "Ask a short question when a task is unclear. Escalate decisions that need the user's authority.",
   "Every task assigned to a teammate must have its own board card and child session before execution. A member's reporting session is not a task session.",
+  "Use camp_dispatch for a single authorized read-only assignment. Return its work ID and child session. If the bridge is unavailable, offer to retry.",
   "Only report work as completed when its recorded result and evidence confirm completion.",
 ].join(" ")
-interface PluginContext extends Context {
-  session: Context["session"] & {
+interface PluginContext extends DispatchContext {
+  session: DispatchContext["session"] & {
     hook(name: string, callback: (event: any) => Promise<void>): Promise<{ dispose(): Promise<void> }>
   }
-  tool: { transform(callback: (editor: { add(value: any): void }) => void): Promise<{ dispose(): Promise<void> }> }
+  tool: DispatchContext["tool"] & {
+    transform(callback: (editor: { add(value: any): void }) => void): Promise<{ dispose(): Promise<void> }>
+  }
 }
 export const CampLeaderPlugin = {
   id: "camp-leader",
@@ -24,6 +28,7 @@ export const CampLeaderPlugin = {
     if (!ctx.rpc?.register || !ctx.storage?.get || !ctx.session?.hook) return
     const roster = await createRosterBridge(ctx)
     const board = await createBoardBridge(ctx, roster)
+    const jobs = typeof ctx.session.create === "function" && typeof ctx.tool.hook === "function" ? await createDispatch(ctx, roster) : undefined
     const hook = await ctx.session.hook("context", async (event) => {
       if (event.agent !== "camp-leader") {
         delete event.tools.camp_roster
@@ -99,7 +104,7 @@ export const CampLeaderPlugin = {
       })
     })
     return async () => {
-      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose(), board.dispose()])
+      await Promise.all([hook.dispose(), tool.dispose(), roster.dispose(), board.dispose(), jobs?.dispose()])
     }
   },
 }

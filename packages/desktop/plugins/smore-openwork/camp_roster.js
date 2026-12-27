@@ -100,7 +100,7 @@ function install(ctx, teamStore) {
                 Server.RequestAsync("GET", `/api/agent/${Server.EncodeUri(agent)}`, null, options),
                 Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`, null, options),
             ]);
-            const data = session && session.json;
+            const data = session && session.json && (session.json.data || session.json);
             const ready = Boolean(registered && registered.ok && session && session.ok && data && data.agent === agent && !data.time?.archived);
             return Object.assign({}, member, { ready });
         }));
