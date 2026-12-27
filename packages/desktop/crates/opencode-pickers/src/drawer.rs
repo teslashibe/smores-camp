@@ -87,6 +87,7 @@ fn models<S: PickerHost>(s: &S, p: &Pal) -> El {
                 // `settings-panel`: no bar, as Desktop hides it (`select-dialog.tsx:174-178`, `settings.css:593-607`).
                 .child(opencode_ui::scroller::scroller("picker-drawer-scroll").hidden(col().w_full().shrink().min_h(0.0), groups)),
         )
+        .children(super::presets::tune::current_effort_bar(s, p).map(|(control, _)| control))
         .child(actions)
 }
 

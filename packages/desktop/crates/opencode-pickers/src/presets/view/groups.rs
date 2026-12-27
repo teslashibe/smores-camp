@@ -276,6 +276,7 @@ pub(super) fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
     let active = active_row_in(&list, &pk.preset_menu.active);
     // The board ticks the model in use, whatever effort it runs at.
     let current = s.selection().model.key();
+    let tuning = super::super::tune::current_effort_bar(s, p);
     let connect = s.picker_model_actions().contains(&ModelAction::Connect);
 
     let [win_w, win_h] = rune::memo::layout_size("zoom").unwrap_or([1200.0, 800.0]);
@@ -302,7 +303,7 @@ pub(super) fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         (_, _, Some(c)) => (Some([lead(c, FROM_COMPOSER), c[1].round(), 0.0, c[3].round()]), UNDER_COMPOSER, win_h - (c[1] + c[3]) - UNDER_COMPOSER - EDGE),
         _ => (None, UNDER_COMPOSER, win_h * 0.5),
     };
-    let chrome = 2.0 * (board::PAD + 1.0) + board::ROW_H + board::GAP_LIST + if connect { FOOT } else { 0.0 };
+    let chrome = 2.0 * (board::PAD + 1.0) + board::ROW_H + board::GAP_LIST + if connect { FOOT } else { 0.0 } + tuning.as_ref().map_or(0.0, |(_, height)| *height);
     let max_h = LIST_MAX.min(room - chrome).max(96.0);
 
     let active_key = active.map(|r| format!("model-presets-row-{}", r.id)).unwrap_or_default();
@@ -335,6 +336,9 @@ pub(super) fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         .modal_tx(false, |s: &mut S, tx| s.close_picker_with(menu::CloseReason::Escape, tx))
         .child(board::search(p, "model-presets-field", field).preserve_focus_on_press(true))
         .child(list_body::<S>(s, p, &accounts, &list, active, &current, max_h));
+    if let Some((control, _)) = tuning {
+        surface = surface.child(control);
+    }
     if connect {
         surface = surface.child(board::separator(p)).child(add_platform::<S>(p));
     }
