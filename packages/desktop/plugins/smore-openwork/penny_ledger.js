@@ -35,7 +35,7 @@ function normalize(input, expected) {
     for (const r of list(input.receipts, 500)) {
         requireValue(r && /^[a-f0-9]{64}$/.test(r.id) && r.business === expected.business && r.fields, "Receipt is invalid or belongs to another business");
         const f = r.fields;
-        const valid = text(f.vendor, 120) && date(f.date) && Number.isSafeInteger(f.total_minor) && f.total_minor > 0 && /^[A-Z]{3}$/.test(f.currency) && !f.exception && Array.isArray(r.references) && r.references.length > 0;
+        const valid = text(f.vendor, 120) && normalizedMerchant(f.vendor) !== "" && normalizedMerchant(f.vendor) !== "unknown" && date(f.date) && Number.isSafeInteger(f.total_minor) && f.total_minor > 0 && /^[A-Z]{3}$/.test(f.currency) && !f.exception && Array.isArray(r.references) && r.references.length > 0;
         const row = { id: r.id, vendor: valid ? f.vendor : "", merchantKey: valid ? normalizedMerchant(f.vendor) : "", date: valid ? f.date : "", amount: valid ? f.total_minor : 0, currency: valid ? f.currency : "", exception: valid ? "" : text(f.exception, 120) ? f.exception : "receipt_needs_review", personal: r.personal === true, references: list(r.references, 16).map((ref) => { requireValue(ref && ["local", "gmail", "drive"].includes(ref.kind) && text(ref.id, 4096) && typeof ref.name === "string" && ref.name.length <= 120 && Number.isSafeInteger(ref.index) && ref.index >= 0 && ref.index < 8, "Invalid receipt provenance"); return { kind: ref.kind, id: ref.id, index: ref.index, name: ref.name }; }) };
         const prior = receipts.find((p) => p.id === row.id);
         if (!prior) { receipts.push(row); continue; }
