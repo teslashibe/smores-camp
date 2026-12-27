@@ -117,3 +117,13 @@ test('forced previews do not install or read any live routine state', () => {
     load('camp_routines').install(preview);
     assert.equal(preview.routines, undefined);
 });
+test('partial access and a deferred watch produce only one initial brief and keep schedule choices', async () => {
+    const f = fixture(); f.api.register({ ...f.spec, capabilities: ['inbox', 'calendar'], capabilitiesMode: 'any' });
+    f.api.register({ ...f.spec, id: 'watch', schedule: 'cron:0 8-18 * * *', initial: false });
+    await f.api.reconcile(); assert.equal(f.attempts.length, 1);
+    assert.equal(f.attempts[0].source.capabilities.join(','), 'inbox');
+    f.setTime(f.time() + 3600000); await f.api.reconcile(); assert.equal(f.attempts.length, 3);
+    await f.api.reschedule('scout', 'brief', 'wd-0730');
+    assert.equal((await f.api.status('scout', 'brief')).schedule, 'wd-0730');
+    const g = fixture(f.storage); assert.equal((await g.api.status('scout', 'brief')).schedule, 'wd-0730');
+});
