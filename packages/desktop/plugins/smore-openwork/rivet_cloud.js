@@ -62,6 +62,41 @@ function createReader(options) {
         if (result.status === 401 || result.status === 403 && path.startsWith("/api/state")) { restricted(); return { ok: false, restricted: true }; }
         return result;
     }
+    // The board carries counts. Only session status supplies confirmed full IDs.
+    // Read once per changed execution, serially, and retain no transcript or profile fields.
+    const inspected = new Map();
+    const pendingAgents = new Map();
+    let resolving = false;
+    async function readChildren(doc) {
+        for (const row of doc.jobs) {
+            if (closed || !membership()) return;
+            if (!row.agents || !row.agents.started || !/^run:[^/]+$/.test(row.id) || !known(row.id)) continue;
+            const key = stateModule.fingerprint(doc, row);
+            const seen = inspected.get(row.id);
+            if (row.children && seen && seen.key === key && options.now() - seen.at < 300000) continue;
+            const pending = pendingAgents.get(row.id);
+            const result = await request(pending && pending.key === key ? "/api/requests/" + pending.id : "/api/sessions/" + jobPath(row.id));
+            if (closed || result.stale || result.restricted || !membership()) return;
+            pendingAgents.delete(row.id);
+            if (!known(row.id)) continue;
+            const body = result.json;
+            if (result.status === 202 || body && body.kind === "session-status" && ["pending","queued","running"].includes(body.state)) {
+                if (body && /^[a-zA-Z0-9_-]+$/.test(body.id)) pendingAgents.set(row.id, { key, id: body.id });
+                continue;
+            }
+            if (result.status === 403 || result.status === 404) {
+                if (state.children(row.id, key, [])) persist();
+                continue;
+            }
+            const session = body && body.kind === "session-status" ? body.state === "done" && body.output : body;
+            const agents = result.ok && session && session.confirmed_agents;
+            if (!agents || typeof agents !== "object" || Array.isArray(agents)) continue;
+            const entries = Object.entries(agents)
+                .filter(([id,status]) => /^[a-zA-Z0-9_.:-]{1,200}$/.test(id) && typeof status === "string")
+                .map(([id,status]) => ({ id, status: status.slice(0,40) }));
+            if (state.children(row.id, key, entries)) { inspected.set(row.id, { key, at: options.now() }); persist(); }
+        }
+    }
     function event(value) {
         if (closed) return;
         if (value.status === 401 || value.status === 403) return restricted();
@@ -83,6 +118,17 @@ function createReader(options) {
             if (applied.reload) { restricted(); return; }
             if (!membership()) return restricted();
             persist();
+            // Do not hold up the event stream or user navigation while status requests settle.
+            if (!resolving) {
+                resolving = true;
+                const resolve = async () => {
+                    try { if (!closed && membership()) await readChildren(state.read().document); }
+                    finally { resolving = false; }
+                };
+                if (options.background) options.background(resolve);
+                else await resolve();
+            }
+            if (closed || !membership()) return;
             if (!stream && options.stream) {
                 const opened = await options.stream(state.read().lastEventId, event, () => { stream = null; if (!closed) { state.offline(); persist(); } });
                 if (closed) { if (opened) opened.close(); } else stream = opened;
@@ -147,7 +193,7 @@ function install(camp) {
         clear();
         if (!chosen || chosen.profile !== profile() || !validBase(chosen.base)) return;
         target = chosen; selection.Set(chosen.id);
-        reader = createReader({ target: chosen, cached, save: (value) => { if (target === chosen && chosen.profile === profile()) cache.Set(value); }, changed: () => { if (reader && reader.read().restricted) { detail = ""; selectedJob = ""; } notify(); }, now: () => Date.now(), reload: () => task.defer(() => reader && reader.refresh()), request: (path) => transport(chosen,path,false), stream: (since,onEvent,onClose) => transport(chosen,"/api/events?view=live",true,since,onEvent,onClose) });
+        reader = createReader({ target: chosen, cached, background: (fn) => task.spawn(() => fn().catch(() => null)), save: (value) => { if (target === chosen && chosen.profile === profile()) cache.Set(value); }, changed: () => { if (reader && reader.read().restricted) { detail = ""; selectedJob = ""; } notify(); }, now: () => Date.now(), reload: () => task.defer(() => reader && reader.refresh()), request: (path) => transport(chosen,path,false), stream: (since,onEvent,onClose) => transport(chosen,"/api/events?view=live",true,since,onEvent,onClose) });
         await reader.refresh(); notify();
     }
     async function connect() {
@@ -186,7 +232,9 @@ function install(camp) {
         const active = reader;
         const result = await active.output(item.remoteId);
         if (reader !== active) return;
+        if (!active.records("rivet").some((row) => row.id === id)) { detail = "This job is no longer available"; notify(); return; }
         detail = result.ok && result.json && Array.isArray(result.json.entries) ? result.json.entries.map((entry) => entry.text).join("\n\n") || "No output has been recorded" : "Output is restricted or unavailable for this account";
+        if (item.remoteAgentId) detail = "Subagent " + item.remoteAgentId + " · " + item.state + "\n\nParent job output\n" + detail;
         notify();
     }
     camp.work = { changed, read() {
