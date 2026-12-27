@@ -48,6 +48,7 @@ const MODULES = {
     camp_leader: require("./camp_leader"),
     camp_home: require("./camp_home"),
     camp_google: require("./camp_google"),
+    camp_routines: require("./camp_routines"),
     penny_setup: require("./penny_setup"),
     camp_tour: require("./camp_tour"),
     camp_files: require("./camp_files"),
