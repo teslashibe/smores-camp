@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const root=path.join(__dirname,'../../packages/desktop/plugins/smore-openwork');const copy=(v)=>JSON.parse(JSON.stringify(v));
 function load(name,cache={}){if(cache[name])return cache[name];const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(root,name+'.js'),'utf8'),{module,require:(id)=>load(id.slice(2),cache),Date,Promise,task:{spawn:(fn)=>fn()}});cache[name]=module.exports;return module.exports;}
 function preview(id='preview-a'){
- const binding={scope:'synthetic',business:'business-a',company:'realm-a',period:'2026-12',member:'penny'};
+ const binding={scope:'synthetic',business:'business-a',company:'realm-a',period:'2026-12',member:'penny',directory:'/synthetic/penny',ownerSessionId:'penny-owner'};
  const lines=[0,1].map((i)=>({rowId:'row-'+i,source:{connection:'bank',account:'card',id:'charge-'+i,version:'v1'},amount_minor:-1000,currency:'USD',date:'2026-12-27',payee:'Synthetic Shop '+i,category:'office',receipts:[{id:String(i).repeat(64),references:[{kind:'local',id:'synthetic-file-'+i,index:0}]}]}));
  return{id,binding,revision:1,sourceRevision:'sync1',readPermission:{id:'native-read',version:'v1',expiresAt:Date.now()+60000},lines,totals:{USD:2000},exclusions:[],fingerprint:'exact-synthetic-fingerprint',authorizedToPost:false,requiresForegroundApproval:true};
 }
@@ -15,7 +15,7 @@ function fixture(options={}){
  const camp={ctx,pennyEvidence:{current:()=>binding,manual:async()=>{manual++;}},pennyReview:{currentPreview:async(id)=>valid&&(id===p.id||options.multi)?{...copy(p),id}:null},pennyRoutines:{openList:async(id)=>calls.push({review:id})}};
  const bridge={async authorize(input){calls.push({authorize:copy(input)});return allowed?{...input,kind:'native-finance-confirm',id:'confirm-grant',version:'v1',expiresAt:Date.now()+60000}:null;},async createReview(input){calls.push({create:copy(input)});server={id:'server-review-'+(reviews.size+1),clientReference:input.clientReference,operation:input.operation,binding:copy(input.preview.binding),snapshotFingerprint:input.preview.fingerprint,lines:copy(input.preview.lines),rows:input.preview.lines.map((line)=>({rowId:line.rowId,state:'awaiting_approval'}))};reviews.set(input.clientReference,server);if(creationLost)throw Error('synthetic lost response');},async getReview(input){calls.push({get:copy(input)});if(disconnect)throw Error('synthetic disconnected');return reviews.has(input.clientReference)?copy(reviews.get(input.clientReference)):{state:'not_found'};},async openForeground(input){calls.push({foreground:copy(input)});server=reviews.get(input.clientReference);server.rows=server.lines.map((line,index)=>{if(index===0){calls.push({mcp:{name:"quickbooks/create-expense",arguments:{company:p.binding.company,account:line.category,amount_minor:line.amount_minor,currency:line.currency,date:line.date,payee:line.payee,source:line.source}}});calls.push({mcp:{name:"quickbooks/get-expense",arguments:{company:p.binding.company,id:"qbo-"+line.rowId}}});}return index===0?{rowId:line.rowId,state:'verified',approved:true,proof:proof(line,p)}:{rowId:line.rowId,state:'not_selected'};});}};
  load('penny_results').install(camp);load('penny_confirm').install(camp,options.noBridge?{}:{bridge});
- return{camp,calls,confirm,choices,dialogs,opened,values,setValid:(v)=>valid=v,setAllowed:(v)=>allowed=v,switchCompany:()=>{binding={...binding,business:'business-b'};},disconnect:(v)=>disconnect=v,loseCreate:()=>creationLost=true,manual:()=>manual,server:()=>server,setServer:(s)=>{server=s;reviews.set(s.clientReference,s);},setPreview:(next)=>p=copy(next),preview:()=>p,replacePreview:(id)=>{p={...p,id};},bridge};
+ return{camp,calls,confirm,choices,dialogs,opened,values,setOwner:(patch)=>{binding={...binding,...patch};},setValid:(v)=>valid=v,setAllowed:(v)=>allowed=v,switchCompany:()=>{binding={...binding,business:'business-b'};},disconnect:(v)=>disconnect=v,loseCreate:()=>creationLost=true,manual:()=>manual,server:()=>server,setServer:(s)=>{server=s;reviews.set(s.clientReference,s);},setPreview:(next)=>p=copy(next),preview:()=>p,replacePreview:(id)=>{p={...p,id};},bridge};
 }
 test('only authenticated foreground selection posts one of two fixture entries, chat approval does nothing',async()=>{
  const f=fixture();assert.equal(await f.camp.pennyConfirm.open({approve:true,all:true}),null);assert.deepEqual(Object.keys(f.camp.pennyConfirm).sort(),['open','reopen']);assert.equal(f.calls.length,0);
@@ -100,4 +100,14 @@ test('changed draft stays held with an actionable manual path while old approval
 test('an uncertain refresh cannot release a previously unselected overlapping source',async()=>{
  const f=fixture();f.confirm.push(true,true);await f.camp.pennyConfirm.open('preview-a');const next=f.preview();next.id='preview-b';next.lines=[next.lines[1]];next.totals={USD:1000};next.fingerprint='new-b';f.setPreview(next);f.disconnect(true);
  await f.camp.pennyConfirm.open('preview-b');assert.equal(f.calls.filter((c)=>c.create).length,1);assert.equal(f.calls.filter((c)=>c.foreground).length,1);
+});
+test('a replaced Penny session or directory cannot reopen or read the prior owner confirmation',async()=>{
+ for(const patch of [{ownerSessionId:'replacement-owner'},{directory:'/synthetic/replacement'}]){
+  const f=fixture();f.confirm.push(true,true);await f.camp.pennyConfirm.open('preview-a');assert.ok(f.calls.some((c)=>c.get));const count=f.calls.length;f.setOwner(patch);f.choices.push('preview-a');
+  assert.equal(await f.camp.pennyConfirm.open('preview-a'),null);await f.camp.pennyConfirm.reopen();assert.equal(f.calls.slice(count).some((c)=>c.get||c.create||c.foreground),false);assert.equal(f.dialogs.filter((d)=>d.title==='Reopen bookkeeping confirmation').length,0);
+ }
+});
+test('a confirmation response arriving after Penny owner replacement cannot publish its result',async()=>{
+ const f=fixture();const original=f.bridge.getReview;f.bridge.getReview=async(input)=>{const answer=await original(input);f.setOwner({ownerSessionId:'replacement-owner'});return answer;};f.confirm.push(true,true);
+ assert.equal(await f.camp.pennyConfirm.open('preview-a'),null);assert.equal(f.dialogs.some((d)=>d.title==='Bookkeeping outcomes'),false);assert.equal(f.calls.some((c)=>c.foreground),false);
 });

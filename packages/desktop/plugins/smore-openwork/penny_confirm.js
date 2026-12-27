@@ -7,11 +7,11 @@ function install(camp,options){
     const saved=Store.Value("penny-confirmations",{}),pending=new Set();let disposed=false;
     const bridge=()=>opts.bridge||camp.financeConfirm;
     const now=opts.now||(()=>Date.now());
-    function current(binding){const actual=camp.pennyEvidence.current();return !disposed&&actual&&["scope","business","period","member"].every((key)=>actual[key]===binding[key]);}
+    function current(binding){const actual=camp.pennyEvidence.current();return !disposed&&actual&&["scope","business","period","member","directory","ownerSessionId"].every((key)=>actual[key]===binding[key]);}
     async function authority(binding){
         const adapter=bridge();if(!current(binding)||!adapter||!["authorize","createReview","getReview","openForeground"].every((key)=>typeof adapter[key]==="function"))return null;
         const grant=await Promise.resolve().then(()=>adapter.authorize(copy(binding))).catch(()=>null);
-        if(!current(binding)||!grant||grant.kind!=="native-finance-confirm"||typeof grant.id!=="string"||!grant.id||typeof grant.version!=="string"||!grant.version||!Number.isFinite(grant.expiresAt)||grant.expiresAt<=now()||!["scope","business","company","period","member"].every((key)=>grant[key]===binding[key]))return null;
+        if(!current(binding)||!grant||grant.kind!=="native-finance-confirm"||typeof grant.id!=="string"||!grant.id||typeof grant.version!=="string"||!grant.version||!Number.isFinite(grant.expiresAt)||grant.expiresAt<=now()||!["scope","business","company","period","member","directory","ownerSessionId"].every((key)=>grant[key]===binding[key]))return null;
         return grant;
     }
     function store(id,value){saved.Set({...saved.Get(),[id]:copy(value)});return value;}
@@ -93,7 +93,7 @@ function install(camp,options){
     // There is deliberately no approve, commit or write method on the desktop interface.
     async function reopen(){
         const binding=camp.pennyEvidence.current();if(!binding)return;
-        let items=Object.values(saved.Get()).filter((item)=>["scope","business","period","member"].every((key)=>item.preview.binding[key]===binding[key]));
+        let items=Object.values(saved.Get()).filter((item)=>["scope","business","period","member","directory","ownerSessionId"].every((key)=>item.preview.binding[key]===binding[key]));
         const visible=[];for(const item of items)if(await authority(item.preview.binding))visible.push(item);items=visible;
         if(!items.length){Toast.Info("No saved confirmations for this business and period, review books first");return manual();}
         const id=await Dialog.SelectAsync({title:"Reopen bookkeeping confirmation",body:"Reopening checks the same server review and never retries posting",options:items.map((item)=>({value:item.preview.id,label:item.preview.binding.company+" · "+item.preview.binding.period+" · "+(item.result?Object.entries(item.result.counts).map(([state,count])=>state+": "+count).join(", "):"Unconfirmed")}))});
