@@ -391,3 +391,43 @@ test("cancelling a selected check kills its child and keeps partial work for res
     f.cleanup()
   }
 })
+
+test("duplicate starts retain the worker and changes outside the native grant stop before review", async () => {
+  const f = await fixture()
+  try {
+    const input = { approvalId: await f.approve(), parentWorkId: "parent", origin: f.origin }
+    const task = await f.service.start(input, f.context)
+    expect((await f.service.start(input, f.context)).implementation).toEqual(task.implementation)
+    expect(f.requests.length).toBe(1)
+    writeFileSync(join(task.worktree!, "notes.txt"), "outside the selected file\n")
+    await f.complete(task.implementation!)
+    const result = (await f.service.advance(task.id, f.context))!
+    expect(result.status).toBe("needs-decision")
+    expect(result.reason).toContain("exceed")
+    expect(f.requests.length).toBe(1)
+    f.unchanged()
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("an unbound review message cannot complete a checked engineering task", async () => {
+  const f = await fixture()
+  try {
+    const task = await f.service.start(
+      { approvalId: await f.approve(), parentWorkId: "parent", origin: f.origin },
+      f.context,
+    )
+    writeFileSync(join(task.worktree!, "hello.txt"), "after\n")
+    await f.complete(task.implementation!)
+    const reviewed = (await f.service.advance(task.id, f.context))!
+    await f.complete(reviewed.review!)
+    f.jobs.readResult = async () => ({ messageId: "unrelated-message", text: '{"decision":"approve","findings":[]}' })
+    const result = (await f.service.advance(task.id, f.context))!
+    expect(result.status).toBe("needs-decision")
+    expect(result.reason).toContain("source message")
+    f.unchanged()
+  } finally {
+    f.cleanup()
+  }
+})

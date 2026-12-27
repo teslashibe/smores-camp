@@ -1,6 +1,7 @@
 import { createDecisions } from "./decisions.js"
 import { createDispatch, type DispatchContext } from "./dispatch.js"
 import { createBoardBridge } from "./board.js"
+import { installEngineeringRpc } from "./engineering_rpc.js"
 import { createWorkStore, type WorkQuery } from "./work.js"
 import { createRosterBridge } from "./roster.js"
 
@@ -32,6 +33,7 @@ export const CampLeaderPlugin = {
     const board = await createBoardBridge(ctx, roster)
     const jobs = typeof ctx.session.create === "function" && typeof ctx.tool.hook === "function" ? await createDispatch(ctx, roster) : undefined
     const decisions = jobs && (await createDecisions(ctx, roster, jobs))
+    const disposeEngineering = await installEngineeringRpc(ctx, roster, undefined)
     const hook = await ctx.session.hook("context", async (event) => {
       if (event.agent !== "camp-leader") {
         delete event.tools.camp_roster
@@ -118,6 +120,7 @@ export const CampLeaderPlugin = {
         board.dispose(),
         jobs?.dispose(),
         decisions?.dispose(),
+        disposeEngineering(),
       ])
     }
   },

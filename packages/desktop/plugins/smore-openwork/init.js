@@ -46,6 +46,7 @@ const MODULES = {
     view_member: require("./view_member"),
     view_settings_models: require("./view_settings_models"),
     camp_leader: require("./camp_leader"),
+    camp_rivet_local: require("./camp_rivet_local"),
     camp_home: require("./camp_home"),
     rivet_cloud: require("./rivet_cloud"),
     camp_google: require("./camp_google"),
