@@ -2,7 +2,7 @@ const questionPattern = /^q-[a-f0-9]{16}$/;
 const rootPattern = /^run:[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 function utf8Length(text) { let size=0;for(const character of text){const code=character.codePointAt(0);size+=code>65535?4:code>2047?3:code>127?2:1;}return size; }
 function same(a,b) {
-    return Boolean(a && b && a.scope === b.scope && ["id","session","state","status","question_id","needs_what","needs_who","eng_owner"].every((key) => a.job[key] === b.job[key]));
+    return Boolean(a && b && a.scope === b.scope && ["id","session","team","archived_at","state","status","question_id","needs_what","needs_who","eng_owner"].every((key) => a.job[key] === b.job[key]));
 }
 function terminal(job) { return Boolean(job.archived_at || [job.state,job.status].some((value) => ["done","completed","success","failed","cancelled","canceled","interrupted","stopped","archived"].includes(value))); }
 function originalBoard(job,text) {
@@ -66,7 +66,7 @@ function createDecisions(options) {
             options.save(slot,record);
             const body={text,key:record.key,rule:"Camp native reviewed reply"};if(questionId)body.answers=questionId;
             let result;
-            try { result=await options.send(before.job.id,body); } catch (_) { result={ok:false,status:0}; }
+            try { result=await options.send(before.job.id,body,current); } catch (_) { result={ok:false,status:0}; }
             let next=Object.assign({},record,{state:"uncertain",reason:"Delivery is unconfirmed, inspect the existing job"});
             const answer=result.json;
             if (result.ok && answer && answer.job === record.job && typeof answer.id === "string" && answer.id && typeof answer.queued_at === "string" && Number.isFinite(Date.parse(answer.queued_at))) next=Object.assign({},record,{state:"acknowledged",promptId:answer.id,queuedAt:answer.queued_at,wake:answer.wake || "",reason:"Reply queued for the existing job, execution is not confirmed"});
@@ -116,19 +116,19 @@ function install(camp,connection,options) {
     const grants=Store.Value("rivet-cloud-reply-grants",{}), ledger=Store.Value("rivet-cloud-replies",{}), proofs=new Set();
     const scope=(target)=>JSON.stringify([target.profile,target.id,target.principal,target.team || "",target.base]);
     const currentScope=()=>{const current=connection.current();return current.target ? scope(current.target) : "";};
-    const reason=()=>allowed() ? "Each Cloud reply requires a separate review" : checks.verifySteering ? "This Cloud connection is read-only until verified replies are enabled" : "This Cloud connection is read-only because verified reply permissions are unavailable here, use the original board";
-    async function verify(value) {
+    const reason=()=>allowed() ? "Each Cloud reply requires a separate review" : checks.verifySteering ? "This Cloud connection is read-only until replies are verified and enabled, use the original board" : "This Cloud connection is read-only because verified reply permissions are unavailable here, use the original board";
+    async function verify(value,refreshed=false) {
         const current=connection.current();
         if (!value || value !== currentScope() || !current.target || !checks.verifySteering) { proofs.delete(value);return false; }
         let allowed=false;
-        try { allowed=await checks.verifySteering({scope:value,target:current.target}); } catch (_) { proofs.delete(value);return false; }
+        try { allowed=await checks.verifySteering({scope:value,target:current.target,refreshed}); } catch (_) { proofs.delete(value);return false; }
         if (allowed !== true || currentScope() !== value) { proofs.delete(value);return false; }
         proofs.add(value);return true;
     }
     function allowed() {
         if (grants.Get()[currentScope()] !== true || !proofs.has(currentScope())) return false;
         const current=connection.current(), state=current.reader && current.reader.read();
-        return Boolean(state && state.online && !state.restricted);
+        return Boolean(state && state.online && !state.restricted && (!checks.canSteer || checks.canSteer()));
     }
     function revoke(value) { proofs.delete(value);const next=Object.assign({},grants.Get());delete next[value];grants.Set(next); }
     async function snapshot(job) {
@@ -138,14 +138,18 @@ function install(camp,connection,options) {
         if (currentScope() !== expected) return null;
         const state=current.reader.read(), row=state.document && state.document.jobs.find((row)=>row.id === job && (!current.target.team || row.team === current.target.team));
         if (!row || state.restricted || !state.online) return null;
-        if (grants.Get()[expected] === true && !await verify(expected)) return null;
+        if (grants.Get()[expected] === true && !await verify(expected,true)) return null;
         return {scope:expected,job:row,online:state.online};
     }
-    async function request(job,body) {
+    async function request(job,body,reviewed) {
         const current=connection.current(), expected=currentScope();
         if (!current.target || !current.reader || !rootPattern.test(job) || body && (!allowed() || !await verify(expected))) return {ok:false,status:401};
         const token=await Secrets.GetAsync(current.target.secret);
         if (!token || currentScope() !== expected || body && !allowed()) return {ok:false,status:401};
+        if (body) {
+            const row=current.reader.read().document?.jobs.find((entry)=>entry.id===job);
+            if (!row || connection.current().reader!==current.reader || !same(reviewed,{scope:expected,job:row})) return {ok:false,status:409};
+        }
         const input={base:current.target.base,token,method:body ? "POST" : "GET",path:body ? "/api/steer/"+encodeURIComponent(job) : "/api/decisions?job="+encodeURIComponent(job)};
         if(body)input.body=body;
         const result=await Process.RunAsync({program:"openwork-python",args:["-I","-c",WRITER],stdin:JSON.stringify(input),timeout:35});
@@ -158,7 +162,7 @@ function install(camp,connection,options) {
             if(currentScope() !== value.scope)return false;
             const target=connection.current().target;
             return Dialog.ConfirmAsync({title:value.kind === "owner" ? "Send direction to the existing engineering manager" : "Send this answer to Camp Cloud",body:[target.label,target.base,target.team,value.job,value.session || "No execution ID",value.questionId,value.question,value.text,"This queues your words and may resume the existing job using its saved account and budget, which can incur cost","No new job, access grant, merge or release is approved here","Once queued, use the original board to inspect or withdraw it"].filter(Boolean).join("\n"),confirmLabel:"Send reviewed reply"});
-        },send:(job,body)=>request(job,body),inspect:(job)=>request(job),refresh:async()=>{const current=connection.current();if(current.reader)await current.reader.refresh();},key:(slot)=>"camp-reply-"+slot,now:()=>Date.now(),
+        },send:(job,body,reviewed)=>request(job,body,reviewed),inspect:(job)=>request(job),refresh:async()=>{const current=connection.current();if(current.reader)await current.reader.refresh();},key:(slot)=>"camp-reply-"+slot,now:()=>Date.now(),
     });
     async function enable() {
         const value=currentScope(),current=connection.current();

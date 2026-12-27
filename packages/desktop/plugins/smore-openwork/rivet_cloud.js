@@ -60,10 +60,13 @@ function createReader(options) {
     const state = stateModule.create(scope, options.cached);
     let closed = false, stream = null, generation = 0, streamVersion = 0, refreshing = null;
     const pendingFiles = new Map(), inspected = new Map(), pendingAgents = new Map();
+    // Only the authenticated state GET reports this caller's permissions.
+    // Neither saved views nor events shared between callers can grant access.
+    let steering = false;
     let resolving = false;
     function persist() { options.save(state.read()); options.changed(); }
     function stopStream() { const old = stream; stream = null; streamVersion++; if (old) old.close(); }
-    function restricted() { generation++; stopStream(); pendingFiles.clear(); pendingAgents.clear(); inspected.clear(); state.clear(true); persist(); }
+    function restricted() { steering=false; generation++; stopStream(); pendingFiles.clear(); pendingAgents.clear(); inspected.clear(); state.clear(true); persist(); }
     function membership() { const doc = state.read().document; return doc && (!target.team || doc.teams.some((team) => team.id === target.team)); }
     function row(id) { return membership() && state.read().document.jobs.find((item) => item.id === id && (!target.team || item.team === target.team)); }
     function execution(id) {
@@ -115,11 +118,14 @@ function createReader(options) {
     }
     async function refreshOnce() {
         const result = await request("/api/state?view=live");
+        steering = false;
         if (result.stale || result.restricted || closed) return;
         if (!result.ok || !result.json) { stopStream(); state.offline(); persist(); return; }
         const doc = result.json;
         const applied = state.apply("state",doc,`${doc.epoch}.${doc.sequence}.${doc.state_id}`,options.now());
         if (applied.reload || !membership()) { restricted(); return; }
+        steering = result.status === 200 && doc.permissions?.sessions_steer === true &&
+            state.read().lastEventId === `${doc.epoch}.${doc.sequence}.${doc.state_id}`;
         persist();
         if (!resolving) {
             resolving = true;
@@ -147,6 +153,7 @@ function createReader(options) {
     }
     return {
         read:state.read, refresh, event, execution,
+        canSteer() { return steering && !closed && state.read().online && !state.read().restricted && membership(); },
         matchesExecution(id,full) { const found=execution(id); return Boolean(found && (found.fullSessionId ? found.fullSessionId === full : matchesSession(found.session,full))); },
         records(memberId) { return stateModule.records(state.read(),target,memberId); },
         async output(id) {
@@ -226,7 +233,7 @@ function install(camp) {
         if (!Secrets.Available()) { Toast.Info("Secure local credential storage is unavailable"); return; }
         const url = base(await Dialog.PromptAsync({ title: "Camp Cloud API URL", body: "Use the HTTPS API address for your existing Camp" }));
         if (!validBase(url)) return;
-        const token = await Dialog.PromptAsync({ title: "Read-only Camp API key", body: "Use a personal key with board:read, sessions:read and optionally files:read, no new access is created", secret: true });
+        const token = await Dialog.PromptAsync({ title: "Personal Camp API key", body: "Use board:read and sessions:read to view jobs, files:read to open files and sessions:steer for optional reviewed replies", secret: true });
         const match = /^camp_([a-zA-Z0-9_-]{12})_[a-zA-Z0-9_-]{43}$/.exec(token || "");
         if (!match) { Toast.Info("Enter a valid personal Camp API key"); return; }
         const chosen = { id: "cloud-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2), profile: profile(), base: url, principal: match[1], team: "", label: "Camp Cloud", secret: "" };
@@ -312,8 +319,17 @@ function install(camp) {
         ]);
     } });
     function tick() { if (disposed) return; if (target && target.profile !== profile()) clear(); if (reader) task.spawn(() => reader.refresh()); timer = task.delay(15,tick); }
-    const decisions = require("./rivet_cloud_decisions").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null})});
-    const run = require("./rivet_run").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null}),openRemote:open,chooseTarget:pick,selected:()=>selectedJob});
+    const connection = {current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null})};
+    const decisions = require("./rivet_cloud_decisions").install(camp,connection,{
+        canSteer: () => reader && reader.canSteer(),
+        async verifySteering({target:expected, refreshed}) {
+            const active = reader;
+            if (!active || target !== expected || disposed) return false;
+            if (!refreshed) await active.refresh();
+            return active === reader && target === expected && expected.profile === profile() && !disposed && active.canSteer();
+        },
+    });
+    const run = require("./rivet_run").install(camp,{...connection,openRemote:open,chooseTarget:pick,selected:()=>selectedJob});
     const restore = targets.Get().find((entry) => entry.id === selection.Get() && entry.profile === profile());
     if (restore) task.defer(() => activate(restore));
     camp.team.changed.Connect(() => { if (target && target.profile !== profile()) clear(); });
