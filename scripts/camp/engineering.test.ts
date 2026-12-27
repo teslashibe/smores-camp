@@ -264,6 +264,7 @@ async function fixture(slow = false) {
   return {
     root,
     storage,
+    nativeValues: values,
     scope,
     repo,
     local,
@@ -509,6 +510,75 @@ test("native verification rejects an existing nested symlink outside the approve
     const result = await f.local.verify(approvalId, started.id)
     expect(result.ok).toBe(false)
     expect(result.reason).toContain("symlink")
+    f.unchanged()
+  } finally {
+    f.cleanup()
+  }
+})
+
+for (const ids of [["duplicate", "duplicate"], [""], []]) {
+  test(`invalid check IDs ${JSON.stringify(ids)} are rejected before native approval or worker admission`, async () => {
+    const f = await fixture()
+    try {
+      const checks = ids.map((id) => ({ ...f.spec.checks[0], id }))
+      let prompts = 0
+      expect(
+        (
+          await f.local.approve({ ...f.spec, checks }, async () => {
+            prompts++
+            return true
+          })
+        ).ok,
+      ).toBe(false)
+      expect(prompts).toBe(0)
+      expect(f.calls()).toBe(0)
+      f.local.approval = () => ({ ...f.spec, checks })
+      const result = await f.service.start(
+        { approvalId: "invalid-grant", parentWorkId: "parent", origin: f.origin },
+        f.context,
+      )
+      expect(result.status).toBe("needs-decision")
+      expect(f.requests.length).toBe(0)
+      expect(f.calls()).toBe(0)
+      f.unchanged()
+    } finally {
+      f.cleanup()
+    }
+  })
+  test(`invalid check IDs ${JSON.stringify(ids)} cannot execute or advance an already admitted task`, async () => {
+    const f = await fixture()
+    try {
+      const started = await f.service.start(
+        { approvalId: await f.approve(), parentWorkId: "parent", origin: f.origin },
+        f.context,
+      )
+      writeFileSync(join(started.worktree!, "hello.txt"), "after\n")
+      await f.complete(started.implementation!)
+      const before = f.calls()
+      f.local.approval = () => ({ ...f.spec, checks: ids.map((id) => ({ ...f.spec.checks[0], id })) })
+      const result = (await f.service.advance(started.id, f.context))!
+      expect(result.status).toBe("needs-decision")
+      expect(f.requests.length).toBe(1)
+      expect(f.calls()).toBe(before)
+      f.unchanged()
+    } finally {
+      f.cleanup()
+    }
+  })
+}
+
+test("a stored native grant with duplicate check IDs cannot rerun the first command and hide the second", async () => {
+  const f = await fixture()
+  try {
+    const approvalId = await f.approve()
+    const started = await f.service.start({ approvalId, parentWorkId: "parent", origin: f.origin }, f.context)
+    const saved = f.nativeValues.get("rivet-local-approvals")
+    saved[approvalId].spec.checks.push({ ...saved[approvalId].spec.checks[0], args: ["must-not-be-skipped.cjs"] })
+    f.nativeValues.set("rivet-local-approvals", saved)
+    const before = f.calls()
+    expect(f.local.approval(approvalId, started.id)).toBe(null)
+    expect((await f.local.check(approvalId, started.id, "fixture")).ok).toBe(false)
+    expect(f.calls()).toBe(before)
     f.unchanged()
   } finally {
     f.cleanup()

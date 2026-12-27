@@ -7,6 +7,14 @@ export interface LocalCheck {
   args: string[]
   timeout: number
 }
+function validCheckIds(checks: LocalCheck[]) {
+  return (
+    Array.isArray(checks) &&
+    checks.length > 0 &&
+    checks.every((check) => check && typeof check.id === "string" && /^[a-z0-9-]+$/.test(check.id)) &&
+    new Set(checks.map((check) => check.id)).size === checks.length
+  )
+}
 export interface EngineeringSpec {
   taskId: string
   repo: string
@@ -121,7 +129,9 @@ export function createEngineeringService(deps: EngineeringDependencies) {
   }
   async function approved(task: EngineeringTask) {
     const spec = await deps.local.approval(task.approvalId, task.id)
-    return spec && spec.taskId === task.id && spec.budget?.allowPaid === false ? spec : null
+    return spec && spec.taskId === task.id && spec.budget?.allowPaid === false && validCheckIds(spec.checks)
+      ? spec
+      : null
   }
   async function parentAllowed(parentWorkId: string, sessionId: string) {
     const parent = await work.get(parentWorkId)
@@ -312,7 +322,7 @@ export function createEngineeringService(deps: EngineeringDependencies) {
         )
           return task
         const spec = await approved(task)
-        if (!spec) return decision(task, "Local task access was revoked or the Camp scope changed")
+        if (!spec) return decision(task, "Review this task’s access, scope and unique check IDs before continuing")
         const ref = task.status === "reviewing" ? task.review : task.implementation
         if (!ref) return decision(task, "Find the existing worker on the board before continuing")
         const current = await boundResult(ref, task.parentWorkId)

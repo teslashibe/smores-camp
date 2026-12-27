@@ -118,7 +118,8 @@ except (OSError, ValueError, subprocess.SubprocessError) as error:
 function valid(spec) {
     if (!spec || typeof spec.outcome !== "string" || !spec.outcome.trim() || !/^engineering-[a-f0-9]{24}$/.test(spec.taskId) || !String(spec.repo || "").startsWith("/") || !spec.base || String(spec.base).startsWith("-")) return false;
     if (!Array.isArray(spec.files) || !spec.files.length || spec.files.some((path) => typeof path !== "string" || !path || path.startsWith("/") || path.includes("\\") || path.split("/").some((part) => part === ".." || part.toLowerCase() === ".git") || /[\0\r\n*?]/.test(path))) return false;
-    if (!Array.isArray(spec.checks) || !spec.checks.length || spec.checks.some((check) => !/^[a-z0-9-]+$/.test(check.id) || typeof check.program !== "string" || !check.program || !Array.isArray(check.args) || check.args.some((arg) => typeof arg !== "string") || !Number.isSafeInteger(check.timeout) || check.timeout < 1 || check.timeout > 90)) return false;
+    if (!Array.isArray(spec.checks) || !spec.checks.length || spec.checks.some((check) => !check || typeof check.id !== "string" || !/^[a-z0-9-]+$/.test(check.id) || typeof check.program !== "string" || !check.program || !Array.isArray(check.args) || check.args.some((arg) => typeof arg !== "string") || !Number.isSafeInteger(check.timeout) || check.timeout < 1 || check.timeout > 90)) return false;
+    if (new Set(spec.checks.map((check) => check.id)).size !== spec.checks.length) return false;
     if (!Array.isArray(spec.actions) || spec.actions.some((action) => !["read", "edit", "check"].includes(action))) return false;
     return Boolean(spec.budget && Number.isSafeInteger(spec.budget.maxWorkerRuns) && spec.budget.maxWorkerRuns > 0 && spec.budget.allowPaid === false);
 }
@@ -136,7 +137,7 @@ function create(ctx, options) {
     const scope = options.scope;
     function approval(id, taskId) {
         const value = grants.Get()[id];
-        return value && value.scope === scope() && value.spec.taskId === taskId ? value.spec : null;
+        return value && value.scope === scope() && valid(value.spec) && value.spec.taskId === taskId ? value.spec : null;
     }
     async function approve(spec, confirm) {
         if (!valid(spec) || typeof confirm !== "function") return { ok: false, reason: "Choose the repository, files, checks, permitted actions and a worker-run budget first" };
