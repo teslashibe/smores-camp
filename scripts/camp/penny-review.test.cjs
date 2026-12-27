@@ -1,0 +1,71 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const vm=require('node:vm');
+const base=path.join(__dirname,'../../packages/desktop/plugins/smore-openwork');const plain=(v)=>JSON.parse(JSON.stringify(v));
+function load(name,cache={}){if(name==='kit')return{begin(){},button:(p)=>p};if(cache[name])return cache[name];const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(base,name+'.js'),'utf8'),{module,require:(id)=>load(id.slice(2),cache),Date,Promise,task:{spawn:(fn)=>fn()}});cache[name]=module.exports;return module.exports;}
+const model=load('penny_review');const ledger=load('penny_ledger');
+function sourceData(business='business-a',company='realm-a',revision='sync-1'){
+ const scope='synthetic-scope',period='2026-12';const input={scope,business,company,period,mappingConfirmed:true,accounts:[{id:'card',connection:'bank',business,company,currency:'USD',role:'card',active:true},{id:'books',connection:'qbo',business,company,currency:'USD',role:'ledger',active:true}],records:[],receipts:[],coverage:{sources:[{connection:'bank',account:'card',company,period,status:'complete',pending:'complete'}],ledger:{company,period,posted:'complete',pending:'complete'},receipts:{business,period,status:'complete'}}};
+ for(const [index,vendor] of ['Alpha Shop','Beta Shop'].entries()){input.records.push({id:'charge-'+index,version:'v1',connection:'bank',account:'card',business,company,kind:'charge',status:'posted',amount_minor:-1000-index*500,currency:'USD',date:'2026-12-27',merchant:vendor});input.receipts.push({id:(index?'b':'a').repeat(64),business,fields:{vendor,date:'2026-12-27',total_minor:1000+index*500,currency:'USD'},references:[{kind:'gmail',id:'message-'+index,index:0,name:'receipt-'+index+'.pdf'}]});}
+ return{input,revision,periodOpen:true,categories:[{id:'office',name:'Office',company,business,currency:'USD',active:true,kind:'expense'},{id:'travel',name:'Travel',company,business,currency:'USD',active:true,kind:'expense'}],posted:[]};
+}
+function snapshot(data=sourceData()){
+ const binding={scope:data.input.scope,business:data.input.business,company:data.input.company,period:data.input.period,member:'penny'};
+ return{available:true,binding,authority:{id:'native-consent',version:'v1',expiresAt:Date.now()+60000},revision:data.revision,periodOpen:data.periodOpen,categories:data.categories,posted:data.posted,prepared:ledger.propose(data.input,binding)};
+}
+function selectedReview(){let review=model.create(snapshot());for(const row of review.rows){review=model.edit(review,row.id,{type:'category',id:'office'});review=model.edit(review,row.id,{type:'include'});}return review;}
+
+test('correct one category and skip another leaves exactly the selected eligible row in an immutable preview',()=>{
+ let review=selectedReview();review=model.edit(review,review.rows[0].id,{type:'category',id:'travel'});review=model.edit(review,review.rows[1].id,{type:'skip'});
+ const preview=model.freeze(review,'local-preview',1);assert.equal(preview.lines.length,1);assert.equal(preview.lines[0].category,'travel');assert.equal(preview.lines[0].receipts[0].id,'a'.repeat(64));assert.equal(preview.totals.USD,1000);assert.equal(preview.exclusions[0].reasons[0],'skipped');assert.equal(preview.authorizedToPost,false);assert.equal(preview.requiresForegroundApproval,true);assert.equal(Object.isFrozen(preview.lines[0]),true);
+});
+test('pending, personal, transfer, ambiguous, closed and stale rows cannot enter a bulk preview',()=>{
+ for(const state of ['pending','personal','transfer','ambiguous','closed','stale']){let review=selectedReview();const row=review.rows[0];if(state==='pending')row.source.status='pending';if(state==='personal')row.source.personal=true;if(state==='transfer')row.source.kind='transfer';if(state==='ambiguous')row.proposal.state='ambiguous';if(state==='closed')review.snapshot.periodOpen=false;if(state==='stale')row.stale=true;assert.ok(model.exclusions(row,review).length,state);assert.equal(model.freeze(review,'preview',1).lines.some((r)=>r.rowId===row.id),false,state);}
+});
+test('new sync invalidates changed rows and the preview while preserving an unchanged row selection',()=>{
+ const prior=selectedReview();prior.preview=model.freeze(prior,'old-preview',1);const data=sourceData('business-a','realm-a','sync-2');data.input.records[0].version='v2';data.input.records[0].amount_minor=-1100;data.input.receipts[0].fields.total_minor=1100;
+ const fresh=model.create(snapshot(data),prior);assert.equal(fresh.preview,null);assert.equal(fresh.rows[0].selected,false);assert.equal(fresh.rows[0].stale,true);assert.equal(fresh.rows[1].selected,true);assert.equal(fresh.version,prior.version+1);
+});
+test('same vendor in another company cannot inherit selections or receipt evidence',()=>{
+ const prior=selectedReview();const data=sourceData('business-b','realm-b');const other=model.create(snapshot(data),prior);assert.ok(other.rows.every((r)=>!r.selected));assert.notEqual(other.key,prior.key);assert.equal(other.binding.company,'realm-b');assert.equal(other.rows[0].receipts[0].id,'a'.repeat(64));assert.equal(other.snapshot.prepared.business,'business-b');
+});
+test('manual return is unresolved until a fresh matching posted entity proves exact values and category',()=>{
+ let review=selectedReview();const id=review.rows[0].id;review=model.edit(review,id,{type:'manual'});assert.equal(review.rows[0].manual.state,'unresolved');assert.equal(model.freeze(review,'preview',1).lines.some((r)=>r.rowId===id),false);
+ const data=sourceData('business-a','realm-a','sync-2');data.input.records.push({...data.input.records[0],id:'expense-1',connection:'qbo',account:'books',kind:'expense',references:[{namespace:'connection:bank',id:'charge-0'}]});
+ data.posted=[{company:'realm-a',period:'2026-12',source:{connection:'bank',account:'card',id:'charge-0'},id:'expense-1',version:'v1',status:'posted',amount_minor:-1000,currency:'USD',date:'2026-12-27',payee:'Alpha Shop',category:'wrong'}];
+ assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'unresolved');data.posted[0].category='office';const verified=model.create(snapshot(data),review);assert.equal(verified.rows[0].manual.state,'verified_existing');assert.equal(verified.rows[0].manual.entry.id,'expense-1');assert.equal(verified.rows[0].selected,false);
+ data.posted=[];assert.equal(model.create(snapshot(data),verified).rows[0].manual.state,'unresolved');
+});
+function fixture(options={}){
+ const values=new Map(),choices=[],confirm=[],dialogs=[],opened=[],calls=[],slots=[];let business='business-a',allowed=true,readCount=0,sourceAllowed=true;let data=sourceData();
+ const ctx={GetService:(name)=>services[name],AddCommand(){},AddSlot:(s)=>slots.push(s),Disposing:{Connect(){} }};
+ const services={Store:{Value(name,initial){if(!values.has(name))values.set(name,plain(initial));return{Get:()=>values.get(name),Set:(v)=>values.set(name,plain(v))};}},System:{RandomId:()=>String(values.size)+'-'+readCount,OpenExternal:(url)=>opened.push(url),Reveal:(p)=>opened.push(p)},Toast:{Info:(text)=>dialogs.push({toast:text})},Dialog:{async SelectAsync(spec){dialogs.push(plain(spec));const pick=choices.shift();return typeof pick==='function'?pick(spec):pick??null;},async ConfirmAsync(spec){dialogs.push(plain(spec));return confirm.shift()??false;},async AlertAsync(spec){dialogs.push(plain(spec));}}};
+ const camp={ctx,team:{roster:{read:()=>({members:[{id:'penny',preset:'penny',directory:'/synthetic/penny',sessionId:'owner'}]})}},pennyBooks:{read:()=>({scope:'synthetic-scope',active:business,businesses:[{id:'business-a',name:'Company A',period:'2026-12'},{id:'business-b',name:'Company B',period:'2026-12'}],business:{id:business,name:business==='business-a'?'Company A':'Company B',period:'2026-12'}}),select:(id)=>{business=id;data=sourceData(id,id==='business-a'?'realm-a':'realm-b');return true;}},pennyReceipts:{async preview(id,index){calls.push({preview:id,index});return sourceAllowed?{id,untrusted:true,text:'Synthetic receipt'}:null;},async source(id,index){calls.push({source:id,index});return sourceAllowed?{url:'https://mail.google.com/mail/u/0/#all/message'}:null;},async list(){return{business,receipts:sourceAllowed?plain(data.input.receipts):[],next_offset:0};},async open(){calls.push({local:true});}}};
+ const bridge={async authorize(binding){return allowed?{...binding,id:'native-'+business,version:'v1',kind:'native-finance-read',company:business==='business-a'?'realm-a':'realm-b',expiresAt:Date.now()+60000}:null;},async read(input){readCount++;calls.push({read:plain(input)});return plain(data);}};
+ load('penny_evidence').install(camp,options.noBridge?{}:{bridge});load('penny_review').install(camp);
+ return{camp,values,choices,confirm,dialogs,opened,calls,slots,setAllowed:(v)=>allowed=v,setSourceAllowed:(v)=>sourceAllowed=v,setData:(d)=>data=d,readCount:()=>readCount};
+}
+test('native permission is required before finance reads and cached receipt previews',async()=>{
+ const f=fixture();f.setAllowed(false);assert.equal((await f.camp.pennyEvidence.read()).available,false);assert.equal(f.readCount(),0);f.setAllowed(true);const review=await f.camp.pennyEvidence.read();assert.equal(review.available,true);f.setAllowed(false);assert.equal(await f.camp.pennyEvidence.receipt(review,'a'.repeat(64),0),null);assert.equal(f.calls.some((c)=>c.preview),false);
+});
+test('receipt views require the exact frozen ID/reference and current Google permission',async()=>{
+ const f=fixture();const review=await f.camp.pennyEvidence.read();assert.equal(await f.camp.pennyEvidence.receipt(review,'f'.repeat(64),0),null);assert.equal(f.calls.some((c)=>c.preview),false);assert.equal((await f.camp.pennyEvidence.receipt(review,'a'.repeat(64),0)).untrusted,true);f.setSourceAllowed(false);assert.equal(await f.camp.pennyEvidence.openOriginal(review,'a'.repeat(64),0),false);assert.equal(f.opened.length,0);
+});
+test('unavailable finance offers manual instructions without data or commands sent to Claude',async()=>{
+ const f=fixture({noBridge:true});f.choices.push('manual','open');await f.camp.pennyReview.open();assert.equal(f.readCount(),0);assert.deepEqual(f.opened,['https://qbo.intuit.com/']);assert.ok(f.dialogs.some((d)=>d.body?.includes('Camp sends no data or commands to Claude')));
+});
+test('native UI reviews two receipts, corrects a category and skips the other row before preview',async()=>{
+ const f=fixture();const keyA=JSON.stringify(['bank','card','charge-0']),keyB=JSON.stringify(['bank','card','charge-1']);
+ f.choices.push('payee:Alpha Shop',keyA,'receipts',JSON.stringify(['a'.repeat(64),0]),'payee:Beta Shop',keyB,'receipts',JSON.stringify(['b'.repeat(64),0]),'payee:Alpha Shop',keyA,'category','travel','payee:Alpha Shop',keyA,'include','payee:Beta Shop',keyB,'skip','done');
+ await f.camp.pennyReview.open();assert.equal(f.calls.filter((c)=>c.preview).length,2);const frozen=await f.camp.pennyReview.freeze();assert.equal(frozen.lines.length,1);assert.equal(frozen.lines[0].category,'travel');assert.equal(frozen.lines[0].source.id,'charge-0');assert.equal((await f.camp.pennyReview.currentPreview(frozen.id)).id,frozen.id);
+ const changed=sourceData('business-a','realm-a','sync-2');changed.input.records[0].version='v2';changed.input.records[0].amount_minor=-1100;changed.input.receipts[0].fields.total_minor=1100;f.setData(changed);assert.equal(await f.camp.pennyReview.currentPreview(frozen.id),null);
+});
+test('receipt-only exception uses the exact current business source without finance permission',async()=>{
+ const f=fixture({noBridge:true});f.choices.push('0');f.confirm.push(true);await f.camp.pennyReview.open({businessId:'business-a',issueKey:'receipt:'+'a'.repeat(64)});assert.equal(f.readCount(),0);assert.deepEqual(f.calls.filter((c)=>c.preview),[{preview:'a'.repeat(64),index:0}]);assert.equal(f.opened.length,1);
+ const denied=fixture({noBridge:true});denied.setSourceAllowed(false);await denied.camp.pennyReview.open({issueKey:'receipt:'+'a'.repeat(64)});assert.equal(denied.calls.some((c)=>c.preview),false);assert.equal(denied.opened.length,0);
+});
+test('switching business invalidates cached finance evidence and frozen previews',async()=>{
+ const f=fixture();const evidence=await f.camp.pennyEvidence.read();f.camp.pennyBooks.select('business-b');assert.equal(await f.camp.pennyEvidence.receipt(evidence,'a'.repeat(64),0),null);assert.equal(f.calls.some((c)=>c.preview),false);
+});
+test('changing category after manual review requires fresh evidence for the new category',()=>{
+ let review=selectedReview();const id=review.rows[0].id;review=model.edit(review,id,{type:'manual'});review=model.edit(review,id,{type:'category',id:'travel'});
+ const data=sourceData('business-a','realm-a','sync-2');data.input.records.push({...data.input.records[0],id:'expense-1',connection:'qbo',account:'books',kind:'expense',references:[{namespace:'connection:bank',id:'charge-0'}]});data.posted=[{company:'realm-a',period:'2026-12',source:{connection:'bank',account:'card',id:'charge-0'},id:'expense-1',version:'v1',status:'posted',amount_minor:-1000,currency:'USD',date:'2026-12-27',payee:'Alpha Shop',category:'office'}];assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'unresolved');data.posted[0].category='travel';assert.equal(model.create(snapshot(data),review).rows[0].manual.state,'verified_existing');
+});
