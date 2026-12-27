@@ -92,7 +92,7 @@ function install(camp) {
                 const state = read();
                 const current = state.business;
                 if (!current) return;
-                const action = await Dialog.SelectAsync({ title: "Books for " + current.name, body: "Connect only what this business uses, or keep receipts locally\n" + (current.folder ? "Receipt folder: " + current.folder : "No receipt folder selected") + "\n" + (current.period ? "Period " + current.period + ", initial lookback " + current.lookback + " days" : "Choose a period before any future collection") + "\n" + (current.paused ? "Automatic collection paused" : "Automatic collection is not active yet") + "\nLedger, financial accounts and last sync remain unavailable until a supported finance connection is verified", options: [
+                const action = await Dialog.SelectAsync({ title: "Books for " + current.name, body: "Connect only what this business uses, or keep receipts locally\nDefaults: daily at 18:00, Friday at 09:00 and the first of the month at 09:00, while this Mac is awake\nRead-only checks, no background model calls or posting\n" + (current.folder ? "Receipt folder: " + current.folder : "No receipt folder selected") + "\n" + (current.period ? "Period " + current.period + ", initial lookback " + current.lookback + " days" : "Choose a period before any future collection") + "\n" + (current.paused ? "Automatic checks paused" : camp.pennyRoutines ? "Read-only checks follow source readiness and the Camp work board" : "Automatic collection is not active yet") + "\nLedger, financial accounts and last sync remain unavailable until a supported finance connection is verified", options: [
                     { value: "business", label: "Switch or add a business" },
                     { value: "folder", label: current.folder ? "Change local receipt folder" : "Choose local receipt folder" },
                     ...(current.folder ? [{ value: "reveal", label: "Show receipt folder in Finder" }] : []),
@@ -118,7 +118,12 @@ function install(camp) {
             }
         } finally { busy = false; }
     }
-    camp.pennyBooks = { read, open, changed };
+    camp.pennyBooks = { read, open, changed, pause(id, paused) {
+ if (typeof paused!=="boolean") return false;
+ const state=read();
+ if (!state.businesses.some((b)=>b.id===id)) return false;
+ return commit(state.scope,{active:state.active,businesses:state.businesses.map((b)=>b.id===id?Object.assign({},b,{paused}):b)});
+ } };
     ctx.AddCommand({ id: "penny-books", title: "Set up Penny’s books", section: "general", slash: { name: "penny-books", description: "Choose a business and receipt sources" }, run() { task.spawn(open); } });
     ctx.AddSlot({ id: "penny-books", at: "session.header", render(view, props) {
         const member = penny();

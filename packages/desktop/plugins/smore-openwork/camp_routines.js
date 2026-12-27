@@ -30,7 +30,7 @@ function install(camp, options) {
         return { team, member, routine, state: read(team.scope, memberId, routineId) };
     }
     async function source(value) {
-        const access = opts.access || ((member) => camp.googleAccess ? camp.googleAccess.status(member) : Promise.resolve(null));
+        const access = value.routine.access || opts.access || ((member) => camp.googleAccess ? camp.googleAccess.status(member) : Promise.resolve(null));
         const result = await access(value.member, value.routine);
         const fresh = current(value.member.id, value.routine.id);
         if (!fresh || fresh.team.scope !== value.team.scope || fresh.state.revision !== value.state.revision) return null;
@@ -100,12 +100,13 @@ function install(camp, options) {
                 if (!value || !enabled(value)) continue;
                 const access = await source(value);
                 if (!access || !operation(value)) continue;
-                await run(value, access, when.latestRun(when.scheduleOf(value.state.schedule || value.routine.schedule).cron, clock()));
+                await run(value, access, !value.state.schedule && value.routine.window ? value.routine.window(clock()) : when.latestRun(when.scheduleOf(value.state.schedule || value.routine.schedule).cron, clock()));
             }
         } finally { if (lock.Get().owner === owner) lock.Set({ owner: "", until: 0 }); }
     }
     function register(spec) {
         if (!spec || !/^[a-z][a-z0-9-]*$/.test(spec.id) || !spec.preset || !when.scheduleOf(spec.schedule) || !Array.isArray(spec.capabilities) || !spec.capabilities.length || !spec.brief || (spec.mode !== "deterministic" && spec.mode !== "prompt")) throw new Error("Invalid starter routine");
+        for (const hook of ["access", "window", "nextAt"]) if (spec[hook] !== undefined && typeof spec[hook] !== "function") throw new Error("Invalid routine hook");
         registry[spec.id] = Object.assign({}, spec, { capabilities: spec.capabilities.slice() });
         return registry[spec.id];
     }
@@ -136,7 +137,7 @@ function install(camp, options) {
         const mode = operation(value);
         return { desired: true, ready: Boolean(access && mode && camp.jobs && camp.jobs.admit), mode,
             blocker: !access ? "Connect the required account and access" : !mode ? "Background model use needs authorization" : !camp.jobs || !camp.jobs.admit ? "Board admission unavailable" : null,
-            budgetBlocked: value.routine.mode === "prompt" && mode !== "prompt", schedule: value.state.schedule || value.routine.schedule, nextAt: when.nextRun(when.scheduleOf(value.state.schedule || value.routine.schedule).cron, clock()),
+            budgetBlocked: value.routine.mode === "prompt" && mode !== "prompt", schedule: value.state.schedule || value.routine.schedule, nextAt: !value.state.schedule && value.routine.nextAt ? value.routine.nextAt(clock()) : when.nextRun(when.scheduleOf(value.state.schedule || value.routine.schedule).cron, clock()),
             state: read(value.team.scope, memberId, routineId) };
     }
     // Call from an admitted routine after each constrained source batch. S3 uses

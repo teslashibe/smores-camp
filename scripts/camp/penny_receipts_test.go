@@ -326,3 +326,36 @@ func TestReceiptsListIsBoundedAndSourceLookupRevalidatesParent(t *testing.T) {
 		t.Fatal("second list page missing")
 	}
 }
+
+func TestReceiptReadinessIsScopedVersionedAndNeedsNoProviderCall(t *testing.T) {
+	r, s, _, _ := receiptFixture(t)
+	s.Account = ""
+	s.Version = ""
+	s.Folder = receiptTemp(t)
+	r.google = func(context.Context, receiptSpec) (*accessDispatch, error) {
+		t.Fatal("readiness performed a provider read")
+		return nil, errReceipt
+	}
+	receiptRun(t, r, s, "configure")
+	first := receiptRun(t, r, s, "status")
+	second := receiptRun(t, r, s, "status")
+	if first["version"] != second["version"] || first["account"] != "business:"+s.Business || first["ready"] != true || first["authorized"] != true {
+		t.Fatal("unstable local source identity")
+	}
+	if caps := first["capabilities"].([]string); len(caps) != 1 || caps[0] != "local_receipts" {
+		t.Fatal("unexpected local capability")
+	}
+	s.Lookback = 90
+	receiptRun(t, r, s, "configure")
+	changed := receiptRun(t, r, s, "status")
+	if changed["version"] == first["version"] {
+		t.Fatal("changed source plan reused its version")
+	}
+	if err := os.Remove(s.Folder); err != nil {
+		t.Fatal(err)
+	}
+	blocked := receiptRun(t, r, s, "status")
+	if blocked["ready"] != false || blocked["authorized"] != false {
+		t.Fatal("missing folder remained ready")
+	}
+}

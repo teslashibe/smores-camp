@@ -36,6 +36,6 @@ function source(provider, business, google) {
     if (picked.choice !== "selected") return { status: "Connect", canConnect: true, line: provider.purpose };
     if (!picked.version || picked.version !== google.version || picked.account !== google.account || !google.authorized) return { status: "Reconnect", canConnect: true, line: "Choose receipt access for this business again" };
     if (business.paused) return { status: "Paused", canConnect: true, line: "Saved receipt choices, automatic collection is paused" };
-    return { status: "Limited", canConnect: true, line: google.ready ? "Receipt access is connected, automatic collection is not active yet" : "Receipt access is saved, the local Google connector is not ready" };
+    return { status: "Limited", canConnect: true, line: google.ready ? "Receipt access is connected, receipt coverage must be checked separately" : "Receipt access is saved, the local Google connector is not ready" };
 }
 module.exports = { PROVIDERS, EMPTY, normalize, create, period, source };
