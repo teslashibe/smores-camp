@@ -113,6 +113,11 @@ test("status and vague approval never dispatch or silently pick between two jobs
   try {
     const first = await jobs.admit({ ...f.request, brief: "Check a receipt" })
     const next = await jobs.admit({ ...f.request, brief: "Check calendar", origin: { kind: "leader", key: "two" } })
+    for (const brief of ["What shipped?", "Did the checks pass?", "Is the PR merged?", "Has it deployed?", "Are the tests green?"]) {
+      expect((await route(f.db, { intent: "new", brief })).action).toBe("ask")
+      expect((await route(f.db, { intent: "new", brief, workId: first.id })).action).toBe("status")
+    }
+    expect((await route(f.db, { intent: "new", brief: "Run the checks" })).action).toBe("start")
     const ambiguous = await route(f.db, { intent: "new", brief: "Any updates?" })
     expect(ambiguous.action).toBe("ask")
     if (ambiguous.action === "ask") expect(ambiguous.choices).toHaveLength(2)

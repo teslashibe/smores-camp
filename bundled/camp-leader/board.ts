@@ -60,7 +60,7 @@ export async function createBoardBridge(
       const page = await work.list({ cursor: input.cursor, limit: input.limit })
       // Active work stays visible even when newer completed history fills a page.
       const active = []
-      for (const state of ["queued", "running", "needs-user"] as const) {
+      for (const state of ["queued", "running", "verifying", "needs-user"] as const) {
         let cursor: string | undefined
         do {
           const part = await work.list({ state, cursor, limit: 100 })
