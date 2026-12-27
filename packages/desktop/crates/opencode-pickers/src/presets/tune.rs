@@ -17,7 +17,7 @@ use super::{
     Speed, bolts_of, effort_scale, format_factor, ordered_speeds, short_effort_label,
     speed_description, speed_name,
 };
-use crate::{Kind, PickerHost, Pickers};
+use crate::{Kind, PickerHost, Pickers, menu};
 
 const SPEED_MENU_W: f32 = 320.0;
 const COMPACT_W: f32 = 194.0;
@@ -131,7 +131,9 @@ pub(crate) fn current_effort_bar<S: PickerHost>(s: &S, p: &Pal) -> Option<(El, f
     let rows = levels.len().div_ceil(4);
     let mut control = col()
         .key("model-current-effort")
-        .role("group")
+        .role("radiogroup")
+        .focus_group()
+        .no_focus_follows()
         .label_static(opencode_i18n::t!("model.presets.effort"))
         .w_full()
         .child(rune::hairline(p.border_muted).w_full())
@@ -150,18 +152,27 @@ pub(crate) fn current_effort_bar<S: PickerHost>(s: &S, p: &Pal) -> Option<(El, f
                 selection.model.variant == level
             };
             track = track.child(level_button_face(p, &level, on, false)
+                .role("radio")
+                .focus_selected(on)
                 .tab_index(0)
                 .on_press(move |s: &mut S, tx: &mut Tx| {
+                    let Some(model) = s.pickers().catalog.models.find_key(&model_key) else { return };
                     if s.selection().model.key() != model_key
-                        || (!default && !s.picker_items_for(Kind::Effort).iter().any(|item| item.key == level))
+                        || !model.effort_levels().any(|id| default || id == level)
                     {
                         return;
                     }
-                    tx.instant();
-                    if s.apply_selection_for(Kind::Effort, &level) {
-                        let key = s.pickers().standard_key(&model_key);
-                        s.pickers_mut().preset_menu.tweak.retain(|_, preset| preset.key() != key);
-                    }
+                    if !s.apply_selection_for(Kind::Effort, &level) { return; }
+                    s.close_picker_with(menu::CloseReason::Picked, tx);
+                    let effective = s.selection().model.variant;
+                    let value = if opencode_kit::model::is_default_effort(&effective) {
+                        opencode_i18n::t!("common.default").to_owned()
+                    } else if default {
+                        format!("{} ({})", opencode_i18n::t!("common.default"), effort_label(&effective))
+                    } else {
+                        effort_label(&effective)
+                    };
+                    tx.announce(format!("{}: {value}", opencode_i18n::t!("model.presets.effort")), rune::LiveRegion::Polite);
                 }));
         }
         control = control.child(track);

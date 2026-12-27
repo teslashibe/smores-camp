@@ -335,7 +335,7 @@ pub(super) fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         // Tab stays inside, on the field, "more" and "Add a platform"; Escape on a button closes.
         .modal_tx(false, |s: &mut S, tx| s.close_picker_with(menu::CloseReason::Escape, tx))
         .child(board::search(p, "model-presets-field", field).preserve_focus_on_press(true))
-        .child(list_body::<S>(s, p, &accounts, &list, active, &current, max_h));
+        .child(list_body::<S>(s, p, &accounts, &list, active, pk.standard_key_ref(&current), max_h));
     if let Some((control, _)) = tuning {
         surface = surface.child(control);
     }
