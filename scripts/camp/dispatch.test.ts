@@ -18,12 +18,13 @@ async function fixture() {
   const scope = "scope-a"
   const db = createWorkStore(storage, scope)
   const location = { directory: "/fixture/scout", workspaceID: "demo" }
-  const owner = { id: "owner", time: {}, location, agent: "scout", model: { providerID: "mock", id: "pair" }, metadata: { campTeam: "scout" } }
+  const owner = { id: "owner", time: {}, location, agent: "scout", model: { providerID: "mock", id: "pair", variant: undefined as string | undefined }, metadata: { campTeam: "scout" } }
   const sessions = new Map<string, any>([[owner.id, owner]])
   const delivered = new Map<string, string>()
-  const config = { foreign: false, uncertain: false, form: false, reads: 0 }
+  const config = { foreign: false, uncertain: false, form: false, reads: 0, childVariant: undefined as string | undefined }
+ const hooks=new Map<string,any>()
   const dispose = async () => {}
-  const hook = async () => ({ dispose })
+  const hook = async (name?:any,callback?:any) => {if(typeof name==="string")hooks.set(name,callback);return {dispose}}
   const ctx: any = {
     storage,
     session: {
@@ -32,7 +33,7 @@ async function fixture() {
       create: async (input: any) => {
         const task = await db.get(input.metadata.campWorkId)
         expect(task?.state).toBe("queued")
-        if (!sessions.has(input.id)) sessions.set(input.id, { ...input, location, time: {}, parentID: config.foreign ? "other" : input.parentID })
+        if (!sessions.has(input.id)) sessions.set(input.id, { ...input, model:input.model&&{...input.model,...(config.childVariant===undefined?{}:{variant:config.childVariant})}, location, time: {}, parentID: config.foreign ? "other" : input.parentID })
         return sessions.get(input.id)
       },
       prompt: async ({ id, sessionID, metadata }: any) => {
@@ -69,7 +70,7 @@ async function fixture() {
   }
   const request = { scope, memberId: "scout", ownerSessionId: owner.id, origin: { kind: "leader" as const, key: "one" }, brief: "Review the supplied example" }
   const start = () => createDispatch(ctx, {} as any)
-  return { db, config, delivered, request, start }
+  return { db, config, delivered, request, start,owner,sessions,hooks }
 }
 test("reserve and bind two independent jobs before dispatching either to its own child", async () => {
   const f = await fixture()
@@ -157,4 +158,38 @@ test("a scheduled native question survives restart, then returns to verification
     expect(f.config.reads).toBe(1)
     expect(f.delivered.size).toBe(0)
   } finally { await next.dispose() }
+})
+
+test("worker execution requires the exact saved effort and agent with core default equivalence",async()=>{
+ const f=await fixture();f.owner.model.variant="high";const jobs=await f.start()
+ try{
+  const work=await jobs.admit(f.request)
+  expect(await jobs.authorize(work,{agent:"scout",model:{providerID:"mock",id:"pair",variant:"high"}})).toBe(true)
+  for(const variant of [undefined,"default","low","persistent"]){expect(await jobs.authorize(work,{agent:"scout",model:{providerID:"mock",id:"pair",variant}})).toBe(false)}
+  expect(await jobs.authorize(work,{agent:"build",model:{providerID:"mock",id:"pair",variant:"high"}})).toBe(false)
+  const gate=f.hooks.get("model.request")
+  await expect(gate({sessionID:work.childSessionId,agent:"scout",model:{providerID:"mock",id:"pair",variant:"low"}})).rejects.toThrow("model or approval")
+  await gate({sessionID:work.childSessionId,agent:"scout",model:{providerID:"mock",id:"pair",variant:"high"}})
+ }finally{await jobs.dispose()}
+})
+test("default omission matches the explicit default sentinel but never a named effort",async()=>{
+ const f=await fixture(),jobs=await f.start()
+ try{
+  const work=await jobs.admit(f.request)
+  f.sessions.get(work.childSessionId).model.variant="default"
+  expect(await jobs.authorize(work,{agent:"scout",model:{providerID:"mock",id:"pair",variant:"default"}})).toBe(true)
+  f.owner.model.variant="default"
+  f.sessions.get(work.childSessionId).model.variant=undefined
+  expect(await jobs.authorize(work,{agent:"scout",model:{providerID:"mock",id:"pair"}})).toBe(true)
+  expect(await jobs.authorize(work,{agent:"scout",model:{providerID:"mock",id:"pair",variant:"medium"}})).toBe(false)
+ }finally{await jobs.dispose()}
+})
+test("a mismatched adopted child is never prompted or silently repaired",async()=>{
+ const f=await fixture();f.owner.model.variant="high";f.config.childVariant="low";const jobs=await f.start()
+ try{await expect(jobs.admit(f.request)).rejects.toThrow("saved child");expect(f.delivered.size).toBe(0);const child=[...f.sessions.values()].find((session)=>session.parentID);expect(child.model.variant).toBe("low")}finally{await jobs.dispose()}
+})
+test("recovery preserves an old child effort and refuses a changed owner instead of upgrading it",async()=>{
+ const f=await fixture();f.owner.model.variant="high";const first=await f.start();const work=await first.admit(f.request);await first.dispose()
+ f.owner.model.variant="low";const restarted=await f.start()
+ try{expect(await restarted.authorize(work)).toBe(false);expect(f.sessions.get(work.childSessionId).model.variant).toBe("high");expect(f.delivered.size).toBe(1)}finally{await restarted.dispose()}
 })

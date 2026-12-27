@@ -7,6 +7,13 @@ import { createWorkStore, type Work, type WorkOrigin, type WorkQuery } from "./w
 
 type Registration = { dispose(): Promise<void> }
 type Model = { id: string; providerID: string; variant?: string }
+// Core Session.switchModel and ModelResolver treat only an omitted variant
+// and the explicit "default" sentinel as equivalent. Named efforts stay exact.
+function sameModel(left?: Model, right?: Model) {
+  return left?.providerID === right?.providerID && left?.id === right?.id &&
+    (left?.variant ?? "default") === (right?.variant ?? "default")
+}
+
 export type Rule = { action: string; resource: string; effect: "allow" | "deny" | "ask" }
 interface Session {
   id: string
@@ -239,8 +246,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
         execution &&
         (native(d.request) ||
           execution.agent !== owner.agent ||
-          execution.model?.providerID !== owner.model?.providerID ||
-          execution.model?.id !== owner.model?.id)
+          !sameModel(execution.model, owner.model))
       )
         return false
       const child: Session = await ctx.session.get({ sessionID: d.childSessionId })
@@ -248,8 +254,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
         matches(child, d) &&
         child.agent === owner.agent &&
         child.location.directory === (d.request.directory || owner.location.directory) &&
-        child.model?.providerID === owner.model?.providerID &&
-        child.model?.id === owner.model?.id
+        sameModel(child.model, owner.model)
       )
     } catch {
       return false
@@ -367,8 +372,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
         child.agent !== owner.agent ||
         (child.location.directory !== owner.location.directory && child.location.directory !== request.directory) ||
         child.location.workspaceID !== owner.location.workspaceID ||
-        child.model?.id !== owner.model?.id ||
-        child.model?.providerID !== owner.model?.providerID
+        !sameModel(child.model, owner.model)
       )
         throw new Error("The saved child does not match this job. Start a new attempt.")
       if (request.directory && child.location.directory !== request.directory) {
