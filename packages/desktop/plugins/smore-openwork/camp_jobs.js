@@ -33,7 +33,7 @@ function install(camp) {
                 job.on && job.automationId === op.automationId && job.prompt === request.brief));
     }
 
-    async function authorize(request, phase) {
+    async function authorize(request, phase, verifyWork) {
         const member = owner(request);
         const op = request.operation;
         if (!member || !request.origin || typeof request.origin.key !== "string" || !request.origin.key.trim() ||
@@ -42,7 +42,7 @@ function install(camp) {
             if (request.role || request.permissions || request.directory || request.task || request.budget || !op || !op.routineId || !camp.routines ||
                 !request.source || !request.source.account || !request.capabilityVersion || request.source.version !== request.capabilityVersion ||
                 !Array.isArray(request.source.capabilities) || !request.source.capabilities.length ||
-                !await camp.routines.authorize(routineRequest(request))) return false;
+                !await camp.routines.authorize(routineRequest(request), verifyWork)) return false;
             if (member.preset === "scout" && !request.source.capabilities.every((cap) => cap === "inbox" || cap === "calendar")) return false;
             if (op.mode === "prompt") return Boolean(owner(request));
             if (op.mode !== "deterministic" || ["engineering", "cloud"].includes(op.routineId)) return false;
@@ -170,12 +170,15 @@ function install(camp) {
         if (mode !== "deterministic" && mode !== "cloud") throw new Error("No local execution adapter for this operation");
         if (mode === "deterministic") request = routineRequest(request);
         const receipt = { id: ref.id, attemptId: ref.attemptId, childSessionId: ref.childSessionId };
-        const authorizeBatch = async () => {
+        const scout = mode === "deterministic" && ["scout-brief", "scout-watch"].includes(request.operation.routineId) &&
+            owner(request)?.preset === "scout" && camp.scoutRoutines;
+        const active = async () => {
             const work = await current(ref);
             return work.scope === request.scope && work.memberId === request.memberId && work.ownerSessionId === request.ownerSessionId &&
-                work.origin.kind === request.origin.kind && work.origin.key === request.origin.key && (work.state === "queued" || work.state === "running") &&
-                await authorize(request, "batch");
+                work.origin.kind === request.origin.kind && work.origin.key === request.origin.key && (work.state === "queued" || work.state === "running");
         };
+        // Scout's Google check can take long enough for the user to cancel.
+        const authorizeBatch = async () => await active() && await authorize(request, "batch", scout ? active : undefined);
         if (!await authorizeBatch()) throw new Error("Camp job access changed before execution");
         // Dispatch owns durable delivery. An RPC event can reach several
         // windows at once, so only one window starts the adapter.
@@ -183,10 +186,8 @@ function install(camp) {
         const recent = claims.Get();
         if (recent.includes(key)) return null;
         claims.Set(recent.slice(-255).concat(key));
-        const scout = mode === "deterministic" && ["scout-brief", "scout-watch"].includes(request.operation.routineId) &&
-            owner(request)?.preset === "scout" && camp.scoutRoutines;
         const handler = handlers[mode === "cloud" ? "cloud" : request.operation.routineId];
-        const report = scout ? await scout.run(request, receipt) : await handler.execute(request, receipt, authorizeBatch);
+        const report = scout ? await scout.run(request, receipt, authorizeBatch) : await handler.execute(request, receipt, authorizeBatch);
         // A native report acknowledges delivery. Only dispatch's correlated
         // execution and saved answer/file evidence can complete a work record.
         return { receipt, report };

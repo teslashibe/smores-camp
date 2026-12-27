@@ -381,7 +381,7 @@ func (s *savedSource) Token() (*oauth2.Token, error) {
 		return nil, errNoGrant
 	}
 	t, err := s.source.Token()
-	if err != nil {
+	if err != nil || !t.Valid() {
 		return nil, errNoGrant
 	}
 	scopes := s.grant.Scopes
@@ -436,10 +436,11 @@ func clientWithAccess(ctx context.Context, dir, id, version string) (*google.Man
 	}
 	h := &http.Client{Timeout: 20 * time.Second}
 	if id != "" {
-		h.Transport = &accessTransport{base: http.DefaultTransport, check: func() error {
+		bound := &accessTransport{base: http.DefaultTransport, check: func() error {
 			_, _, err := servingAccess(dir, id, version)
 			return err
 		}}
+		h.Transport = searchTransport{bound}
 	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, h)
 	source := &savedSource{source: cfg.TokenSource(ctx, g.Token), dir: dir, grant: g}

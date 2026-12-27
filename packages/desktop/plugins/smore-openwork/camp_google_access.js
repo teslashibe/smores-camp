@@ -9,6 +9,8 @@ function install(camp) {
     const changed = ctx.CreateSignal();
     const cached = {};
     const revisions = {};
+    const checked = {};
+    let sequence = 0;
     let pending = Promise.resolve();
     let disposed = false;
 
@@ -43,34 +45,44 @@ function install(camp) {
         return pending;
     }
     async function connection(member) {
+        const revision = ++sequence;
         await pending;
         const spec = binding(member);
         if (!spec || disposed) return null;
-        const revision = revisions[member.id] || 0;
-        const result = await helper("status-access", spec);
-        if (disposed || revision !== (revisions[member.id] || 0) || JSON.stringify(spec) !== JSON.stringify(binding(member))) return null;
-        const known = cached[member.id];
-        const same = result && known && known.version === result.version && known.scope === spec.scope && known.account === result.account;
-        const state = result ? { scope: spec.scope, account: result.account, capabilities: result.capabilities, version: result.version, authorized: true, ready: Boolean(same && known.ready) } : { scope: spec.scope, capabilities: [], authorized: false, ready: false };
-        if (JSON.stringify(cached[member.id]) !== JSON.stringify(state)) { cached[member.id] = state; changed.Fire(); }
+        const reply = await helper("status-access", spec);
+        // An older helper must not restore a connection after a newer check
+        // failed, a different assignment was observed, or the user revoked it.
+        if (disposed || JSON.stringify(spec) !== JSON.stringify(binding(member))) return null;
+        const result = reply && reply.account && reply.version && Array.isArray(reply.capabilities) && reply.capabilities.length ? reply : null;
+        const known = state(member);
+        const same = result && known.authorized && known.version === result.version && known.account === result.account &&
+            JSON.stringify(known.capabilities) === JSON.stringify(result.capabilities);
+        if (revision < revisions[member.id]) return same ? result : null;
+        revisions[member.id] = revision;
+        const next = result ? { ...spec, account: result.account, capabilities: result.capabilities, version: result.version, authorized: true, ready: Boolean(same && known.ready) } : { ...spec, capabilities: [], authorized: false, ready: false };
+        if (JSON.stringify(cached[member.id]) !== JSON.stringify(next)) { cached[member.id] = next; changed.Fire(); }
         return result;
     }
     function state(member) {
         const spec = binding(member);
         const known = cached[member.id];
-        return known && spec && known.scope === spec.scope ? known : { capabilities: [], ready: false };
+        return known && spec && known.scope === spec.scope && known.directory === spec.directory && known.purpose === spec.purpose ? known : { capabilities: [], ready: false };
     }
     function serverName(member) { return member.preset === "scout" ? "camp-scout-google" : "camp-google-" + member.id; }
     async function status(member) {
         const local = await connection(member);
         const spec = binding(member);
-        if (!local || !spec) return state(member);
+        if (!local || !spec) return { capabilities: [], ready: false };
+        const check = ++sequence;
         const result = await Server.RequestAsync("GET", "local:/api/mcp", null, { directory: spec.directory, timeout: 10 });
         if (disposed || JSON.stringify(spec) !== JSON.stringify(binding(member))) return { capabilities: [], ready: false };
         const listed = result && result.ok && result.json && result.json.data;
         const ready = Array.isArray(listed) && listed.some((m) => m.name === serverName(member) && m.status && m.status.status === "connected");
-        const previous = cached[member.id];
-        if (!previous || previous.version !== local.version) return { capabilities: [], ready: false };
+        const previous = state(member);
+        if (!previous.authorized || previous.account !== local.account || previous.version !== local.version ||
+            JSON.stringify(previous.capabilities) !== JSON.stringify(local.capabilities)) return { capabilities: [], ready: false };
+        if (check < checked[member.id]) return ready && previous.ready ? previous : { capabilities: [], ready: false };
+        checked[member.id] = check;
         if (previous.ready !== ready) { cached[member.id] = Object.assign({}, previous, { ready }); changed.Fire(); }
         return state(member);
     }
@@ -93,11 +105,11 @@ function install(camp) {
         const spec = binding(member);
         if (!spec) return false;
         const action = await Dialog.SelectAsync({ title: "Google access for " + member.name, body: "Each teammate has its own access. Google may authorize the whole mailbox or Drive. Camp enforces the choices and receipt filters below.", options: [{ value: "configure", label: "Choose account and access" }, { value: "revoke", label: "Revoke this teammate’s access" }] });
-        if (!action) return false;
+        if (!action || disposed || JSON.stringify(spec) !== JSON.stringify(binding(member))) return false;
         if (action === "revoke") {
             const out = await helper("grant-access", Object.assign({}, spec, { capabilities: [] }));
             if (!out) { Toast.Info("Access could not be revoked. Try again."); return false; }
-            revisions[member.id] = (revisions[member.id] || 0) + 1;
+            revisions[member.id] = ++sequence;
             delete cached[member.id]; changed.Fire();
             return true;
         }
@@ -153,7 +165,7 @@ function install(camp) {
         if (!approved || disposed || JSON.stringify(spec) !== JSON.stringify(binding(member))) return false;
         const out = await helper("grant-access", assignment);
         if (!out) { Toast.Info("The Google grant or selected source is unavailable"); return false; }
-        revisions[member.id] = (revisions[member.id] || 0) + 1;
+        revisions[member.id] = ++sequence;
         delete cached[member.id]; changed.Fire();
         return mount(member);
     }

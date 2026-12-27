@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func accessFixture() (memberAccess, grant) {
@@ -439,6 +440,79 @@ func TestAccessPartialConsentIdentity(t *testing.T) {
 			}
 			if err != nil || email != "owner@example.com" || calls != 1 {
 				t.Fatal("partial consent identity failed", err)
+			}
+		})
+	}
+}
+
+func TestAccessRefusesExpiredRefresh(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	_, g := accessFixture()
+	if err := saveGrant(dir, g); err != nil {
+		t.Fatal(err)
+	}
+	source := savedSource{dir: dir, grant: g, source: syntheticTokenSource(func() (*oauth2.Token, error) {
+		return &oauth2.Token{AccessToken: "expired", Expiry: time.Now().Add(-time.Hour)}, nil
+	})}
+	if _, err := source.Token(); !errors.Is(err, errNoGrant) {
+		t.Fatal("accepted expired refresh")
+	}
+	saved, err := readGrant(dir)
+	if err != nil || saved.Token.AccessToken != g.Token.AccessToken {
+		t.Fatal("expired response replaced saved grant")
+	}
+}
+
+func TestScoutSearchRequiresCompleteMetadata(t *testing.T) {
+	a, g := accessFixture()
+	a.Purpose = "scout"
+	a.Capabilities = []string{"inbox"}
+	for _, tc := range []struct {
+		name  string
+		code  int
+		body  string
+		valid bool
+	}{
+		{"rate limit", 429, `{"error":{"code":429,"message":"synthetic rate limit"}}`, false},
+		{"truncated", 200, `{"id":`, false},
+		{"empty", 200, `{}`, false},
+		{"unrelated", 200, `{"id":"other","threadId":"t","internalDate":"100"}`, false},
+		{"complete", 200, `{"id":"one","threadId":"t","internalDate":"100"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			transport := syntheticHTTP(func(req *http.Request) (*http.Response, error) {
+				calls++
+				code, body := 200, `{"messages":[{"id":"one"},{"id":"two"}]}`
+				switch {
+				case strings.HasSuffix(req.URL.Path, "/messages/one"):
+					code, body = tc.code, tc.body
+				case strings.HasSuffix(req.URL.Path, "/messages/two"):
+					body = `{"id":"two","threadId":"t","internalDate":"200"}`
+				case !strings.HasSuffix(req.URL.Path, "/messages"):
+					t.Fatalf("unexpected request %s", req.URL.Path)
+				}
+				return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			ctx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Transport: searchTransport{transport}})
+			mgr, err := google.NewManagerFromTokenSources(ctx, []google.AccountSource{{Alias: "scout", Email: g.Email, TokenSource: oauth2.StaticTokenSource(g.Token)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"google_gmail_search","arguments":{"account":"scout","query":"in:inbox"}}}`)
+			if err := serve(ctx, in, &out, mgr, func() (memberAccess, grant, error) { return a, g, nil }); err != nil {
+				t.Fatal(err)
+			}
+			wantCalls := 3
+			if tc.code == 429 {
+				wantCalls = 2
+			}
+			if calls != wantCalls || strings.Contains(out.String(), `"isError":true`) == tc.valid || strings.Contains(out.String(), "synthetic rate limit") {
+				t.Fatalf("unexpected search response after %d requests: %s", calls, out.String())
 			}
 		})
 	}
