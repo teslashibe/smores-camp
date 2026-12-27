@@ -33,7 +33,7 @@ exports.workspaceBadge = function (value) {
     return ui.frame({ w: 24, h: 24, radius: 6, direction: "box", center: true, shrink: false, fill: color("pine") }, [text(value, "webInitials", "cream")]);
 };
 
-/** `.oc-face`: a camp team face as a circle. `name`: fox | hare | beaver | owl | deer | bird. `size` 20 (default), 24, 28, 32, 36, 40, 56 or 96. */
+/** `.oc-face`: a camp team face as a circle. `name`: fox | raccoon | beaver | owl | deer | bird. `size` 20 (default), 24, 28, 32, 36, 40, 56 or 96. */
 exports.face = function (o) {
     const size = o.size || 20;
     const svg = kitIcons.faceSvg(o.name);

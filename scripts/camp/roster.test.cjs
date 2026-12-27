@@ -23,6 +23,14 @@ function signal() {
 const team = load("camp_team")
 const roster = load("camp_roster")
 async function main() {
+  const rivet = team.PRESETS.filter((p) => p.id === "rivet")
+  assert.equal(rivet.length, 1)
+  assert.equal(rivet[0].role, "Engineering Manager")
+  assert.equal(rivet[0].face, "raccoon")
+  assert.equal(rivet[0].jobs.length, 0)
+  assert.equal(team.PRESETS.some((p) => p.id === "miles" || p.face === "hare"), false)
+  assert.ok(load("camp_faces").SVG[rivet[0].face])
+
   const extension = { preset: { id: "fixture", name: "Fixture", role: "Research", jobs: [] }, setup: async () => ({ ok: false, error: "Connect an account" }), routine: async () => ({ ok: true }) }
   team.register(extension)
   team.register(extension)
