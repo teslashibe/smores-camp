@@ -1,6 +1,6 @@
 # Memory & performance invariants
 
-Per-subsystem reference companion to `AGENTS.md` (`## Memory & performance guardrails`). Keep live OS private memory `<= 200 MB` active (`~100 MB` idle) across Windows `Private WS`, Linux `RssAnon`, and macOS `phys_footprint` without faking wins (`EmptyWorkingSet`), throttling interactive spinners/scroll/drag, evicting open sidebar tabs into loading spinners, or detaching live `workspace_panes.browser` panes before tab close.
+Per-subsystem reference companion to `DEVELOPMENT.md` (`## Memory & performance guardrails`). Keep live OS private memory `<= 200 MB` active (`~100 MB` idle) across Windows `Private WS`, Linux `RssAnon`, and macOS `phys_footprint` without faking wins (`EmptyWorkingSet`), throttling interactive spinners/scroll/drag, evicting open sidebar tabs into loading spinners, or detaching live `workspace_panes.browser` panes before tab close.
 
 ## OS allocators & Metal
 

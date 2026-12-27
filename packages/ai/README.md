@@ -2608,7 +2608,7 @@ This package is built on Effect. Public methods in `@opencode/ai/effect` return 
 
 ## See also
 
-- `AGENTS.md` — contributor guide: package principles, code style and tests
+- `DEVELOPMENT.md` — contributor guide: package principles, code style and tests
 - `examples/` — runnable examples of every API, run offline in `test/examples.test.ts`; blocks marked `<!-- example: ... -->` in this README come from their regions (`bun script/examples.ts readme`)
 - `examples/tutorial.ts` — runnable end-to-end walkthrough (`bun examples/tutorial.ts <example>`)
 - `test/provider/*.test.ts` — fixture-first protocol tests; `*.recorded.test.ts` files cover live cassettes

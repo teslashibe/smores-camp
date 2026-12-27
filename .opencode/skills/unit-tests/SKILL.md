@@ -9,9 +9,9 @@ CI runs `bun turbo test --affected --concurrency=3` on 4-vCPU Linux and Windows 
 
 Read these first; this skill does not repeat them:
 
-- Root `AGENTS.md`: the Testing and Style Guide sections.
-- `packages/desktop/AGENTS.md`: OpenCode (Rune) in `packages/desktop` (Rust) has no automated tests by policy.
-- `packages/ai/AGENTS.md`: cassettes. The `effect` skill: `it.effect` and `it.live`.
+- Root `DEVELOPMENT.md`: the Testing and Style Guide sections.
+- `packages/desktop/DEVELOPMENT.md`: OpenCode (Rune) in `packages/desktop` (Rust) has no automated tests by policy.
+- `packages/ai/DEVELOPMENT.md`: cassettes. The `effect` skill: `it.effect` and `it.live`.
 
 Sibling skill: `tui-tests` (OpenTUI renderer tests in tui and cli). This skill owns cli subprocess and service tests.
 

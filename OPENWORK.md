@@ -147,7 +147,7 @@ bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.5
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.
 
-Before a production release, compare the previous and candidate builds on dedicated macOS and Windows hardware as required by `packages/desktop/AGENTS.md`. Use local binaries because Camp’s release filenames differ from upstream’s. Run the following on each machine, with `BASE` and `HEAD_BUILD` pointing to the respective builds. Hold the release until both platforms pass.
+Before a production release, compare the previous and candidate builds on dedicated macOS and Windows hardware as required by `packages/desktop/DEVELOPMENT.md`. Use local binaries because Camp’s release filenames differ from upstream’s. Run the following on each machine, with `BASE` and `HEAD_BUILD` pointing to the respective builds. Hold the release until both platforms pass.
 
 ```bash
 cd packages/desktop

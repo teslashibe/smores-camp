@@ -1,6 +1,6 @@
 # Systems-Rust best practices
 
-Systems-Rust engineering reference companion to [`AGENTS.md`](../AGENTS.md) (`## Rust best practices`). Apply these rules across native desktop (`apps/desktop`), browser WebGPU (`apps/web`, `wasm32-unknown-unknown`), shared crates (`crates/*`), features (`features/*`), and out-of-process sidecars (`apps/browser-engine`, `apps/office-engine`). For per-subsystem memory budgets, `size_of` lock locations, and plugin VM dormancy contracts, see [`docs/memory-and-performance.md`](memory-and-performance.md).
+Systems-Rust engineering reference companion to [`DEVELOPMENT.md`](../DEVELOPMENT.md) (`## Rust best practices`). Apply these rules across native desktop (`apps/desktop`), browser WebGPU (`apps/web`, `wasm32-unknown-unknown`), shared crates (`crates/*`), features (`features/*`), and out-of-process sidecars (`apps/browser-engine`, `apps/office-engine`). For per-subsystem memory budgets, `size_of` lock locations, and plugin VM dormancy contracts, see [`docs/memory-and-performance.md`](memory-and-performance.md).
 
 ## 1. Compile speed, codegen & binary size
 
