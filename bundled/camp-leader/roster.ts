@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import type { WorkStorage } from "./work.js"
 
 export interface Member {
@@ -110,7 +111,6 @@ export function validRoster(value: unknown, scope: string): value is Roster {
   })
 }
 export async function createRosterBridge(ctx: Context) {
-  let counter = 0
   let disposed = false
   const pending = new Map<string, { binding: Binding; resolve(value: Roster): void }>()
   const unavailable = (scope = ""): Roster => ({ scope, available: false, revision: 0, members: [] })
@@ -146,7 +146,7 @@ export async function createRosterBridge(ctx: Context) {
   async function read(sessionID: string): Promise<Roster> {
     const saved = await binding(sessionID)
     if (!saved) return unavailable()
-    const requestID = `${Date.now().toString(36)}-${++counter}`
+    const requestID = randomUUID()
     let timer: ReturnType<typeof setTimeout>
     const result = new Promise<Roster>((resolve) => {
       pending.set(requestID, { binding: saved, resolve })
