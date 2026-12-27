@@ -410,20 +410,19 @@ impl App {
         }
     }
 
-    /// Opens a session as a tab behind the page that shows (Desktop's `open` with `background`,
-    /// `home/sessions/controller.tsx:567-586`): the page stays, its messages aren't read yet and
-    /// its project isn't touched.
-    /// Requests missing session metadata (`Request::Lookup` for `id` itself so a 404 yields
+    /// Requests session metadata (`Request::Lookup` for `id` itself so a 404 yields
     /// `Incoming::LookupMissing` without an error toast, or `Request::Info` for an unloaded
     /// ancestor) so newly opened nested sessions resolve their title and root tab.
-    fn fetch_missing_lineage(&self, id: &str) {
+    /// A foreground open also refreshes a cached row: a restored or partially loaded row
+    /// cannot stand in for the server's current agent, model, and directory.
+    fn fetch_session_metadata(&self, id: &str, refresh: bool) {
         if id.is_empty() || self.queue.starts.has(id) {
             return;
         }
         let Source::Live { requests: Some(r), .. } = &*self.source else {
             return;
         };
-        if self.session_untracked(id).is_none() {
+        if refresh || self.session_untracked(id).is_none() {
             if !crate::session_state::is_missing(self, id) {
                 r.send(Request::Lookup(id.to_owned())).ok();
             }
@@ -432,6 +431,9 @@ impl App {
         }
     }
 
+    /// Opens a session as a tab behind the page that shows (Desktop's `open` with `background`,
+    /// `home/sessions/controller.tsx:567-586`): the page stays, its messages aren't read yet and
+    /// its project isn't touched.
     pub fn open_in_background(&mut self, id: &str) {
         let root = self.root_of(id).to_owned();
         let here = crate::servers::runtime::active(self);
@@ -441,7 +443,7 @@ impl App {
         let (title, directory) = self.session(&root).map(|s| (s.title.clone(), s.directory.clone())).unwrap_or_default();
         self.tabs.push(Tab::session(root, title, directory));
         self.save_tabs();
-        self.fetch_missing_lineage(id);
+        self.fetch_session_metadata(id, false);
     }
 
     /// Commits the input destination immediately, settling incoming layout and flights.
@@ -582,7 +584,7 @@ impl App {
                     crate::windows::peer::watch_session(self, id);
                     r.send(Request::Session(id.to_owned())).ok();
                 }
-                self.fetch_missing_lineage(id);
+                self.fetch_session_metadata(id, false);
                 // Keep context-window registration synchronous (pure in-memory map insert,
                 // zero HTTP/RPC) so `open_page` and history-expansion `window_read`s are
                 // never dropped.
@@ -618,6 +620,11 @@ impl App {
         page: PageLoad,
         tx: &mut Tx,
     ) {
+        // A cached row may precede the member's agent/model or a missed status event.
+        // Refresh on settled navigation, keeping held-key repeats free of extra reads.
+        if self.session_untracked(id).is_some() {
+            self.fetch_session_metadata(id, true);
+        }
         if self.can_reveal_outside()
             && let Some(dir) = self.session(id).map(|s| s.directory.clone())
         {
