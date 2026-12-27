@@ -8,7 +8,7 @@ const cloud=load('rivet_cloud_launch'),run=load('rivet_run',{'./rivet_cloud_laun
 function fixture(){
   const records=new Map(),posts=[],admissions=[];let proof,launcher,mode='ok',confirm=true,allowRead=true,remote=null;
   const spec={id:'fixture-change',scope:'profile/workspace',targetId:'fixture-target',principal:'fixture-key',memberId:'rivet',ownerSessionId:'reporting',parentWorkId:'parent',repo:'fixture/camp',root:'fixture-cloud-job',title:'Fixture task',ticket:'# Synthetic approved ticket',prompt:'Perform only the fixture task',issueUrls:['https://github.com/fixture/camp/issues/1'],settings:{harness:'codex',profile:'fixture-seat',model:'gpt-6.3-astra',effort:'xhigh',allowed_tools:['all'],mcp_servers:[]},budget:5,allowPaid:false};
-  proof={scope:spec.scope,targetId:spec.targetId,principal:spec.principal,owner:'fixture@example.test',repo:spec.repo,membership:true,repoEligible:true,runnerAvailable:true,seatAvailable:true,contract:'camp-ticket-v1',executionBinding:true,budgetEnforced:true,budget:5,costLabel:'Fixture subscription limit 5 units',settings:spec.settings};
+  proof={permissions:['tickets:write'],scope:spec.scope,targetId:spec.targetId,principal:spec.principal,owner:'fixture@example.test',repo:spec.repo,membership:true,repoEligible:true,runnerAvailable:true,seatAvailable:true,contract:'camp-ticket-v1',executionBinding:true,budgetEnforced:true,budget:5,costLabel:'Fixture subscription limit 5 units',settings:spec.settings};
   const receipt={id:'local-work',attemptId:'attempt-1',childSessionId:'linked-child'};
   const work={...receipt,scope:spec.scope,memberId:spec.memberId,ownerSessionId:spec.ownerSessionId,parentWorkId:'parent',origin:{kind:'direct',key:spec.id},state:'queued'};
   const jobs={async admit(request){admissions.push(request);if(mode==='no-link')return{};const report=await launcher.execute(request,receipt,async()=>true);return {...receipt,report};},async get(){return work;},async cancel(){work.state='interrupted';}};
@@ -63,4 +63,37 @@ test('existing Cloud jobs stay browsable without any permission to launch',async
   const reader={refresh:async()=>{},records:()=>[{id:'cloud:fixture:run%3Aexisting',title:'Existing task',state:'running'}]};
   const api=run.install({ctx:{GetService:(name)=>services[name],AddCommand(){}}},{current:()=>({target:{label:'Fixture Camp'},reader}),openRemote:(id)=>opened.push(id),chooseTarget(){}});
   await api.open();assert.equal(opened[0],'cloud:fixture:run%3Aexisting');
+});
+
+test('require ticket authority and preserve the reviewed launch across draft and target changes', async () => {
+  const denied = fixture();
+  denied.proof.permissions = ['sessions:read'];
+  assert.equal((await denied.launcher.submit(denied.spec)).state, 'blocked');
+  assert.equal(denied.posts.length, 0);
+  const f = fixture(), original = f.spec.prompt;
+  const first = f.launcher.submit(f.spec);
+  f.spec.prompt = 'Changed after review';
+  await first;
+  assert.equal(f.posts[0].json.prompt, original);
+  const changed = await f.launcher.submit({...f.spec,targetId:'another'});
+  assert.equal(changed.state,'blocked');
+  assert.equal(changed.remote, undefined);
+  assert.equal(f.posts.length,1);
+});
+
+test('inspection never adopts another execution or turns a failed run into a queued job', async () => {
+  const f=fixture();
+  await f.launcher.submit(f.spec);
+  const same={id:'run:'+f.spec.root,status:'failed',session:'first',submissionMatches:true};
+  f.remote(same);
+  assert.equal((await f.launcher.inspect(f.key)).state,'needs-inspection');
+  f.remote({...same,session:'second',submissionMatches:false});
+  assert.equal((await f.launcher.inspect(f.key)).remote.executionId,'first');
+  assert.equal(f.posts.length,1);
+});
+
+test('malformed evidence never opens a shorter, unrelated link', () => {
+  const link='https://github.com/fixture/example/pull/8';
+  assert.equal(run.evidenceLinks(link+'abc').length,0);
+  assert.equal(run.evidenceLinks(link+'; text')[0].url,link);
 });

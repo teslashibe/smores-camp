@@ -54,7 +54,7 @@ export interface DispatchRequest {
   brief: string
   title?: string
   parentWorkId?: string
-  operation?: { mode: string; routineId?: string; approvalId?: string; taskId?: string; run?: number }
+  operation?: { mode: string; targetId?: string; routineId?: string; approvalId?: string; taskId?: string; run?: number }
   source?: object
   role?: string
   directory?: string
@@ -619,6 +619,34 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       throw new Error("This attempt has changed. Refresh its card.")
     return work
   }
+  // A reconciled execution belongs to the exact approved ticket. Its link
+  // allows navigation but cannot establish completion or release.
+  async function linkRemote(ref: Ref & { remote: NonNullable<Work["remote"]> }) {
+    return serial(ref.id, async () => {
+      const work = await selected(ref)
+      const { request } = await linkedDelivery(work)
+      const { targetId, jobId, executionId } = ref.remote
+      if (request.operation?.mode !== "cloud" || request.operation.targetId !== targetId ||
+          typeof request.task !== "string" || work.state !== "verifying" ||
+          ![targetId, executionId].every((v) => typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,200}$/.test(v)))
+        throw new Error("Refresh the original Cloud job")
+      const ticket = JSON.parse(request.task)
+      if (ticket.method !== "POST" || ticket.path !== "/api/tickets" || !ticket.json?.root ||
+          jobId !== "run:" + ticket.json.root) throw new Error("This link belongs to another Cloud job")
+      if (work.remote) {
+        if (work.remote.executionId !== executionId || work.remote.jobId !== jobId || work.remote.targetId !== targetId)
+          throw new Error("This job already has a different linked execution")
+        return work
+      }
+      const next = await store(ref.scope).apply({
+        type: "remote-linked", workId: work.id, childSessionId: work.childSessionId, attemptId: work.attemptId,
+        sequence: work.lastSequence + 1, eventId: "remote-" + work.attemptId, at: Date.now(),
+        remote: { targetId, jobId, executionId },
+      })
+      await changed(next)
+      return next
+    })
+  }
   async function readResult(ref: Ref) {
     const work = await selected(ref)
     if (work.state !== "done" || !work.result?.verified || !work.childSessionId) return null
@@ -732,6 +760,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
     admit,
     cancel,
     readResult,
+    linkRemote,
     retry: (ref: Continuation) => continueWork(ref, "retry"),
     resume: (ref: Continuation) => continueWork(ref, "resume"),
     recover,

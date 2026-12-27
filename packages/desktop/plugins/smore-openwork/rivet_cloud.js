@@ -31,9 +31,11 @@ try:
             raw=res.read((8<<20)+1)
             if len(raw)>8<<20: raise ValueError('Read exceeds file preview limit')
             text=raw.decode('utf8','replace')
-            try: value=json.loads(text)
-            except ValueError: value=None
-            if isinstance(value,dict) and isinstance(value.get('output'),dict) and value['output'].get('content_b64'):
+            value=None
+            if '/files/' not in req['path'] or res.status==202:
+                try: value=json.loads(text)
+                except ValueError: value=None
+            if req['path'].startswith('/api/requests/') and isinstance(value,dict) and value.get('kind')=='files-read' and value.get('state')=='done' and isinstance(value.get('output'),dict) and value['output'].get('content_b64'):
                 content=base64.b64decode(value['output']['content_b64'])
                 if hashlib.sha256(content).hexdigest()!=value['output'].get('sha256'): raise ValueError('File checksum mismatch')
                 text=content.decode('utf8','replace')
@@ -46,110 +48,127 @@ function base(value) { return String(value || "").replace(/\/+$/, ""); }
 function jobPath(id) { return encodeURIComponent(id); }
 function validFile(path) { return typeof path === "string" && path.length <= 4096 && path.split("/").length <= 64 && path.split("/").every((part) => part && part !== "." && part !== ".." && part.length <= 255 && !/[\x00-\x1f\x7f\\]/.test(part)); }
 
+function matchesSession(short, full) {
+    if (typeof short !== "string" || !short || typeof full !== "string" || !/^[a-zA-Z0-9_.:-]{1,200}$/.test(full)) return false;
+    if (short === full) return true;
+    const parts = short.split(/…|\.\.\./);
+    return parts.length === 2 && parts.every(Boolean) && full.length > parts[0].length + parts[1].length && full.startsWith(parts[0]) && full.endsWith(parts[1]);
+}
 function createReader(options) {
     const target = options.target;
-    const scope = JSON.stringify([target.profile, target.id, target.principal, target.team || ""]);
+    const scope = JSON.stringify([target.profile, target.id, target.principal, target.team || "", target.base || ""]);
     const state = stateModule.create(scope, options.cached);
-    let closed = false, stream = null, reading = false, generation = 0;
-    const pendingFiles = new Map();
+    let closed = false, stream = null, generation = 0, streamVersion = 0, refreshing = null;
+    const pendingFiles = new Map(), inspected = new Map(), pendingAgents = new Map();
+    let resolving = false;
     function persist() { options.save(state.read()); options.changed(); }
-    function restricted() { generation++; if (stream) stream.close(); stream = null; pendingFiles.clear(); state.clear(true); persist(); }
+    function stopStream() { const old = stream; stream = null; streamVersion++; if (old) old.close(); }
+    function restricted() { generation++; stopStream(); pendingFiles.clear(); pendingAgents.clear(); inspected.clear(); state.clear(true); persist(); }
     function membership() { const doc = state.read().document; return doc && (!target.team || doc.teams.some((team) => team.id === target.team)); }
+    function row(id) { return membership() && state.read().document.jobs.find((item) => item.id === id && (!target.team || item.team === target.team)); }
+    function execution(id) {
+        const found = row(id), doc = state.read().document;
+        return found ? { key: JSON.stringify([scope,doc.epoch,found.id,found.team,found.session]), epoch:doc.epoch, team:found.team, session:found.session || "", fullSessionId:found.confirmedSessionId || null } : null;
+    }
+    function currentExecution(id, key) { const found = execution(id); return found && found.key === key; }
     async function request(path) {
         const version = generation;
         const result = await options.request(path);
-        if (closed || version !== generation) return { ok: false, stale: true };
-        if (result.status === 401 || result.status === 403 && path.startsWith("/api/state")) { restricted(); return { ok: false, restricted: true }; }
+        if (closed || version !== generation) return { ok:false, stale:true };
+        if (result.status === 401 || result.status === 403 && path.startsWith("/api/state")) { restricted(); return { ok:false, restricted:true }; }
         return result;
     }
-    // The board carries counts. Only session status supplies confirmed full IDs.
-    // Read once per changed execution, serially, and retain no transcript or profile fields.
-    const inspected = new Map();
-    const pendingAgents = new Map();
-    let resolving = false;
     async function readChildren(doc) {
-        for (const row of doc.jobs) {
+        for (const item of doc.jobs) {
             if (closed || !membership()) return;
-            if (!row.agents || !row.agents.started || !/^run:[^/]+$/.test(row.id) || !known(row.id)) continue;
-            const key = stateModule.fingerprint(doc, row);
-            const seen = inspected.get(row.id);
-            if (row.children && seen && seen.key === key && options.now() - seen.at < 300000) continue;
-            const pending = pendingAgents.get(row.id);
-            const result = await request(pending && pending.key === key ? "/api/requests/" + pending.id : "/api/sessions/" + jobPath(row.id));
+            if (!item.agents || !item.agents.started || !/^run:[^/]+$/.test(item.id) || !row(item.id)) continue;
+            const key = stateModule.fingerprint(doc, item), seen = inspected.get(item.id);
+            if (item.children && seen && seen.key === key && options.now() - seen.at < 300000) continue;
+            const pending = pendingAgents.get(item.id);
+            const result = await request(pending && pending.key === key ? "/api/requests/"+pending.id : "/api/sessions/"+jobPath(item.id));
             if (closed || result.stale || result.restricted || !membership()) return;
-            pendingAgents.delete(row.id);
-            if (!known(row.id)) continue;
+            pendingAgents.delete(item.id);
+            if (!row(item.id)) continue;
             const body = result.json;
             if (result.status === 202 || body && body.kind === "session-status" && ["pending","queued","running"].includes(body.state)) {
-                if (body && /^[a-zA-Z0-9_-]+$/.test(body.id)) pendingAgents.set(row.id, { key, id: body.id });
+                if (body && /^[a-zA-Z0-9_-]+$/.test(body.id)) pendingAgents.set(item.id,{key,id:body.id});
                 continue;
             }
-            if (result.status === 403 || result.status === 404) {
-                if (state.children(row.id, key, [])) persist();
-                continue;
-            }
+            if (result.status === 403 || result.status === 404) { if (state.children(item.id,key,[])) persist(); continue; }
             const session = body && body.kind === "session-status" ? body.state === "done" && body.output : body;
-            const agents = result.ok && session && session.confirmed_agents;
+            if (!result.ok || !session || !matchesSession(item.session,session.session_id) || session.team && session.team !== item.team || session.name && session.name !== item.id.slice(4)) continue;
+            const agents = session.confirmed_agents;
             if (!agents || typeof agents !== "object" || Array.isArray(agents)) continue;
-            const entries = Object.entries(agents)
-                .filter(([id,status]) => /^[a-zA-Z0-9_.:-]{1,200}$/.test(id) && typeof status === "string")
-                .map(([id,status]) => ({ id, status: status.slice(0,40) }));
-            if (state.children(row.id, key, entries)) { inspected.set(row.id, { key, at: options.now() }); persist(); }
+            const entries = Object.entries(agents).filter(([id,status]) => /^[a-zA-Z0-9_.:-]{1,200}$/.test(id) && typeof status === "string").map(([id,status]) => ({id,status:status.slice(0,40)}));
+            if (state.children(item.id,key,entries,session.session_id)) { inspected.set(item.id,{key,at:options.now()}); persist(); }
         }
     }
     function event(value) {
-        if (closed) return;
+        if (closed || state.read().restricted) return;
         if (value.status === 401 || value.status === 403) return restricted();
-        if (value.status === 0) { state.offline(); persist(); return; }
-        const applied = value.reload ? { reload: true } : state.apply(value.event, value.data, value.id, options.now());
-        if (applied.reload) { if (stream) stream.close(); stream = null; state.offline(); persist(); options.reload(); return; }
+        if (value.status === 0) { stopStream(); state.offline(); persist(); return; }
+        if (value.event === "heartbeat") return;
+        const applied = value.reload ? {reload:true} : state.apply(value.event,value.data,value.id,options.now());
+        if (applied.reload) { generation++; stopStream(); pendingFiles.clear(); state.offline(); persist(); options.reload(); return; }
         if (!membership()) return restricted();
         persist();
     }
-    async function refresh() {
-        if (closed || reading) return;
-        reading = true;
-        try {
-            const result = await request("/api/state?view=live");
-            if (result.stale || result.restricted) return;
-            if (!result.ok || !result.json) { state.offline(); persist(); return; }
-            const doc = result.json;
-            const applied = state.apply("state", doc, `${doc.epoch}.${doc.sequence}.${doc.state_id}`, options.now());
-            if (applied.reload) { restricted(); return; }
-            if (!membership()) return restricted();
-            persist();
-            // Do not hold up the event stream or user navigation while status requests settle.
-            if (!resolving) {
-                resolving = true;
-                const resolve = async () => {
-                    try { if (!closed && membership()) await readChildren(state.read().document); }
-                    finally { resolving = false; }
-                };
-                if (options.background) options.background(resolve);
-                else await resolve();
-            }
-            if (closed || !membership()) return;
-            if (!stream && options.stream) {
-                const opened = await options.stream(state.read().lastEventId, event, () => { stream = null; if (!closed) { state.offline(); persist(); } });
-                if (closed) { if (opened) opened.close(); } else stream = opened;
-            }
-        } finally { reading = false; }
+    async function refreshOnce() {
+        const result = await request("/api/state?view=live");
+        if (result.stale || result.restricted || closed) return;
+        if (!result.ok || !result.json) { stopStream(); state.offline(); persist(); return; }
+        const doc = result.json;
+        const applied = state.apply("state",doc,`${doc.epoch}.${doc.sequence}.${doc.state_id}`,options.now());
+        if (applied.reload || !membership()) { restricted(); return; }
+        persist();
+        if (!resolving) {
+            resolving = true;
+            const resolve = async () => { try { if (!closed && membership()) await readChildren(state.read().document); } finally { resolving = false; } };
+            if (options.background) options.background(resolve); else await resolve();
+        }
+        if (closed || !membership()) return;
+        if (!stream && options.stream) {
+            const ticket = ++streamVersion, version = generation;
+            let ended = false;
+            const valid = () => !closed && ticket === streamVersion && version === generation;
+            const opened = await options.stream(state.read().lastEventId,(value) => { if (valid()) event(value); },() => {
+                ended = true;
+                if (!valid()) return;
+                stream = null; streamVersion++; state.offline(); persist();
+            });
+            if (!valid() || ended) { if (opened) opened.close(); } else stream = opened;
+        }
     }
-    function known(id) { return state.read().document && membership() && state.read().document.jobs.some((row) => row.id === id && (!target.team || row.team === target.team)); }
+    function refresh() {
+        if (closed) return Promise.resolve();
+        if (refreshing) return refreshing;
+        refreshing = refreshOnce().finally(() => { refreshing = null; });
+        return refreshing;
+    }
     return {
-        read: state.read, refresh, event,
-        records(memberId) { return stateModule.records(state.read(), target, memberId); },
-        async output(id) { await refresh(); if (closed || !state.read().online || !known(id)) return { ok: false, restricted: true }; return request("/api/output/"+jobPath(id)); },
-        async file(id, path) {
-            if (!validFile(path)) return { ok: false, restricted: true };
-            await refresh(); if (closed || !state.read().online || !known(id)) return { ok: false, restricted: true };
-            const key = JSON.stringify([id,path]), pending = pendingFiles.get(key);
-            const result = await request(pending ? "/api/requests/"+encodeURIComponent(pending) : "/api/sessions/"+jobPath(id)+"/files/"+path.split("/").map(encodeURIComponent).join("/"));
-            if (result.status === 202 && result.json && /^[a-zA-Z0-9_-]+$/.test(result.json.id)) pendingFiles.set(key,result.json.id);
-            if (result.json && ["done","failed","refused"].includes(result.json.state)) pendingFiles.delete(key);
-            return result;
+        read:state.read, refresh, event, execution,
+        matchesExecution(id,full) { const found=execution(id); return Boolean(found && (found.fullSessionId ? found.fullSessionId === full : matchesSession(found.session,full))); },
+        records(memberId) { return stateModule.records(state.read(),target,memberId); },
+        async output(id) {
+            await refresh(); const bound=execution(id);
+            if (closed || !state.read().online || !bound) return {ok:false,restricted:true};
+            const result=await request("/api/output/"+jobPath(id));
+            return currentExecution(id,bound.key) ? result : {ok:false,stale:true};
         },
-        close(clear) { closed = true; generation++; if (stream) stream.close(); stream = null; pendingFiles.clear(); if (clear) { state.clear(false); persist(); } },
+        async file(id,path) {
+            if (!validFile(path)) return {ok:false,restricted:true};
+            await refresh(); const bound=execution(id);
+            if (closed || !state.read().online || !bound) return {ok:false,restricted:true};
+            const key=JSON.stringify([bound.key,path]), pending=pendingFiles.get(key);
+            const result=await request(pending ? "/api/requests/"+encodeURIComponent(pending) : "/api/sessions/"+jobPath(id)+"/files/"+path.split("/").map(encodeURIComponent).join("/"));
+            if (!currentExecution(id,bound.key)) return {ok:false,stale:true};
+            const management=Boolean(pending || result.status === 202), body=result.json;
+            if (pending && result.ok && (!body || body.id !== pending || body.kind !== "files-read" || ![id,id.slice(4)].includes(body.job))) { pendingFiles.delete(key); return {ok:false,restricted:true}; }
+            if (result.status === 202 && body && /^[a-zA-Z0-9_-]+$/.test(body.id)) pendingFiles.set(key,body.id);
+            if (management && body && ["done","failed","refused"].includes(body.state)) pendingFiles.delete(key);
+            return Object.assign({},result,{management});
+        },
+        close(clear) { closed=true; generation++; stopStream(); pendingFiles.clear(); pendingAgents.clear(); if(clear) {state.clear(false);persist();} },
     };
 }
 
@@ -160,10 +179,17 @@ function install(camp) {
     const Toast = ctx.GetService("Toast");
     const targets = Store.Value("rivet-cloud-targets", []), cache = Store.Value("rivet-cloud-cache", null), selection = Store.Value("rivet-cloud-selected", "");
     const changed = ctx.CreateSignal(), local = camp.work;
-    let reader = null, target = null, detail = "", selectedJob = "", disposed = false, timer = null;
+    let reader = null, target = null, detail = "", selectedJob = "", selectedRecord = "", selectedExecution = "", detailVersion = 0, disposed = false, timer = null;
     const profile = () => camp.team.roster.scope();
     function notify() { changed.Fire(); local.changed.Fire(); }
-    function clear() { if (reader) reader.close(true); reader = null; target = null; detail = ""; selectedJob = ""; cache.Set(null); notify(); }
+    function selectedItem() { return reader && reader.records("rivet").find((item) => item.id === selectedRecord); }
+    function clearSelection() { detailVersion++; detail=""; selectedJob=""; selectedRecord=""; selectedExecution=""; }
+    function synchronizeSelection() {
+        if (!selectedRecord) return;
+        const item=selectedItem(), execution=item && reader.execution(item.remoteId);
+        if (!item || !execution || execution.key !== selectedExecution || reader.read().restricted) clearSelection();
+    }
+    function clear() { clearSelection(); if (reader) reader.close(true); reader=null; target=null; cache.Set(null); notify(); }
     async function transport(chosen, path, streaming, since, onEvent, onClose) {
         const token = await Secrets.GetAsync(chosen.secret);
         if (!token || disposed || chosen.profile !== profile()) return streaming ? null : { ok: false, status: 401 };
@@ -193,7 +219,7 @@ function install(camp) {
         clear();
         if (!chosen || chosen.profile !== profile() || !validBase(chosen.base)) return;
         target = chosen; selection.Set(chosen.id);
-        reader = createReader({ target: chosen, cached, background: (fn) => task.spawn(() => fn().catch(() => null)), save: (value) => { if (target === chosen && chosen.profile === profile()) cache.Set(value); }, changed: () => { if (reader && reader.read().restricted) { detail = ""; selectedJob = ""; } notify(); }, now: () => Date.now(), reload: () => task.defer(() => reader && reader.refresh()), request: (path) => transport(chosen,path,false), stream: (since,onEvent,onClose) => transport(chosen,"/api/events?view=live",true,since,onEvent,onClose) });
+        reader = createReader({ target: chosen, cached, background: (fn) => task.spawn(() => fn().catch(() => null)), save: (value) => { if (target === chosen && chosen.profile === profile()) cache.Set(value); }, changed: () => { synchronizeSelection(); notify(); }, now: () => Date.now(), reload: () => task.defer(() => reader && reader.refresh()), request: (path) => transport(chosen,path,false), stream: (since,onEvent,onClose) => transport(chosen,"/api/events?view=live",true,since,onEvent,onClose) });
         await reader.refresh(); notify();
     }
     async function connect() {
@@ -226,17 +252,24 @@ function install(camp) {
     }
     async function open(id) {
         if (!reader || !target) return;
-        const item = reader.records("rivet").find((item) => item.id === id);
-        if (!item) return;
-        selectedJob = item.remoteId; detail = "Loading permitted output"; Dialog.Open("rivet-cloud"); notify();
-        const active = reader;
-        const result = await active.output(item.remoteId);
-        if (reader !== active) return;
-        if (!active.records("rivet").some((row) => row.id === id)) { detail = "This job is no longer available"; notify(); return; }
-        detail = result.ok && result.json && Array.isArray(result.json.entries) ? result.json.entries.map((entry) => entry.text).join("\n\n") || "No output has been recorded" : "Output is restricted or unavailable for this account";
-        if (item.remoteAgentId) detail = "Subagent " + item.remoteAgentId + " · " + item.state + "\n\nParent job output\n" + detail;
+        const item=reader.records("rivet").find((item) => item.id === id), active=reader;
+        const execution=item && active.execution(item.remoteId);
+        if (!item || !execution) return;
+        const version=++detailVersion;
+        selectedRecord=id; selectedExecution=execution.key; selectedJob=item.remoteAgentId ? "" : item.remoteId;
+        detail="Loading permitted output"; Dialog.Open("rivet-cloud"); notify();
+        if (item.remoteAgentId) {
+            detail="Subagent "+item.remoteAgentId+" · "+item.state+"\nExact subagent output is not available through this Camp read API, use the original board";
+            notify(); return;
+        }
+        const result=await active.output(item.remoteId);
+        if (reader !== active || detailVersion !== version || selectedRecord !== id) return;
+        synchronizeSelection();
+        if (detailVersion !== version) return;
+        detail=result.ok && result.json && Array.isArray(result.json.entries) ? result.json.entries.map((entry) => entry.text).join("\n\n") || "No output has been recorded" : "Output is restricted or unavailable for this account";
         notify();
     }
+
     camp.work = { changed, read() {
         if (target && target.profile !== profile()) clear();
         const value = local.read();
@@ -248,7 +281,8 @@ function install(camp) {
     ctx.AddDialog({ id: "rivet-cloud", title: "Camp Cloud work", size: "normal", render(view) {
         kit.begin(view); changed.Version();
         if (target && target.profile !== profile()) clear();
-        const current = reader && reader.read();
+        synchronizeSelection();
+        const current = reader && reader.read(), chosen=selectedItem();
         const status = !current ? "This Mac is selected" : current.restricted ? "Cloud access is restricted, reconnect with an authorized read-only key" : (current.online ? "Connected" : "Offline")+(current.lastSyncAt ? " · Last synced "+new Date(current.lastSyncAt).toLocaleString() : "");
         const button = (text,fn) => ui.button({ text, variant: "outline", onPress: view.Handler(() => task.spawn(fn)) });
         return ui.col({ gap: 12, w: "full" }, [kit.text(status,"body","text-strong",{wrap:true}), target ? kit.text(target.label+(target.team ? " · "+target.team : ""),"body","text-muted",{wrap:true}) : null,
@@ -256,23 +290,29 @@ function install(camp) {
             reader ? button(decisions.allowed() ? "Disable reviewed replies" : "Enable reviewed replies",async()=>{ if(decisions.allowed())decisions.disable();else await decisions.enable();notify(); }) : null,
             reader && selectedJob && decisions.allowed() ? button("Answer current question",async()=>{ await decisions.reply(selectedJob,"answer");notify(); }) : null,
             reader && selectedJob && decisions.allowed() ? button("Message engineering owner",async()=>{ await decisions.reply(selectedJob,"owner");notify(); }) : null,
+            chosen && chosen.questions.length ? kit.text(chosen.questions.map((question) => question.text).join("\n"),"body","text-strong",{wrap:true}) : null,
             detail ? kit.text(detail.slice(0,65536),"body","text-strong",{wrap:true}) : null,
             button("Engineering location",run.open),
             reader && selectedJob ? button("Open PR, check or deployment evidence",async()=>{await run.evidence(selectedJob);}) : null,
-            reader && selectedJob ? button("Read a workspace file",async () => {
-                const path = await Dialog.PromptAsync({ title: "Workspace file path", body: "A relative path in this job, read access is checked again" });
-                if (!path || !reader) return;
-                const active = reader, result = await active.file(selectedJob,path);
-                if (reader !== active) return;
-                detail = result.ok && result.status !== 202 && !(result.json && ["queued","running","failed","refused"].includes(result.json.state)) ? result.text : result.status === 202 || result.json && ["queued","running"].includes(result.json.state) ? "The file read is pending, choose the same path again to check its result" : "This file is restricted or unavailable";
+            reader && current.online && selectedJob ? button("Read a workspace file",async () => {
+                const active=reader, job=selectedJob, record=selectedRecord, version=detailVersion;
+                const path=await Dialog.PromptAsync({title:"Workspace file path",body:"A relative path in this job, read access is checked again"});
+                if (!path || reader !== active || version !== detailVersion || selectedRecord !== record) return;
+                const ticket=++detailVersion, result=await active.file(job,path);
+                if (reader !== active || ticket !== detailVersion || selectedRecord !== record) return;
+                synchronizeSelection();
+                if (ticket !== detailVersion) return;
+                const status=result.management && result.json && result.json.state;
+                detail=result.ok && result.status !== 202 && !["queued","running","pending","failed","refused"].includes(status) ? result.text : result.status === 202 || ["queued","running","pending"].includes(status) ? "The file read is pending, choose the same path again to check its result" : "This file is restricted or unavailable";
                 notify();
             }) : null,
+            target ? button("Open original board",async()=>{const system=ctx.GetService("System");if(target && system && system.OpenExternal)system.OpenExternal(target.base);}) : null,
             target ? button("Disconnect",async () => { const old = target; clear(); selection.Set(""); targets.Set(targets.Get().filter((entry) => entry.id !== old.id)); await Secrets.DeleteAsync(old.secret); }) : null,
         ]);
     } });
     function tick() { if (disposed) return; if (target && target.profile !== profile()) clear(); if (reader) task.spawn(() => reader.refresh()); timer = task.delay(15,tick); }
     const decisions = require("./rivet_cloud_decisions").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null})});
-    const run = require("./rivet_run").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null}),openRemote:open,chooseTarget:pick});
+    const run = require("./rivet_run").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null}),openRemote:open,chooseTarget:pick,selected:()=>selectedJob});
     const restore = targets.Get().find((entry) => entry.id === selection.Get() && entry.profile === profile());
     if (restore) task.defer(() => activate(restore));
     camp.team.changed.Connect(() => { if (target && target.profile !== profile()) clear(); });
@@ -280,4 +320,4 @@ function install(camp) {
     tick();
     return camp.work;
 }
-module.exports = { install, createReader, validBase, validFile };
+module.exports = { install, createReader, validBase, validFile, matchesSession };

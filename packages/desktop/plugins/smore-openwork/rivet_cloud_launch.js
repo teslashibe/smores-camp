@@ -10,6 +10,7 @@ function eligibility(spec,proof) {
     if(typeof spec.repo!=="string"||!/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.test(spec.repo))return "Choose an explicit repository";
     if(!proof||proof.scope!==spec.scope||proof.targetId!==spec.targetId||proof.repo!==spec.repo)return "The selected target has no current scoped launch proof";
     if(!proof.owner||!proof.principal||proof.principal!==spec.principal)return "The target cannot verify the submitting account identity";
+    if(!Array.isArray(proof.permissions)||!proof.permissions.includes("tickets:write"))return "Cloud ticket submission is not authorized";
     if(!proof.membership)return "Membership must be verified before launch";
     if(!proof.repoEligible)return "This repository is excluded or its eligibility is unknown, choose This Mac";
     if(!proof.runnerAvailable||!proof.seatAvailable)return "The Cloud runner or approved seat is unavailable, choose This Mac";
@@ -32,21 +33,32 @@ function createLauncher(options) {
     const pending=new Map();
     async function proof(spec) { const current=await options.targetProof({scope:spec.scope,targetId:spec.targetId,principal:spec.principal,repo:spec.repo,budget:spec.budget,settings:spec.settings});return {current,reason:eligibility(spec,current)}; }
     function ref(value) { return Boolean(value&&value.id&&value.attemptId&&value.childSessionId); }
-    async function submit(spec) {
+    function existingFor(record, spec) {
+        if(stable(record.spec)===stable(spec))return record;
+        return {state:"blocked",reason:"This work ID already belongs to another reviewed submission"};
+    }
+    async function submit(draft) {
+        // Snapshot nested settings, issue links and prompt before the first await.
+        const spec=JSON.parse(JSON.stringify(draft));
         const key=JSON.stringify([spec.scope,spec.id]);
-        if(pending.has(key))return pending.get(key);
-        const operation=prepare(spec,key);pending.set(key,operation);
+        const current=pending.get(key);
+        if(current)return stable(current.spec)===stable(spec) ? current.operation : existingFor(current,spec);
+        const operation=prepare(spec,key);
+        pending.set(key,{spec,operation});
         try{return await operation;}finally{pending.delete(key);}
     }
     async function prepare(spec,key) {
-        const existing=options.get(key);if(existing)return existing;
+        const existing=options.get(key);if(existing)return existingFor(existing,spec);
         if(!options.jobs||typeof options.jobs.admit!=="function")return {state:"blocked",reason:"The tracked child admission contract is unavailable, choose This Mac"};
         const checked=await proof(spec);if(checked.reason)return {state:"blocked",reason:checked.reason};
         if(spec.publishIssues)return {state:"blocked",reason:"Publish issues separately with explicit approval, then select their existing links"};
-        if(!await options.confirm({spec,proof:checked.current}))return {state:"cancelled",reason:"Nothing was submitted"};
+        if(!await options.confirm(JSON.parse(JSON.stringify({spec,proof:checked.current}))))return {state:"cancelled",reason:"Nothing was submitted"};
         const again=await proof(spec);if(again.reason||stable(again.current)!==stable(checked.current))return {state:"blocked",reason:again.reason||"The target changed during review"};
         const request={scope:spec.scope,memberId:spec.memberId,ownerSessionId:spec.ownerSessionId,parentWorkId:spec.parentWorkId,origin:{kind:"direct",key:spec.id},brief:spec.title||spec.prompt,
-            operation:{mode:"cloud",approvalId:key,taskId:spec.id,run:1},budget:{approved:true,maxWorkerRuns:1,allowPaid:spec.allowPaid===true},task:JSON.stringify(ticketRequest(spec)),title:spec.title||"Cloud engineering task"};
+            operation:{mode:"cloud",targetId:spec.targetId,approvalId:key,taskId:spec.id,run:1},budget:{approved:true,maxWorkerRuns:1,allowPaid:spec.allowPaid===true},task:JSON.stringify(ticketRequest(spec)),title:spec.title||"Cloud engineering task"};
+        // A different window may have completed approval during the dialog.
+        const settled=options.get(key);
+        if(settled)return existingFor(settled,spec);
         const record={key,spec,request,owner:checked.current.owner,state:"admitting",approval:stable(checked.current)};options.save(key,record);
         let linked;
         try{linked=await options.jobs.admit(request);}catch(_){const value=Object.assign({},record,{state:"uncertain",reason:"Local admission is unconfirmed, inspect the board before continuing"});options.save(key,value);return value;}
@@ -80,9 +92,29 @@ function createLauncher(options) {
         if(typeof options.canRead!=="function"||!await options.canRead(record.spec))return {state:"blocked",reason:"The existing run is not readable in this target"};
         const remote=await options.lookup("run:"+record.spec.root,record.spec);
         if(!remote||remote.id!=="run:"+record.spec.root)return record;
-        if(record.state==="uncertain"&&remote.submissionMatches!==true){const unresolved=Object.assign({},record,{reason:"A same-root job is visible but submission identity is unconfirmed, inspect it without resubmitting"});options.save(key,unresolved);return unresolved;}
+        const current=options.get(key);
+        if(stable(current)!==stable(record))return current;
+        if(["cancelled","admitting"].includes(record.state))return record;
         const executionId=typeof remote.session==="string"&&remote.session?remote.session:null;
-        const value=Object.assign({},record,{state:executionId&&["active","running"].includes(remote.status)?"running":record.state==="uncertain"?"linked":"queued",remote:{jobId:remote.id,root:record.spec.root,executionId,children:Array.isArray(remote.children)?remote.children:[]},reason:executionId?"The existing Cloud execution is linked":"The remote job is visible but has no confirmed execution"});options.save(key,value);return value;
+        const ambiguous=["submitting","uncertain"].includes(record.state);
+        if(remote.submissionMatches===false || (ambiguous && remote.submissionMatches!==true) ||
+            (remote.owner && remote.owner!==record.owner) ||
+            (record.remote?.executionId && record.remote.executionId!==executionId)){
+            return {...record,reason:"The remote identity changed or is unconfirmed, inspect the original run"};
+        }
+        const terminal=["failed","cancelled","interrupted","done","completed","stopped","needs_attention"].includes(remote.status);
+        const state=terminal ? "needs-inspection" : executionId && ["active","running"].includes(remote.status) ? "running" : ambiguous ? "linked" : "queued";
+        const value={...record,state,remote:{jobId:remote.id,root:record.spec.root,executionId,
+            children:Array.isArray(remote.children)?remote.children:[]},
+            reason:terminal ? "Inspect the remote outcome and evidence before continuing" :
+                executionId ? "The existing Cloud execution is linked" : "The remote job is visible but has no confirmed execution"};
+        options.save(key,value);
+        if(executionId && record.local && options.jobs.linkRemote) {
+            const ref={...record.local,scope:record.spec.scope,remote:{targetId:record.spec.targetId,jobId:remote.id,executionId}};
+            try { await options.jobs.linkRemote(ref); }
+            catch (_) { return {...value,reason:"Reopen the original job to confirm its board link"}; }
+        }
+        return value;
     }
     async function cancel(key) {
         const record=options.get(key);if(!record)return null;

@@ -22,6 +22,7 @@ export interface Work extends WorkInput {
   state: WorkState
   error?: string
   report?: string
+  remote?: { targetId: string; jobId: string; executionId: string }
   attempt: number
   createdAt: number
   updatedAt: number

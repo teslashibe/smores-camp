@@ -46,15 +46,16 @@ function create(scope, cached) {
         for (const row of next.jobs) {
             const old = prior.get(row.id);
             if (old && old.team === row.team && old.session === row.session && row.agents && row.agents.started > 0 && old.children)
-                row.children = old.children;
+                { row.children = old.children; row.confirmedSessionId = old.confirmedSessionId || null; }
         }
         current = { scope, document: next, lastEventId: id, lastSyncAt: now, online: true, restricted: false };
         return { applied: true };
     }
-    function children(id, key, entries) {
+    function children(id, key, entries, fullSessionId) {
         const row = current.document && current.document.jobs.find((item) => item.id === id);
         if (!row || fingerprint(current.document, row) !== key) return false;
         row.children = entries;
+        row.confirmedSessionId = fullSessionId || null;
         return true;
     }
     return { read, apply, clear, children, offline() { current.online = false; }, };
@@ -72,10 +73,10 @@ function childState(status) {
 function records(state, target, memberId) {
     if (!state.document || state.restricted) return [];
     return state.document.jobs.filter((row) => !target.team || row.team === target.team).flatMap((row) => {
-        const needs = Boolean(row.needs_what || row.state === "needs" || row.state === "needs-user");
+        const needs = Boolean(row.needs_what || row.state === "needs" || row.state === "needs-user" || row.state === "needs_attention" || row.status === "needs_attention");
         const done = row.state === "done" || row.status === "done";
         const parent = { id: `cloud:${target.id}:${encodeURIComponent(row.id)}`, remoteId: row.id, memberId, title: row.summary || row.name || row.id,
-            state: needs ? "needs-user" : done ? "done" : ["active", "running", "working"].includes(row.status) || row.state === "working" ? "running" : "interrupted",
+            state: needs ? "needs-user" : done ? "done" : row.state === "failed" || row.status === "failed" ? "failed" : ["queued","starting","pending"].includes(row.status) || ["queued","starting","pending"].includes(row.state) ? "queued" : ["cancelled","canceled"].includes(row.status) || ["cancelled","canceled"].includes(row.state) ? "cancelled" : ["active", "running", "working"].includes(row.status) || row.state === "working" ? "running" : "interrupted",
             updatedAt: Date.parse(row.last_activity_at || "") || state.lastSyncAt || 0, location: state.online ? "Camp Cloud" : "Camp Cloud · Offline · Last synced "+new Date(state.lastSyncAt).toLocaleString(), origin: { kind: "direct", key: row.id },
             questions: needs ? [{ id: row.question_id || row.id, text: row.needs_what || "Open this job to review its blocker" }] : [],
             result: done ? { verified: false, kind: "answer", summary: "Camp reports this job done, open its permitted output for evidence" } : undefined,
