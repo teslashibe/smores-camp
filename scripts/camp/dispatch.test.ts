@@ -21,7 +21,7 @@ async function fixture() {
   const owner = { id: "owner", time: {}, location, agent: "scout", model: { providerID: "mock", id: "pair" }, metadata: { campTeam: "scout" } }
   const sessions = new Map<string, any>([[owner.id, owner]])
   const delivered = new Map<string, string>()
-  const config = { foreign: false, uncertain: false }
+  const config = { foreign: false, uncertain: false, form: false, reads: 0 }
   const dispose = async () => {}
   const hook = async () => ({ dispose })
   const ctx: any = {
@@ -49,6 +49,17 @@ async function fixture() {
     rpc: {
       register: async (_: any, handlers: any) => ({ dispose, events: {
         emit: async (kind: string, payload: any) => {
+          if (kind === "request" && payload.method === "execute") {
+            config.reads++
+            await handlers.reply({ requestID: payload.requestID, value: { receipt: payload.input.receipt, summary: "Read complete" } })
+          }
+          if (kind === "request" && payload.method === "history" && payload.input.formsOnly) {
+            const work = await db.get(payload.input.workId)
+            expect(work?.attemptId).toBe(payload.input.attemptId)
+            expect(work?.childSessionId).toBe(payload.input.childSessionId)
+            const questions = config.form ? [{ id: "form_1", text: "Review this example", kind: "form" }] : []
+            await handlers.reply({ requestID: payload.requestID, value: { questions } })
+          }
           if (kind === "request" && payload.method === "authorize")
             await handlers.reply({ requestID: payload.requestID, value: { agent: "scout", directory: location.directory } })
         },
@@ -112,4 +123,33 @@ test("status and vague approval never dispatch or silently pick between two jobs
     expect((await route(f.db, { intent: "status", memberId: "other", workId: first.id })).action).toBe("ask")
     expect(f.delivered.size).toBe(2)
   } finally { await jobs.dispose() }
+})
+
+test("a scheduled native question survives restart, then returns to verification without rerunning the adapter", async () => {
+  const f = await fixture()
+  f.config.form = true
+  const jobs = await f.start()
+  const first = await jobs.admit({ ...f.request, origin: { kind: "scheduled", key: "day" },
+    operation: { mode: "deterministic", routineId: "example" } })
+  const ref = { scope: first.scope, childSessionId: first.childSessionId! }
+  try {
+    await jobs.sync(ref)
+    const waiting = await f.db.get(first.id)
+    expect(waiting?.state).toBe("needs-user")
+    expect(waiting?.question?.id).toBe("form_1")
+    expect(waiting?.startedEventId).toBeUndefined()
+  } finally { await jobs.dispose() }
+  const next = await f.start()
+  try {
+    expect(await next.recover({ scope: first.scope })).toEqual({ errors: [] })
+    expect((await f.db.get(first.id))?.questions).toHaveLength(1)
+    f.config.form = false
+    expect(await next.recover({ scope: first.scope })).toEqual({ errors: [] })
+    const final = await f.db.get(first.id)
+    expect(final?.state).toBe("verifying")
+    expect(final?.question).toBeUndefined()
+    expect(final?.result).toBeUndefined()
+    expect(f.config.reads).toBe(1)
+    expect(f.delivered.size).toBe(0)
+  } finally { await next.dispose() }
 })

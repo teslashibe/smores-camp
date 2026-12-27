@@ -134,6 +134,13 @@ async function history(Server, input) {
         if (!answer.ok || !Array.isArray(answer.json?.data)) throw new Error(unavailable);
         return answer.json;
     }
+    if (input.formsOnly) {
+        const forms = await read("/form");
+        const questions = forms.data.filter((q) => q.sessionID === id && q.metadata?.campWorkId === input.workId &&
+            q.metadata?.campAttemptId === input.attemptId && q.id && q.title)
+            .map((q) => ({ id: q.id, text: q.title, kind: "form" }));
+        return { delivered: false, questions };
+    }
     const [forms, permissions] = await Promise.all([read("/form"), read("/permission")]);
     const questions = forms.data.filter((q) => q.sessionID === id).map((q) => ({ id: q.id, text: q.title, kind: "form" }))
         .concat(permissions.data.filter((q) => q.sessionID === id).map((q) => ({ id: q.id, text: q.message || q.action, kind: "permission" })));

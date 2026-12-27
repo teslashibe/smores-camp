@@ -296,8 +296,9 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       })
       d.phase = "submitted"
       await save(d)
-      await ctx.storage.remove(active(request.scope, id))
       await changed(next)
+      if (next.state === "verifying" && request.operation?.mode === "deterministic") await replay(d, next)
+      else await ctx.storage.remove(active(request.scope, id))
     })
   }
   async function send(d: Delivery) {
@@ -341,8 +342,9 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
         sequence: work.lastSequence + 1,
         report: "Delivery unconfirmed. Check the original run before continuing.",
       })
-      await ctx.storage.remove(active(request.scope, id))
       await changed(work)
+      if (request.operation?.mode === "deterministic") return replay(d, work)
+      await ctx.storage.remove(active(request.scope, id))
       return work
     }
     let linked = work
@@ -489,7 +491,11 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
   }
   async function replay(d: Delivery, work: Work) {
     const { scope, id, attemptId, childSessionId } = work
-    if (!childSessionId || native(d.request) || TERMINAL.has(work.state)) return work
+    if (!childSessionId || TERMINAL.has(work.state)) return work
+    // A local routine can leave a native form on its bound child without
+    // ever starting an LLM. Only reconcile forms after the adapter reports.
+    const formsOnly = native(d.request)
+    if (formsOnly && (d.request.operation?.mode !== "deterministic" || !work.report)) return work
     const child: Session = await ctx.session.get({ sessionID: childSessionId })
     if (!matches(child, d)) throw new Error("The original job session is unavailable.")
     const recorded = await ctx.storage.get(observed(d.messageId, "session.execution.started"))
@@ -499,7 +505,8 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       messageId: d.messageId,
       agent: child.agent,
       attemptId,
-      repairStart: !recorded && !work.startedEventId,
+      ...(formsOnly ? { formsOnly: true, workId: id } : {}),
+      repairStart: !formsOnly && !recorded && !work.startedEventId,
     })
     const db = store(scope)
     async function apply(event: SessionEvent, evidence?: WorkResult) {
@@ -517,8 +524,8 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
       if (change) work = await db.apply(change)
     }
     const start = recorded || history.start
-    if (!work.startedEventId && start) await apply(start)
-    if (!work.startedEventId) return work
+    if (!formsOnly && !work.startedEventId && start) await apply(start)
+    if (!formsOnly && !work.startedEventId) return work
     // Forms and permissions are ephemeral. Their native pending lists, including
     // requests answered on another device, repair a missed notification.
     for (const q of work.questions) {
@@ -543,6 +550,14 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
           form: { sessionID: childSessionId, id: q.id, title: q.text },
         },
       })
+    }
+    if (formsOnly) {
+      // Keep outstanding forms recoverable after a restart. Closing the
+      // last one restores verification, never a fabricated terminal event.
+      if (work.questions.length) await ctx.storage.set(active(scope, id), clean(d))
+      else await ctx.storage.remove(active(scope, id))
+      await changed(work)
+      return work
     }
     if (history.terminal && history.delivered && history.terminal.created >= (work.startedAt || 0)) {
       // The exact terminal may have been projected before this plugin saw it.
@@ -589,7 +604,8 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
           if (d.request.scope !== scope) throw new Error(retry)
           if (d.phase === "reserved") await save(d)
           const work = await send(d)
-          if (TERMINAL.has(work.state) || work.state === "verifying") await ctx.storage.remove(entry.key)
+          if (TERMINAL.has(work.state) || (work.state === "verifying" && d.request.operation?.mode !== "deterministic"))
+            await ctx.storage.remove(entry.key)
           else await replay(d, work)
         }).catch(() => errors.push(intent.id))
       }
