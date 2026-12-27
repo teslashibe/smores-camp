@@ -20,6 +20,7 @@ const KEY_EVENT_TYPE: Key = Key::new("type");
 const KEY_EVENT_DATA: Key = Key::new("data");
 const KEY_EVENT_SERVER_ID: Key = Key::new("serverId");
 const KEY_EVENT_SERVER: Key = Key::new("server");
+const KEY_EVENT_DIRECTORY: Key = Key::new("directory");
 
 /// Fires `signal` on plugin `i`'s running VM, letting `push` append JS arguments after `signal`.
 fn fire_with_args(
@@ -113,7 +114,8 @@ pub(super) fn half_matches_any_event(
 }
 
 fn build_event_val(hctx: &mut HostCtx<'_>, srv: &str, ty: &str, data: &Value) -> Val {
-    let event = hctx.new_object(4);
+    let directory = super::event_directory::directory(data);
+    let event = hctx.new_object(if directory.is_some() { 5 } else { 4 });
     let ty_val = hctx.new_str(ty);
     hctx.obj_set(event, KEY_EVENT_TYPE, ty_val);
     if !data.is_null() {
@@ -123,6 +125,10 @@ fn build_event_val(hctx: &mut HostCtx<'_>, srv: &str, ty: &str, data: &Value) ->
     let srv_val = hctx.new_str(srv);
     hctx.obj_set(event, KEY_EVENT_SERVER_ID, srv_val);
     hctx.obj_set(event, KEY_EVENT_SERVER, srv_val);
+    if let Some(directory) = directory {
+        let directory_val = hctx.new_str(directory);
+        hctx.obj_set(event, KEY_EVENT_DIRECTORY, directory_val);
+    }
     event
 }
 
