@@ -143,3 +143,28 @@ test('a late status response cannot restore access after expiry or reassignment'
         if (change === 'replaced') assert.equal(f.api.state(scout).version, 'v2');
     }
 });
+function pennyOnlyWithoutAccount() {
+    const f=fixture();f.members.splice(0,1);let connected=false;const original=f.services.Process.RunAsync;
+    f.services.Process.RunAsync=async(spec)=>spec.args[0]==='accounts'&&!connected?{ok:true,stdout:JSON.stringify({accounts:[]})}:original(spec);
+    f.services.Process.Spawn=(spec)=>{f.calls.push({spawn:spec});return {Kill(){f.calls.push({killed:true});},async WaitAsync(){connected=true;return {code:0};}};};
+    f.choices.push('configure','synthetic-account','gmail_receipts','sender');f.prompts.push('receipts@example.invalid');
+    return f;
+}
+test('Penny-only setup connects a Google account then grants only filtered receipt access',async()=>{
+    const f=pennyOnlyWithoutAccount();assert.equal(await f.api.configure(f.members[0]),true);
+    const spawn=f.calls.find((c)=>c.spawn).spawn;assert.equal(spawn.program,'openwork-google');assert.deepEqual(Array.from(spawn.args),['connect']);assert.equal(spawn.timeout,190);
+    assert.equal(f.grants.size,1);assert.deepEqual(Array.from(f.grants.get('penny').capabilities),['gmail_receipts']);assert.deepEqual(Array.from(f.grants.get('penny').senders),['receipts@example.invalid']);assert.equal(f.grants.has('scout'),false);
+    assert.ok(f.calls.findIndex((c)=>c.spawn)<f.calls.findIndex((c)=>c.command==='grant-access'));assert.equal(f.calls.filter((c)=>c.confirmation).length,2);
+});
+test('declining Google account sign-in leaves Penny unassigned without starting a browser helper',async()=>{
+    const f=pennyOnlyWithoutAccount();f.services.Dialog.ConfirmAsync=async()=>false;
+    assert.equal(await f.api.configure(f.members[0]),false);assert.equal(f.calls.some((c)=>c.spawn),false);assert.equal(f.grants.size,0);
+});
+test('scope changes during Penny account sign-in cannot assign the new account to either context',async()=>{
+    const f=pennyOnlyWithoutAccount();f.services.Process.Spawn=()=>({Kill(){},async WaitAsync(){f.setScope('other-context');return {code:0};}});
+    assert.equal(await f.api.configure(f.members[0]),false);assert.equal(f.grants.size,0);assert.equal(f.calls.some((c)=>c.method==='PUT'),false);
+});
+test('failed Google sign-in and account-list failures never create a receipt assignment',async()=>{
+    const f=pennyOnlyWithoutAccount();f.services.Process.Spawn=()=>({Kill(){},WaitAsync:async()=>({code:2})});assert.equal(await f.api.configure(f.members[0]),false);assert.equal(f.grants.size,0);
+    const g=pennyOnlyWithoutAccount();g.services.Process.RunAsync=async()=>({ok:false,stdout:''});assert.equal(await g.api.configure(g.members[0]),false);assert.equal(g.calls.some((c)=>c.spawn),false);assert.equal(g.grants.size,0);
+});
