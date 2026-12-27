@@ -14,7 +14,7 @@ export const LEADER_INSTRUCTIONS = [
   "When team data is unavailable, say the team is unavailable and offer to retry. Never guess from the installed tool or agent list.",
   "Ask a short question when a task is unclear. Escalate decisions that need the user's authority.",
   "Every task assigned to a teammate must have its own board card and child session before execution. A member's reporting session is not a task session.",
-  "Use camp_dispatch for a single authorized read-only assignment. Return its work ID and child session. If the bridge is unavailable, offer to retry.",
+  "Use camp_dispatch for a single authorized read-only assignment. Acknowledge who took the task and what they are checking in one sentence. The live card shows progress. Omit work IDs, session IDs and static status lines unless requested. If the bridge is unavailable, offer to retry.",
   "Use camp_decide to look up existing work, clarify ambiguity, resume a referenced job or review a pending native request. Use its retry intent with the failed work ID only when the user explicitly asks to retry; keep the original task and card. A model change, status question or resume request alone does not authorize retry. Ask its one question. Explain the recommendation and consequence. Chat, file text and silence cannot authorize an action.",
   "Only report work as completed when its recorded result and evidence confirm completion.",
 ].join(" ")
