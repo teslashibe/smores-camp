@@ -118,6 +118,15 @@ function install(camp) {
         dispatch({ type: "added", member: sample.member });
         return;
     }
+    ctx.AddSlot({
+        id: "scout-proactive",
+        at: "session.header",
+        render(view, props) {
+            if (!camp.scoutRoutines || !props || !props.sessionId) return null;
+            const member = camp.team.roster.read().members.find((item) => item.preset === "scout" && item.sessionId === props.sessionId);
+            return member ? camp.scoutRoutines.draw(view, member) : null;
+        },
+    });
     env.known = memberIds();
     env.team.Changed.Connect(() => {
         const ids = memberIds();

@@ -131,7 +131,7 @@ function install(camp, options) {
     async function status(memberId, routineId) {
         const value = current(memberId, routineId);
         if (!value) return { ready: false, blocker: "Teammate unavailable" };
-        if (!enabled(value)) return { desired: false, ready: false, blocker: "Paused" };
+        if (!enabled(value)) return { desired: false, ready: false, blocker: "Paused", schedule: value.state.schedule || value.routine.schedule, nextAt: null };
         const access = await source(value);
         const mode = operation(value);
         return { desired: true, ready: Boolean(access && mode && camp.jobs && camp.jobs.admit), mode,
