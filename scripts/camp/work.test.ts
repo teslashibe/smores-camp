@@ -211,3 +211,22 @@ test("answering one blocker preserves other unresolved forms", async () => {
   expect(current.question?.id).toBe("second")
   expect(current.questions).toHaveLength(1)
 })
+
+test("delivery requires the current attempt and child, persists separately and clears on retry", async () => {
+  const storage = new MemoryStorage()
+  const store = createWorkStore(storage, "delivery")
+  const work = await store.create(input)
+  const source = { type: "session.inbox.delivered", sessionId: "child", eventId: "msg_camp_attempt-1" }
+  expect(work.deliveryMessageId).toBeUndefined()
+  for (const [i, bad] of [{ sessionId: "foreign" }, { eventId: "other" }, { type: "session.inbox.queued" }].entries()) {
+    const wrong = await store.apply(event(work, i + 1, "delivered", { source: { ...source, ...bad } }))
+    expect(wrong.deliveryMessageId).toBeUndefined()
+  }
+  await store.apply(event(work, 4, "delivered", { source }))
+  const restored = await new WorkStore(storage, store.scope).get(work.id)
+  expect(restored).toMatchObject({ state: "queued", deliveryMessageId: source.eventId })
+  await store.apply(event(work, 5, "rejected"))
+  const retry = await store.apply(event(work, 6, "retry", { attemptId: "attempt-2", rebind: true }))
+  expect(retry.attempt).toBe(2)
+  expect(retry.deliveryMessageId).toBeUndefined()
+})

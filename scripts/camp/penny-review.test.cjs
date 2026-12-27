@@ -99,7 +99,7 @@ test('leader decision reply routes the exact saved Penny form to its receipt and
  const value={...link,workId:link.workId,version:'v1',kind:'form',recommendation:'',consequence:''};
  const server={IsLocal:()=>true,IsLive:()=>true,CanWrite:()=>true,EncodeUri:encodeURIComponent,OnEvent:(name)=>({Connect:(fn)=>listeners[name]=fn}),RpcAsync:async()=>({ok:true,json:{output:value}}),RequestAsync:async(method)=>{if(method==='POST'){replies++;return{ok:true}};return{ok:true,json:{data:plain(request)}}}};
  f.camp.ctx.CreateSignal=()=>({Fire(){}});f.camp.ctx.GetService=(name)=>name==='Server'?server:services(name);f.values.set('camp-leaders',{'synthetic-scope':'leader'});f.camp.team.roster.scope=()=>link.scope;f.camp.team.roster.isCurrent=(scope)=>scope===link.scope;f.camp.team.roster.read=()=>({scope:link.scope,available:true,members:[{id:'penny',name:'Penny',preset:'penny',ready:true,directory:'/synthetic/penny',sessionId:'owner'}]});
- const decisions=load('camp_decision').install(f.camp);f.choices.push(answer,'0');f.confirm.push(true);await decisions.open({...link,rootSessionID:'leader'});
+ f.camp.leaderDirectory=()=>'/fixture/leader';const decisions=load('camp_decision').install(f.camp);f.choices.push(answer,'0');f.confirm.push(true);await decisions.open({...link,rootSessionID:'leader'});
  assert.equal(replies,1);assert.equal(f.calls.filter((call)=>call.preview).length,answer==='0'?1:0);if(answer==='0')assert.equal(f.calls.find((call)=>call.preview).preview,'a'.repeat(64));
  }
 });

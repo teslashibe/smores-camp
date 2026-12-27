@@ -31,7 +31,10 @@ function install(camp) {
     function read() { sync(); changed.Version(); return state; }
     async function rpc(method, input, bound) {
         if (!bound.rootSessionID || !Server.IsLive() || typeof Server.RpcAsync !== "function") return null;
-        const response = await Server.RpcAsync("camp-work", method, Object.assign({}, bound, input), { server: "local", timeout: 10 });
+        const directory = camp.leaderDirectory?.(bound.scope, bound.rootSessionID);
+        if (!directory) return null;
+        const response = await Server.RpcAsync("camp-work", method, Object.assign({}, bound, input), { server: "local", directory, timeout: 10 });
+        if (directory !== camp.leaderDirectory(bound.scope, bound.rootSessionID)) return null;
         if (disposed || JSON.stringify(bound) !== JSON.stringify(binding())) return null;
         return response && response.ok && response.json ? response.json.output : null;
     }

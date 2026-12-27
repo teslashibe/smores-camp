@@ -20,9 +20,11 @@ function install(camp) {
         const scope = camp.team.roster.scope();
         const rootSessionID = leaders.Get()[scope];
         if (!rootSessionID || !current(scope) || input.scope && input.scope !== scope || input.rootSessionID && input.rootSessionID !== rootSessionID) return;
-        const options = directory ? Object.assign({ directory }, local) : local;
+        const leader = camp.leaderDirectory?.(scope, rootSessionID);
+        if (!leader) return;
+        const options = Object.assign({ directory: directory || leader }, local);
         const reply = await Server.RpcAsync("camp-decisions", method, Object.assign({}, input, { scope, rootSessionID }), options);
-        if (current(scope) && leaders.Get()[scope] === rootSessionID && reply && reply.ok && reply.json) return reply.json.output;
+        if (current(scope) && leaders.Get()[scope] === rootSessionID && camp.leaderDirectory(scope, rootSessionID) === leader && reply && reply.ok && reply.json) return reply.json.output;
     }
 
     async function route(input) {

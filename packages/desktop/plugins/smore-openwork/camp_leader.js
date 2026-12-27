@@ -252,7 +252,13 @@ async function bindRosterAsync(camp, id, actual, current) {
         const bound = await env.Server.RpcAsync("camp-leader", "bind", value, options);
         if (!current()) return false;
         if (bound && bound.ok && bound.json && bound.json.output && bound.json.output.ok) {
+            const prior = env.root;
             env.root = { scope: value.scope, id, directory, epoch: env.epoch };
+            // Startup refreshes may have run before the local binding existed.
+            if (!prior || prior.epoch !== env.epoch || prior.id !== id || prior.directory !== directory) {
+                if (camp.work) task.spawn(() => camp.work.refresh());
+                if (camp.dispatch) task.spawn(() => camp.dispatch.recover().catch(() => camp.dispatch.changed.Fire()));
+            }
             return true;
         }
     }

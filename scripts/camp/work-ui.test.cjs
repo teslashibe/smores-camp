@@ -9,11 +9,12 @@ async function fixture() {
     let scope = 'owner'; let hold = null;
     values.set('camp-leaders', { owner: 'leader', other: 'other-leader' });
     const Store = { Value(key, initial) { if (!values.has(key)) values.set(key, initial); return { Get: () => values.get(key), Changed: signal() }; } };
-    const services = { Store, Server: { IsLive: () => true, Connected: signal(), OnEvent: signal, async RpcAsync(id, method, input) {
+    const services = { Store, Server: { IsLive: () => true, Connected: signal(), OnEvent: signal, async RpcAsync(id, method, input, options) {
+        assert.equal(options.directory, "/fixture/leader");
         requests.push({ id, method, input }); if (hold) await hold;
         return { ok: true, json: { output: method === 'open' ? { available: true, sessionId: 'exact-child', messageId: 'exact-answer', path: '/synthetic/safe-answer' } : { available: true, items: [{ id: input.cursor ? 'old-work' : 'current-work' }], next: input.cursor ? null : 'page-2' } } };
     } }, Tabs: { Open(input) { opened.push(input); return true; } }, Timeline: { ScrollToMessage(...args) { scrolled.push(args); } }, Workspace: { OpenFile(...args) { files.push(args); } }, Toast: { Info(text) { toasts.push(text); } } };
-    const camp = { ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() }, team: { changed: signal(), roster: { scope: () => scope } } };
+    const camp = { leaderDirectory: () => "/fixture/leader", ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() }, team: { changed: signal(), roster: { scope: () => scope } } };
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_work.js'), 'utf8'), { module, task: { spawn: fn => fn(), delay: () => 1, cancel() {} } });
     const api = module.exports.install(camp); await new Promise(resolve => setImmediate(resolve));
@@ -42,7 +43,7 @@ test('Home Board and List share durable IDs and group two questions on one job',
     const module = { exports: {} };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_home.js'), 'utf8'), { module, require: id => id === '@opencode/ui' ? ui : id === './kit' ? kit : id === './camp_team' ? { normalize: raw => raw, DEFAULT_TEAM: { members: [] } } : {} });
     const values = new Map(); const opened = [];
-    const records = [{ id: 'job-1', memberId: 'scout', state: 'needs-user', updatedAt: Date.now(), origin: { kind: 'direct' }, questions: [{ text: 'First decision' }, { text: 'Second decision' }] }, { id: 'job-2', memberId: 'scout', state: 'queued', updatedAt: Date.now(), origin: { kind: 'scheduled' }, questions: [] }];
+    const records = [{ id: 'job-1', deliveryMessageId: 'msg_camp_receipt', memberId: 'scout', state: 'needs-user', updatedAt: Date.now(), origin: { kind: 'direct' }, questions: [{ text: 'First decision' }, { text: 'Second decision' }] }, { id: 'job-2', memberId: 'scout', state: 'queued', updatedAt: Date.now(), origin: { kind: 'scheduled' }, questions: [] }];
     const team = Array.from({ length: 100 }, (_, i) => ({ id: i ? 'member-' + i : 'scout', name: 'Synthetic ' + i, face: 'fox' }));
     const ctx = { CreateSignal: signal, GetService(name) {
         if (name === 'I18n') return { Has: () => false, Locale: () => ({ id: 'en' }) };
@@ -53,6 +54,7 @@ test('Home Board and List share durable IDs and group two questions on one job',
     const view = { Handler: fn => fn, reducedMotion: true };
     function nodes(value, out = []) { if (!value || typeof value !== 'object') return out; if (value.type) out.push(value); for (const item of Object.values(value)) if (Array.isArray(item)) item.forEach(child => nodes(child, out)); else if (item && typeof item === 'object') nodes(item, out); return out; }
     const board = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
+    assert.equal(board.filter(node => node.type === 'text' && String(node.args[0]).startsWith('Delivered · ')).length, 1);
     const keys = board.filter(node => node.type === 'card').map(node => node.args[0].key);
     assert.deepEqual(keys.sort(), ['home-needs-job-1', 'home-working-job-2']);
     assert.equal(module.exports.needsYou(camp), 1); assert.equal(module.exports.memberState(camp, 'scout'), 'needs');
@@ -79,4 +81,40 @@ test("board and list identify the current member and role visibly and on thread 
         assert.ok(nodes.some(n => n.text?.startsWith('Rivet · Engineering Manager')));
         assert.ok(nodes.some(n => n.label === 'Open thread, Test, Rivet · Engineering Manager'));
     }
+});
+
+test('outgoing dispatch requires the bound leader directory and rejects a changed binding', async () => {
+    const f = await fixture();
+    const server = f.camp.ctx.GetService("Server");
+    server.IsLocal = () => true;
+    f.camp.team.roster.read = () => ({ scope: "owner", available: true });
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_dispatch.js'), 'utf8'),
+        { module, require: () => ({}), task: { spawn: fn => fn(), defer() {} } });
+    const dispatch = module.exports.install(f.camp);
+    await dispatch.get({ id: 'one' });
+    assert.equal(f.requests.at(-1).input.rootSessionID, 'leader');
+    let release;
+    f.hold(new Promise(resolve => { release = resolve; }));
+    const pending = dispatch.get({ id: 'two' });
+    f.camp.leaderDirectory = () => undefined;
+    release();
+    await assert.rejects(pending, /Reconnect/);
+    const count = f.requests.length;
+    await assert.rejects(dispatch.admit({}), /Reconnect/);
+    assert.equal(f.requests.length, count);
+});
+
+test('greetings to the current teammate stay in chat without swallowing work', async () => {
+    const member = { ready: true, name: "Rivet", id: "m", sessionId: "owner" };
+    const services = { Server: { IsLive: () => true, IsLocal: () => true, CanWrite: () => true },
+        Store: { Memory: () => ({}) }, Toast: { Info() {} } };
+    const camp = { ctx: { GetService: key => services[key], Disposing: signal() },
+        team: { roster: { scope: () => 'local', read: () => ({ available: true, scope: 'local', members: [member] }) } } };
+    const module = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_jobs.js'), 'utf8'), { module });
+    const jobs = module.exports.install(camp);
+    const direct = brief => jobs.direct({ key: 'prompt', ownerSessionId: 'owner', memberId: 'm', brief });
+    for (const text of ['Hello Rivet!', 'Hi, RIVET', 'Who manages engineering?']) assert.equal((await direct(text)).action, 'chat');
+    assert.equal((await direct('Hello Rivet, please implement search')).action, 'blocked');
 });

@@ -32,6 +32,7 @@ export interface WorkEvent {
     | "rejected"
     | "cancelled"
     | "bound"
+    | "delivered"
     | "started"
     | "question"
     | "answered"
@@ -114,13 +115,20 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     delete next.question
     next.questions = []
     delete next.result
+    delete next.deliveryMessageId
     delete next.startedAt
     delete next.startedEventId
   } else {
     if (event.attemptId !== work.attemptId || TERMINAL.has(work.state)) return next
     if (event.type === "remote-linked") {
-      if (work.state !== "verifying" || work.remote || !event.remote || !work.childSessionId ||
-          work.childSessionId !== event.childSessionId) return next
+      if (
+        work.state !== "verifying" ||
+        work.remote ||
+        !event.remote ||
+        !work.childSessionId ||
+        work.childSessionId !== event.childSessionId
+      )
+        return next
       next.remote = event.remote
     } else if (event.type === "reported") {
       if (
@@ -150,17 +158,29 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     } else {
       const source = event.source
       if (!work.childSessionId || !source || source.sessionId !== work.childSessionId || !source.eventId) return next
-      if (event.type === "started") {
+      if (event.type === "delivered") {
+        if (
+          source.type !== "session.inbox.delivered" ||
+          !source.eventId.startsWith("msg_camp_") ||
+          work.deliveryMessageId
+        )
+          return next
+        next.deliveryMessageId = source.eventId
+      } else if (event.type === "started") {
         if (work.state !== "queued" || source.type !== "session.execution.started") return next
         next.state = "running"
         next.startedAt = event.at
         next.startedEventId = source.eventId
       } else {
-        const nativeForm = work.origin.kind === "scheduled" && !!work.report && !work.startedEventId &&
+        const nativeForm =
+          work.origin.kind === "scheduled" &&
+          !!work.report &&
+          !work.startedEventId &&
           (work.state === "verifying" || work.state === "needs-user") &&
           ((event.type === "question" && event.question?.kind === "form" && source.type === "form.created") ||
             (event.type === "answered" && source.type === "form.replied"))
-        if (!nativeForm && (!work.startedAt || event.at < work.startedAt || work.startedEventId !== source.after)) return next
+        if (!nativeForm && (!work.startedAt || event.at < work.startedAt || work.startedEventId !== source.after))
+          return next
         if (event.type === "question") {
           if (
             !event.question?.id ||
