@@ -263,11 +263,11 @@ async function bindRosterAsync(camp, id, actual, current) {
 async function publishRosterAsync(camp, value) {
     if (typeof env.Server.RpcAsync !== "function") return;
     const scope = camp.team.roster.scope();
-    const root = env.root;
-    if (!value || value.scope !== scope || env.leaders.Get()[scope] !== value.rootSessionID || !root || root.scope !== scope || root.id !== value.rootSessionID || root.epoch !== env.epoch || !env.Server.IsLive()) return;
+    const directory = value && camp.leaderDirectory(value.scope, value.rootSessionID);
+    if (!directory) return;
     await env.Server.RpcAsync("camp-leader", "publish", {
         scope, rootSessionID: value.rootSessionID, requestID: value.requestID, roster: camp.team.roster.read(),
-    }, Object.assign({}, LOCAL, { directory: root.directory }));
+    }, Object.assign({}, LOCAL, { directory }));
 }
 
 // A request's answer, asked again once a second while the server refuses the connection (status 0 at once), for
@@ -728,6 +728,14 @@ function install(camp) {
         marked: "",
         // Where the window opened, or where `failed` last moved it, as `routeKey` writes it (see `movedOn`).
         landing: "",
+    };
+    // Pending requests live in the plugin instance for one directory. Rivet
+    // and the leader must use that same instance for both calls and replies.
+    camp.leaderDirectory = (scope, id) => {
+        const root = env.root;
+        if (!root || env.disposed || !env.Server.IsLive() || root.epoch !== env.epoch ||
+            root.scope !== scope || root.id !== id || scope !== camp.team.roster.scope() || env.leaders.Get()[scope] !== id) return "";
+        return root.directory;
     };
     env.Server.OnEvent("rpc.camp-leader.refresh").Connect((event) => {
         if (event.serverId && event.serverId !== "local") return;
