@@ -45,6 +45,7 @@ const team = {members:[{preset:"rivet",id:"member-r",name:"Rivet",face:"raccoon"
 function load(name,task,verifySteering) {
     const deps = {"./rivet_cloud_state":state,"./kit":kit,"@opencode/ui":ui,"./camp_team":{DEFAULT_TEAM:team,normalize:t=>t},"./camp_work":{}};
     const m = {exports:{}};
+    if(name==="camp_home") deps["./camp_reports"]=load("camp_reports",task);
     if(name==="rivet_cloud") deps["./rivet_run"]=load("rivet_run",task);
     if(name==="rivet_run") deps["./rivet_cloud_launch"]=load("rivet_cloud_launch",task);
     if(name==="rivet_cloud") deps["./rivet_cloud_decisions"]=load("rivet_cloud_decisions",task,verifySteering);
@@ -117,11 +118,14 @@ async function app(proven=false) {
         },
         I18n:{Has:()=>false,Locale:()=>({id:"en"})},
     };
-    const ctx = { GetService:key=>services[key],CreateSignal:signal,AddCommand:c=>f.views.set(c.id+"-command",c),AddDialog:d=>f.views.set(d.id,d),Disposing:signal() };
+    const ctx = { GetService:key=>services[key],CreateSignal:signal,AddSlot:slot=>f.views.set(slot.id,slot),AddCommand:c=>f.views.set(c.id+"-command",c),AddDialog:d=>f.views.set(d.id,d),Disposing:signal() };
     const view = {Handler:f=>f};
     const camp = {ctx,team:{roster:{scope:()=>f.profile},read:()=>team,changed:signal()},work:{changed:signal(),read:()=>({items:[],available:true}),refresh(){},open(){throw Error("unexpected local open");}}};
     const home = load("camp_home",task);
     home.install(camp); load("rivet_cloud",task,proven ? async()=>f.grant : undefined).install(camp);
+    const reports=f.views.get("camp-reports");
+    assert.equal(reports.at,"session.message.footer");
+    assert.equal(reports.render(view,{sessionId:"cloud",messageId:"foreign",completed:true}),null);
     f.read = ()=>camp.work.read().items;
     f.needs = ()=>home.needsYou(camp);
     f.draw = mode=>{storage.set("home",{view:mode,doneOpen:true});return flatten(home.draw(view,{props:{width:450}},camp));};

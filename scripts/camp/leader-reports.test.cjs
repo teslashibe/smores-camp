@@ -104,3 +104,11 @@ test("two independent requests keep their own replies and replaced owners lose t
   assert.equal(f.opened.length, 1)
   assert.equal(f.draw("roster"), null)
 })
+
+test("leader preview stops before details while preserving a short blocker and next step", () => {
+  const f = fixture()
+  assert.equal(f.preview("## Investigation\n\n**Cause** An upgrade changed the setting.\n\n### Evidence\nPrivate source"), "Cause An upgrade changed the setting.")
+  assert.equal(f.preview("**Blocked** No local tools.\nShare a reviewed excerpt."), "Blocked No local tools. Share a reviewed excerpt.")
+  assert.equal(f.preview("## Single heading"), "Single heading")
+  assert.ok(f.preview("context ".repeat(55)).length <= 260)
+})

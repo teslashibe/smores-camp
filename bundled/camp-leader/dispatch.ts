@@ -894,6 +894,12 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
     if (ref) {
       const delivery = await load(ref)
       const allowed = workerTools(delivery.request)
+      if (delivery.request.origin.kind === "leader" && !delivery.request.parentWorkId && allowed.includes("question")) {
+        event.system.push({
+          type: "text",
+          text: "The Camp leader receives the opening finding from this task. Lead with the outcome, evidence and any next action. If you need a choice or clarification to continue, use the question tool so it reaches the leader as a pending decision. If a required capability is missing, explain the blocker and the available next step first. Never ask for credentials or grant access through chat. Distinguish diagnosis, implementation and verified release.",
+        })
+      }
       for (const key of Object.keys(event.tools)) if (!allowed.includes(key)) delete event.tools[key]
     }
     if (event.agent !== "camp-leader" || !(await roster.binding(event.sessionID))) {

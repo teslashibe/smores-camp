@@ -197,9 +197,10 @@ function liveCards(e, view) {
         const member = team.find((m) => m.id === item.memberId) || { id: item.memberId, name: "Former teammate", face: "deer" };
         const kind = item.state === "needs-user" ? "needs" : ["queued", "running", "verifying"].indexOf(item.state) >= 0 ? "working" : item.state === "done" && item.updatedAt >= today(Date.now()) ? "done" : "history";
         const labels = { queued: "Queued", running: "Working", verifying: "Verifying", "needs-user": "Needs you", done: "Completed", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
+        const reply = item.state === "done" && item.result?.kind === "answer" && item.result.verified && Boolean(item.result.messageId);
         const title = item.title || item.brief || item.result && item.result.summary || "Job " + item.id;
         cards[kind].push({ key: item.id, member, title, action: item.question && item.question.kind === "permission" ? "review" : "answer", time: (kind === "history" ? new Date(item.updatedAt).toLocaleDateString() + " · " : "") + clock(e, item.updatedAt),
-            status: labels[item.state] || item.state, details: `${item.deliveryMessageId ? "Delivered · " : ""}${item.origin.kind} · ${item.location || "Local"} · ${item.id}`, questions: (item.questions || []).length, questionText: (item.questions || []).slice(0, 3).map((question) => question.text).join("\n"),
+            reply, status: reply ? "Replied" : labels[item.state] || item.state, details: `${item.deliveryMessageId ? "Delivered · " : ""}${item.origin.kind} · ${item.location || "Local"} · ${item.id}`, questions: (item.questions || []).length, questionText: (item.questions || []).slice(0, 3).map((question) => question.text).join("\n"),
             open: view.Handler(() => e.camp.work.open(item.id, false)), output: item.result && item.result.verified ? view.Handler(() => e.camp.work.open(item.id, true)) : null,
             remote: item.remote && e.camp.openLinkedRemote ? view.Handler(() => task.spawn(() => e.camp.openLinkedRemote(item.remote))) : null,
             parent: item.parentWorkId ? view.Handler(() => e.camp.work.open(item.parentWorkId, false)) : null,
@@ -234,7 +235,7 @@ function boardCard(view, kind, card) {
         card.questionText ? kit.text(card.questionText, "body", "text-muted", { wrap: true, maxLines: 4, w: "full", minW: 0 }) : null,
         card.status ? kit.text(`${card.status} · ${card.time}`, "meta", "text-muted", { wrap: true }) : null,
         card.details ? kit.button({ text: "Open thread", label: `Open thread, ${card.title}, ${memberLabel(card.member)}`, variant: "ghost", size: "sm", onPress: card.open }) : null,
-        card.output ? kit.button({ text: "Open verified result", variant: "outline", size: "sm", onPress: card.output }) : null,
+        card.output ? kit.button({ text: card.reply ? "Open reply" : "Open verified result", variant: "outline", size: "sm", onPress: card.output }) : null,
         card.remote ? kit.button({ text: "Open Cloud job", variant: "outline", size: "sm", onPress: card.remote }) : null,
         card.parent ? kit.button({ text: "Open parent job", variant: "ghost", size: "sm", onPress: card.parent }) : null,
         ui.row({ w: "full", minH: 28, gap: 8, align: "center" }, foot),
@@ -275,7 +276,7 @@ function listRow(view, kind, card, first) {
     const kids = [kit.face({ name: card.member.face, size: 28 }), kit.rowMain(card.title, memberLabel(card.member) + (card.details ? " · " + card.details : ""), { truncate: true })];
     if (kind === "needs") kids.push(actionButton(card));
     if (card.status) kids.push(kit.text(card.status, "meta", "text-muted", { noWrap: true }));
-    if (card.output) kids.push(kit.button({ text: "Result", variant: "outline", size: "sm", onPress: card.output }));
+    if (card.output) kids.push(kit.button({ text: card.reply ? "Reply" : "Result", variant: "outline", size: "sm", onPress: card.output }));
     if (kind === "done") kids.push(kit.text(card.time, "meta", "text-muted", { noWrap: true }));
     const key = `home-${kind}-${card.key}`;
     if (card.details) {
