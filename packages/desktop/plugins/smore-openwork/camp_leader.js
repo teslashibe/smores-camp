@@ -29,7 +29,7 @@
 // The leader is made with the agent and the model its first message runs on: a switch of either is a line in
 // the session, and the page shows its empty state (and the block) only while the session has no line at all.
 //
-// Scout's card follows `camp.state.google`, which camp_google.js writes: "off" (or nothing), "waiting" or
+// Scout's card follows `camp.state.google`, which camp_google.js writes: "unavailable", "off", "waiting" or
 // "ready". Its buttons call camp_google.js `connect(camp)` and `openAgain(camp)`.
 //
 // Words: the plugin's catalog (`leader.*` in locales/en.json), with WORDS as the English for a missing key.
@@ -50,6 +50,9 @@ const WORDS = {
     dek: "Ask here for anything and your camp leader sends the work out to your camp team",
     scene: "Your camp leader with Scout and Hoot at the campfire",
     connect: "Connect Google",
+    connections: "OpenCode connections",
+    connectionsLine: "Use your OpenCode tools for email and more",
+    connectionsUnavailable: "Open a workspace to manage OpenCode connections",
     waitLine: "Finish in your browser, this page moves on by itself",
     waiting: "Waiting for Google",
     openAgain: "Open again",
@@ -363,10 +366,10 @@ function blockShows(camp) {
     return Boolean(camp.readOnboarding().tour);
 }
 
-// Scout's card: "off" (Connect Google), "waiting" (the browser is open) or "ready".
+// With Google unavailable, Scout can still work with what the user shares.
 function scoutState(camp) {
     const set = camp.state.google;
-    if (set === "off" || set === "waiting" || set === "ready") return set;
+    if (set === "unavailable" || set === "off" || set === "waiting" || set === "ready") return set;
     return camp.forced && SAMPLE[camp.forced.name] ? SAMPLE[camp.forced.name].google : "off";
 }
 
@@ -374,7 +377,17 @@ function scoutCard(view, camp) {
     const state = scoutState(camp);
     const scout = campTeam.presetById("scout");
     const line = state === "waiting" ? say("waitLine") : scout.line;
-    if (state === "ready") return card("leader-card-scout", scout, line, readyPill("leader-card-scout-action"));
+    // Stable builds use OpenCode's own server manager. A configured MCP
+    // server decides which tools and permissions it offers.
+    if (state === "unavailable" && env.App.Platform === "macos" && env.App.Channel === "prod") {
+        return card("leader-card-scout", scout, say("connectionsLine"), kit.button({
+            key: "leader-card-scout-action", variant: "outline", full: true, text: say("connections"),
+            onPress: view.Handler(() => {
+                if (!env.Commands.Run("mcp.toggle")) env.Toast.Info(say("connectionsUnavailable"));
+            }),
+        }));
+    }
+    if (state === "unavailable" || state === "ready") return card("leader-card-scout", scout, line, readyPill("leader-card-scout-action"));
     if (state === "off") {
         return card("leader-card-scout", scout, line, kit.button({ key: "leader-card-scout-action", variant: "outline", full: true, text: say("connect"), onPress: view.Handler(() => campGoogle.connect(camp)) }));
     }
@@ -650,6 +663,7 @@ function install(camp) {
     env = {
         App: ctx.GetService("App"),
         Composer: ctx.GetService("Composer"),
+        Commands: ctx.GetService("Commands"),
         I18n: ctx.GetService("I18n"),
         scene: require("./camp_leader_scene").create(ctx),
         Layout: ctx.GetService("Layout"),

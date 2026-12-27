@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,10 +14,15 @@ import (
 	"github.com/teslashibe/mcptool"
 )
 
+const sendTool = "google_gmail_send"
+
 // Exact names keep new upstream tools unavailable by default.
 var scoutToolNames = []string{
 	"google_gmail_list_accounts", "google_gmail_search", "google_gmail_read", "google_gmail_list_threads",
 	"google_calendar_list", "google_calendar_events", "google_calendar_get_event", "google_calendar_free_busy",
+	"google_gmail_headers", "google_gmail_list_labels", sendTool,
+	"google_drive_list", "google_drive_get_metadata", "google_drive_read", "google_drive_comments_list",
+	"google_docs_get_metadata", "google_docs_list_threads", "google_sheets_tabs", "google_sheets_read",
 }
 
 type scoutRequest struct {
@@ -45,7 +51,7 @@ func scoutTools() ([]mcptool.Tool, error) {
 	for _, name := range scoutToolNames {
 		tool, ok := available[name]
 		if !ok {
-			return nil, errors.New("required Google read tool unavailable")
+			return nil, errors.New("required Google tool unavailable")
 		}
 		tools = append(tools, tool)
 	}
@@ -102,13 +108,23 @@ func scoutHandle(ctx context.Context, req scoutRequest, mgr *google.Manager, too
 	}
 	switch req.Method {
 	case "initialize":
-		return respond(map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "camp-google", "version": "0.0.5-rc.2"}})
+		return respond(map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "camp-google", "version": "0.0.5-rc.5"}})
 	case "ping":
 		return respond(map[string]any{})
 	case "tools/list":
 		listed := make([]map[string]any, 0, len(tools))
 		for _, tool := range tools {
-			listed = append(listed, map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema, "annotations": map[string]bool{"readOnlyHint": true, "destructiveHint": false}})
+			var schema any = tool.InputSchema
+			description := tool.Description
+			if tool.Name == sendTool {
+				description = "Send plain text to one recipient after the user reviews and approves this exact message on their Mac. Never retry automatically."
+				schema = map[string]any{"type": "object", "additionalProperties": false, "required": []string{"to", "subject", "body"}, "properties": map[string]any{
+					"to":      map[string]any{"type": "array", "minItems": 1, "maxItems": 1, "items": map[string]string{"type": "string", "format": "email"}},
+					"subject": map[string]any{"type": "string", "minLength": 1, "maxLength": 250},
+					"body":    map[string]any{"type": "string", "minLength": 1, "maxLength": 12000},
+				}}
+			}
+			listed = append(listed, map[string]any{"name": tool.Name, "description": description, "inputSchema": schema, "annotations": map[string]bool{"readOnlyHint": tool.Name != sendTool, "destructiveHint": tool.Name == sendTool}})
 		}
 		return respond(map[string]any{"tools": listed})
 	case "tools/call":
@@ -142,6 +158,21 @@ func scoutHandle(ctx context.Context, req scoutRequest, mgr *google.Manager, too
 		raw, err := json.Marshal(params.Arguments)
 		if err != nil {
 			return fail(-32602, "invalid tool arguments")
+		}
+		if params.Name == sendTool {
+			var msg outgoing
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&msg) != nil {
+				return fail(-32602, "Use one recipient and plain text only")
+			}
+			switch err := sendReviewed(ctx, mgr, accounts[0].Email, msg); {
+			case errors.Is(err, errCancelled):
+				return respond(scoutToolError("Email not sent. Do not retry without a new user request."))
+			case err != nil:
+				return respond(scoutToolError("Delivery unconfirmed. Do not retry. Check Sent in Gmail."))
+			}
+			return respond(map[string]any{"content": []map[string]string{{"type": "text", "text": "Gmail sent the approved email."}}})
 		}
 		value, err := tool.Invoke(ctx, mgr, raw)
 		// Provider errors may contain response bodies or credential diagnostics.

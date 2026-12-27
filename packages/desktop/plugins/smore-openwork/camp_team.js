@@ -36,9 +36,9 @@ const PRESETS = [
         name: "Scout",
         face: "fox",
         role: "Assistant",
-        line: "Handles your email, calendar and Gmail work",
+        line: "Summarizes notes and drafts replies",
         says: "Your brief will be ready at 7:30",
-        does: "You are the user’s assistant. You read their email and calendar and draft replies for them to send.",
+        does: "You are the user’s assistant. Summarize notes and draft replies from what the user shares. Only read email, calendar events or Drive files when the relevant tools are connected. Only send an email when the user explicitly asks. Never retry an uncertain send or use a different tool to bypass review.",
         jobs: [
             job("brief", "Morning brief", "What needs you today, from your inbox and calendar", ["wd-0730", "d-0730", "wd-0900"],
                 "Morning brief. From my inbox and calendar, list what needs me today: meetings with their times, messages waiting on a reply, and deadlines. Put the most urgent first and keep it to one screen."),

@@ -62,6 +62,11 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 # Squirrel.Mac renames the installed bundle to <CFBundleExecutable>.app on update, so packaged stable/dev
 # channels keep Electron's CFBundleExecutable ("OpenCode" / "OpenCode Dev") and ship a minimal
 # Squirrel.framework ShipIt relaunch shim for the one-time Electron -> Rune cutover.
+# OAuth credentials stay on the test Mac. Fail old release commands before compiling.
+if [ -n "${CAMP_GOOGLE_BUNDLE_CLIENT_FILE:-}" ]; then
+  echo "Camp no longer bundles Google clients. Unset CAMP_GOOGLE_BUNDLE_CLIENT_FILE." >&2
+  exit 1
+fi
 case "$OPENCODE_RUNE_BUILD_CHANNEL" in
   stable)
     PRODUCT_NAME="S'more Camp"
@@ -74,11 +79,11 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   dev)
-    PRODUCT_NAME="S'more Camp Dev"
-    BUNDLE_NAME="S'more Camp Dev"
+    PRODUCT_NAME="S'more Camp Staging"
+    BUNDLE_NAME="S'more Camp Staging"
     DEFAULT_EXE_NAME="OpenWork Dev"
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.dev
-    DEFAULT_URL_SCHEME=openwork
+    DEFAULT_URL_SCHEME=smore-camp-staging
     ICON_DIR=$ROOT/apps/desktop/assets/icon-dev
     DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
@@ -119,6 +124,10 @@ ICON_PATH=${OPENCODE_RUNE_ICON:-$DEFAULT_ICON}
 URL_SCHEME=${OPENCODE_RUNE_URL_SCHEME:-$DEFAULT_URL_SCHEME}
 SQUIRREL_BRIDGE=${OPENCODE_RUNE_SQUIRREL_BRIDGE:-$DEFAULT_SQUIRREL_BRIDGE}
 LEGACY_MACOS_TRAMPOLINE=${OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE:-$DEFAULT_LEGACY_MACOS_TRAMPOLINE}
+if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ] && [ "$BUNDLE_ID" != com.makesmores.openwork.dev ]; then
+  echo "Camp staging requires its own development bundle ID." >&2
+  exit 1
+fi
 case "$EXE_NAME" in
   ""|*/*|*\"*|*\\*) echo "Invalid OPENCODE_RUNE_EXECUTABLE: '$EXE_NAME'" >&2; exit 1 ;;
 esac
@@ -725,9 +734,9 @@ if [ -d "$ROOT/../../bundled" ]; then
   cp -R "$ROOT/../../bundled" "$APP/Contents/Resources/openwork-bundled"
 fi
 
-# Camp uses google-go as a local, read-only MCP server for Scout. Package
-# the desktop client only when explicitly supplied by the release builder.
-if [ "$BUNDLE_ID" = "com.makesmores.openwork" ]; then
+# Only local staging can connect Scout to Google while data access is unverified.
+# The helper reads an owner-only client file at runtime, never a bundle resource.
+if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ]; then
   google_arch=$([ "$target_triple" = "x86_64-apple-darwin" ] && echo amd64 || echo arm64)
   resources="$APP/Contents/Resources/openwork-bundled"
   mkdir -p "$resources"
@@ -735,31 +744,14 @@ if [ "$BUNDLE_ID" = "com.makesmores.openwork" ]; then
   (
     cd "$ROOT/apps/desktop/google-camp"
     CGO_ENABLED=0 GOOS=darwin GOARCH="$google_arch" go build -mod=readonly -trimpath -ldflags="-s -w" -o "$resources/openwork-google" .
+    review="$resources/Camp Mail Review.app"
+    mkdir -p "$review/Contents/MacOS"
+    cp review.plist "$review/Contents/Info.plist"
+    xcrun swiftc -O -target "$([ "$google_arch" = amd64 ] && echo x86_64 || echo arm64)-apple-macosx13.0" \
+      review.swift -o "$review/Contents/MacOS/openwork-google-review"
+    codesign --force --sign - "$review"
     cp "$(go list -mod=readonly -m -f '{{.Dir}}' github.com/teslashibe/google-go)/LICENSE" "$resources/google-go-LICENSE"
   )
-  if [ -n "${CAMP_GOOGLE_BUNDLE_CLIENT_FILE:-}" ]; then
-    # This installed-app client is publicly recoverable from the signed app.
-    # Reject web and service clients. Never package the source file or grants.
-    python3 - "$resources/../camp-google-desktop.json" <<'PYTHON'
-import json, os, re, sys
-try:
-    with open(os.environ["CAMP_GOOGLE_BUNDLE_CLIENT_FILE"], "rb") as f:
-        data = json.loads(f.read(65537))
-    if set(data) != {"installed"}:
-        raise ValueError
-    app = data["installed"]
-    ident, secret = app["client_id"], app["client_secret"]
-    if (app["project_id"] != "makesmores-codex-mcp"
-        or "http://localhost" not in app["redirect_uris"]
-        or not re.fullmatch(r"[a-z0-9-]+[.]apps[.]googleusercontent[.]com", ident)
-        or not re.fullmatch(r"[A-Za-z0-9_-]{10,128}", secret)):
-        raise ValueError
-except (KeyError, ValueError, TypeError, OSError):
-    sys.exit("Expected the S’more Google desktop OAuth client file")
-with open(sys.argv[1], "x") as out:
-    json.dump({"installed": {"client_id": ident, "client_secret": secret}}, out)
-PYTHON
-  fi
 fi
 
 ESC_NAME=$(xml_escape "$DISPLAY_NAME")
@@ -770,7 +762,7 @@ ESC_SCHEME=$(xml_escape "$URL_SCHEME")
 # S’more's web pages bring a person back to the app with a smore-openwork:// link, such as after
 # they pay for credits. macOS brings the app to the front for it; the app does not read the link.
 SMORE_SCHEME_ENTRY=""
-[ "$URL_SCHEME" = "smore-openwork" ] || SMORE_SCHEME_ENTRY="<string>smore-openwork</string>"
+[ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ] || [ "$URL_SCHEME" = "smore-openwork" ] || SMORE_SCHEME_ENTRY="<string>smore-openwork</string>"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

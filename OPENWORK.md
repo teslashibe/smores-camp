@@ -85,13 +85,41 @@ On an X11 desktop the app needs the `libxkbcommon-x11-0` package and names it at
 
 ## Building the macOS app
 
-Start each command block from the repository root. Stable Mac builds use Go 1.26.12 to compile the Scout helper with google-go. Set `CAMP_GOOGLE_BUNDLE_CLIENT_FILE` to the absolute path of the S’more **desktop** OAuth JSON before building the signed candidate. Only the installed client ID and client secret go into the app. Anyone with the app can extract these values. Keep the source file outside Git and use a separate client for web services.
+Start each block at the repository root. Use separate output folders for staging and production. Neither build embeds Google credentials. The old `CAMP_GOOGLE_BUNDLE_CLIENT_FILE` setting stops the build if it is still set.
 
-Without that build setting, developers can provide an owner-only `~/.google-mcp/oauth-keys.json` (mode `0600`). An explicit `CAMP_GOOGLE_CLIENT_FILE` at runtime overrides either choice.
+### Local Mac staging
 
-Choose **Connect Google** on Scout’s card or use `/google` in an existing chat to authorize Gmail and Calendar read access in the browser. Camp stores the grant under `~/Library/Application Support/Smore Camp/Scout Google` and registers eight read-only tools in Scout’s local folder. Scout can draft replies in chat. The helper cannot send mail or change calendar events.
+The `dev` channel builds **S’more Camp Staging** with a separate bundle ID and URL scheme. It uses Go 1.26.12 for Scout’s Google helper. Use a desktop client from the Google project `makesmores-codex-mcp` and an account on that project's test list. Keep the JSON file outside Git, owned by your user with mode `0600`. The launcher defaults to `~/.google-mcp/oauth-keys.json`. To use a different path, set `CAMP_GOOGLE_CLIENT_FILE` to its absolute path.
 
-Run the checks and build the Mac candidate from the repository root.
+```bash
+cd packages/desktop
+OPENCODE_CLI_VERSION=2.6.6 \
+OPENCODE_RUNE_VERSION=0.0.5-rc.5 \
+OPENCODE_RUNE_BUILD_CHANNEL=dev \
+OPENCODE_RUNE_PROFILE=release-thin \
+OPENCODE_NO_PGO=1 \
+bash apps/desktop/scripts/build-app.sh ../../dist/camp-staging
+
+bash apps/desktop/scripts/openwork-staging.sh ../../dist/camp-staging
+```
+
+Use the launcher each time. It checks the desktop client before opening Camp, disables automatic updates and isolates the local service, settings and Google grant under `~/Library/Application Support/Smore Camp Staging/`. Choose **Connect Google** on Scout’s card or type `/google`. Camp asks to read Gmail, Calendar and Drive and to send Gmail messages. Scout gets 18 read tools, including Docs and Sheets reads through Drive, and one send tool. Every send opens a Mac dialog with the sender, recipient, subject and message. You can cancel or approve that one plain-text email. Camp cannot edit events, modify files or change inbox labels.
+
+After connecting, use `/google-check` to check access and `/google-test` to review a test message addressed to your own connected mailbox. If delivery is uncertain, check Sent before trying again.
+
+For Google verification only, quit staging and start it with the desktop client from `makesmores-smore-agents`. This mode keeps its own profile under `Smore Camp Staging/Verification` and uses the same permissions. Keep the client file outside the build.
+
+```bash
+cd packages/desktop
+CAMP_GOOGLE_CLIENT_FILE=/absolute/path/to/desktop-client.json \
+bash apps/desktop/scripts/openwork-staging.sh ../../dist/camp-staging --review
+```
+
+### Production Mac build
+
+On a production Mac, choose **OpenCode connections** on Scout’s card or type `/mcp` to manage configured [OpenCode MCP servers](https://opencode.ai/docs/mcp-servers/). For Gmail, you need a server with its own Google authorization. The server determines which mail tools you can use. Camp does not import a developer’s Google account or install a Gmail server for you.
+
+The `stable` channel omits the Google helper, the connection guide and the `/google` command. Scout can still summarize notes and draft replies from material you provide. The production packager rejects a development bundle, the Google helper or a bundled Google client before signing. Use the same candidate version for building and packaging.
 
 ```bash
 cd packages/desktop
@@ -99,7 +127,7 @@ bash scripts/guardrails.sh
 bun check --no-script -p plugins/tsconfig.json
 
 OPENCODE_CLI_VERSION=2.6.6 \
-OPENCODE_RUNE_VERSION=0.0.5-rc.3 \
+OPENCODE_RUNE_VERSION=0.0.5-rc.5 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
@@ -114,7 +142,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/camp-mac
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.3
+bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.5
 ```
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.

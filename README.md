@@ -12,7 +12,7 @@ Camp is a free, open source desktop app built on [OpenCode](https://github.com/a
 
 ## Meet your team on Mac
 
-Ask the camp leader to coordinate work, or open Scout or Hoot directly. Choose **Later** to skip Google during setup. You can type `/google` in Scout’s chat whenever you want to grant read-only access to Gmail and Google Calendar.
+Ask the camp leader to coordinate work, or open Scout or Hoot directly. Scout can summarize notes and draft replies from text you share. The built-in Gmail, Calendar and Drive connection is limited to [local Mac staging](OPENWORK.md#local-mac-staging) until Google approves data access.
 
 Type `/smore-x` to review X drafts in the bundled [S’more X Outbox](https://github.com/teslashibe/opencode-smore-x). Sending requires a S’more account with X connected and a pinned session authorized to send.
 
