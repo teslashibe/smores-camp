@@ -3,7 +3,7 @@ const kit = require("./kit");
 const identity = require("./penny_identity");
 const issueKey = identity.issueKey;
 const SCHEDULES = ["d-1800", "fri-0900", "first-0900"];
-function missingLabel(code) { return ({ authorized_finance_snapshot: "A supported finance connection", google_receipts: "Google receipt access", posted_ledger_incomplete: "Complete posted ledger history", pending_feed_unknown: "Pending transaction access", receipt_coverage_incomplete: "Complete receipt coverage", source_coverage_incomplete: "Complete source coverage", source_pending_unknown: "Pending source items" })[code] || String(code).replace(/_/g, " "); }
+function missingLabel(code) { return ({ authorized_finance_snapshot: "A supported finance connection", google_receipts: "Google receipt access", local_source_unavailable: "Local receipt folder", google_unavailable: "Google receipt access", google_reconnect_required: "Google receipt reconnection", google_source_unavailable: "Google receipt sources", posted_ledger_incomplete: "Complete posted ledger history", pending_feed_unknown: "Pending transaction access", receipt_coverage_incomplete: "Complete receipt coverage", source_coverage_incomplete: "Complete source coverage", source_pending_unknown: "Pending source items" })[code] || String(code).replace(/_/g, " "); }
 function windowAt(now) { return SCHEDULES.map((id) => when.latestRun(when.scheduleOf(id).cron, now)).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null; }
 function nextAt(now) { return Math.min(...SCHEDULES.map((id) => when.nextRun(when.scheduleOf(id).cron, now)).filter((at) => at !== null)); }
 function previousMonth(now) { const d = new Date(now); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
@@ -12,9 +12,9 @@ function changes(previous, incoming, resolved, complete) {
     const changed = [], cleared = [];
     for (const next of incoming) {
         const before = items[next.key];
-        const fingerprint = JSON.stringify([next.state, next.reasons, next.version || "", next.amount || 0]);
+        const fingerprint = JSON.stringify([next.state, next.reasons, next.amount || 0, next.evidence || null]);
         const fresh = !before || before.cleared || before.fingerprint !== fingerprint;
-        items[next.key] = Object.assign({}, before, next, { fingerprint, cleared: false, form: fresh ? null : before.form, supersededForm: fresh ? before?.form || null : null });
+        items[next.key] = Object.assign({}, before, next, { fingerprint, cleared: false, form: fresh ? null : before.form, retiredForms: [...(before?.retiredForms || []), ...(before?.supersededForm ? [before.supersededForm] : []), ...(fresh && before?.form ? [before.form] : [])], supersededForm: null });
         if (fresh) changed.push(next.key);
     }
     for (const key of Object.keys(items)) {
@@ -76,13 +76,14 @@ function install(camp, options) {
         const pending = known || { id: formId, workId: target.id, attemptId: target.attemptId, childSessionId: target.childSessionId, fingerprint: item.fingerprint, confirmed: false };
         const path = "local:/api/session/" + Server.EncodeUri(target.childSessionId) + "/form";
         const persist = (value) => {
-            if (request.scope !== camp.team.roster.scope()) return;
+            if (request.scope !== camp.team.roster.scope() || business(id)?.paused || disposed) return;
             const previous = state(id);
             if (previous.items[item.key]?.fingerprint !== item.fingerprint) return;
             write(id, { ...previous, items: { ...previous.items, [item.key]: { ...previous.items[item.key], form: value } } });
         };
         if (known) {
             const check = await Server.RequestAsync("GET", path + "/" + Server.EncodeUri(formId), null, { timeout: 10 });
+            if (!await child(request, target, !known)) return null;
             const data = check?.ok && check.json?.data;
             if (data?.metadata?.pennyBusiness === id && data.metadata.pennyIssue === item.key && data.metadata.fingerprint === item.fingerprint && data.metadata.campWorkId === target.id && data.metadata.campAttemptId === target.attemptId) { const confirmed = { ...pending, confirmed: true }; persist(confirmed); return confirmed; }
             if (check?.status !== 404) return pending;
@@ -93,6 +94,7 @@ function install(camp, options) {
             id: formId, title: "Penny has a bookkeeping item to review", metadata: { campWorkId: target.id, campAttemptId: target.attemptId, pennyBusiness: id, pennyIssue: item.key, fingerprint: item.fingerprint },
             fields: [{ key: "next", type: "string", title: item.title, description: "Open the linked item to review its evidence, no posting or sending is authorized", required: true, options: [{ value: "review", label: "Review this item" }, { value: "later", label: "Later" }] }],
         }, { timeout: 10 });
+        if (!await child(request, target, !known)) return null;
         const value = result?.ok ? { ...pending, confirmed: true } : pending;
         persist(value);
         return value;
@@ -102,9 +104,25 @@ function install(camp, options) {
         if (!item.form || !await child(request, { id: item.form.workId, attemptId: item.form.attemptId, childSessionId: item.form.childSessionId }, false)) return;
         const path = "local:/api/session/" + Server.EncodeUri(item.form.childSessionId) + "/form/" + Server.EncodeUri(item.form.id);
         const check = await Server.RequestAsync("GET", path, null, { timeout: 10 });
+        if (!await child(request, { id: item.form.workId, attemptId: item.form.attemptId, childSessionId: item.form.childSessionId }, false)) return false;
+        if (check?.status === 404) return true;
         const data = check && check.ok && check.json && check.json.data;
         if (data?.metadata?.pennyBusiness !== id || data.metadata.pennyIssue !== item.key || data.metadata.fingerprint !== item.form.fingerprint || data.metadata.campWorkId !== item.form.workId || data.metadata.campAttemptId !== item.form.attemptId || !await camp.routines.authorize(request)) return;
-        await Server.RequestAsync("DELETE", path + "?message=" + Server.EncodeUri("Penny found matching evidence"), null, { timeout: 10 });
+        const result = await Server.RequestAsync("DELETE", path + "?message=" + Server.EncodeUri("Penny found matching evidence"), null, { timeout: 10 });
+        return Boolean((result?.ok || result?.status === 404) && await camp.routines.authorize(request));
+    }
+    async function retireForms(request, id, authorized) {
+        for (const item of Object.values(state(id).items)) {
+            const retired = [...(item.retiredForms || []), ...(item.cleared && item.form ? [item.form] : [])];
+            for (const form of retired) {
+                if (!await authorized() || !await clearForm(request,id,{...item,form}) || !await authorized()) continue;
+                const previous = state(id), current = previous.items[item.key];
+                if (!current || current.fingerprint !== item.fingerprint) continue;
+                const updated = {...current, retiredForms:(current.retiredForms || []).filter((value)=>value.id !== form.id)};
+                if (current.cleared && current.form?.id === form.id) updated.form = null;
+                write(id,{...previous,items:{...previous.items,[item.key]:updated}});
+            }
+        }
     }
     async function evidence(request, ref, id, output, authorizeBatch) {
         if (!await authorizeBatch() || !await child(request,ref)) return null;
@@ -126,6 +144,8 @@ function install(camp, options) {
         if (previous.output?.workId === ref.id && previous.output.childSessionId === ref.childSessionId && !previous.stale) {
             const pending = Object.values(previous.items).find((item) => !item.cleared && item.form && !item.form.confirmed);
             if (pending && await authorizeBatch()) await form(request, ref, id, pending);
+            await retireForms(request,id,authorizeBatch);
+            if (!await authorizeBatch() || !await child(request,ref)) return {blocked:true};
             return previous.output;
         }
         if (previous.retryAt > now()) return { stale: true, retryAt: previous.retryAt };
@@ -156,7 +176,7 @@ function install(camp, options) {
             const incoming = matching ? matching.proposals.filter((p) => unresolved(p)).map((p) => {
                 const state = unresolved(p);
                 const row = identity.primary(p, matching.evidence);
-                return { key: issueKey(p, matching.evidence), title: state === "missing_receipt" ? "Find the missing receipt" : "Review this bookkeeping item", state, reasons: state === "missing_receipt" ? ["missing_receipt"] : p.reasons, amount: Math.abs(row?.amount || 0), version: row?.version || "", priority: state === "ambiguous" ? 100 : state === "personal_review" ? 80 : state === "missing_receipt" ? 60 : 40 };
+                return { key: issueKey(p, matching.evidence), title: state === "missing_receipt" ? "Find the missing receipt" : "Review this bookkeeping item", state, reasons: state === "missing_receipt" ? ["missing_receipt"] : p.reasons, amount: Math.abs(row?.amount || 0), version: row?.version || "", evidence: row ? [row.amount,row.currency,row.date,row.merchantKey,row.kind,row.status,row.personal] : null, priority: state === "ambiguous" ? 100 : state === "personal_review" ? 80 : state === "missing_receipt" ? 60 : 40 };
             }) : receipts.filter((r) => r.fields.exception).map((r) => ({ key: "receipt:" + r.id, title: "Review a receipt that needs more information", state: "ambiguous", reasons: [r.fields.exception], amount: 0, version: r.id, priority: 50 }));
             const resolved = matching ? matching.proposals.filter((p) => !unresolved(p)).flatMap((p) => [issueKey(p, matching.evidence), ...p.receipts.map((id) => "receipt:" + id), ...p.records.flatMap((key) => { const r = records.find((r) => r.key === key); return r ? [identity.recordKey(r)] : []; })]) : receipts.filter((r) => !r.fields.exception).map((r) => "receipt:" + r.id);
             const complete = Boolean(matching?.coverage.complete && collected.coverage === "complete" && !offset && !collected.exceptions.length);
@@ -165,16 +185,17 @@ function install(camp, options) {
             const sourceFailed = collected.exceptions.some((code) => ["local_source_unavailable", "google_unavailable", "google_reconnect_required", "google_source_unavailable"].includes(code));
             const failures = sourceFailed ? previous.failures + 1 : 0;
             const retryAt = sourceFailed ? now() + Math.min(3600000, 60000 * Math.pow(2, Math.min(failures - 1, 6))) : 0;
-            const output = { modes: SCHEDULES.filter((schedule) => !previous.output || when.latestRun(when.scheduleOf(schedule).cron, now()).at > previous.output.checkedAt), scope, business: id, period: b.period, checkedAt: now(), lastSuccessfulRead: sourceFailed ? previous.output?.lastSuccessfulRead || null : now(), complete, receiptCount: receipts.length, missingSources: [...new Set([...(matching ? matching.coverage.reasons : ["authorized_finance_snapshot"]), ...(b.sources.google.choice === "selected" && localOnly ? ["google_receipts"] : [])])], sourceNotices: collected.exceptions, items, changes: updates.changed, cleared: updates.cleared, month: previousMonth(now()), monthly: { period: previousMonth(now()), receipts: receipts.filter((r) => r.fields.date?.startsWith(previousMonth(now()) + "-")).length, complete: false }, workId: ref.id, childSessionId: ref.childSessionId, summary: receipts.length + " receipt candidates, " + items.length + " items to review, coverage " + (complete ? "checked" : "incomplete"), balances: null, sends: 0, posts: 0 };
+            const output = { modes: SCHEDULES.filter((schedule) => !previous.output || when.latestRun(when.scheduleOf(schedule).cron, now()).at > previous.output.checkedAt), scope, business: id, period: b.period, checkedAt: now(), lastSuccessfulRead: sourceFailed ? previous.output?.lastSuccessfulRead || null : now(), complete, receiptCount: receipts.length, missingSources: [...new Set([...(matching ? matching.coverage.reasons : ["authorized_finance_snapshot"]), ...collected.exceptions.filter((code) => ["local_source_unavailable", "google_unavailable", "google_reconnect_required", "google_source_unavailable"].includes(code)), ...(b.sources.google.choice === "selected" && localOnly ? ["google_receipts"] : [])])], sourceNotices: collected.exceptions, items, changes: updates.changed, cleared: updates.cleared, month: previousMonth(now()), monthly: { period: previousMonth(now()), receipts: receipts.filter((r) => r.fields.date?.startsWith(previousMonth(now()) + "-")).length, complete: false }, workId: ref.id, childSessionId: ref.childSessionId, summary: receipts.length + " receipt candidates, " + items.length + " items to review, coverage " + (complete ? "checked" : "incomplete"), balances: null, sends: 0, posts: 0 };
+            output.summary += "; prior month " + output.monthly.period + ": " + output.monthly.receipts + " receipt candidates, coverage incomplete";
             output.evidence = await evidence(request,ref,id,output,batch);
             output.state = "verifying";
             if (!output.evidence?.confirmed) output.summary += ", report delivery unconfirmed";
             if (!await batch()) return {blocked:true};
             write(id, { ...previous, items: updates.items, output, failures, retryAt, stale: sourceFailed });
-            for (const updated of updates.changed) if (updates.items[updated].supersededForm && await batch()) await clearForm(request, id, { ...updates.items[updated], form: updates.items[updated].supersededForm });
-            for (const cleared of updates.cleared) if (await batch()) await clearForm(request, id, updates.items[cleared]);
-            const highest = items[0];
+            await retireForms(request,id,batch);
+            const highest = items.map((item) => state(id).items[item.key]).find((item) => !(item.retiredForms || []).length);
             if (highest && !highest.form?.confirmed && await batch()) output.needsYou = await form(request, ref, id, highest);
+            if (!await batch()) return {blocked:true};
             changed.Fire();
             return output;
         } catch (_) {

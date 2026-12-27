@@ -61,12 +61,12 @@ async function fixture(options = {}) {
     async function flush() { for (let i = 0; pending.length && i < 50; i++) await pending.shift()();await new Promise((r) => setImmediate(r)); }
     await flush();await camp.routines.reconcile();
     async function execute(ref) { const r = ref || [...runtime.work.values()].at(-1);return options.realJobs ? camp.jobs.execute(r.request,r) : handlers.get(r.request.operation.routineId).execute(r.request, r, () => camp.routines.authorize(r.request)); }
-    return { camp, api, module, b, books, member, runtime, admissions, storage, prompts, calls, flush, execute, count: () => readCount, setReady: (v) => { ready = v; }, setTime: (v) => { clock = v; }, time: () => clock, setAfterCollect: (fn) => { afterCollect = fn; }, setMatching: (fn) => { matching = fn; }, scope: (v) => { scope = v; } };
+    return { services, camp, api, module, b, books, member, runtime, admissions, storage, prompts, calls, flush, execute, count: () => readCount, setReady: (v) => { ready = v; }, setTime: (v) => { clock = v; }, time: () => clock, setAfterCollect: (fn) => { afterCollect = fn; }, setMatching: (fn) => { matching = fn; }, scope: (v) => { scope = v; } };
 }
-function matchedSnapshot(bound, ledger, resolved = false, second = false, receiptReady = true) {
+function matchedSnapshot(bound, ledger, resolved = false, second = false, receiptReady = true, version = 'v1') {
     const business = bound.business.id;const scope = bound.request.scope;
     const expected = { scope, business, company: 'realm', period: '2026-12' };
-    const row = { business, company: 'realm', id: 'charge-one', version: 'v1', connection: 'bank', account: 'card', kind: 'charge', status: 'posted', amount_minor: -1234, currency: 'USD', date: '2026-12-27', merchant: 'Synthetic' };
+    const row = { business, company: 'realm', id: 'charge-one', version, connection: 'bank', account: 'card', kind: 'charge', status: 'posted', amount_minor: -1234, currency: 'USD', date: '2026-12-27', merchant: 'Synthetic' };
     const records = [row];if (resolved) records.push({ ...row, id: 'posted', connection: 'qbo', account: 'books', kind: 'expense', references: [{ namespace: 'connection:bank', id: 'charge-one' }] });if (second) records.push({ ...row, id: 'charge-two', amount_minor: -999, merchant: 'Other vendor' });
     return ledger.propose({ ...expected, mappingConfirmed: true, accounts: [{ id: 'card', connection: 'bank', business, company: 'realm', currency: 'USD', role: 'card', active: true }, { id: 'books', connection: 'qbo', business, company: 'realm', currency: 'USD', role: 'ledger', active: true }], records, receipts: resolved && receiptReady ? [{id:"a".repeat(64),business,fields:{vendor:"Synthetic",date:"2026-12-27",total_minor:1234,currency:"USD"},references:[{kind:"gmail",id:"synthetic-message",index:0,name:"receipt.pdf"}]}] : [], coverage: { sources: [{ connection: 'bank', account: 'card', company: 'realm', period: '2026-12', status: 'complete', pending: 'complete' }], ledger: { company: 'realm', period: '2026-12', posted: 'complete', pending: 'complete' }, receipts: { business, period: '2026-12', status: 'complete' } } }, expected);
 }
@@ -151,4 +151,31 @@ test('source failures preserve the last successful read, and recovery clears sta
 test('first-month native report visibly includes bounded prior-month summary', async () => {
     const f=await fixture();f.setTime(new Date(2027,0,1,9,30).getTime());await f.camp.routines.reconcile();await f.execute();
     const note=[...f.runtime.notes.values()].at(-1).payload.text;assert.ok(note.includes('Prior month 2026-12: 0 receipt candidates, coverage incomplete'));
+});
+test('failed form cancellation remains durable and is retried after a successful later check',async()=>{
+ const f=await fixture();f.setMatching((b,l)=>matchedSnapshot(b,l));await f.execute();const original=f.services.Server.RequestAsync;let attempts=0;
+ f.services.Server.RequestAsync=async(method,...rest)=>{if(method==='DELETE'&&++attempts===1)return{ok:false,status:503};return original(method,...rest);};
+ f.setMatching((b,l)=>matchedSnapshot(b,l,true));f.setTime(f.time()+86400000);await f.camp.routines.reconcile();await f.execute();assert.equal(f.runtime.forms.size,1);
+ f.setTime(f.time()+86400000);await f.camp.routines.reconcile();await f.execute();assert.equal(attempts,2);assert.equal(f.runtime.forms.size,0);assert.ok(Object.values(f.api.state(f.b.id).items).every((r)=>r.cleared&&!r.form));
+});
+test('version-only evidence keeps one prompt while changed monetary evidence replaces it',async()=>{
+ const f=await fixture();f.setMatching((b,l)=>matchedSnapshot(b,l));await f.execute();const form=f.runtime.posts[0].id;
+ f.setMatching((b,l)=>matchedSnapshot(b,l,false,false,true,'v2'));f.setTime(f.time()+86400000);await f.camp.routines.reconcile();await f.execute();assert.equal(f.runtime.posts.length,1);assert.ok(f.runtime.forms.has(form));
+ f.setMatching((b,l)=>{const match=matchedSnapshot(b,l,false,false,true,'v3');match.evidence.records[0].amount=-2000;return match;});f.setTime(f.time()+86400000);await f.camp.routines.reconcile();await f.execute();assert.equal(f.runtime.posts.length,2);assert.equal(f.runtime.forms.has(form),false);assert.equal(f.runtime.forms.size,1);
+});
+test('missing receipt sources are visible in Settings and the board summary names the prior month count',async()=>{
+ const f=await fixture();f.camp.pennyReceipts.collect=async()=>({business:f.b.id,receipts:[{id:'a'.repeat(64),fields:{date:'2026-12-27'}}],next_offset:0,coverage:'bounded_initial_batch',exceptions:['local_source_unavailable','google_source_unavailable']});
+ f.setTime(new Date(2027,0,1,9,30).getTime());await f.camp.routines.reconcile();const output=await f.execute();assert.ok(output.summary.includes('prior month 2026-12: 1 receipt candidates'));let dialog;f.services.Dialog.SelectAsync=async(spec)=>{dialog=spec;return null;};await f.api.settings();assert.ok(dialog.body.includes('Local receipt folder'));assert.ok(dialog.body.includes('Google receipt sources'));
+});
+test('a form acknowledgement released after pause cannot confirm saved work or return an unblocked report',async()=>{
+ const f=await fixture({realJobs:true});f.setMatching((b,l)=>matchedSnapshot(b,l));const original=f.services.Server.RequestAsync;let entered,release;const started=new Promise(r=>entered=r),held=new Promise(r=>release=r);
+ f.services.Server.RequestAsync=async(method,url,...rest)=>{const answer=await original(method,url,...rest);if(method==='POST'&&url.endsWith('/form')){entered();await held;}return answer;};
+ const running=f.execute();await started;f.b.paused=true;await f.camp.routines.configure(f.member.id,'penny-books-'+f.b.id,false);const ref=[...f.runtime.work.values()][0];assert.equal(await f.camp.routines.authorize(ref.request),false);release();const result=await running;assert.equal(result.report.blocked,true);const item=Object.values(f.api.state(f.b.id).items)[0];assert.equal(item.form.confirmed,false);assert.equal(f.runtime.posts.length,1);assert.equal(f.count(),1);
+});
+test('pending retirement survives restart and blocks overlapping replacement questions',async()=>{
+ const f=await fixture();f.setMatching((b,l)=>matchedSnapshot(b,l));await f.execute();const original=f.services.Server.RequestAsync;
+ f.services.Server.RequestAsync=async(method,...rest)=>method==='DELETE'?{ok:false,status:503}:original(method,...rest);
+ const monetary=(b,l)=>{const match=matchedSnapshot(b,l,false,false,true,'v2');match.evidence.records[0].amount=-2500;return match;};
+ f.setMatching(monetary);f.setTime(f.time()+86400000);await f.camp.routines.reconcile();await f.execute();assert.equal(f.runtime.posts.length,1);assert.equal(f.runtime.forms.size,1);assert.equal(Object.values(f.api.state(f.b.id).items)[0].retiredForms.length,1);
+ const g=await fixture({storage:f.storage,runtime:f.runtime});g.setMatching(monetary);g.setTime(f.time()+86400000);await g.camp.routines.reconcile();await g.execute();assert.equal(g.runtime.posts.length,2);assert.equal(g.runtime.forms.size,1);assert.equal(Object.values(g.api.state(g.b.id).items)[0].retiredForms.length,0);
 });
