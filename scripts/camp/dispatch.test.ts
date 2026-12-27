@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { route } from "../../bundled/camp-leader/decisions"
 import { createDispatch } from "../../bundled/camp-leader/dispatch"
 import { createWorkStore } from "../../bundled/camp-leader/work"
 
@@ -93,5 +94,22 @@ test("a child belonging to a different reporting session never receives a prompt
     await expect(jobs.admit(f.request)).rejects.toThrow()
     expect(f.delivered.size).toBe(0)
     expect((await f.db.list({})).items[0].state).toBe("failed")
+  } finally { await jobs.dispose() }
+})
+test("status and vague approval never dispatch or silently pick between two jobs", async () => {
+  const f = await fixture()
+  const jobs = await f.start()
+  try {
+    const first = await jobs.admit({ ...f.request, brief: "Check a receipt" })
+    const next = await jobs.admit({ ...f.request, brief: "Check calendar", origin: { kind: "leader", key: "two" } })
+    const ambiguous = await route(f.db, { intent: "new", brief: "Any updates?" })
+    expect(ambiguous.action).toBe("ask")
+    if (ambiguous.action === "ask") expect(ambiguous.choices).toHaveLength(2)
+    expect(await route(f.db, { intent: "status", topic: "receipt" })).toMatchObject({ action: "status", work: { id: first.id } })
+    expect(await route(f.db, { intent: "status", childSessionId: next.childSessionId })).toMatchObject({ action: "status", work: { id: next.id } })
+    expect((await route(f.db, { intent: "new", brief: "yes" })).action).not.toBe("start")
+    expect((await route(f.db, { intent: "review", workId: first.id, questionId: "expired" })).action).toBe("blocked")
+    expect((await route(f.db, { intent: "status", memberId: "other", workId: first.id })).action).toBe("ask")
+    expect(f.delivered.size).toBe(2)
   } finally { await jobs.dispose() }
 })

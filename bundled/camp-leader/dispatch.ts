@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import { route } from "./decisions.js"
 import { correlateEvent, TERMINAL, type SessionEvent, type WorkQuestion, type WorkResult } from "./events.js"
 import type { Context, createRosterBridge } from "./roster.js"
 import { createWorkStore, type Work, type WorkOrigin, type WorkQuery } from "./work.js"
@@ -99,6 +100,7 @@ function restricted(session: Session) {
     )
   )
 }
+const coordinator = new Set(["camp_work", "camp_roster", "camp_decide", "camp_dispatch", "question"])
 const retry = "Camp could not confirm this handoff. Reconnect and retry the same request."
 
 function matches(session: Session, d: Delivery) {
@@ -520,9 +522,15 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
     if (event.sessionID.startsWith("ses_camp_") && (await ctx.storage.get("dispatch/child/" + event.sessionID))) {
       for (const key of Object.keys(event.tools)) if (key !== "question") delete event.tools[key]
     }
-    if (event.agent !== "camp-leader" || !(await roster.binding(event.sessionID))) delete event.tools.camp_dispatch
+    if (event.agent !== "camp-leader" || !(await roster.binding(event.sessionID))) {
+      delete event.tools.camp_dispatch
+      return
+    }
+    for (const key of Object.keys(event.tools)) if (!coordinator.has(key)) delete event.tools[key]
   })
   const guard = await ctx.tool.hook("execute.before", async (event) => {
+    if (event.agent === "camp-leader" && !coordinator.has(event.tool) && (await roster.binding(event.sessionID)))
+      throw new Error("Assign this job to a saved teammate or review its pending request in Camp.")
     if (!event.sessionID.startsWith("ses_camp_")) return
     const ref = (await ctx.storage.get("dispatch/child/" + event.sessionID)) as Ref | undefined
     if (!ref) return
@@ -539,6 +547,7 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
   const tools = await ctx.tool.transform((editor) =>
     editor.add({
       name: "camp_dispatch",
+      options: { codemode: false },
       description:
         "Start one read-only task for one saved member. Returns the board card and child session. Never use for status or approvals.",
       input: {
@@ -552,6 +561,8 @@ export async function createDispatch(ctx: DispatchContext, roster: Awaited<Retur
           const team = await roster.read(call.sessionID)
           const member = team.members.find((m) => m.id === input.memberId)
           if (call.agent !== "camp-leader" || !team.available || !member?.ready || !call.id) throw new Error(retry)
+          const outcome = await route(store(team.scope), { intent: "new", memberId: member.id, brief: input.brief })
+          if (outcome.action !== "start") return { content: JSON.stringify(outcome) }
           const work = await admit({
             scope: team.scope,
             memberId: member.id,

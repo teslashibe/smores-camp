@@ -82,6 +82,9 @@ async function main() {
     const dispatch = await fetch(`http://127.0.0.1:${port}/api/rpc/camp-dispatch/list`, { method: "POST", headers, body: JSON.stringify({ input: { scope, rootSessionID: session.id } }) })
     assert.ok(dispatch.ok, "Real CLI refused Camp dispatch " + dispatch.status)
     assert.deepEqual((await dispatch.json()).output.value.items, [])
+    const decision = await fetch(`http://127.0.0.1:${port}/api/rpc/camp-decisions/route`, { method: "POST", headers, body: JSON.stringify({ input: { scope, rootSessionID: session.id, intent: "status" } }) })
+    assert.ok(decision.ok, "Real CLI refused Camp decisions " + decision.status)
+    assert.equal((await decision.json()).output.action, "ask")
     console.log("PASS real locked setup, idempotent config, packaged files, isolated CLI registration, root binding and board list", loaded.state?.status || "loaded")
   } finally {
     try { process.kill(-child.pid, "SIGTERM") } catch {}
