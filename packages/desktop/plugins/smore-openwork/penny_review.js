@@ -1,14 +1,14 @@
+const identity = require("./penny_identity");
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
-function stableKey(row) { return JSON.stringify([row.connection, row.account, row.id]); }
 function reviewKey(binding) { return JSON.stringify([binding.scope, binding.business, binding.company, binding.period]); }
 function economic(row) { return JSON.stringify([row.source?.connection, row.source?.account, row.source?.id, row.source?.amount, row.source?.currency, row.source?.date, row.source?.merchantKey]); }
 function fingerprint(row, snapshot) { return JSON.stringify([row.source, row.proposal, row.receipts, row.existingExpense, snapshot.periodOpen, snapshot.prepared.coverage.complete, snapshot.categories]); }
 function rowsOf(snapshot) {
     return snapshot.prepared.proposals.map((proposal) => {
-        const source = snapshot.prepared.evidence.records.find((r) => proposal.records.includes(r.key));
+        const source = identity.primary(proposal, snapshot.prepared.evidence);
         const receipts = snapshot.prepared.evidence.receipts.filter((r) => proposal.receipts.includes(r.id));
         const category = proposal.category && snapshot.categories.find((c) => c.id === proposal.category.category && c.active && c.kind === "expense" && c.currency === source?.currency);
-        const row = { id: source ? stableKey(source) : proposal.id, payee: source?.merchant || receipts[0]?.vendor || "Receipt needs review", source: source || null, proposal, receipts, existingExpense: proposal.existingExpense || null, category: category?.id || "", selected: false, skipped: false, stale: false, manual: null };
+        const row = { id: source ? identity.recordKey(source) : proposal.id, payee: source?.merchant || receipts[0]?.vendor || "Receipt needs review", source: source || null, proposal, receipts, existingExpense: proposal.existingExpense || null, category: category?.id || "", selected: false, skipped: false, stale: false, manual: null };
         row.fingerprint = fingerprint(row, snapshot);
         return row;
     });

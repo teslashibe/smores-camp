@@ -1,14 +1,12 @@
 const when = require("./camp_when");
 const kit = require("./kit");
+const identity = require("./penny_identity");
+const issueKey = identity.issueKey;
 const SCHEDULES = ["d-1800", "fri-0900", "first-0900"];
 function missingLabel(code) { return ({ authorized_finance_snapshot: "A supported finance connection", google_receipts: "Google receipt access", posted_ledger_incomplete: "Complete posted ledger history", pending_feed_unknown: "Pending transaction access", receipt_coverage_incomplete: "Complete receipt coverage", source_coverage_incomplete: "Complete source coverage", source_pending_unknown: "Pending source items" })[code] || String(code).replace(/_/g, " "); }
 function windowAt(now) { return SCHEDULES.map((id) => when.latestRun(when.scheduleOf(id).cron, now)).filter(Boolean).sort((a, b) => b.at - a.at)[0] || null; }
 function nextAt(now) { return Math.min(...SCHEDULES.map((id) => when.nextRun(when.scheduleOf(id).cron, now)).filter((at) => at !== null)); }
 function previousMonth(now) { const d = new Date(now); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); }
-function issueKey(proposal, evidence) {
-    const row = evidence.records.find((r) => proposal.records.includes(r.key));
-    return row ? JSON.stringify([row.connection, row.account, row.id]) : proposal.id;
-}
 function changes(previous, incoming, resolved, complete) {
     const items = Object.assign({}, previous);
     const changed = [], cleared = [];
@@ -111,7 +109,7 @@ function install(camp, options) {
     async function evidence(request, ref, id, output, authorizeBatch) {
         if (!await authorizeBatch() || !await child(request,ref)) return null;
         const messageId = "msg_penny_" + ref.attemptId;
-        const text = ["Penny read-only check", output.summary, "Business: " + business(id).name, "Period: " + output.period, "Missing sources: " + (output.missingSources.map(missingLabel).join(", ") || "None declared"), "Review items: " + output.items.length, ...output.items.slice(0,50).map((item) => "- " + item.title + " (" + item.state + ")"), "No balances inferred, messages sent or ledger entries posted", "Camp is verifying this read-only report"].join("\n");
+        const text = ["Penny read-only check", output.summary, "Business: " + business(id).name, "Period: " + output.period, "Missing sources: " + (output.missingSources.map(missingLabel).join(", ") || "None declared"), "Source notices: " + (output.sourceNotices.join(", ") || "None reported"), "Prior month " + output.monthly.period + ": " + output.monthly.receipts + " receipt candidates, coverage incomplete", "Review items: " + output.items.length, ...output.items.slice(0,50).map((item) => "- " + item.title + " (" + item.state + ")"), "No balances inferred, messages sent or ledger entries posted", "Camp is verifying this read-only report"].join("\n");
         const metadata = {campWorkId:ref.id,campAttemptId:ref.attemptId,pennyBusiness:id,pennyNativeReport:true};
         const path = "local:/api/session/" + Server.EncodeUri(ref.childSessionId);
         const result = await Server.RequestAsync("POST",path+"/synthetic",{id:messageId,text,description:output.summary,metadata,resume:false},{timeout:10});
@@ -157,19 +155,22 @@ function install(camp, options) {
             const unresolved = (p) => p.state !== "matched" ? p.state : p.reasons.includes("receipt_selection_ambiguous") ? "ambiguous" : !p.receipts.length ? p.reasons.includes("receipt_coverage_incomplete") ? "insufficient_coverage" : "missing_receipt" : null;
             const incoming = matching ? matching.proposals.filter((p) => unresolved(p)).map((p) => {
                 const state = unresolved(p);
-                const row = records.find((r) => p.records.includes(r.key));
+                const row = identity.primary(p, matching.evidence);
                 return { key: issueKey(p, matching.evidence), title: state === "missing_receipt" ? "Find the missing receipt" : "Review this bookkeeping item", state, reasons: state === "missing_receipt" ? ["missing_receipt"] : p.reasons, amount: Math.abs(row?.amount || 0), version: row?.version || "", priority: state === "ambiguous" ? 100 : state === "personal_review" ? 80 : state === "missing_receipt" ? 60 : 40 };
             }) : receipts.filter((r) => r.fields.exception).map((r) => ({ key: "receipt:" + r.id, title: "Review a receipt that needs more information", state: "ambiguous", reasons: [r.fields.exception], amount: 0, version: r.id, priority: 50 }));
-            const resolved = matching ? matching.proposals.filter((p) => !unresolved(p)).flatMap((p) => [issueKey(p, matching.evidence), ...p.records.flatMap((key) => { const r = records.find((r) => r.key === key); return r ? [JSON.stringify([r.connection, r.account, r.id])] : []; })]) : receipts.filter((r) => !r.fields.exception).map((r) => "receipt:" + r.id);
+            const resolved = matching ? matching.proposals.filter((p) => !unresolved(p)).flatMap((p) => [issueKey(p, matching.evidence), ...p.receipts.map((id) => "receipt:" + id), ...p.records.flatMap((key) => { const r = records.find((r) => r.key === key); return r ? [identity.recordKey(r)] : []; })]) : receipts.filter((r) => !r.fields.exception).map((r) => "receipt:" + r.id);
             const complete = Boolean(matching?.coverage.complete && collected.coverage === "complete" && !offset && !collected.exceptions.length);
             const updates = changes(previous.items, incoming, resolved, complete);
             const items = Object.values(updates.items).filter((item) => !item.cleared).sort((a, b) => b.priority - a.priority || b.amount - a.amount || (a.key < b.key ? -1 : 1));
-            const output = { modes: SCHEDULES.filter((schedule) => !previous.output || when.latestRun(when.scheduleOf(schedule).cron, now()).at > previous.output.checkedAt), scope, business: id, period: b.period, checkedAt: now(), lastSuccessfulRead: now(), complete, receiptCount: receipts.length, missingSources: [...new Set([...(matching ? matching.coverage.reasons : ["authorized_finance_snapshot"]), ...(b.sources.google.choice === "selected" && localOnly ? ["google_receipts"] : [])])], sourceNotices: collected.exceptions, items, changes: updates.changed, cleared: updates.cleared, month: previousMonth(now()), monthly: { period: previousMonth(now()), receipts: receipts.filter((r) => r.fields.date?.startsWith(previousMonth(now()) + "-")).length, complete: false }, workId: ref.id, childSessionId: ref.childSessionId, summary: receipts.length + " receipt candidates, " + items.length + " items to review, coverage " + (complete ? "checked" : "incomplete"), balances: null, sends: 0, posts: 0 };
+            const sourceFailed = collected.exceptions.some((code) => ["local_source_unavailable", "google_unavailable", "google_reconnect_required", "google_source_unavailable"].includes(code));
+            const failures = sourceFailed ? previous.failures + 1 : 0;
+            const retryAt = sourceFailed ? now() + Math.min(3600000, 60000 * Math.pow(2, Math.min(failures - 1, 6))) : 0;
+            const output = { modes: SCHEDULES.filter((schedule) => !previous.output || when.latestRun(when.scheduleOf(schedule).cron, now()).at > previous.output.checkedAt), scope, business: id, period: b.period, checkedAt: now(), lastSuccessfulRead: sourceFailed ? previous.output?.lastSuccessfulRead || null : now(), complete, receiptCount: receipts.length, missingSources: [...new Set([...(matching ? matching.coverage.reasons : ["authorized_finance_snapshot"]), ...(b.sources.google.choice === "selected" && localOnly ? ["google_receipts"] : [])])], sourceNotices: collected.exceptions, items, changes: updates.changed, cleared: updates.cleared, month: previousMonth(now()), monthly: { period: previousMonth(now()), receipts: receipts.filter((r) => r.fields.date?.startsWith(previousMonth(now()) + "-")).length, complete: false }, workId: ref.id, childSessionId: ref.childSessionId, summary: receipts.length + " receipt candidates, " + items.length + " items to review, coverage " + (complete ? "checked" : "incomplete"), balances: null, sends: 0, posts: 0 };
             output.evidence = await evidence(request,ref,id,output,batch);
             output.state = "verifying";
             if (!output.evidence?.confirmed) output.summary += ", report delivery unconfirmed";
             if (!await batch()) return {blocked:true};
-            write(id, { ...previous, items: updates.items, output, failures: 0, retryAt: 0 });
+            write(id, { ...previous, items: updates.items, output, failures, retryAt, stale: sourceFailed });
             for (const updated of updates.changed) if (updates.items[updated].supersededForm && await batch()) await clearForm(request, id, { ...updates.items[updated], form: updates.items[updated].supersededForm });
             for (const cleared of updates.cleared) if (await batch()) await clearForm(request, id, updates.items[cleared]);
             const highest = items[0];
@@ -224,7 +225,7 @@ function install(camp, options) {
         const books = camp.pennyBooks.read();const b = books.business;const owner = member();
         if (!b || !owner) return camp.pennyBooks.open();
         const status = await camp.routines.status(owner.id, routineId(b.id));const previous = state(b.id);
-        const choice = await Dialog.SelectAsync({ title: "Penny checks for " + b.name, body: "Daily 18:00, Friday 09:00 and the first of the month 09:00, in local time\nOverlapping or missed windows coalesce while this Mac is awake\nNo model calls, sending or posting\n" + (b.paused ? "Paused" : status.blocker || (previous.stale ? "Coverage stale" : "Read-only checks ready")) + "\nLast successful read: " + (previous.output ? new Date(previous.output.lastSuccessfulRead).toLocaleString() : "Not read yet") + "\nNext: " + (b.paused ? "Paused" : status.nextAt ? new Date(status.nextAt).toLocaleString() : "Not scheduled") + "\nMissing: " + (previous.output?.missingSources.map(missingLabel).join(", ") || "Check source readiness"), options: [{ value: "toggle", label: b.paused ? "Resume this business" : "Pause this business" }, { value: "items", label: "Open the linked review list" }] });
+        const choice = await Dialog.SelectAsync({ title: "Penny checks for " + b.name, body: "Daily 18:00, Friday 09:00 and the first of the month 09:00, in local time\nOverlapping or missed windows coalesce while this Mac is awake\nNo model calls, sending or posting\n" + (b.paused ? "Paused" : status.blocker || (previous.stale ? "Coverage stale" : "Read-only checks ready")) + "\nLast successful read: " + (previous.output?.lastSuccessfulRead ? new Date(previous.output.lastSuccessfulRead).toLocaleString() : "Not read yet") + "\nNext: " + (b.paused ? "Paused" : status.nextAt ? new Date(status.nextAt).toLocaleString() : "Not scheduled") + "\nMissing: " + (previous.output?.missingSources.map(missingLabel).join(", ") || "Check source readiness"), options: [{ value: "toggle", label: b.paused ? "Resume this business" : "Pause this business" }, { value: "items", label: "Open the linked review list" }] });
         if (books.scope !== camp.pennyBooks.read().scope || books.active !== camp.pennyBooks.read().active) return;
         if (choice === "toggle") { camp.pennyBooks.pause(b.id, !b.paused); await camp.routines.configure(owner.id, routineId(b.id), b.paused); }
         if (choice === "items") await openList(b.id);
