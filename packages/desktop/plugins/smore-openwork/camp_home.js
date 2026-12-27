@@ -156,6 +156,7 @@ function install(camp) {
     // A forced screen draws its sample and reads nothing.
     if (camp.forced) return;
     if (!camp.work) campWork.install(camp);
+    require("./camp_reports").install(camp);
     camp.work.changed.Connect(() => e.changed.Fire());
     // The boards draw no control for a member with nothing in a column, so such a member is
     // reached from the palette, as the camp leader and Home are where no sidebar shows.

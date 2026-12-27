@@ -74,6 +74,7 @@ export async function isLeader(ctx: Context, value: Binding) {
     const data = await ctx.session.get({ sessionID: value.rootSessionID })
     return Boolean(
       data &&
+        !data.time?.archived &&
         !data.parentID &&
         !data.fork &&
         data.agent === "camp-leader" &&
