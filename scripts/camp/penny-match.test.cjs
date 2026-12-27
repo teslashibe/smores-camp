@@ -113,3 +113,32 @@ test('a posted ledger row proves an existing expense but not a missing receipt',
     const row = evaluate(f).proposals[0];assert.equal(row.state, 'missing_receipt');assert.ok(row.existingExpense);assert.equal(row.createExpense, false);
     f.coverage.receipts.status = 'partial';assert.equal(evaluate(f).proposals[0].state, 'insufficient_coverage');
 });
+
+test('pending ledger duplicates block a new expense with stable or economic references', () => {
+    for (const stable of [false, true]) {
+        const f = fixture();f.records.push(record('one'), record('pending', 'expense', { status: 'pending', references: stable ? [{namespace:'connection:brex',id:'one'}] : [] }));f.receipts.push(receipt());
+        const result = evaluate(f);assert.equal(result.proposals.some((p) => p.createExpense), false);assert.equal(result.proposals.find((p) => p.records.includes('brex:card:one:v1')).state, 'ambiguous');
+    }
+});
+test('an unavailable or unknown selected source remains incomplete when its account is missing', () => {
+    for (const status of ['unavailable', 'partial', 'complete']) {
+        const f = fixture();f.records.push(record('one'));f.receipts.push(receipt());f.accounts = f.accounts.filter((a) => a.id !== 'bank');f.coverage.sources[1].status = status;
+        const result = evaluate(f);assert.equal(result.coverage.complete, false);assert.ok(result.coverage.reasons.includes('source_account_missing'));assert.equal(result.proposals.some((p) => p.createExpense), false);
+    }
+});
+test('empty normalized or unknown merchants and receipt vendors cannot support fresh expenses', () => {
+    for (const merchant of [' ', '???', 'Unknown', 'UNKNOWN']) {
+        const f = fixture();f.records.push(record('one', 'charge', {merchant}));const r=receipt();r.fields.vendor=merchant;f.receipts.push(r);
+        const result=evaluate(f);assert.equal(result.proposals.some((p)=>p.createExpense),false);assert.ok(result.proposals.some((p)=>p.reasons.includes('merchant_evidence_unusable')));assert.equal(result.evidence.receipts[0].exception,'receipt_needs_review');
+    }
+});
+test('a receipt cannot be assigned across two logical purchases hidden by charge-ledger pairing', () => {
+    const f=fixture();f.records.push(record('one'),record('linked','expense',{references:[{namespace:'connection:brex',id:'one'}]}),record('other-purchase','expense'));f.receipts.push(receipt());
+    const result=evaluate(f),linked=result.proposals.find((p)=>p.records.includes('brex:card:one:v1'));
+    assert.equal(linked.state,'matched');assert.ok(linked.existingExpense.includes('linked'));assert.equal(linked.receipts.length,0);assert.ok(linked.reasons.includes('receipt_selection_ambiguous'));assert.equal(result.proposals.some((p)=>p.createExpense),false);
+    assert.equal(result.proposals.filter((p)=>p.records.length&&p.receipts.length).length,0);assert.ok(result.proposals.some((p)=>p.id==='receipt:'+'a'.repeat(64)));
+});
+test('stable posted references still identify an existing expense without usable merchant text', () => {
+    const f=fixture();f.records.push(record('one','charge',{merchant:'???'}),record('linked','expense',{references:[{namespace:'connection:brex',id:'one'}]}));
+    const linked=evaluate(f).proposals.find((p)=>p.records.includes('brex:card:one:v1'));assert.equal(linked.state,'matched');assert.ok(linked.existingExpense);assert.equal(linked.createExpense,false);assert.equal(linked.receipts.length,0);
+});
