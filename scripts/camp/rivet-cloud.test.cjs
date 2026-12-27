@@ -28,7 +28,7 @@ test("Camp live patches deduplicate execution cards across replay, restart and s
   assert.equal(f.reader.records("rivet")[0].state,"needs-user");assert.equal(f.saved().lastEventId,"epoch-one.2.2222222222222222");
   f.event({event:"patch",id:"epoch-one.4.4444444444444444",data:{from:3,sequence:4,set:{state_id:"4444444444444444"}}});assert.equal(f.reloads(),1);assert.equal(f.reader.read().online,false);
   const restored=state.create(f.saved().scope,f.saved());assert.equal(restored.read().online,false);assert.equal(restored.read().lastSyncAt,f.saved().lastSyncAt);assert.equal(state.records(restored.read(),target,"rivet").length,1);
-  const reset=doc(1,"epoch-two");f.event({event:"state",id:id(reset),data:reset});assert.equal(f.reader.records("rivet").length,1);assert.equal(f.reader.read().document.epoch,"epoch-two");
+  const reset=doc(1,"epoch-two");f.setDoc(reset);await f.reader.refresh();assert.equal(f.reader.records("rivet").length,1);assert.equal(f.reader.read().document.epoch,"epoch-two");
   f.reader.close(false);
 });
 test("changing credentials or camps discards cached details and revocation removes routes",async()=>{
@@ -71,7 +71,7 @@ test("session detail resolves full agent IDs, handles delayed reads and drops st
   await reader.refresh();
   assert.equal(reader.records("rivet").length,1);
   assert.equal(paths.at(-1),"/api/sessions/run%3Aengineer");
-  detail = {ok:true,status:200,json:{kind:"session-status",state:"done",output:{confirmed_agents:{"agent1234-01":"running","agent1234-02":"completed"},events:["excluded fixture"]}}};
+  detail = {ok:true,status:200,json:{kind:"session-status",state:"done",output:{session_id:"remote-execution",name:"engineer",team:"team-one",confirmed_agents:{"agent1234-01":"running","agent1234-02":"completed"},events:["excluded fixture"]}}};
   await reader.refresh();
   assert.equal(paths.at(-1),"/api/requests/test-request");
   const [parent, one, two] = reader.records("rivet");
@@ -90,4 +90,18 @@ test("session detail resolves full agent IDs, handles delayed reads and drops st
   assert.equal(reader.records("rivet").length,1);
   assert.equal(JSON.stringify(saved).includes("agent1234"),false);
   reader.close(true);
+});
+test("Cloud parent lifecycle states preserve queue, failure and human blockers",()=>{
+  for(const [status,want] of [["queued","queued"],["starting","queued"],["pending","queued"],["failed","failed"],["needs_attention","needs-user"]]){
+    const value=state.create("scope"),current=doc();current.jobs=[{id:"run:queued",team:"team-one",state:"working",status}];
+    value.apply("state",current,id(current),100);
+    assert.equal(state.records(value.read(),target,"rivet")[0].state,want);
+  }
+});
+test("concurrent refresh callers wait for the same authorization result",async()=>{
+  const current=doc();let release,started;const entered=new Promise(resolve=>started=resolve),gate=new Promise(resolve=>release=resolve);
+  const reader=createReader({target,save(){},changed(){},now:()=>100,reload(){},request:async()=>{started();return gate;}});
+  const first=reader.refresh();await entered;let settled=false;
+  const second=reader.refresh().then(()=>{settled=true;});await Promise.resolve();assert.equal(settled,false);
+  release({ok:false,status:403});await Promise.all([first,second]);assert.equal(reader.read().restricted,true);
 });
