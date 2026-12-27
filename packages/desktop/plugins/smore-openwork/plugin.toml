@@ -69,6 +69,18 @@ name = "scout-briefs"
 scope = "global"
 
 [[stores]]
+name = "rivet-cloud-targets"
+scope = "global"
+
+[[stores]]
+name = "rivet-cloud-cache"
+scope = "global"
+
+[[stores]]
+name = "rivet-cloud-selected"
+scope = "global"
+
+[[stores]]
 name = "camp-team-pending"
 scope = "global"
 
