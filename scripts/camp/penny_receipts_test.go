@@ -314,6 +314,9 @@ func TestReceiptsListIsBoundedAndSourceLookupRevalidatesParent(t *testing.T) {
 	for i := 0; i < 25; i++ {
 		name := string(rune('A'+i)) + ".txt"
 		data := []byte("Vendor: " + name + "\nDate: 2026-12-27\nTotal: USD 12.34\n")
+		if err := os.WriteFile(filepath.Join(s.Folder, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
 		if err := r.add(s, data, "text/plain", receiptRef{Kind: "local", ID: name, Name: name, Account: s.Folder}); err != nil {
 			t.Fatal(err)
 		}
@@ -430,5 +433,34 @@ func TestReceiptFreshCollectionReparsesLegacyFieldsWithoutLosingProvenance(t *te
 	}
 	if fixed.ID != id || fixed.Fields.Exception != "missing_vendor_or_date" || fixed.Fields.Vendor != "" || len(fixed.References) != 2 {
 		t.Fatalf("legacy parsed values survived fresh authorized bytes: %+v", fixed)
+	}
+}
+
+func TestReceiptListKeepsOnlyLiveLocalReferences(t *testing.T) {
+	r, s, _, _ := receiptFixture(t)
+	s.Account, s.Version, s.Folder = "", "", receiptTemp(t)
+	receiptRun(t, r, s, "configure")
+	put := func(name, vendor string) {
+		if err := os.WriteFile(filepath.Join(s.Folder, name), receiptPDF(vendor), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("a.pdf", "First Shop")
+	put("b.pdf", "First Shop")
+	original := receiptRun(t, r, s, "collect")["receipts"].([]receiptRecord)
+	if len(original) != 1 || len(original[0].References) != 2 {
+		t.Fatal("expected two live references to one receipt")
+	}
+	put("a.pdf", "Second Shop")
+	rows := receiptRun(t, r, s, "collect")["receipts"].([]receiptRecord)
+	if len(rows) != 2 || len(rows[0].References) != 1 || len(rows[1].References) != 1 {
+		t.Fatal("overwritten source is still counted")
+	}
+	if err := os.Remove(filepath.Join(s.Folder, "b.pdf")); err != nil {
+		t.Fatal(err)
+	}
+	rows = receiptRun(t, r, s, "list")["receipts"].([]receiptRecord)
+	if len(rows) != 1 || rows[0].ID == original[0].ID || rows[0].References[0].ID != "a.pdf" {
+		t.Fatal("deleted source is still counted")
 	}
 }

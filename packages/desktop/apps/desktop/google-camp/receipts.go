@@ -153,7 +153,7 @@ func (r *receiptEngine) run(ctx context.Context, s receiptSpec) (any, error) {
 	case "collect":
 		return r.collect(ctx, s)
 	case "list":
-		return r.list(s)
+		return r.list(ctx, s)
 	case "preview", "source":
 		if !assignmentID.MatchString(s.Receipt) {
 			return nil, errReceipt
@@ -206,28 +206,32 @@ func (r *receiptEngine) allowed(s receiptSpec, ref receiptRef) bool {
 	a, g, err := currentAccess(r.root, accessID(s.memberAccess()), s.Version)
 	return err == nil && a.Purpose == "receipts" && a.Account == accountID(g) && strings.EqualFold(g.Email, s.Account) && (ref.Kind == "gmail" && a.permits(g, "google_gmail_read") || ref.Kind == "drive" && a.permits(g, "google_drive_read"))
 }
+func localReceiptDigest(s receiptSpec, ref receiptRef) string {
+	root, err := os.OpenRoot(s.Folder)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	file, err := root.OpenFile(ref.ID, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > receiptMaxBytes {
+		return ""
+	}
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(file, receiptMaxBytes+1))
+	if err != nil || n != info.Size() {
+		return ""
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
 func (r *receiptEngine) verify(ctx context.Context, s receiptSpec, digest string, ref receiptRef) bool {
 	if ref.Kind == "local" {
-		root, err := os.OpenRoot(s.Folder)
-		if err != nil {
-			return false
-		}
-		defer root.Close()
-		file, err := root.OpenFile(ref.ID, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return false
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Size() > receiptMaxBytes {
-			return false
-		}
-		data, err := io.ReadAll(io.LimitReader(file, receiptMaxBytes+1))
-		if err != nil {
-			return false
-		}
-		sum := sha256.Sum256(data)
-		return hex.EncodeToString(sum[:]) == digest
+		return localReceiptDigest(s, ref) == digest
 	}
 	if r.google == nil {
 		return false
@@ -255,12 +259,13 @@ func (r *receiptEngine) verify(ctx context.Context, s receiptSpec, digest string
 	return false
 }
 
-func (r *receiptEngine) list(s receiptSpec) (any, error) {
+func (r *receiptEngine) list(ctx context.Context, s receiptSpec) (any, error) {
 	entries, err := os.ReadDir(r.dir(s))
 	if err != nil {
 		return nil, errReceipt
 	}
 	rows := []receiptRecord{}
+	digests := make(map[string]string)
 	visible := 0
 	next := 0
 	for _, entry := range entries {
@@ -275,7 +280,23 @@ func (r *receiptEngine) list(s receiptSpec) (any, error) {
 		for i := range row.References {
 			row.References[i].Index = i
 		}
-		row.References = slices.DeleteFunc(row.References, func(ref receiptRef) bool { return !r.allowed(s, ref) })
+		// A local path may now contain different bytes. Keep the cached
+		// history, but count only currently authorized, matching references.
+		row.References = slices.DeleteFunc(row.References, func(ref receiptRef) bool {
+			if !r.allowed(s, ref) {
+				return true
+			}
+			if ref.Kind != "local" {
+				return false
+			}
+			if _, ok := digests[ref.ID]; !ok && ctx.Err() == nil {
+				digests[ref.ID] = localReceiptDigest(s, ref)
+			}
+			return digests[ref.ID] != row.ID
+		})
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if len(row.References) == 0 {
 			continue
 		}
@@ -364,7 +385,7 @@ func (r *receiptEngine) collect(ctx context.Context, s receiptSpec) (any, error)
 			}
 		}
 	}
-	listed, err := r.list(s)
+	listed, err := r.list(ctx, s)
 	if err != nil {
 		return nil, err
 	}
