@@ -277,8 +277,7 @@ pub(super) fn region_inputs(s: &App, p: &Pal) -> impl std::hash::Hash {
         crate::plugin_host::sidebar_surfaces_version(s, chrome().layout != crate::layout_state::TabLayout::Horizontal),
         crate::plugin_host::ui::tooltip::slot_version_any(s, &["slot:sidebar.header:", "slot:sidebar.section:", "slot:sidebar.footer:", "titlebar:"]),
         crate::keymap::overrides::version(),
-        // Sessions in the sidebar: the choice, and what it comes to while nobody has chosen. The
-        // UI font picks New session's shortcut font (`camp::keys_font`).
+        // The UI font picks New session's shortcut font (`camp::keys_font`).
         (
             rune::Tracked::untracked(&s.settings).sessions_sidebar,
             s.shows_sidebar() && camp::sessions_on(s),

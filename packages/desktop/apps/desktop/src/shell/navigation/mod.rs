@@ -145,6 +145,7 @@ pub(crate) enum DeferredFocus {
 #[derive(Default)]
 pub struct NavState {
     pub collapsed: model::Shared<HashSet<String>>,
+    pub expanded_folders: HashSet<String>,
     pub subagents: Vec<(String, model::SubagentView)>,
     pub layout_editor: Option<RowLayout>,
     pub(crate) reply_prune_stamp: std::cell::Cell<Option<ReplyPruneStamp>>,

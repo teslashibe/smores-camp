@@ -1,6 +1,6 @@
 // The sidebar's Camp block, on every board with a sidebar (`DesktopHome.dc.html`, `aside.oc-side`):
 // Camp leader, Home with its count, the Camp team heading with its + button, then one row per team
-// member with face, name and state.
+// member with face, name, state and a separate settings action.
 // Exports `draw(view, screen, camp)`, the node for the sidebar's section (`screen.hook` is "sidebar"),
 // and `install(camp)`, which adds the two commands `open-leader` and `open-home`.
 //
@@ -39,6 +39,15 @@ const WORDS = {
     "member.label": "{{name}}, {{state}}",
     "member.noChat": "{{name}} has no chat yet",
     "member.noOpen": "Couldn’t open {{name}}’s chat",
+    "member.settings": "{{name}} settings",
+    "member.model": "Model and effort",
+    "member.folder": "Show workspace folder",
+    "member.google": "Google access",
+    "member.brief": "Proactive checks and morning brief",
+    "member.books": "Books and receipt sources",
+    "member.checks": "Bookkeeping checks",
+    "member.engineering": "Engineering location",
+    "member.changed": "Your team changed, reopen settings",
     "command.leader": "S’more Camp: Open your camp leader",
     "command.home": "S’more Camp: Open Home",
     setup: "Finish set-up",
@@ -187,9 +196,59 @@ function openHome(camp) {
 // The app makes a tab for any id it is given, so a session it does not hold yet is asked of the
 // server first, and one the server no longer has is not opened.
 async function openMember(member) {
-    if (!member.sessionId) return env.Toast.Info(word("member.noChat", { name: member.name }));
+    if (!member.sessionId) {
+        env.Toast.Info(word("member.noChat", { name: member.name }));
+        return false;
+    }
+    const scope = env.roster.scope();
     const lost = !env.Sessions.Get(member.sessionId) && (await gone(member.sessionId));
-    if (lost || !env.Tabs.Open({ sessionId: member.sessionId })) env.Toast.Info(word("member.noOpen", { name: member.name }));
+    if (!lost && env.roster.isCurrent(scope) && env.Tabs.Open({ sessionId: member.sessionId })) return true;
+    env.Toast.Info(word("member.noOpen", { name: member.name }));
+    return false;
+}
+
+// The native model picker applies to the active session. Wait for the member's
+// tab to be current so a click from Home cannot change the leader's model.
+async function chooseModel(member, scope) {
+    if (!await openMember(member)) return;
+    for (let i = 0; i < 20 && env.roster.isCurrent(scope); i++) {
+        const route = env.App.Route();
+        if (route?.kind === "session" && route.sessionId === member.sessionId && env.Commands.Run("model")) return;
+        await task.wait(0.05);
+    }
+    env.Toast.Info(word("member.noOpen", { name: member.name }));
+}
+
+async function memberSettings(camp, member) {
+    const scope = env.roster.scope();
+    const options = [];
+    const add = (value) => options.push({ value, label: word("member." + value) });
+    add("model");
+    if (member.preset === "scout") {
+        add("google");
+        add("brief");
+    } else if (member.preset === "penny") {
+        add("books");
+        add("checks");
+    } else if (member.preset === "rivet") add("engineering");
+    if (member.dir) add("folder");
+    const choice = await env.Dialog.SelectAsync({
+        title: word("member.settings", { name: member.name }),
+        body: member.role,
+        options,
+    });
+    if (!choice) return;
+    const live = env.roster.read().members.find((m) => m.id === member.id);
+    if (!env.roster.isCurrent(scope) || !live || live.sessionId !== member.sessionId || live.directory !== member.dir || live.preset !== member.preset) {
+        return env.Toast.Info(word("member.changed"));
+    }
+    if (choice === "model") return chooseModel(live, scope);
+    if (choice === "folder") return env.System.Reveal(live.directory);
+    if (choice === "google") return camp.googleAccess.configure(member);
+    if (choice === "brief") return camp.scoutRoutines.settings(live, scope);
+    if (choice === "books") return camp.pennyBooks.open();
+    if (choice === "checks") return camp.pennyRoutines.settings();
+    if (choice === "engineering") env.Commands.Run(`${env.pluginId}.rivet-run`);
 }
 
 // The server says it has no such session. No answer, or any other one, is not a no. The time limit
@@ -248,7 +307,7 @@ function whenOf(member) {
 // One member's row (`.oc-srow`): face, name, then the state words (`.m`, 12/20 in the faint ink)
 // and, 10 after them, the dot of something waiting or the spinner of work under way. While the
 // member's own page is open the row reads its jobs: what waits is already on screen.
-function memberRow(view, camp, entry, on) {
+function memberRow(view, camp, entry, on, forced) {
     const member = entry.member;
     const here = on === member.id;
     const working = entry.state === "working";
@@ -256,7 +315,7 @@ function memberRow(view, camp, entry, on) {
     const role = member.role || "";
     const meta = working ? word("working") : needs ? word("needs") : entry.idle === "jobs" && entry.jobs > 0 ? counted("jobs", entry.jobs) : role;
     const mark = working ? kit.spinner({ spin: !view.reducedMotion }) : needs ? kit.dot("flame") : null;
-    return kit.navRow({
+    const chat = kit.navRow({
         key: `side-member-${member.id}`,
         text: member.name,
         label: meta ? word("member.label", { name: member.name, state: meta }) : member.name,
@@ -267,6 +326,15 @@ function memberRow(view, camp, entry, on) {
         trail: meta || mark ? ui.row({ gap: 10, align: "center", shrink: true, minW: 0 }, [meta ? kit.text(meta, here ? "metaMedium" : "meta", "text-faint", { truncate: true, maxW: 128 }) : null, mark]) : undefined,
         onPress: view.Handler(() => task.spawn(() => openMember(member))),
     });
+    if (forced) return chat;
+    const label = word("member.settings", { name: member.name });
+    return ui.row({ key: `side-row-${member.id}`, w: "full", align: "center", gap: 2 }, [
+        ui.col({ grow: 1, shrink: true, minW: 0 }, [chat]),
+        kit.iconButton({
+            key: `side-settings-${member.id}`, icon: "gear", size: 24, label, help: label,
+            onPress: view.Handler(() => task.spawn(() => memberSettings(camp, member))),
+        }),
+    ]);
 }
 
 function draw(view, screen, camp) {
@@ -309,7 +377,7 @@ function draw(view, screen, camp) {
         state.members.length
             ? ui.col(
                   Object.assign({ key: "side-members", w: "full", gap: 1 }, state.members.length > MEMBERS_SHOWN ? { maxH: MEMBERS_HEIGHT, scrollY: true } : {}),
-                  state.members.map((entry) => memberRow(view, camp, entry, state.on)),
+                  state.members.map((entry) => memberRow(view, camp, entry, state.on, screen.forced)),
               )
             : kit.navRow({ key: "side-team-empty", text: word("add"), lead: kit.blankFace({ size: 20 }), onPress: add }),
     ]);
@@ -322,6 +390,9 @@ function install(camp) {
     env = {
         pluginId: ctx.id,
         App: ctx.GetService("App"),
+        Dialog: ctx.GetService("Dialog"),
+        System: ctx.GetService("System"),
+        roster: camp.team.roster,
         I18n: ctx.GetService("I18n"),
         Tabs: ctx.GetService("Tabs"),
         Sessions,

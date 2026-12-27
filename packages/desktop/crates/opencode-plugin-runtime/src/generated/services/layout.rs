@@ -116,7 +116,7 @@ pub trait Service: 'static {
     fn region_focused(&self, ctx: &mut HostCtx<'_>) -> JsResult<bool>;
     /// Moves the keyboard to the element with `key`, or to its first focusable control, and draws its focus ring: where a shortcut leaves the keyboard. Official's Toggle browser toolbar shortcut leaves it on the Options button.
     fn focus(&self, ctx: &mut HostCtx<'_>, key: String) -> JsResult<()>;
-    /// The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list shows only for a profile that already has sessions. A render that reads it runs again when the choice changes.
+    /// The Sessions in the sidebar choice: true while the sidebar lists sessions, New session and the folders, false while it hides them, `null | undefined` while nobody has chosen. Until someone chooses, the list stays hidden even if the profile already has sessions. A render that reads it runs again when the choice changes.
     fn sessions_sidebar(&self, ctx: &mut HostCtx<'_>) -> JsResult<Option<bool>>;
     /// Chooses Sessions in the sidebar, as the switch on Settings, General does, and saves it with the app's own settings. Turning it off hides the list, New session and the folders, and deletes nothing: an open session stays open.
     fn set_sessions_sidebar(&self, ctx: &mut HostCtx<'_>, on: bool) -> JsResult<()>;

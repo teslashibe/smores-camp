@@ -567,7 +567,7 @@ pub fn view(s: &App, p: &Pal) -> El {
         .gap(camp::GAP)
         .child(camp::head(p, "list-header", t!("navigation.view.sessions"), super::customize::button(s, p)))
         .child(panes)
-        .child(camp::folders(p, &input))
+        .child(camp::folders(s, p, &input))
 }
 
 #[inline]

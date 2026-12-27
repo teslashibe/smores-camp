@@ -164,9 +164,7 @@ impl Choice for FileLinks {
     }
 }
 
-/// Sessions in the sidebar (Rune's own `sessionsSidebar`): whether the sidebar lists sessions, New
-/// session and the folders. Nobody has chosen until the switch, or a plugin, does; until then the
-/// list shows only for a profile that already has sessions.
+/// Sessions in the sidebar is off until the user chooses to show history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SessionsSidebar {
     #[default]
@@ -207,13 +205,9 @@ impl SessionsSidebar {
         if on { Self::On } else { Self::Off }
     }
 
-    /// Whether the sidebar shows the sessions list, given whether the profile has any session.
-    pub fn shown(self, has_sessions: bool) -> bool {
-        match self {
-            Self::NotChosen => has_sessions,
-            Self::On => true,
-            Self::Off => false,
-        }
+    /// Opening a chat or restoring sessions never opts the user in.
+    pub fn shown(self) -> bool {
+        self == Self::On
     }
 }
 
