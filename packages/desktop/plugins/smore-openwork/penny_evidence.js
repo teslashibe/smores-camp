@@ -10,9 +10,9 @@ function install(camp, options) {
     function current() {
         const books = camp.pennyBooks.read();
         const member = camp.team.roster.read().members.find((m) => m.preset === "penny");
-        return !disposed && books.business && member ? { scope: books.scope, business: books.business.id, period: books.business.period, member: member.id } : null;
+        return !disposed && books.business && member ? { scope: books.scope, business: books.business.id, period: books.business.period, member: member.id, directory: member.directory, ownerSessionId: member.sessionId } : null;
     }
-    function same(binding) { const actual = current(); return actual && ["scope", "business", "period", "member"].every((key) => actual[key] === binding[key]); }
+    function same(binding) { const actual = current(); return actual && ["scope", "business", "period", "member", "directory", "ownerSessionId"].every((key) => actual[key] === binding[key]); }
     async function permission(binding) {
         const bridge = opts.bridge || camp.financeRead;
         if (!same(binding) || !bridge || typeof bridge.authorize !== "function" || typeof bridge.read !== "function") return null;

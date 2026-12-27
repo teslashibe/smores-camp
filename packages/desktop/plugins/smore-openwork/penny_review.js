@@ -1,7 +1,8 @@
 const identity = require("./penny_identity");
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
-function reviewKey(binding) { return JSON.stringify([binding.scope, binding.business, binding.company, binding.period]); }
-function economic(row) { return JSON.stringify([row.source?.connection, row.source?.account, row.source?.id, row.source?.amount, row.source?.currency, row.source?.date, row.source?.merchantKey]); }
+function reviewKey(binding) { return JSON.stringify([binding.scope, binding.business, binding.company, binding.period, binding.member, binding.directory || "", binding.ownerSessionId || ""]); }
+function economic(row) { return JSON.stringify([row.source?.connection, row.source?.account, row.source?.id, row.source?.version, row.source?.amount, row.source?.currency, row.source?.date, row.source?.merchantKey]); }
+function amountLabel(currency, minor) { return currency + " " + minor + " minor units"; }
 function fingerprint(row, snapshot) { return JSON.stringify([row.source, row.proposal, row.receipts, row.existingExpense, snapshot.periodOpen, snapshot.prepared.coverage.complete, snapshot.categories]); }
 function rowsOf(snapshot) {
     return snapshot.prepared.proposals.map((proposal) => {
@@ -36,7 +37,7 @@ function create(snapshot, previous) {
         const next = { ...row, category: before.category, selected: same && before.selected, skipped: before.skipped, stale: !same || before.stale, manual: before.manual };
         if (next.manual && ["unresolved", "verified_existing"].includes(next.manual.state)) {
             const posted = snapshot.prepared.evidence.records.find((r)=>r.key===next.existingExpense);
-            const entry = snapshot.posted.find((e) => e && e.company === snapshot.binding.company && e.period === snapshot.binding.period && e.source?.connection === next.source?.connection && e.source?.account === next.source?.account && e.source?.id === next.source?.id && typeof e.id === "string" && typeof e.version === "string" && e.status === "posted" && e.id===posted?.id && e.version===posted?.version && e.amount_minor===posted?.amount && e.currency===posted?.currency && e.date===posted?.date && e.amount_minor === next.source?.amount && e.currency === next.source?.currency && e.date === next.source?.date && e.payee === next.source?.merchant && (!next.manual.category || e.category === next.manual.category));
+            const entry = snapshot.posted.find((e) => e && e.company === snapshot.binding.company && e.period === snapshot.binding.period && e.source?.connection === next.source?.connection && e.source?.account === next.source?.account && e.source?.id === next.source?.id && e.source?.version === next.source?.version && typeof e.id === "string" && typeof e.version === "string" && e.status === "posted" && e.id===posted?.id && e.version===posted?.version && e.amount_minor===posted?.amount && e.currency===posted?.currency && e.date===posted?.date && e.amount_minor === next.source?.amount && e.currency === next.source?.currency && e.date === next.source?.date && e.payee === next.source?.merchant && (!next.manual.category || e.category === next.manual.category));
             if (entry && economic(next) === next.manual.economic && next.existingExpense && next.proposal.state === "matched") next.manual = { ...next.manual, state: "verified_existing", entry: { id: entry.id, version: entry.version, company: entry.company } };
             else next.manual = { ...next.manual, state: "unresolved", entry: null };
         }
@@ -73,7 +74,7 @@ function install(camp, options) {
     if (camp.forced || !camp.pennyEvidence) return;
     const opts=options||{};const ctx=camp.ctx;const Store=ctx.GetService("Store");const Dialog=ctx.GetService("Dialog");const Toast=ctx.GetService("Toast");const System=ctx.GetService("System");const kit=require("./kit");
     const saved=Store.Value("penny-reviews",{active:"",reviews:{}});let disposed=false;
-    function current(){const state=saved.Get();const review=state.reviews[state.active];const binding=camp.pennyEvidence.current();return review && binding && ["scope","business","period","member"].every((key)=>review.binding[key]===binding[key])?review:null;}
+    function current(){const state=saved.Get();const review=state.reviews[state.active];const binding=camp.pennyEvidence.current();return review && binding && ["scope","business","period","member","directory","ownerSessionId"].every((key)=>review.binding[key]===binding[key])?review:null;}
     function save(review){const state=saved.Get();saved.Set({active:review.key,reviews:{...state.reviews,[review.key]:review}});return review;}
     async function refresh(){const snapshot=await camp.pennyEvidence.read();if(disposed||!snapshot.available)return null;const prior=saved.Get().reviews[reviewKey(snapshot.binding)];return save(create(snapshot,prior));}
     async function freezeActive(){const review=await refresh();if(!review || !await camp.pennyEvidence.authorized(review.snapshot))return null;const preview=freeze(review,"penny-review-"+System.RandomId(),Date.now());if(!preview.lines.length)return null;save({...review,preview});return preview;}
@@ -89,7 +90,7 @@ function install(camp, options) {
     async function rowMenu(id){
         const review=current();const row=review?.rows.find((r)=>r.id===id);if(!row || !await camp.pennyEvidence.authorized(review.snapshot))return;
         const reasons=exclusions(row,review);
-        const action=await Dialog.SelectAsync({title:row.payee,body:(row.source?row.source.currency+" "+(Math.abs(row.source.amount)/100).toFixed(2)+" · "+row.source.date:"Receipt evidence")+"\n"+row.proposal.state+"\n"+row.proposal.reasons.map((r)=>r.replace(/_/g," ")).join(", ")+"\n"+(reasons.length?"Excluded: "+reasons.map((r)=>r.replace(/_/g," ")).join(", "):"Eligible for a preview, no posting authorized"),options:[{value:"raw",label:"Inspect raw transaction and ledger match"},{value:"receipts",label:"Inspect exact receipts"},{value:"category",label:"Correct proposed category"},...(row.stale?[{value:"updated",label:"Review updated evidence"}]:[]),...(!reasons.length?[{value:"include",label:"Include this row in preview"}]:[]),{value:"skip",label:"Skip this row"},{value:"manual",label:"Review manually in QuickBooks"},{value:"refresh",label:"Refresh ledger evidence"}]});
+        const action=await Dialog.SelectAsync({title:row.payee,body:(row.source?amountLabel(row.source.currency,Math.abs(row.source.amount))+" · "+row.source.date:"Receipt evidence")+"\n"+row.proposal.state+"\n"+row.proposal.reasons.map((r)=>r.replace(/_/g," ")).join(", ")+"\n"+(reasons.length?"Excluded: "+reasons.map((r)=>r.replace(/_/g," ")).join(", "):"Eligible for a preview, no posting authorized"),options:[{value:"raw",label:"Inspect raw transaction and ledger match"},{value:"receipts",label:"Inspect exact receipts"},{value:"category",label:"Correct proposed category"},...(row.stale?[{value:"updated",label:"Review updated evidence"}]:[]),...(!reasons.length?[{value:"include",label:"Include this row in preview"}]:[]),{value:"skip",label:"Skip this row"},{value:"manual",label:"Review manually in QuickBooks"},{value:"refresh",label:"Refresh ledger evidence"}]});
         if(!action || !await camp.pennyEvidence.authorized(review.snapshot) || current()?.version!==review.version)return;
         if(action==="raw"){await Dialog.AlertAsync({title:"Source evidence",body:JSON.stringify({transaction:row.source,ledgerMatch:review.snapshot.prepared.evidence.records.find((record)=>record.key===row.existingExpense)||null,reasons:row.proposal.reasons,coverage:review.snapshot.prepared.coverage},null,2)});return;}
         if(action==="receipts")return receipts(review,row);
@@ -104,7 +105,7 @@ function install(camp, options) {
     }
     async function preview(){
         const frozen=await freezeActive();if(!frozen){Toast.Info("Select eligible rows with a category and current evidence first");return;}
-        const action=await Dialog.SelectAsync({title:"Expense preview",body:"Company "+frozen.binding.company+" · "+frozen.binding.period+"\n"+frozen.lines.map((line)=>line.payee+" · "+line.currency+" "+(-line.amount_minor/100).toFixed(2)+" · "+line.category).join("\n")+"\nTotals by currency: "+Object.entries(frozen.totals).map(([currency,amount])=>currency+" "+(amount/100).toFixed(2)).join(", ")+"\n"+frozen.exclusions.length+" rows excluded\nThis preview authorizes no posting",options:[...(camp.pennyConfirm?.open?[{value:"confirm",label:"Continue to first-party confirmation"}]:[]),{value:"manual",label:"Manual review instructions"},{value:"back",label:"Back to review"}]});
+        const action=await Dialog.SelectAsync({title:"Expense preview",body:"Company "+frozen.binding.company+" · "+frozen.binding.period+"\n"+frozen.lines.map((line)=>line.payee+" · "+amountLabel(line.currency,-line.amount_minor)+" · "+line.category).join("\n")+"\nTotals by currency: "+Object.entries(frozen.totals).map(([currency,amount])=>amountLabel(currency,amount)).join(", ")+"\n"+frozen.exclusions.length+" rows excluded\nThis preview authorizes no posting",options:[...(camp.pennyConfirm?.open?[{value:"confirm",label:"Continue to first-party confirmation"}]:[]),{value:"manual",label:"Manual review instructions"},{value:"back",label:"Back to review"}]});
         if(action==="back" || !action)return;
         if(!await currentPreview(frozen.id)) {Toast.Info("The source changed, create a fresh preview");return;}
         if(action==="confirm")await camp.pennyConfirm.open(frozen.id);
@@ -124,7 +125,7 @@ function install(camp, options) {
             if(!action || action==="done" || !await camp.pennyEvidence.authorized(review.snapshot))return;
             if(action==="refresh"){review=await refresh();if(!review)return;continue;}
             if(action==="preview"){await preview();continue;}
-            const payee=action.slice(6);const selected=await Dialog.SelectAsync({title:payee,options:review.rows.filter((r)=>r.payee===payee).map((r)=>({value:r.id,label:(r.source?r.source.currency+" "+(Math.abs(r.source.amount)/100).toFixed(2):"Receipt")+" · "+(r.manual?.state|| (r.skipped?"Skipped":r.stale?"Changed":r.selected?"Selected":r.proposal.state))}))});if(selected)await rowMenu(selected);
+            const payee=action.slice(6);const selected=await Dialog.SelectAsync({title:payee,options:review.rows.filter((r)=>r.payee===payee).map((r)=>({value:r.id,label:(r.source?amountLabel(r.source.currency,Math.abs(r.source.amount)):"Receipt")+" · "+(r.manual?.state|| (r.skipped?"Skipped":r.stale?"Changed":r.selected?"Selected":r.proposal.state))}))});if(selected)await rowMenu(selected);
         }
     }
     const api={open,refresh,freeze:freezeActive,currentPreview};camp.pennyReview=api;
@@ -132,4 +133,4 @@ function install(camp, options) {
     ctx.AddSlot({id:"penny-review",at:"session.header",render(view,props){const member=camp.team.roster.read().members.find((m)=>m.preset==="penny");if(!member || member.directory!==props.directory)return null;const books=camp.pennyBooks.read();const related=books.businesses.find((b)=>{const state=camp.pennyRoutines?.state(b.id);return state?.output?.childSessionId===props.sessionId || Object.values(state?.items||{}).some((item)=>item.form?.childSessionId===props.sessionId);});if(member.sessionId!==props.sessionId&&!related)return null;kit.begin(view);return kit.button({text:"Review books",variant:"outline",onPress:view.Handler(()=>task.spawn(()=>open(related?{businessId:related.id}:{})))});}});
     ctx.Disposing.Connect(()=>{disposed=true;});return api;
 }
-module.exports={create,edit,exclusions,freeze,reviewKey,install};
+module.exports={amountLabel,create,edit,exclusions,freeze,reviewKey,install};
