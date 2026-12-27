@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -21,9 +22,9 @@ var pdfDanger = regexp.MustCompile(`(?i)/(JavaScript|JS|OpenAction|AA|Launch|Emb
 var pdfStreams = regexp.MustCompile(`(?s)(<<[^<>]{0,1000}>>)\s*stream\r?\n(.*?)\r?\nendstream`)
 var pdfText = regexp.MustCompile(`(?s)BT\b(.*?)\bET`)
 var pdfLiteral = regexp.MustCompile(`\(([^()\\]*(?:\\.[^()\\]*)*)\)`)
-var receiptTotal = regexp.MustCompile(`(?mi)^\s*(?:grand total|total|amount paid)\s*:?\s*(USD|EUR|GBP|CAD|AUD)\s+([0-9]{1,9})[.]([0-9]{2})\s*$`)
-var receiptDate = regexp.MustCompile(`(?mi)^\s*date\s*:\s*(\d{4}-\d{2}-\d{2})\s*$`)
-var receiptVendor = regexp.MustCompile(`(?mi)^\s*(?:vendor|merchant)\s*:\s*([^\r\n]{1,120})\s*$`)
+var receiptTotal = regexp.MustCompile(`(?mi)^[ \t]*(?:grand total|total|amount paid)[ \t]*:?[ \t]*(USD|EUR|GBP|CAD|AUD)[ \t]+([0-9]{1,9})[.]([0-9]{2})[ \t]*$`)
+var receiptDate = regexp.MustCompile(`(?mi)^[ \t]*date[ \t]*:[ \t]*([^\r\n]*)$`)
+var receiptVendor = regexp.MustCompile(`(?mi)^[ \t]*(?:vendor|merchant)[ \t]*:[ \t]*([^\r\n]*)$`)
 
 type receiptFields struct {
 	Vendor    string `json:"vendor,omitempty"`
@@ -99,7 +100,8 @@ func parseReceipt(data []byte, mime string) receiptFields {
 		return receiptFields{Exception: "unsupported_or_unsafe_document"}
 	}
 	result := receiptFields{Text: text}
-	total := receiptTotal.FindAllStringSubmatch(text, 2)
+	lines := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
+	total := receiptTotal.FindAllStringSubmatch(lines, 2)
 	if len(total) != 1 {
 		result.Exception = "missing_or_ambiguous_amount"
 		return result
@@ -108,17 +110,54 @@ func parseReceipt(data []byte, mime string) receiptFields {
 	fraction, _ := strconv.ParseInt(total[0][3], 10, 64)
 	result.Total = whole*100 + fraction
 	result.Currency = strings.ToUpper(total[0][1])
-	date := receiptDate.FindStringSubmatch(text)
-	vendor := receiptVendor.FindStringSubmatch(text)
-	if len(date) != 2 || len(vendor) != 2 {
+	dates := receiptDate.FindAllStringSubmatch(lines, -1)
+	vendors := receiptVendor.FindAllStringSubmatch(lines, -1)
+	if len(dates) == 0 || len(vendors) == 0 {
 		result.Exception = "missing_vendor_or_date"
 		return result
 	}
-	if _, err := time.Parse("2006-01-02", date[1]); err != nil {
-		result.Exception = "invalid_date"
-		return result
+	var dateValue, vendorValue string
+	for _, match := range dates {
+		value := strings.TrimSpace(match[1])
+		if value == "" {
+			result.Exception = "missing_vendor_or_date"
+			return result
+		}
+		if _, err := time.Parse("2006-01-02", value); err != nil {
+			result.Exception = "invalid_date"
+			return result
+		}
+		if dateValue != "" && dateValue != value {
+			result.Exception = "ambiguous_vendor_or_date"
+			return result
+		}
+		dateValue = value
 	}
-	result.Date = date[1]
-	result.Vendor = strings.TrimSpace(vendor[1])
+	for _, match := range vendors {
+		value := strings.Join(strings.Fields(match[1]), " ")
+		if value == "" {
+			result.Exception = "missing_vendor_or_date"
+			return result
+		}
+		meaningful := false
+		for _, char := range value {
+			if unicode.IsControl(char) {
+				result.Exception = "invalid_vendor"
+				return result
+			}
+			meaningful = meaningful || unicode.IsLetter(char) || unicode.IsNumber(char)
+		}
+		if len(value) > 120 || !meaningful || strings.EqualFold(value, "unknown") {
+			result.Exception = "invalid_vendor"
+			return result
+		}
+		if vendorValue != "" && !strings.EqualFold(vendorValue, value) {
+			result.Exception = "ambiguous_vendor_or_date"
+			return result
+		}
+		vendorValue = value
+	}
+	result.Date = dateValue
+	result.Vendor = vendorValue
 	return result
 }

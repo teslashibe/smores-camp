@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -357,5 +359,76 @@ func TestReceiptReadinessIsScopedVersionedAndNeedsNoProviderCall(t *testing.T) {
 	blocked := receiptRun(t, r, s, "status")
 	if blocked["ready"] != false || blocked["authorized"] != false {
 		t.Fatal("missing folder remained ready")
+	}
+}
+
+func TestReceiptParserBlankAndConflictingFieldsRemainReviewable(t *testing.T) {
+	for _, tc := range []struct{ name, text, exception string }{
+		{"blank vendor", "Vendor:\nDate: 2026-12-27\nTotal: USD 12.34\n", "missing_vendor_or_date"},
+		{"blank vendor with spaces", "Vendor: \t\nDate: 2026-12-27\nTotal: USD 12.34\n", "missing_vendor_or_date"},
+		{"conflicting vendors", "Vendor: Synthetic A\nMerchant: Synthetic B\nDate: 2026-12-27\nTotal: USD 12.34\n", "ambiguous_vendor_or_date"},
+		{"conflicting dates", "Vendor: Synthetic\nDate: 2026-12-27\nDate: 2026-12-28\nTotal: USD 12.34\n", "ambiguous_vendor_or_date"},
+		{"invalid declared date", "Vendor: Synthetic\nDate: invalid\nDate: 2026-12-27\nTotal: USD 12.34\n", "invalid_date"},
+		{"blank date cannot consume vendor", "Date:\nVendor: Synthetic\nTotal: USD 12.34\n", "missing_vendor_or_date"},
+		{"punctuation vendor", "Vendor: ???\nDate: 2026-12-27\nTotal: USD 12.34\n", "invalid_vendor"},
+		{"unknown vendor", "Vendor: Unknown\nDate: 2026-12-27\nTotal: USD 12.34\n", "invalid_vendor"},
+		{"amount on another line", "Vendor: Synthetic\nDate: 2026-12-27\nTotal:\nUSD 12.34\n", "missing_or_ambiguous_amount"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mime := range []string{"text/plain", "application/pdf"} {
+				data := []byte(tc.text)
+				if mime == "application/pdf" {
+					var literals strings.Builder
+					for _, line := range strings.Split(strings.TrimSuffix(tc.text, "\n"), "\n") {
+						literals.WriteString("(" + line + ") Tj\n")
+					}
+					data = []byte("%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << >>\nstream\nBT\n" + literals.String() + "ET\nendstream\nendobj\n%%EOF")
+				}
+				got := parseReceipt(data, mime)
+				if got.Exception != tc.exception || got.Vendor != "" || got.Date != "" {
+					t.Fatalf("%s invalid fields accepted: %+v", mime, got)
+				}
+			}
+		})
+	}
+}
+func TestReceiptParserAcceptsRepeatedConsistentFieldsAndLineEndings(t *testing.T) {
+	for _, ending := range []string{"\n", "\r\n", "\r"} {
+		data := strings.Join([]string{"Vendor: Synthetic Shop", "Merchant:  synthetic   shop ", "Date: 2026-12-27", "Date: 2026-12-27", "Total: USD 12.34", ""}, ending)
+		got := parseReceipt([]byte(data), "text/plain")
+		if got.Exception != "" || got.Date != "2026-12-27" || got.Total != 1234 || !strings.EqualFold(got.Vendor, "Synthetic Shop") {
+			t.Fatalf("consistent receipt rejected: %+v", got)
+		}
+	}
+}
+
+func TestReceiptFreshCollectionReparsesLegacyFieldsWithoutLosingProvenance(t *testing.T) {
+	r, s, _, _ := receiptFixture(t)
+	receiptRun(t, r, s, "configure")
+	data := []byte("Vendor:\nDate: 2026-12-27\nTotal: USD 12.34\n")
+	first := receiptRef{Kind: "gmail", ID: "synthetic-first", Account: s.Account, Version: s.Version}
+	if err := r.add(s, data, "text/plain", first); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	id := hex.EncodeToString(sum[:])
+	row, err := r.record(s, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Fields = receiptFields{Vendor: "Date: 2026-12-27", Date: "2026-12-27", Currency: "USD", Total: 1234}
+	if err = saveAccessJSON(r.dir(s), id+".json", row); err != nil {
+		t.Fatal(err)
+	}
+	second := receiptRef{Kind: "drive", ID: "synthetic-second", Account: s.Account, Version: s.Version}
+	if err = r.add(s, data, "text/plain", second); err != nil {
+		t.Fatal(err)
+	}
+	fixed, err := r.record(s, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixed.ID != id || fixed.Fields.Exception != "missing_vendor_or_date" || fixed.Fields.Vendor != "" || len(fixed.References) != 2 {
+		t.Fatalf("legacy parsed values survived fresh authorized bytes: %+v", fixed)
 	}
 }
