@@ -1,0 +1,13 @@
+# Reviewed replies to existing Cloud jobs
+
+The Cloud connection remains read-only until the user enables reviewed replies for that exact profile, connection, API key ID and team. This is a local opt-in to use an existing key, not a request for new server permissions. Camp verifies `sessions:steer` on every submission. The monitor has no read-only scope introspection endpoint, so the app does not claim it has independently verified the key's write scopes. A refused key disables the local reply grant.
+
+Each answer requires a separate native confirmation showing the named target, endpoint, workspace, existing job, execution ID, question ID, question and exact reply. It explains that steering may resume the existing job with its saved account and budget and incur cost. It approves no new job, access, merge or release. Declining sends nothing. Once queued, withdrawal belongs on the original board.
+
+The adapter uses the existing `POST /api/steer/{job}` contract with only `text`, `key`, `answers` and a fixed attribution rule. It sends no impersonation, urgent, fresh-session, launch, merge or release flags. Questions use the monitor's `question_id` as their version and the recorded execution ID. The target, question, session and local grant are checked again after review. The authenticated server independently checks current membership and permissions.
+
+Before sending, the adapter persists the idempotency key and a sending record. It does not persist the reply text. A double click shares the active request. Replays return the saved acknowledgement or inspect the existing job. A lost response stays unresolved and is never automatically resent. This matters because the server's idempotency key can expire after consumption and a later report. `GET /api/decisions?job=...` omits sender keys and body hashes, so finding an answer can prove the question was answered but cannot attribute that answer to this client. The app keeps that distinction visible.
+
+A matching job, prompt ID and queue timestamp confirm queue acceptance. They do not prove execution started or that the requested work completed. A conflict refreshes the existing job. Direction about feature work goes only to the recorded, visible `em-*` manager root. A missing manager, platform/security owner or unsupported target stays on the original board.
+
+Run `node --test scripts/camp/rivet-cloud-decisions.test.cjs scripts/camp/rivet-cloud.test.cjs`. All tests use synthetic snapshots, acknowledgements and transport functions. The native Python writer is parsed without opening a connection. No real keys, grants or Cloud writes are used.

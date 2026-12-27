@@ -253,6 +253,9 @@ function install(camp) {
         const button = (text,fn) => ui.button({ text, variant: "outline", onPress: view.Handler(() => task.spawn(fn)) });
         return ui.col({ gap: 12, w: "full" }, [kit.text(status,"body","text-strong",{wrap:true}), target ? kit.text(target.label+(target.team ? " · "+target.team : ""),"body","text-muted",{wrap:true}) : null,
             button("Choose target",pick), reader ? button("Refresh",async () => { await reader.refresh(); }) : null,
+            reader ? button(decisions.allowed() ? "Disable reviewed replies" : "Enable reviewed replies",async()=>{ if(decisions.allowed())decisions.disable();else await decisions.enable();notify(); }) : null,
+            reader && selectedJob && decisions.allowed() ? button("Answer current question",async()=>{ await decisions.reply(selectedJob,"answer");notify(); }) : null,
+            reader && selectedJob && decisions.allowed() ? button("Message engineering owner",async()=>{ await decisions.reply(selectedJob,"owner");notify(); }) : null,
             detail ? kit.text(detail.slice(0,65536),"body","text-strong",{wrap:true}) : null,
             reader && selectedJob ? button("Read a workspace file",async () => {
                 const path = await Dialog.PromptAsync({ title: "Workspace file path", body: "A relative path in this job, read access is checked again" });
@@ -266,6 +269,7 @@ function install(camp) {
         ]);
     } });
     function tick() { if (disposed) return; if (target && target.profile !== profile()) clear(); if (reader) task.spawn(() => reader.refresh()); timer = task.delay(15,tick); }
+    const decisions = require("./rivet_cloud_decisions").install(camp,{current:()=>({target:target && target.profile === profile() ? target : null,reader:target && target.profile === profile() ? reader : null})});
     const restore = targets.Get().find((entry) => entry.id === selection.Get() && entry.profile === profile());
     if (restore) task.defer(() => activate(restore));
     camp.team.changed.Connect(() => { if (target && target.profile !== profile()) clear(); });
