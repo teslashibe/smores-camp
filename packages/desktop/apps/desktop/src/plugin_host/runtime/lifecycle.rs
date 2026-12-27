@@ -9,6 +9,7 @@
 
 pub(super) mod adapter;
 pub(super) mod host;
+mod event_directory;
 pub(super) mod reap;
 mod signals;
 pub(super) mod start;
