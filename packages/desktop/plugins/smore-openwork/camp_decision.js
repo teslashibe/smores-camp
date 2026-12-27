@@ -122,6 +122,10 @@ function install(camp) {
             if (!current(ref.scope)) return false;
             if (!result || !result.ok) return refresh(ref);
             changed.Fire();
+            if(fresh.value.kind==="form"&&answer.answer?.next==="review"&&fresh.request.metadata?.pennyBusiness&&typeof camp.pennyReview?.openLinked==="function"){
+                const metadata=fresh.request.metadata;
+                await camp.pennyReview.openLinked({scope:ref.scope,businessId:metadata.pennyBusiness,issueKey:metadata.pennyIssue,fingerprint:metadata.fingerprint,workId:ref.workId,attemptId:ref.attemptId,childSessionId:ref.childSessionId,questionId:ref.questionId,memberId:fresh.value.memberId,ownerSessionId:fresh.value.ownerSessionId}).catch(()=>Toast.Info("The answer was saved, reopen Penny’s linked review to inspect the item"));
+            }
             return true;
         } catch (_) {
             if (current(ref.scope)) return refresh(ref);
