@@ -17,6 +17,7 @@ const ui = require("@opencode/ui");
 const camp = require("./camp_team");
 const faces = require("./camp_faces");
 const owners = require("./camp_owners");
+const roster = require("./camp_roster");
 
 // The add-a-member flow, as one state and one step function. `phase`:
 //   closed                 nothing is drawn
@@ -75,6 +76,7 @@ const NAME_MAX = 24;
 function install(ctx, env) {
     const { Store, Server, Process, Sessions, Tabs, Images, Notifications, Toast } = env;
     const store = Store.Value("camp", camp.DEFAULT_TEAM);
+    const liveRoster = roster.install(ctx, store);
     // Members a save is making, written before it starts and cleared once the team is stored: a save
     // the app quit in the middle of is taken back at the next start. { members: [{ id, sessionId }] }.
     const pending = Store.Value("camp-team-pending", null);
@@ -158,7 +160,7 @@ function install(ctx, env) {
     }
 
     function readTeam() {
-        return camp.normalize(store.Get());
+        return camp.normalize(liveRoster.team());
     }
 
     function faceImage(face) {
@@ -476,6 +478,7 @@ function install(ctx, env) {
         const result = await camp.withTurn(Store, async () => {
             if (disposed) return null;
             const previous = readTeam();
+            const scope = liveRoster.scope();
             pending.Set({ members: added.map((m) => ({ id: m.id, sessionId: camp.fixedSessionId(m) })) });
             // The saved team may have a session or a job this draft doesn't know of, made in another window
             // or before a member was taken off and put back. Those are used again, never made twice.
@@ -489,8 +492,9 @@ function install(ctx, env) {
                     if (savedJob && !theJob.automationId) theJob.automationId = savedJob.automationId || "";
                 }
             }
-            const applied = await camp.applyAsync({ Server, Process, I18n: env.I18n, previous, model: composerModel(), cannotRun: env.cannotRun }, Object.assign({}, team, { stage: "done" }));
+            const applied = await camp.applyAsync({ Server, Process, I18n: env.I18n, previous, scope, model: composerModel(), cannotRun: env.cannotRun }, Object.assign({}, team, { stage: "done" }));
             if (disposed || !applied.ok) return applied;
+            if (!liveRoster.isCurrent(scope)) return { ok: false, error: "The camp changed during setup, try again" };
             const made = added.map((m) => /^own-(\d+)$/.exec(m.id)).filter(Boolean).map((m) => Number(m[1]));
             applied.team.stage = "done";
             applied.team.ownMade = Math.max(Number(previous.ownMade) || 0, ...made);
@@ -588,7 +592,7 @@ function install(ctx, env) {
     owners.mark(readTeam());
     // A team saved in another window is this window's team too.
     store.Changed.Connect((saved) => {
-        owners.mark(camp.normalize(saved));
+        owners.mark(readTeam());
         bump();
     });
 
@@ -656,6 +660,9 @@ function install(ctx, env) {
         state,
         // The saved team, normalized: { stage, members, ownMade }.
         read: readTeam,
+        roster: liveRoster,
+        register: camp.register,
+        runRoutineAsync: camp.runRoutineAsync,
         // Fires when the flow's state or the saved team changes: put `changed.Version()` in a memo's version.
         changed,
         bump,
