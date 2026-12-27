@@ -30,7 +30,7 @@ function job(id, title, line, choices, prompt) {
 
 // The ready-made members, in the order the board draws their cards (`DesktopAddMember`). The board
 // says Hoot books flights; a member only writes drafts, and its instructions say so.
-const PRESETS = Object.freeze([
+const PRESETS = [
     {
         id: "scout",
         name: "Scout",
@@ -66,23 +66,6 @@ const PRESETS = Object.freeze([
         ],
     },
     {
-        id: "miles",
-        name: "Miles",
-        face: "hare",
-        role: "Trainer",
-        line: "Plans your training and changes it when you check in",
-        says: "Lay out your shoes, I’ll plan the miles",
-        does: "You are the user’s trainer. You plan their training in training-plan.md in this folder and change it when they check in.",
-        jobs: [
-            job("today", "Today’s session", "The day’s run or workout, changed to fit how the last one went", ["d-0600", "wd-0600", "d-2000"],
-                "Today’s session. Give me today’s run or workout from training-plan.md in this folder, changed to fit how my last check-in went. If there is no plan yet, ask me for my goal race, its date and my weekly distance now."),
-            job("week", "Week plan", "Next week’s training, planned around your calendar", ["sun-1800", "mon-0600"],
-                "Week plan. Plan next week’s training around my calendar and write it to training-plan.md in this folder."),
-            job("race", "Race countdown", "How many weeks are left and what to change", ["mon-0600", "first-0900"],
-                "Race countdown. Say how many weeks are left until my goal race and what to change in training-plan.md."),
-        ],
-    },
-    {
         id: "penny",
         name: "Penny",
         face: "beaver",
@@ -99,7 +82,32 @@ const PRESETS = Object.freeze([
                 "Month summary. Add up money in and money out for last month from receipts.csv and my invoices, by category."),
         ],
     },
-]);
+];
+
+// Optional teammates register their preset and behavior here before setup opens.
+// setup(env, member) returns { ok, error?, capabilities? } before any jobs are enabled.
+// routine(env, member, job) is an explicit local routine entry point, never a timer.
+const extensions = Object.create(null);
+function register(extension) {
+    const preset = extension && extension.preset;
+    if (!preset || !/^[a-z][a-z0-9-]*$/.test(preset.id) || !preset.name || !Array.isArray(preset.jobs)) {
+        throw new Error("A teammate needs a stable preset id, name and jobs");
+    }
+    if (extension.setup && typeof extension.setup !== "function") throw new Error("Invalid teammate setup");
+    if (extension.routine && typeof extension.routine !== "function") throw new Error("Invalid teammate routine");
+    const old = PRESETS.findIndex((value) => value.id === preset.id);
+    const saved = Object.freeze(clone(preset));
+    if (old < 0) PRESETS.push(saved);
+    else PRESETS[old] = saved;
+    extensions[preset.id] = extension;
+}
+for (const preset of PRESETS.slice()) register({ preset });
+
+async function runRoutineAsync(env, member, theJob) {
+    const extension = extensions[member.preset];
+    if (!extension || !extension.routine) return { ok: false, error: "No local routine is registered" };
+    return extension.routine(env, member, theJob);
+}
 
 // Who a new profile's team starts with: Scout the Assistant and Hoot the Planner.
 const READY_TEAM = Object.freeze(["scout", "hoot"]);
@@ -211,8 +219,18 @@ function normalize(raw) {
     return team;
 }
 
+function scopeId(scope) {
+    let a = 2166136261;
+    let b = 5381;
+    for (const char of String(scope || "")) {
+        a = Math.imul(a ^ char.charCodeAt(0), 16777619);
+        b = Math.imul(b, 33) ^ char.charCodeAt(0);
+    }
+    return (a >>> 0).toString(16) + (b >>> 0).toString(16);
+}
+
 function agentId(member) {
-    return `${AGENT_PREFIX}${member.id}`;
+    return `${AGENT_PREFIX}${member.scope ? `${scopeId(member.scope)}-` : ""}${member.id}`;
 }
 
 // A member made with tools switched on for it alone is told to use those and no other: the app
@@ -250,11 +268,11 @@ const PY_SYNC_AGENTS = `
 agents = data.setdefault("agents", {})
 keep = set()
 for m in payload["members"]:
-    key = payload["prefix"] + m["id"]
+    key = m["agentId"]
     keep.add(key)
     agents.setdefault(key, {}).update({"mode": "primary", "description": m["description"], "system": m["system"]})
-for key in [k for k in agents if k.startswith(payload["prefix"]) and k not in keep]:
-    del agents[key]
+for key in payload["remove"]:
+    if key not in keep: agents.pop(key, None)
 `;
 
 const PY_FOLDERS = `
@@ -314,10 +332,10 @@ function good(res) {
 }
 
 // What PY_SYNC_AGENTS is given: one agent a member, and every other team agent taken out.
-function agentsPayload(team) {
+function agentsPayload(team, previous) {
     return {
-        prefix: AGENT_PREFIX,
-        members: team.members.map((m) => ({ id: m.id, description: `${m.name}, ${m.role}: ${m.line}`.slice(0, 240), system: systemPrompt(m) })),
+        remove: normalize(previous).members.map(agentId),
+        members: team.members.map((m) => ({ agentId: agentId(m), description: `${m.name}, ${m.role}: ${m.line}`.slice(0, 240), system: systemPrompt(m) })),
     };
 }
 
@@ -330,6 +348,10 @@ const AUTOMATIONS = "/api/experimental/automation";
 // Call it inside `withTurn`, so two saves never run at once.
 async function applyAsync(env, input) {
     const team = clone(normalize(input));
+    if (env.scope) {
+        team.rosterScope = env.scope;
+        for (const member of team.members) member.scope = env.scope;
+    }
     const Server = env.Server;
     if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) {
         return { ok: false, team, error: sayError(env, "server") };
@@ -339,7 +361,7 @@ async function applyAsync(env, input) {
     if (!folders.ok) return { ok: false, team, error: sayError(env, "folder") };
     for (const member of team.members) member.dir = folders.dirs[member.id] || member.dir;
 
-    const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team));
+    const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team, env.previous));
     if (!saved.ok) return { ok: false, team, error: saved.error };
 
     // Each member has a folder of its own, which the server opens cold, so they are set up side by side.
@@ -373,6 +395,7 @@ function sayError(env, name, args) {
 async function syncMemberAsync(env, member) {
     const Server = env.Server;
     const model = env.model;
+    member.ready = false;
     // A new member's session id is known before the session exists, so whoever saves it first (the
     // flow or addReadyTeam, in any window) makes the session and the rest find it, and a save the
     // app quit in the middle of is taken over by the next one.
@@ -404,6 +427,18 @@ async function syncMemberAsync(env, member) {
         member.sessionId = made;
         for (const theJob of member.jobs) theJob.automationId = "";
     }
+    const extension = extensions[member.preset];
+    if (extension && extension.setup) {
+        let result;
+        try {
+            result = await extension.setup(env, member);
+        } catch (_err) {
+            return `Couldn’t finish setting up ${member.name}`;
+        }
+        if (!result || !result.ok) return result && result.error || `Finish setting up ${member.name}`;
+        member.capabilities = Array.isArray(result.capabilities) ? clone(result.capabilities) : [];
+    }
+    member.ready = true;
     for (const theJob of member.jobs) {
         const error = await syncJobAsync(env, member, theJob);
         if (error) return error;
@@ -508,7 +543,7 @@ async function adoptJobsAsync(Server, member) {
 // member is its preset's id; one of the person's own never shares its id (see ownId). Members saved
 // before this kept the id they were given.
 function fixedSessionId(member) {
-    return member.preset === member.id || /^own-\d+$/.test(member.id) ? readySessionId(member.id) : "";
+    return member.preset === member.id || /^own-\d+$/.test(member.id) ? readySessionId(member.scope ? `${scopeId(member.scope)}_${member.id}` : member.id) : "";
 }
 
 function readySessionId(memberId) {
@@ -635,7 +670,7 @@ function addReadyTeam(camp) {
 }
 
 async function addReadyTeamAsync(camp, Store, store) {
-    const stored = () => normalize(store.Get());
+    const stored = () => camp.team && camp.team.roster ? camp.team.read() : normalize(store.Get());
     const settled = () => stored().members.length > 0 || stored().stage === "done";
     if (camp.forced || camp.readOnboarding().stage !== "done") return;
     const Server = camp.ctx.GetService("Server");
@@ -665,6 +700,7 @@ async function addReadyTeamAsync(camp, Store, store) {
                 Process: camp.ctx.GetService("Process"),
                 I18n: camp.ctx.GetService("I18n"),
                 previous: stored(),
+                scope: camp.team && camp.team.roster ? camp.team.roster.scope() : "",
                 model: usable ? Object.assign({ id: usable.modelId, providerID: usable.providerId }, usable.variant ? { variant: usable.variant } : {}) : null,
                 cannotRun: camp.models.cannotRun,
             };
@@ -751,7 +787,7 @@ async function forgetAsync(env, pending, team) {
         await Server.RequestAsync("PATCH", `/api/session/${Server.EncodeUri(p.sessionId)}`, { archived: true }, { timeout: 15 });
     }
     if (!gone.length) return true;
-    const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team));
+    const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team, { members: gone }));
     Server.Invalidate("/api/agent");
     Server.Invalidate(AUTOMATIONS);
     return Boolean(saved.ok);
@@ -759,6 +795,8 @@ async function forgetAsync(env, pending, team) {
 
 module.exports = {
     AGENT_PREFIX,
+    register,
+    runRoutineAsync,
     DEFAULT_TEAM,
     PRESETS,
     READY_TEAM,
