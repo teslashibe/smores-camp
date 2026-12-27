@@ -111,17 +111,19 @@ export function validRoster(value: unknown, scope: string): value is Roster {
 }
 export async function createRosterBridge(ctx: Context) {
   let counter = 0
+  let disposed = false
   const pending = new Map<string, { binding: Binding; resolve(value: Roster): void }>()
   const unavailable = (scope = ""): Roster => ({ scope, available: false, revision: 0, members: [] })
   const registration = await ctx.rpc.register(RosterRpc, {
     bind: async (value: Binding) => {
-      if (!(await isLeader(ctx, value))) return { ok: false }
+      if (disposed || !(await isLeader(ctx, value))) return { ok: false }
       await ctx.storage.set(key(value.rootSessionID), value)
       return { ok: true }
     },
     publish: async (value: Binding & { roster: Roster; requestID?: string }) => {
       const saved = (await ctx.storage.get(key(value.rootSessionID))) as Binding | undefined
       if (
+        disposed ||
         !saved ||
         saved.scope !== value.scope ||
         !validRoster(value.roster, value.scope) ||
@@ -139,7 +141,7 @@ export async function createRosterBridge(ctx: Context) {
   })
   async function binding(sessionID: string): Promise<Binding | undefined> {
     const saved = (await ctx.storage.get(key(sessionID))) as Binding | undefined
-    return saved && (await isLeader(ctx, saved)) ? saved : undefined
+    return !disposed && saved && (await isLeader(ctx, saved)) ? saved : undefined
   }
   async function read(sessionID: string): Promise<Roster> {
     const saved = await binding(sessionID)
@@ -152,7 +154,13 @@ export async function createRosterBridge(ctx: Context) {
     })
     try {
       await registration.events.emit("refresh", { ...saved, requestID })
-      return await result
+      const value = await result
+      // Revalidate the actual root after the native answer crosses a suspended
+      // hook; a matching request ID alone cannot make an old roster current.
+      const current = await binding(sessionID)
+      return current && current.scope === saved.scope && current.rootSessionID === saved.rootSessionID && validRoster(value, saved.scope)
+        ? value
+        : unavailable(saved.scope)
     } catch {
       return unavailable(saved.scope)
     } finally {
@@ -160,5 +168,14 @@ export async function createRosterBridge(ctx: Context) {
       pending.delete(requestID)
     }
   }
-  return { read, binding, dispose: () => registration.dispose() }
+  return {
+    read,
+    binding,
+    dispose: async () => {
+      disposed = true
+      for (const request of pending.values()) request.resolve(unavailable(request.binding.scope))
+      pending.clear()
+      await registration.dispose()
+    },
+  }
 }
