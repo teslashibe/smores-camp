@@ -75,3 +75,13 @@ test('ledger-first evidence preserves the purchase identity and unresolved manua
  const next=snapshot(data);next.prepared.evidence.records.reverse();const refreshed=model.create(next,previous);const row=refreshed.rows.find((r)=>r.id===id);
  assert.ok(row);assert.equal(row.source.kind,'charge');assert.equal(row.manual.state,'unresolved');assert.equal(row.selected,false);assert.equal(model.freeze(refreshed,'preview',1).lines.some((line)=>line.rowId===id),false);
 });
+
+test('unresolved review shows only requested current rows and rejects another company binding',async()=>{
+ const f=fixture();const key=JSON.stringify(['bank','card','charge-1']);
+ f.choices.push('done');await f.camp.pennyReview.open({businessId:'business-a',binding:snapshot().binding,issueKeys:[key]});
+ const menu=f.dialogs.find((dialog)=>dialog.title==='Review Synthetic business');
+ const reviewMenu=menu||f.dialogs.find((dialog)=>dialog.options?.some((option)=>option.value==='payee:Beta Shop'));
+ assert.ok(reviewMenu);assert.equal(reviewMenu.options.some((option)=>option.value==='payee:Beta Shop'),true);assert.equal(reviewMenu.options.some((option)=>option.value==='payee:Alpha Shop'),false);
+ f.dialogs.length=0;await f.camp.pennyReview.open({businessId:'business-a',binding:{...snapshot().binding,company:'other-company'},issueKeys:[key]});assert.equal(f.dialogs.some((dialog)=>dialog.options?.some((option)=>option.value==='payee:Beta Shop')),false);
+ f.dialogs.length=0;await f.camp.pennyReview.open({businessId:'business-a',binding:snapshot().binding,issueKeys:['stale-row']});assert.equal(f.dialogs.some((dialog)=>Array.isArray(dialog.options)&&dialog.options.length===0),false);
+});

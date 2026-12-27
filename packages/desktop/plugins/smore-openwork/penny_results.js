@@ -12,6 +12,11 @@ function verify(preview,response){
         if(result.state==="verified" && p && p.kind==="fresh-ledger-read" && p.company===preview.binding.company && p.period===preview.binding.period && typeof p.providerId==="string" && p.providerId && typeof p.providerVersion==="string" && p.providerVersion && equal(p.source,line.source) && p.amount_minor===line.amount_minor && p.currency===line.currency && p.date===line.date && p.payee===line.payee && p.category===line.category && equal(p.receipts,line.receipts) && result.approved===true){state="verified";provider={id:p.providerId,version:p.providerVersion,url:providerLink(p.url)};}
         rows.push({rowId:line.rowId,state,provider});
     }
+    // One provider entity cannot prove two separate source expenses, even if
+    // the server supplied otherwise matching proof objects or different versions.
+    const providerCounts=new Map();
+    for(const row of rows)if(row.state==="verified")providerCounts.set(row.provider.id,(providerCounts.get(row.provider.id)||0)+1);
+    for(const row of rows)if(row.state==="verified"&&providerCounts.get(row.provider.id)>1){row.state="unknown";row.provider=null;}
     return {id:response.id,binding:preview.binding,rows,counts:rows.reduce((counts,row)=>({...counts,[row.state]:(counts[row.state]||0)+1}),{}),approvedReferences:rows.filter((r)=>r.state==="verified").map((r)=>({rowId:r.rowId,providerId:r.provider.id,providerVersion:r.provider.version})),unresolved:rows.some((r)=>["unknown","changed","refused"].includes(r.state))};
 }
 function install(camp){
@@ -47,10 +52,10 @@ function install(camp){
     async function open(result,authorize){
         const binding=camp.pennyEvidence.current();
         if(typeof authorize!=="function"||!await authorize()||!binding||!["scope","business","period","member"].every((key)=>binding[key]===result.binding[key]))return;
-        const choice=await Dialog.SelectAsync({title:"Bookkeeping outcomes",body:"Company "+result.binding.company+" · "+result.binding.period+"\n"+Object.entries(result.counts).map(([state,count])=>state.replace(/_/g," ")+": "+count).join("\n")+"\nUnknown outcomes require reconciliation before another attempt",options:[...result.rows.map((row)=>({value:row.rowId,label:row.rowId+" · "+row.state.replace(/_/g," ")+(row.provider?" · "+row.provider.id:"")})),...(result.unresolved&&camp.pennyRoutines?[{value:"review",label:"Open Penny’s unresolved review"}]:[])]});
+        const choice=await Dialog.SelectAsync({title:"Bookkeeping outcomes",body:"Company "+result.binding.company+" · "+result.binding.period+"\n"+Object.entries(result.counts).map(([state,count])=>state.replace(/_/g," ")+": "+count).join("\n")+"\nUnknown outcomes require reconciliation before another attempt",options:[...result.rows.map((row)=>({value:row.rowId,label:row.rowId+" · "+row.state.replace(/_/g," ")+(row.provider?" · "+row.provider.id:"")})),...(result.unresolved&&typeof camp.pennyReview?.open==="function"?[{value:"review",label:"Open Penny’s unresolved review"}]:[])]});
         const current=camp.pennyEvidence.current();if(!await authorize() || !current || !["scope","business","period","member"].every((key)=>current[key]===result.binding[key]))return;
         const row=result.rows.find((row)=>row.rowId===choice);if(providerLink(row?.provider?.url))System.OpenExternal(row.provider.url);
-        if(choice==="review")await camp.pennyRoutines.openList(result.binding.business);
+        if(choice==="review")await camp.pennyReview.open({businessId:result.binding.business,binding:result.binding,issueKeys:result.rows.filter((row)=>["unknown","changed","refused"].includes(row.state)).map((row)=>row.rowId)});
     }
     camp.pennyResults={verify,open,report,summary:(result)=>({counts:result.counts,approvedReferences:result.approvedReferences,unresolved:result.unresolved})};return camp.pennyResults;
 }

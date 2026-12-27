@@ -68,3 +68,18 @@ test('revoked confirmation permission hides cached outcome summaries on reopen',
 test('expired read preview cannot create a new server snapshot despite a current native confirmation grant',async()=>{
  const f=fixture({expired:true});f.confirm.push(true,true);assert.equal(await f.camp.pennyConfirm.open('preview-a'),null);assert.equal(f.calls.some((c)=>c.create||c.foreground),false);
 });
+
+test('one provider expense cannot verify multiple source rows, including different provider versions',()=>{
+ const p=preview(),verify=load('penny_results').verify;
+ for(const version of ['v1','v2']){
+  const rows=p.lines.map((line)=>({rowId:line.rowId,state:'verified',approved:true,proof:{...proof(line,p),providerId:'same-expense',providerVersion:line.rowId==='row-0'?'v1':version}}));
+  const result=verify(p,{id:'server',operation:'create_expense',binding:p.binding,snapshotFingerprint:p.fingerprint,lines:p.lines,rows});
+  assert.equal(result.counts.verified,undefined);assert.equal(result.counts.unknown,2);assert.equal(result.approvedReferences.length,0);assert.equal(result.unresolved,true);assert.equal(result.rows.every((row)=>row.provider===null),true);
+ }
+});
+test('unresolved results open the exact native business review instead of an empty routine list',async()=>{
+ const f=fixture(),reviewCalls=[];f.camp.pennyReview.open=async(input)=>reviewCalls.push(copy(input));
+ const p=preview();const result=f.camp.pennyResults.verify(p,{id:'server',operation:'create_expense',binding:p.binding,snapshotFingerprint:p.fingerprint,lines:p.lines,rows:[{rowId:'row-0',state:'unknown'},{rowId:'row-1',state:'not_selected'}]});
+ f.choices.push('review');await f.camp.pennyResults.open(result,async()=>true);
+ assert.equal(f.calls.some((call)=>call.review),false);assert.equal(reviewCalls.length,1);assert.equal(reviewCalls[0].businessId,p.binding.business);assert.deepEqual(reviewCalls[0].binding,p.binding);assert.deepEqual(reviewCalls[0].issueKeys,['row-0']);
+});
