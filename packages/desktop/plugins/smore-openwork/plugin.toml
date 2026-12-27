@@ -81,6 +81,18 @@ name = "rivet-cloud-selected"
 scope = "global"
 
 [[stores]]
+name = "rivet-local-approvals"
+scope = "global"
+
+[[stores]]
+name = "rivet-local-runs"
+scope = "global"
+
+[[stores]]
+name = "rivet-engineering-tasks"
+scope = "global"
+
+[[stores]]
 name = "camp-team-pending"
 scope = "global"
 
@@ -137,3 +149,7 @@ page = "models"
 title = "Helper model"
 description = "The model every helper runs on"
 keywords = "squad team member helper worker model"
+
+[[stores]]
+name = "rivet-engineering-admissions"
+scope = "global"
