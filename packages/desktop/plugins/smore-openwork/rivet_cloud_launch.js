@@ -55,7 +55,7 @@ function createLauncher(options) {
         if(!await options.confirm(JSON.parse(JSON.stringify({spec,proof:checked.current}))))return {state:"cancelled",reason:"Nothing was submitted"};
         const again=await proof(spec);if(again.reason||stable(again.current)!==stable(checked.current))return {state:"blocked",reason:again.reason||"The target changed during review"};
         const request={scope:spec.scope,memberId:spec.memberId,ownerSessionId:spec.ownerSessionId,parentWorkId:spec.parentWorkId,origin:{kind:"direct",key:spec.id},brief:spec.title||spec.prompt,
-            operation:{mode:"cloud",approvalId:key,taskId:spec.id,run:1},budget:{approved:true,maxWorkerRuns:1,allowPaid:spec.allowPaid===true},task:JSON.stringify(ticketRequest(spec)),title:spec.title||"Cloud engineering task"};
+            operation:{mode:"cloud",targetId:spec.targetId,approvalId:key,taskId:spec.id,run:1},budget:{approved:true,maxWorkerRuns:1,allowPaid:spec.allowPaid===true},task:JSON.stringify(ticketRequest(spec)),title:spec.title||"Cloud engineering task"};
         // A different window may have completed approval during the dialog.
         const settled=options.get(key);
         if(settled)return existingFor(settled,spec);
@@ -109,6 +109,11 @@ function createLauncher(options) {
             reason:terminal ? "Inspect the remote outcome and evidence before continuing" :
                 executionId ? "The existing Cloud execution is linked" : "The remote job is visible but has no confirmed execution"};
         options.save(key,value);
+        if(executionId && record.local && options.jobs.linkRemote) {
+            const ref={...record.local,scope:record.spec.scope,remote:{targetId:record.spec.targetId,jobId:remote.id,executionId}};
+            try { await options.jobs.linkRemote(ref); }
+            catch (_) { return {...value,reason:"Reopen the original job to confirm its board link"}; }
+        }
         return value;
     }
     async function cancel(key) {

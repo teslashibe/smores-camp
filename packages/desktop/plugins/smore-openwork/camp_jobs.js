@@ -194,6 +194,7 @@ function install(camp) {
 
     camp.jobs = {
         register, admit, authorize, direct, execute, get, readResult,
+        linkRemote: (ref) => command("linkRemote", ref),
         cancel: (ref) => command("cancel", ref),
         resume: (ref) => command("resume", ref),
         retry: (ref) => command("retry", ref),

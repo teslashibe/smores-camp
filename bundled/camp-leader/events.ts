@@ -25,8 +25,10 @@ export interface WorkEvent {
   eventId: string
   error?: string
   report?: string
+  remote?: Work["remote"]
   type:
     | "reported"
+    | "remote-linked"
     | "rejected"
     | "cancelled"
     | "bound"
@@ -58,6 +60,7 @@ export function normalizeEvent(input: WorkEvent): WorkEvent {
     type: input.type,
     error: input.error?.slice(0, 500),
     report: input.report?.slice(0, 500),
+    remote: input.remote,
     at: input.at,
     childSessionId: input.childSessionId,
     rebind: input.rebind,
@@ -107,6 +110,7 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     next.state = "queued"
     delete next.error
     delete next.report
+    delete next.remote
     delete next.question
     next.questions = []
     delete next.result
@@ -114,7 +118,11 @@ export function reduceWork(work: Work, event: WorkEvent): Work {
     delete next.startedEventId
   } else {
     if (event.attemptId !== work.attemptId || TERMINAL.has(work.state)) return next
-    if (event.type === "reported") {
+    if (event.type === "remote-linked") {
+      if (work.state !== "verifying" || work.remote || !event.remote || !work.childSessionId ||
+          work.childSessionId !== event.childSessionId) return next
+      next.remote = event.remote
+    } else if (event.type === "reported") {
       if (
         work.state !== "queued" ||
         !work.childSessionId ||

@@ -88,6 +88,7 @@ function install(camp) {
         retry: (ref) => call("retry", ref),
         resume: (ref) => call("resume", ref),
         cancel: (ref) => call("cancel", ref),
+        linkRemote: (ref) => call("linkRemote", ref),
         readResult: (ref) => call("readResult", ref),
         sync: (childSessionId) => call("sync", { childSessionId }),
         recover: () => call("recover"),

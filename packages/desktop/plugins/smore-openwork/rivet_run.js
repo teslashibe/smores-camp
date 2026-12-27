@@ -34,6 +34,16 @@ function install(camp,connection) {
         const choice=await Dialog.SelectAsync({title:"Cloud launch is unavailable",body:launch.reason,options:[{value:"local",label:"Use This Mac"},{value:"existing",label:"Browse existing Cloud work"}]});
         if(choice==="local")return local();if(choice==="existing")return browse();
     }
+    camp.openLinkedRemote=async (link)=>{
+        const {reader,target}=connection.current();
+        const unavailable=()=>Toast.Info("The original Cloud execution is unavailable in this connection");
+        if(!reader || target?.id!==link.targetId || !reader.matchesExecution)return unavailable();
+        await reader.refresh();
+        if(connection.current().reader!==reader || !reader.matchesExecution(link.jobId,link.executionId))return unavailable();
+        const row=reader.records("rivet").find((item)=>!item.parentWorkId && item.remoteId===link.jobId);
+        if(!row)return unavailable();
+        return connection.openRemote(row.id);
+    };
     async function evidence(jobId) {
         const {reader}=connection.current();
         if(!reader || !reader.execution || !connection.selected)return Toast.Info("Refresh the Cloud job to inspect its evidence");

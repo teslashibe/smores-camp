@@ -200,6 +200,7 @@ function liveCards(e, view) {
         cards[kind].push({ key: item.id, member, title, action: item.question && item.question.kind === "permission" ? "review" : "answer", time: (kind === "history" ? new Date(item.updatedAt).toLocaleDateString() + " · " : "") + clock(e, item.updatedAt),
             status: labels[item.state] || item.state, details: `${item.origin.kind} · ${item.location || "Local"} · ${item.id}`, questions: (item.questions || []).length, questionText: (item.questions || []).slice(0, 3).map((question) => question.text).join("\n"),
             open: view.Handler(() => e.camp.work.open(item.id, false)), output: item.result && item.result.verified ? view.Handler(() => e.camp.work.open(item.id, true)) : null,
+            remote: item.remote && e.camp.openLinkedRemote ? view.Handler(() => task.spawn(() => e.camp.openLinkedRemote(item.remote))) : null,
             parent: item.parentWorkId ? view.Handler(() => e.camp.work.open(item.parentWorkId, false)) : null,
         });
     }
@@ -233,6 +234,7 @@ function boardCard(view, kind, card) {
         card.status ? kit.text(`${card.status} · ${card.time}`, "meta", "text-muted", { wrap: true }) : null,
         card.details ? kit.button({ text: "Open thread", label: `Open thread, ${card.title}, ${memberLabel(card.member)}`, variant: "ghost", size: "sm", onPress: card.open }) : null,
         card.output ? kit.button({ text: "Open verified result", variant: "outline", size: "sm", onPress: card.output }) : null,
+        card.remote ? kit.button({ text: "Open Cloud job", variant: "outline", size: "sm", onPress: card.remote }) : null,
         card.parent ? kit.button({ text: "Open parent job", variant: "ghost", size: "sm", onPress: card.parent }) : null,
         ui.row({ w: "full", minH: 28, gap: 8, align: "center" }, foot),
     ];
@@ -277,6 +279,7 @@ function listRow(view, kind, card, first) {
     const key = `home-${kind}-${card.key}`;
     if (card.details) {
         kids.push(kit.button({ text: "Open thread", label: `Open thread, ${card.title}, ${memberLabel(card.member)}`, variant: "ghost", size: "sm", onPress: card.open }));
+        if (card.remote) kids.push(kit.button({ text: "Cloud job", variant: "outline", size: "sm", onPress: card.remote }));
         if (card.parent) kids.push(kit.button({ text: "Parent", variant: "ghost", size: "sm", onPress: card.parent }));
         return kit.row({ key, first }, kids);
     }

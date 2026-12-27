@@ -64,3 +64,36 @@ test('existing Cloud jobs stay browsable without any permission to launch',async
   const api=run.install({ctx:{GetService:(name)=>services[name],AddCommand(){}}},{current:()=>({target:{label:'Fixture Camp'},reader}),openRemote:(id)=>opened.push(id),chooseTarget(){}});
   await api.open();assert.equal(opened[0],'cloud:fixture:run%3Aexisting');
 });
+
+test('require ticket authority and preserve the reviewed launch across draft and target changes', async () => {
+  const denied = fixture();
+  denied.proof.permissions = ['sessions:read'];
+  assert.equal((await denied.launcher.submit(denied.spec)).state, 'blocked');
+  assert.equal(denied.posts.length, 0);
+  const f = fixture(), original = f.spec.prompt;
+  const first = f.launcher.submit(f.spec);
+  f.spec.prompt = 'Changed after review';
+  await first;
+  assert.equal(f.posts[0].json.prompt, original);
+  const changed = await f.launcher.submit({...f.spec,targetId:'another'});
+  assert.equal(changed.state,'blocked');
+  assert.equal(changed.remote, undefined);
+  assert.equal(f.posts.length,1);
+});
+
+test('inspection never adopts another execution or turns a failed run into a queued job', async () => {
+  const f=fixture();
+  await f.launcher.submit(f.spec);
+  const same={id:'run:'+f.spec.root,status:'failed',session:'first',submissionMatches:true};
+  f.remote(same);
+  assert.equal((await f.launcher.inspect(f.key)).state,'needs-inspection');
+  f.remote({...same,session:'second',submissionMatches:false});
+  assert.equal((await f.launcher.inspect(f.key)).remote.executionId,'first');
+  assert.equal(f.posts.length,1);
+});
+
+test('malformed evidence never opens a shorter, unrelated link', () => {
+  const link='https://github.com/fixture/example/pull/8';
+  assert.equal(run.evidenceLinks(link+'abc').length,0);
+  assert.equal(run.evidenceLinks(link+'; text')[0].url,link);
+});
