@@ -165,3 +165,19 @@ scope = "global"
 [[stores]]
 name = "rivet-cloud-launches"
 scope = "global"
+
+[[stores]]
+name = "penny-checks"
+scope = "global"
+
+[[stores]]
+name = "penny-reviews"
+scope = "global"
+
+[[stores]]
+name = "penny-confirmations"
+scope = "global"
+
+[[stores]]
+name = "penny-result-reports"
+scope = "global"
