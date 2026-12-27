@@ -125,3 +125,8 @@ test('JPY rows and previews show exact minor units without assuming two decimal 
  const id=JSON.stringify(['bank','card','charge-0']);f.choices.push('payee:Alpha Shop',id,'category','office','payee:Alpha Shop',id,'include','preview','back','done');await f.camp.pennyReview.open();
  const row=f.dialogs.find((d)=>d.title==='Alpha Shop'&&d.body);assert.ok(row.body.includes('JPY 1450 minor units'));const preview=f.dialogs.find((d)=>d.title==='Expense preview');assert.ok(preview.body.includes('JPY 1450 minor units'));assert.equal(preview.body.includes('14.50'),false);assert.equal(model.amountLabel('BHD',1450),'BHD 1450 minor units');
 });
+test('receipt amounts use exact decimal units for the supported currencies',()=>{
+ assert.equal(model.amountLabel('USD',1450),'USD 14.50');
+ assert.equal(model.amountLabel('EUR',-3),'EUR -0.03');
+ assert.equal(model.amountLabel('CAD',Number.MAX_SAFE_INTEGER),'CAD 90071992547409.91');
+});

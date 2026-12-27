@@ -2,7 +2,13 @@ const identity = require("./penny_identity");
 function copy(value) { return JSON.parse(JSON.stringify(value)); }
 function reviewKey(binding) { return JSON.stringify([binding.scope, binding.business, binding.company, binding.period, binding.member, binding.directory || "", binding.ownerSessionId || ""]); }
 function economic(row) { return JSON.stringify([row.source?.connection, row.source?.account, row.source?.id, row.source?.version, row.source?.amount, row.source?.currency, row.source?.date, row.source?.merchantKey]); }
-function amountLabel(currency, minor) { return currency + " " + minor + " minor units"; }
+// Keep the decimal format of the supported receipt currencies. Do not
+// assume two decimal places for other currencies returned by a ledger.
+function amountLabel(currency, minor) {
+    if (!["USD", "EUR", "GBP", "CAD", "AUD"].includes(currency)) return currency + " " + minor + " minor units";
+    const digits = String(Math.abs(minor)).padStart(3, "0");
+    return currency + " " + (minor < 0 ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
+}
 function fingerprint(row, snapshot) { return JSON.stringify([row.source, row.proposal, row.receipts, row.existingExpense, snapshot.periodOpen, snapshot.prepared.coverage.complete, snapshot.categories]); }
 function rowsOf(snapshot) {
     return snapshot.prepared.proposals.map((proposal) => {
