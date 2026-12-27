@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { route } from "../../bundled/camp-leader/decisions"
+import { route,createDecisions } from "../../bundled/camp-leader/decisions"
 import { createDispatch } from "../../bundled/camp-leader/dispatch"
 import { createWorkStore } from "../../bundled/camp-leader/work"
 
@@ -21,8 +21,9 @@ async function fixture() {
   const owner = { id: "owner", time: {}, location, agent: "scout", model: { providerID: "mock", id: "pair", variant: undefined as string | undefined }, metadata: { campTeam: "scout" } }
   const sessions = new Map<string, any>([[owner.id, owner]])
   const delivered = new Map<string, string>()
+ const prompts:any[]=[]
   const config = { foreign: false, uncertain: false, form: false, reads: 0, childVariant: undefined as string | undefined }
- const hooks=new Map<string,any>()
+ const hooks=new Map<string,any>(),tools=new Map<string,any>()
   const dispose = async () => {}
   const hook = async (name?:any,callback?:any) => {if(typeof name==="string")hooks.set(name,callback);return {dispose}}
   const ctx: any = {
@@ -36,7 +37,8 @@ async function fixture() {
         if (!sessions.has(input.id)) sessions.set(input.id, { ...input, model:input.model&&{...input.model,...(config.childVariant===undefined?{}:{variant:config.childVariant})}, location, time: {}, parentID: config.foreign ? "other" : input.parentID })
         return sessions.get(input.id)
       },
-      prompt: async ({ id, sessionID, metadata }: any) => {
+      prompt: async ({ id, sessionID, metadata,text }: any) => {
+ prompts.push({id,sessionID,text})
         const card = await db.get(metadata.campWorkId)
         expect(card?.childSessionId).toBe(sessionID)
         expect(card?.attemptId).toBe(metadata.campAttemptId)
@@ -46,7 +48,7 @@ async function fixture() {
         return { type: "user", id, sessionID }
       },
     },
-    tool: { hook, transform: hook },
+    tool: { hook, transform: async(callback:any)=>{callback({add:(tool:any)=>tools.set(tool.name,tool)});return {dispose}} },
     rpc: {
       register: async (_: any, handlers: any) => ({ dispose, events: {
         emit: async (kind: string, payload: any) => {
@@ -70,7 +72,7 @@ async function fixture() {
   }
   const request = { scope, memberId: "scout", ownerSessionId: owner.id, origin: { kind: "leader" as const, key: "one" }, brief: "Review the supplied example" }
   const start = () => createDispatch(ctx, {} as any)
-  return { db, config, delivered, request, start,owner,sessions,hooks }
+  return { db, config, delivered, request, start,owner,sessions,hooks,ctx,tools,prompts }
 }
 test("reserve and bind two independent jobs before dispatching either to its own child", async () => {
   const f = await fixture()
@@ -192,4 +194,40 @@ test("recovery preserves an old child effort and refuses a changed owner instead
  const f=await fixture();f.owner.model.variant="high";const first=await f.start();const work=await first.admit(f.request);await first.dispose()
  f.owner.model.variant="low";const restarted=await f.start()
  try{expect(await restarted.authorize(work)).toBe(false);expect(f.sessions.get(work.childSessionId).model.variant).toBe("high");expect(f.delivered.size).toBe(1)}finally{await restarted.dispose()}
+})
+
+async function failedWork(f:Awaited<ReturnType<typeof fixture>>,jobs:any){const work=await jobs.admit(f.request);return f.db.apply({type:"rejected",workId:work.id,attemptId:work.attemptId,sequence:work.lastSequence+1,eventId:"failed-"+work.attemptId,at:Date.now(),error:"Synthetic free quota limit"})}
+test("retry DSL is explicit, references failed work and never follows status, assent or resume",async()=>{
+ const f=await fixture(),jobs=await f.start()
+ try{
+  const failed=await failedWork(f,jobs)
+  expect(await route(f.db,{intent:"retry",workId:failed.id})).toMatchObject({action:"retry",work:{id:failed.id}})
+  expect((await route(f.db,{intent:"retry"})).action).toBe("ask")
+  expect((await route(f.db,{intent:"resume",workId:failed.id})).action).toBe("blocked")
+  for(const brief of ["yes","Any updates?","Continue","retry this task"]){expect((await route(f.db,{intent:"new",workId:failed.id,brief})).action).not.toBe("retry")}
+  expect((await route(f.db,{intent:"retry",workId:failed.id,attemptId:"old-attempt"})).action).toBe("ask")
+  expect((await route(f.db,{intent:"new",memberId:failed.memberId,brief:"Retry the same task"})).action).toBe("ask")
+ }finally{await jobs.dispose()}
+})
+test("camp_decide explicit retry reuses the failed card and original brief with a fresh model-bound child",async()=>{
+ const f=await fixture(),jobs=await f.start();const roster:any={binding:async(id:string)=>id==="leader"?{scope:f.request.scope}:undefined}
+ const decisions=await createDecisions(f.ctx,roster,jobs)
+ try{
+  const failed=await failedWork(f,jobs);f.owner.model={providerID:"fast",id:"fast-model",variant:"high"}
+  const decide=f.tools.get("camp_decide"),call={agent:"camp-leader",sessionID:"leader",messageID:"retry-user-message",id:"retry-call"}
+  expect(decide.input.properties.intent.enum).toContain("retry")
+  expect((await decide.execute({intent:"retry",workId:failed.id},{...call,agent:"build"})).content).toContain("unavailable")
+  expect(f.delivered.size).toBe(1)
+  const result=JSON.parse((await decide.execute({intent:"retry",workId:failed.id,brief:"retry the same task on the new model"},call)).content)
+  expect(result.action).toBe("retry");expect(result.work.id).toBe(failed.id);expect(result.work.attempt).toBe(failed.attempt+1);expect(result.work.childSessionId).not.toBe(failed.childSessionId)
+  expect(f.sessions.get(result.work.childSessionId).model).toEqual(f.owner.model)
+  expect(f.prompts).toHaveLength(2)
+  expect(f.prompts[1].text).toBe(f.request.brief)
+  expect((await f.db.list({})).items).toHaveLength(1)
+  await decide.execute({intent:"retry",workId:failed.id},call);expect(f.delivered.size).toBe(2)
+  const current=await f.db.get(failed.id)
+  await f.db.apply({type:"rejected",workId:current!.id,attemptId:current!.attemptId,sequence:current!.lastSequence+1,eventId:"failed-again",at:Date.now(),error:"Synthetic second failure"})
+  const replay=JSON.parse((await decide.execute({intent:"retry",workId:failed.id},call)).content)
+  expect(replay.action).toBe("status");expect(f.delivered.size).toBe(2)
+ }finally{await decisions.dispose();await jobs.dispose()}
 })

@@ -4,10 +4,11 @@ import type { Context, createRosterBridge } from "./roster.js"
 import { createWorkStore, type Work, type WorkStore, type WorkSummary } from "./work.js"
 
 export interface DecisionInput {
-  intent?: "status" | "new" | "resume" | "review" | "choose"
+  intent?: "status" | "new" | "resume" | "retry" | "review" | "choose"
   brief?: string
   memberId?: string
   workId?: string
+  attemptId?: string
   childSessionId?: string
   questionId?: string
   topic?: string
@@ -16,7 +17,7 @@ type Choice = Pick<WorkSummary, "id" | "memberId" | "title" | "state" | "questio
 type Route =
   | { action: "start" }
   | { action: "ask"; question: string; choices: Choice[] }
-  | { action: "status" | "resume" | "review"; work: Work }
+  | { action: "status" | "resume" | "retry" | "review"; work: Work }
   | { action: "blocked"; reason: string }
 
 const blocked = (reason: string): Route => ({ action: "blocked", reason })
@@ -43,6 +44,7 @@ const outcome =
 function intentOf(input: DecisionInput, brief: string) {
   if (input.intent === "status" || status.test(brief) || outcome.test(brief)) return "status"
   if (input.intent === "review" || assent.test(brief)) return "review"
+  if(input.intent==="retry")return "retry"
   return continuation.test(brief) ? "resume" : input.intent
 }
 
@@ -79,6 +81,7 @@ export async function route(store: WorkStore, input: DecisionInput): Promise<Rou
       }
       cursor = page.next
     } while (cursor && candidates.length < 2)
+    if(intent==="new"&&/^(?:retry|try again|rerun)\b/i.test(brief))return ask("Retry needs the failed work ID and explicit retry intent. Which card did you mean?",candidates.map((item)=>choice(item)))
     if (intent === "new" && !input.childSessionId && !topic && !input.questionId)
       return brief ? { action: "start" } : ask("What would you like your teammate to do?")
     if (candidates.length > 1)
@@ -92,12 +95,21 @@ export async function route(store: WorkStore, input: DecisionInput): Promise<Rou
   if (
     !work ||
     (input.memberId && work.memberId !== input.memberId) ||
-    (input.childSessionId && work.childSessionId !== input.childSessionId)
+    (input.childSessionId && work.childSessionId !== input.childSessionId) ||
+    (input.attemptId && work.attemptId!==input.attemptId)
   ) {
     if (!explicit && !input.childSessionId && !input.questionId && brief && intent === "new") return { action: "start" }
     return ask("Which job should I look up?")
   }
   if (intent === "status") return { action: "status", work }
+  if(intent==="retry"){
+    if(!input.workId&&!input.childSessionId)return ask("Which failed card should I retry?",[choice(work)])
+    if(work.state!=="failed")return blocked("Only a failed job can be retried here. Check the existing card before starting another attempt.")
+    if(input.questionId)return stale
+    return {action:"retry",work}
+  }
+  if(intent==="resume"&&work.state==="failed")return blocked("This attempt failed. If the user explicitly asks to retry, use retry with this work ID to create a new attempt on the same card.")
+
   if (input.questionId && !work.questions.some((q) => q.id === input.questionId)) return stale
   if (work.state === "needs-user" && work.question) {
     if (!input.questionId && work.questions.length > 1)
@@ -216,9 +228,10 @@ async function observe(ctx: Context, event: NativeEvent) {
 const object = { type: "object", additionalProperties: true }
 const text = { type: "string", minLength: 1, maxLength: 4096 }
 const fields = {
-  intent: { type: "string", enum: ["status", "new", "resume", "review", "choose"] },
+  intent: { type: "string", enum: ["status", "new", "resume", "retry", "review", "choose"] },
   memberId: text,
   workId: text,
+  attemptId: text,
   childSessionId: text,
   questionId: text,
   topic: text,
@@ -253,7 +266,7 @@ const rpc = {
 export async function createDecisions(
   ctx: DecisionContext,
   roster: Awaited<ReturnType<typeof createRosterBridge>>,
-  dispatch: { authorize(work: Work): Promise<boolean> },
+  dispatch: { authorize(work: Work): Promise<boolean>; retry?(ref:{scope:string;id:string;attemptId:string;childSessionId?:string;key:string}):Promise<Work> },
 ) {
   async function inspect(ref: Reference) {
     const work = await childWork(ctx, ref.childSessionId)
@@ -301,12 +314,29 @@ export async function createDecisions(
       name: "camp_decide",
       options: { codemode: false },
       description:
-        "Find the referenced job, ask one question on ambiguity, or use review to open the pending native approval. Cannot grant permission or start work.",
+        "Find the referenced job, clarify ambiguity or review a pending native approval. Use retry only when the user explicitly asks to retry a failed work ID; it creates a new child attempt on that same card with the original task. Cannot grant permission.",
       input: { type: "object", properties: fields, required: ["intent"], additionalProperties: false },
-      async execute(input: DecisionInput, context: { sessionID: string; agent: string }) {
+      async execute(input: DecisionInput, context: { sessionID: string; agent: string; messageID?:string; id?:string }) {
         const binding = context.agent === "camp-leader" && (await roster.binding(context.sessionID))
         if (!binding) return { content: "Camp decisions unavailable for this session" }
         const result = await decide(binding.scope, input)
+        if(result.action==="retry"){
+          if(!context.id||!context.messageID||!dispatch.retry)return {content:JSON.stringify(blocked("Retry needs an explicit saved tool call and a connected Camp dispatcher."))}
+          const retryKey="camp/decision/retry/"+digest(binding.scope,context.sessionID,context.messageID,context.id)
+          const previous=await ctx.storage.get(retryKey)
+          if(previous){
+            if(previous.workId!==result.work.id)return {content:JSON.stringify(stale)}
+            const current=await createWorkStore(ctx.storage,binding.scope).get(result.work.id)
+            return {content:JSON.stringify(current?{action:"status",work:current}:stale)}
+          }
+          // Reserve this explicit user request before a potentially uncertain
+          // handoff. Replayed tool calls inspect the same card, never retry again.
+          await ctx.storage.set(retryKey,{workId:result.work.id,attemptId:result.work.attemptId})
+          try{
+            const work=await dispatch.retry({scope:result.work.scope,id:result.work.id,attemptId:result.work.attemptId,childSessionId:result.work.childSessionId,key:retryKey})
+            return {content:JSON.stringify({action:"retry",work})}
+          }catch(error){return {content:JSON.stringify(blocked(error instanceof Error?error.message:"Check the same card before another explicit retry."))}}
+        }
         if (result.action !== "review") return { content: JSON.stringify(result) }
         const work = result.work
         if (!work.childSessionId || !work.question) return { content: JSON.stringify(stale) }
