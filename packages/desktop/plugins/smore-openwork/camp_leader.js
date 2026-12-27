@@ -204,7 +204,7 @@ async function leaderIdAsync(camp, epoch, expectedScope) {
         if (data.time && data.time.archived) await Server.RequestAsync("PATCH", path, { archived: false }, LOCAL);
         const currentModel = data.model;
         if (model && (!currentModel || camp.models.cannotRun(currentModel.providerID, currentModel.id))) await Server.RequestAsync("POST", `${path}/model`, { model }, LOCAL);
-        if (!await bindRosterAsync(camp, stored, current) || !current()) return "";
+        if (!await bindRosterAsync(camp, stored, actual, current) || !current()) return "";
         return stored;
     }
     if (have.status !== 404) {
@@ -225,39 +225,49 @@ async function leaderIdAsync(camp, epoch, expectedScope) {
     const madeId = made && made.ok && made.json && made.json.data ? String(made.json.data.id || "") : "";
     if (madeId && current()) {
         env.leaders.Set(Object.assign({}, leaders, { [scope]: madeId }));
-        if (!await bindRosterAsync(camp, madeId, current) || !current()) return "";
+        const verified = await Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(madeId)}`, null, LOCAL);
+        const actual = verified && verified.ok && verified.json && (verified.json.data || verified.json);
+        if (!actual || actual.agent !== "camp-leader" || actual.metadata?.campLeader !== true || actual.metadata?.campScope !== scope || actual.parentID || actual.fork || !current()) return "";
+        if (!await bindRosterAsync(camp, madeId, actual, current) || !current()) return "";
     }
     if (!madeId) console.warn(`camp leader: the server answered ${made ? made.status : "nothing"} when asked to make the leader's session`);
     return current() ? madeId : "";
 }
 
 // A desktop-owned binding identifies the exact root; copied metadata never does.
-async function bindRosterAsync(camp, id, current) {
+async function bindRosterAsync(camp, id, actual, current) {
     if (typeof env.Server.RpcAsync !== "function") {
         env.Toast.Show({ title: "Team unavailable", description: "Update the local Camp service and try again", variant: "error" });
         return false;
     }
     const value = { scope: camp.team.roster.scope(), rootSessionID: id };
+    const directory = actual.location && actual.location.directory;
+    if (typeof directory !== "string" || !directory || directory.includes("\0")) return false;
+    const options = Object.assign({}, LOCAL, { directory });
     // Installing the local plugin and invalidating agents does not mean its RPC
     // has registered yet. Give that activation a short, bounded grace period.
     for (const wait of [0, 0.25, 0.5, 1, 1]) {
         if (wait) await task.wait(wait);
         if (!current()) return false;
-        const bound = await env.Server.RpcAsync("camp-leader", "bind", value, LOCAL);
+        const bound = await env.Server.RpcAsync("camp-leader", "bind", value, options);
         if (!current()) return false;
-        if (bound && bound.ok && bound.json && bound.json.output && bound.json.output.ok) return true;
+        if (bound && bound.ok && bound.json && bound.json.output && bound.json.output.ok) {
+            env.root = { scope: value.scope, id, directory, epoch: env.epoch };
+            return true;
+        }
     }
     env.Toast.Show({ title: "Team unavailable", description: "Reconnect to Camp and try again", variant: "error", actions: [{ label: "Try again", run: () => openLeader(camp) }] });
     return false;
 }
 
-async function publishRosterAsync(camp, value, directory) {
+async function publishRosterAsync(camp, value) {
     if (typeof env.Server.RpcAsync !== "function") return;
     const scope = camp.team.roster.scope();
-    if (!value || value.scope !== scope || env.leaders.Get()[scope] !== value.rootSessionID) return;
+    const root = env.root;
+    if (!value || value.scope !== scope || env.leaders.Get()[scope] !== value.rootSessionID || !root || root.scope !== scope || root.id !== value.rootSessionID || root.epoch !== env.epoch || !env.Server.IsLive()) return;
     await env.Server.RpcAsync("camp-leader", "publish", {
         scope, rootSessionID: value.rootSessionID, requestID: value.requestID, roster: camp.team.roster.read(),
-    }, Object.assign({}, LOCAL, directory ? { directory } : {}));
+    }, Object.assign({}, LOCAL, { directory: root.directory }));
 }
 
 // A request's answer, asked again once a second while the server refuses the connection (status 0 at once), for
@@ -721,7 +731,7 @@ function install(camp) {
     };
     env.Server.OnEvent("rpc.camp-leader.refresh").Connect((event) => {
         if (event.serverId && event.serverId !== "local") return;
-        task.spawn(() => publishRosterAsync(camp, event.data, event.directory));
+        task.spawn(() => publishRosterAsync(camp, event.data));
     });
     ctx.AddSlot({ id: "leader-meet", at: "session.empty", render: (view, props) => meetBlock(view, camp, props) });
     Object.keys(TIPS).forEach((which) => {
