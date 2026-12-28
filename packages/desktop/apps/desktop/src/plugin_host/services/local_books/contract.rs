@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashSet;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use opencode_plugin_runtime::capabilities::{self, CapabilitySet};
 use opencode_plugin_runtime::sources::{Found, Origin, Tier};
@@ -295,13 +296,17 @@ enum Phase {
 struct State {
     principal: Option<Principal>,
     phase: Phase,
-    flight: Option<String>,
+    flight: Option<Weak<str>>,
     seen: HashSet<u128>,
     choices: HashSet<String>,
     routes: providers::Routes,
 }
 
 impl State {
+    fn in_flight(&self) -> Option<Arc<str>> {
+        self.flight.as_ref()?.upgrade()
+    }
+
     fn reset(&mut self) {
         self.principal = None;
         self.flight = None;
@@ -332,6 +337,7 @@ pub struct Boundary {
 pub struct Permit {
     gate: Boundary,
     caller: Principal,
+    operation: Arc<str>,
     pub request: Request,
     selected: Option<Selection>,
 }
@@ -377,7 +383,7 @@ impl Boundary {
         }
         let interrupt = matches!(&request.action, Grant(g) if matches!(g.action, Pause | Revoke));
         let stopping = matches!(&state.phase, Phase::Open(_, access) if *access != Access::Active);
-        if state.flight.is_some()
+        if state.in_flight().is_some()
             && (stopping || !inventory && !interrupt && !matches!(request.action, Open(_)))
         {
             return Err(BookStatus::Incomplete);
@@ -464,10 +470,12 @@ impl Boundary {
             (Phase::Ready, _) => return Err(BookStatus::Stale),
         };
         state.seen.insert(id);
-        state.flight = Some(request.operation_id.clone());
+        let operation: Arc<str> = Arc::from(request.operation_id.as_str());
+        state.flight = Some(Arc::downgrade(&operation));
         Ok(Permit {
             gate: self.clone(),
             caller,
+            operation,
             request,
             selected,
         })
@@ -516,8 +524,10 @@ impl Permit {
     }
 
     fn current(&self, state: &State) -> Checked<()> {
+        let operation = state.in_flight().ok_or(BookStatus::Stale)?;
         if state.principal.as_ref() != Some(&self.caller)
-            || state.flight.as_ref() != Some(&self.request.operation_id)
+            || !Arc::ptr_eq(&operation, &self.operation)
+            || operation.as_ref() != self.request.operation_id.as_str()
         {
             return Err(BookStatus::Stale);
         }
@@ -530,16 +540,22 @@ impl Permit {
     }
 
     pub fn checked<T>(&self, action: impl FnOnce() -> Checked<T>) -> Checked<T> {
-        let state = self
-            .gate
-            .state
-            .lock()
-            .map_err(|_| BookStatus::Unavailable)?;
+        let mut state = self.gate.state.lock().map_err(|_| BookStatus::Unavailable)?;
         self.current(&state)?;
-        if !(self.gate.leased)() {
-            return Err(BookStatus::Unavailable);
+        let run = || {
+            if !(self.gate.leased)() {
+                return Err(BookStatus::Unavailable);
+            }
+            action()
+        };
+        match catch_unwind(AssertUnwindSafe(run)) {
+            Ok(result) => result,
+            Err(payload) => {
+                state.flight = None;
+                drop(state);
+                resume_unwind(payload)
+            }
         }
-        action()
     }
 
     pub fn dispatch(&self) -> Checked<Output> {

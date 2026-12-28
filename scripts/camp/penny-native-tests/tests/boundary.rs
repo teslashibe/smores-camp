@@ -544,6 +544,197 @@ fn losing_the_profile_lease_blocks_worker_access_and_delivery() {
 }
 
 #[test]
+fn losing_the_review_callback_allows_fresh_work_but_never_replay() {
+    let (gate, p, sel) = active();
+    let read = || scoped(&sel, "Review", CASES["work"].clone());
+    let permit = gate.begin(p.clone(), read()).unwrap();
+    let mut replay = CASES["work"].clone();
+    replay["operationId"] = json!(permit.request.operation_id);
+    replay["scope"] = json!(sel.scope);
+    replay["revision"] = json!(sel.revision);
+    let output = permit.dispatch();
+    let deliver = || permit.finish(Ok(p.clone()), output);
+    assert_status(gate.begin(p.clone(), read()), BookStatus::Incomplete);
+    drop(deliver);
+    let same = Request::decode("ReviewAsync", &replay).unwrap();
+    assert_status(gate.begin(p.clone(), same), BookStatus::Stale);
+    assert_status(gate.begin(user("elsewhere"), read()), BookStatus::Denied);
+    let next = gate.begin(p.clone(), read()).unwrap();
+    let output = next.dispatch();
+    let reply = next.finish(Ok(p), output);
+    assert_eq!(reply.encode_data().to_json(), json!({"status":"unavailable"}));
+}
+
+fn stops() -> [(Value, BookStatus); 2] {
+    [
+        (json!({"action":"pause"}), BookStatus::Cancelled),
+        (json!({"action":"revoke","grant":id("source")}), BookStatus::Denied),
+    ]
+}
+
+#[test]
+fn dropped_stops_keep_reads_blocked_and_release_inventory() {
+    for (fields, blocked) in stops() {
+        let (gate, p, sel) = active();
+        let stop = gate.begin(p.clone(), scoped(&sel, "Grant", fields)).unwrap();
+        assert_status(gate.begin(p.clone(), inventory()), BookStatus::Incomplete);
+        drop(stop);
+        let read = scoped(&sel, "Review", CASES["work"].clone());
+        assert_status(gate.begin(p.clone(), read), blocked);
+        let fresh = gate.begin(p.clone(), inventory()).unwrap();
+        assert_status(fresh.dispatch(), BookStatus::Unavailable);
+        drop(fresh);
+        assert_status(gate.begin(p, request("ListBusinesses", json!({}))), BookStatus::Incomplete);
+    }
+}
+
+#[test]
+fn dropping_an_older_permit_inside_a_checked_stop_keeps_the_stop_exclusive() {
+    for (fields, blocked) in stops() {
+        let (gate, p, sel) = active();
+        let read = || scoped(&sel, "Review", CASES["work"].clone());
+        let mut old = gate.begin(p.clone(), read()).unwrap();
+        let stop = gate.begin(p.clone(), scoped(&sel, "Grant", fields)).unwrap();
+        old.request.operation_id = stop.request.operation_id.clone();
+        assert_status(old.dispatch(), BookStatus::Stale);
+        stop.checked(|| {
+            drop(old);
+            Ok(())
+        }).unwrap();
+        assert_status(gate.begin(p.clone(), inventory()), BookStatus::Incomplete);
+        stop.checked(|| Ok(())).unwrap();
+        drop(stop);
+        assert_status(gate.begin(p, read()), blocked);
+    }
+}
+
+#[test]
+fn a_worker_unwinding_during_the_lease_check_releases_its_review() {
+    static INTERRUPT: AtomicBool = AtomicBool::new(false);
+    let gate = Boundary::new(|| {
+        assert!(!INTERRUPT.swap(false, Ordering::AcqRel));
+        true
+    });
+    let p = user("worker");
+    ready(&gate, &p);
+    let sel = open(&gate, &p, "business");
+    let read = || scoped(&sel, "Review", CASES["work"].clone());
+    let permit = gate.begin(p.clone(), read()).unwrap();
+    INTERRUPT.store(true, Ordering::Release);
+    assert!(std::panic::catch_unwind(move || permit.dispatch()).is_err());
+    let fresh = gate.begin(p, read()).unwrap();
+    assert_status(fresh.dispatch(), BookStatus::Unavailable);
+}
+
+#[test]
+fn unwinding_checked_work_invalidates_its_result_without_poisoning_the_boundary() {
+    for (fields, blocked) in stops() {
+        let (gate, p, sel) = active();
+        let stop = gate.begin(p.clone(), scoped(&sel, "Grant", fields)).unwrap();
+        let panic = std::panic::catch_unwind(|| stop.checked::<()>(|| panic!()));
+        assert!(panic.is_err());
+        assert_status(stop.checked(|| Ok(())), BookStatus::Stale);
+        let status = scoped(&sel, "Grant", json!({"action":"status","grant":id("source")}));
+        let next = gate.begin(p.clone(), status).unwrap();
+        let late = stop.finish(Ok(p.clone()), Err(BookStatus::Unavailable));
+        assert_eq!(late.encode_data().to_json(), json!({"status":"stale"}));
+        next.checked(|| Ok(())).unwrap();
+        drop(next);
+        let read = scoped(&sel, "Review", CASES["work"].clone());
+        assert_status(gate.begin(p, read), blocked);
+    }
+}
+
+#[test]
+fn lost_resume_and_revoke_replies_preserve_pause_and_pending_grant() {
+    let (gate, p, mut sel) = active();
+    let grant = |fields| scoped(&sel, "Grant", fields);
+    let read = || scoped(&sel, "Review", CASES["work"].clone());
+    for action in ["pause", "resume"] {
+        drop(gate.begin(p.clone(), grant(json!({"action":action}))).unwrap());
+        assert_status(gate.begin(p.clone(), read()), BookStatus::Cancelled);
+    }
+    let mut resume = gate.begin(p.clone(), grant(json!({"action":"resume"}))).unwrap();
+    resume.request.operation_id = selector().unwrap();
+    assert_status(resume.checked(|| Ok(())), BookStatus::Stale);
+    let mut active = success(&sel, 1);
+    active.grant_state = Some("active".into());
+    let late = resume.finish(Ok(p.clone()), Ok(scoped_output(active)));
+    assert_eq!(late.encode_data().to_json(), json!({"status":"stale"}));
+    assert_status(gate.begin(p.clone(), read()), BookStatus::Cancelled);
+    let revoke = grant(json!({"action":"revoke","grant":id("source")}));
+    drop(gate.begin(p.clone(), revoke).unwrap());
+    for action in ["status", "retry", "purge"] {
+        let wrong = grant(json!({"action":action,"grant":id("other")}));
+        assert_status(gate.begin(p.clone(), wrong), BookStatus::Denied);
+        let pending = grant(json!({"action":action,"grant":id("source")}));
+        drop(gate.begin(p.clone(), pending).unwrap());
+        assert_status(gate.begin(p.clone(), read()), BookStatus::Denied);
+    }
+    let retry = grant(json!({"action":"retry","grant":id("source")}));
+    let mut reply = success(&sel, 1);
+    reply.grant_state = Some("revoked".into());
+    let completed = run(&gate, &p, retry, scoped_output(reply));
+    assert_eq!(completed.grant_state.as_deref(), Some("paused"));
+    sel.revision = completed.revision.unwrap();
+    let review = scoped(&sel, "Review", CASES["work"].clone());
+    assert_status(gate.begin(p, review), BookStatus::Cancelled);
+}
+
+#[test]
+fn a_lost_commit_neither_restores_the_preview_nor_advances_evidence() {
+    let (gate, p, sel) = active();
+    preview(&gate, &p, &sel, "flow");
+    let commit = || scoped(&sel, "ImportCommit", input("flow", "ImportCommit"));
+    drop(gate.begin(p.clone(), commit()).unwrap());
+    assert_status(gate.begin(p.clone(), commit()), BookStatus::Stale);
+    let mut saved = evidence(&sel);
+    saved.selected.revision += 1;
+    let resolve = scoped(&sel, "Resolve", input("flow", "Resolve"));
+    let decision = gate.begin(p.clone(), resolve).unwrap();
+    assert_status(decision.checked(|| decision.verify(&saved)), BookStatus::Stale);
+    drop(decision);
+    let req = scoped(&sel, "Evidence", CASES["work"].clone());
+    let reply = run(&gate, &p, req, Output::Evidence(saved));
+    assert_eq!(reply.encode_data().to_json(), json!({"status":"stale"}));
+}
+
+#[test]
+fn a_stop_blocks_late_commits_and_rejects_out_of_sequence_revisions() {
+    for (fields, blocked) in stops() {
+        for committed_first in [false, true] {
+            let (gate, p, sel) = active();
+            preview(&gate, &p, &sel, "flow");
+            let req = scoped(&sel, "ImportCommit", input("flow", "ImportCommit"));
+            let old = gate.begin(p.clone(), req).unwrap();
+            let mut revision = sel.revision;
+            let mut write = || {
+                revision += 1;
+                Ok(())
+            };
+            if committed_first {
+                old.checked(&mut write).unwrap();
+            }
+            let req = scoped(&sel, "Grant", fields.clone());
+            let stop = gate.begin(p.clone(), req).unwrap();
+            assert_status(old.checked(write), BookStatus::Stale);
+            assert_eq!(revision, sel.revision + i64::from(committed_first));
+            let output = scoped_output(result(&sel, "flow", "ImportCommit"));
+            let late = old.finish(Ok(p.clone()), Ok(output));
+            assert_eq!(late.encode_data().to_json(), json!({"status":"stale"}));
+            assert_status(gate.begin(p.clone(), inventory()), BookStatus::Incomplete);
+            let mut wrong = success(&sel, if committed_first { 2 } else { 0 });
+            let state = if fields["action"] == "pause" { "paused" } else { "revoked" };
+            wrong.grant_state = Some(state.into());
+            let reply = stop.finish(Ok(p.clone()), Ok(scoped_output(wrong)));
+            assert_eq!(reply.encode_data().to_json(), json!({"status":"stale"}));
+            let read = scoped(&sel, "Review", CASES["work"].clone());
+            assert_status(gate.begin(p, read), blocked);
+        }
+    }
+}
+
+#[test]
 fn pause_or_revoke_interrupts_reads_even_if_cleanup_fails() {
     for (action, blocked) in [
         ("pause", BookStatus::Cancelled),
