@@ -1,5 +1,3 @@
-//! Desktop host adapter for `opencode-feature-restore` (`features/restore`).
-
 pub use opencode_feature_restore::*;
 
 use std::cell::Cell;
@@ -27,7 +25,6 @@ pub(crate) static RESTORE: Slot<Restore> = Slot::new_untracked_mut();
 static KEPT_PLACES: Slot<places::Kept> = Slot::new();
 static SIDE_PERSIST: Slot<SidePersistCache> = Slot::new();
 
-/// RAII guard for an off-UI `side` / `side.rest` job so dropped or panicking spawns mark `aborted = seq`.
 struct SideWriteGuard { seq: u64, seq_arc: Arc<AtomicU64>, committed: Arc<AtomicU64>, aborted: Arc<AtomicU64>, done: bool }
 impl SideWriteGuard {
     fn commit(mut self) { self.done = true; self.committed.store(self.seq, Ordering::Release); }
@@ -37,7 +34,6 @@ impl Drop for SideWriteGuard {
     fn drop(&mut self) { if !self.done && self.seq_arc.load(Ordering::Acquire) == self.seq { self.aborted.store(self.seq, Ordering::Release); } }
 }
 
-/// Per-key stamp, sequence, completion, and abort tracking for `"side"` or `"side.rest"`.
 #[derive(Default)]
 struct SideWriteTrack { stamp: Cell<Option<(u64, u64)>>, seq: Arc<AtomicU64>, committed: Arc<AtomicU64>, aborted: Arc<AtomicU64>, commit_lock: Arc<Mutex<()>> }
 
@@ -57,7 +53,6 @@ impl SideWriteTrack {
         crate::storage::set_json(ns, key, value);
         self.committed.store(seq, Ordering::Release);
     }
-    /// Dispatches off-UI JSON serialization; returns `false` if the background spawn failed.
     fn dispatch_async(&self, host: &App, ns: String, key: &'static str, snap: SideSnapshot) -> bool {
         let seq = self.next_seq();
         let (seq_arc, committed, aborted, commit_lock) = (Arc::clone(&self.seq), Arc::clone(&self.committed), Arc::clone(&self.aborted), Arc::clone(&self.commit_lock));
@@ -98,7 +93,6 @@ impl Drop for RestoreAsyncGuard { fn drop(&mut self) { self.finish(); } }
 
 const RESTORE_SCROLL_SETTLE_SECS: f64 = 0.120;
 const RESTORE_SCROLL_MAX_WAIT_SECS: f64 = 5.0;
-/// Keyed trailing wake for non-urgent `restore.persist` deferred across active scroll/drag (`"rstr_scr"`).
 const RESTORE_SCROLL_WAKE_KEY: rune::WakeKey = rune::WakeKey::new(0x7273_7472_5f73_6372);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -142,8 +136,6 @@ impl ScrollDefer {
 #[derive(Clone, Copy)]
 struct CleanPersistTick { tracked_epoch: (u64, u64), checkout_ver: u64, async_outcome_gen: u64, next_due_clock: f64, is_settings: bool }
 
-/// Per-window untracked caches (`Cell`/`Arc` — zero slot bumps) for native `SideState` stamping,
-/// off-UI `SideSnapshot` barriers, `preview_liveness`, scroll deferral, and the clean-epoch gate.
 #[derive(Default)]
 struct SidePersistCache {
     hot: SideWriteTrack, rest: SideWriteTrack, preview_liveness: Cell<Option<[u64; 9]>>, clean_tick: Cell<Option<CleanPersistTick>>,
@@ -168,7 +160,6 @@ impl SidePersistCache {
             ScrollDeferEffect::WakeAt(due) => { if let Some(tx) = tx { tx.wake_at_key(RESTORE_SCROLL_WAKE_KEY, due); } false }
         }
     }
-    /// Cancels in-flight off-UI `side` / `side.rest` jobs and waits for active `storage::set`.
     fn cancel_async_writes(&self) -> (bool, bool) {
         let out = (self.hot.cancel(), self.rest.cancel());
         self.preview_liveness.set(None); self.clean_tick.set(None);
@@ -177,7 +168,6 @@ impl SidePersistCache {
     }
 }
 
-/// Wraps a restore-tick waker so async preview/copy/storage completions bump `async_outcome_gen`.
 #[inline]
 pub(crate) fn wrap_persist_waker(app: &App, waker: Option<rune::Waker>) -> Option<rune::Waker> {
     if !IN_PERSIST_TICK.with(Cell::get) { return waker; }
@@ -187,7 +177,6 @@ pub(crate) fn wrap_persist_waker(app: &App, waker: Option<rune::Waker>) -> Optio
     Some(Arc::new(move || { guard.outcome_gen.fetch_add(1, Ordering::Release); guard.finish(); waker(); }))
 }
 
-/// The draft key for a desktop [`Route`]: a session's id, or a draft tab's.
 pub fn draft_key(route: &Route) -> Option<String> {
     draft_key_ref(route).map(str::to_owned)
 }
@@ -262,8 +251,6 @@ impl RestoreHost for App {
 
     fn restore_versions(&self) -> Option<RestoreVersions> {
         let slots = &self.kernel.slots;
-        // `RestoreVersions.sessions` only guards `tabs.recent` (`routed_child()` parent lineage);
-        // metadata-only (`updated`, `title`, `viewed`, `busy`) and `.cost` ticks keep lineage intact.
         let (sessions_id, sessions_ver) = crate::session_cost::sessions_lineage_version(self);
         Some(RestoreVersions {
             route: rune::Tracked::version(&self.route),
@@ -553,8 +540,6 @@ impl persist::RestoreSideHost for App {
         let track = &self.kernel.slots.untracked(&SIDE_PERSIST).hot;
         if !sync && !track.is_aborted() && track.stamp.get() == Some(stamp) { return false; }
         let ns = opencode_storage::window_namespace(&self.window.id);
-        // Browser builds have no OS worker threads and `pagehide` cannot drain JSPI fibers, so
-        // keep dirty writes synchronous on `wasm32` while unchanged ticks still short-circuit above.
         if sync || cfg!(target_arch = "wasm32") {
             track.write_sync(&ns, "side", &side.to_json_sorted_keys(hot_ids));
         } else if !track.dispatch_async(self, ns.clone(), "side", side.snapshot_sorted_keys(hot_ids)) {
@@ -602,8 +587,6 @@ impl persist::RestoreSideHost for App {
 }
 
 impl App {
-    /// Selects up to `SIDE_REST_MAX_SESSIONS` cold session keys directly over `&SideState` using
-    /// the exact ranking tiers of `bound_side_rest`, with zero `serde_json::Value` DOM builds.
     fn select_side_rest_keys<'a>(
         &self,
         side: &'a opencode_feature_panels::SideState,
@@ -684,8 +667,12 @@ impl App {
     pub(crate) fn show_draft(&mut self) -> bool {
         let flush = !self.stage_active() && self.persists() && { let r = self.kernel.slots.untracked(&RESTORE); r.has_pending_draft_debounce() && (r.shown != draft_key(&self.route) || r.pending_draft_server_differs(crate::servers::runtime::active(self))) };
         if flush { persist::flush_pending_active_draft(self); }
+        let opening = matches!(&*self.route, Route::Draft(id) if self.kernel.slots.untracked(&RESTORE).shown.as_deref() != Some(id.as_str()));
         let changed = show_draft(self);
         if changed { self.kernel.slots.untracked(&RESTORE).note_parked_drafts_changed(); }
+        if opening && !self.stage_active() {
+            self.apply_draft_default(false);
+        }
         changed
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -738,7 +725,6 @@ impl App {
     pub(crate) fn poll_undo(&mut self, now: f64, tx: &mut Tx) { poll_undo(self, now, tx); }
 }
 
-/// Kernel feature registration for window state restoration, drafts, places, previews, and copies.
 pub struct RestoreFeature;
 
 impl Feature<App> for RestoreFeature {
@@ -748,11 +734,7 @@ impl Feature<App> for RestoreFeature {
         use crate::tick::stage;
         builder.register_slot(&RESTORE).register_slot(&crate::view::COMPOSER_EDITOR_REGION).register_slot(&KEPT_PLACES).register_slot(&SIDE_PERSIST);
         builder.schedule(stage::INGEST_HYDRATE, "restore.places", |s, now, tx| s.poll_places(now, tx));
-        // Precaution: both `restore.places` and `restore.undo` write to restore state and storage.
         builder.schedule(stage::INGEST_HYDRATE, "restore.undo", |s, now, tx| { s.poll_undo(now, tx); false }).after("restore.places");
-        // Each draft keeps its own composer in any window, saved or not (`restore::show_draft`).
-        // Known: runs after `status_toast.poll` (`REACT_STATUS`) and `narrow.poll` settle `route`,
-        // and after `composer_input.attach` (`REACT_PANELS`).
         builder.schedule(stage::REACT_SHELL, "restore.show_draft", |s, _, _| s.show_draft()).after("narrow.poll");
         builder.schedule(stage::PERSIST_FLUSH, "restore.persist", |s, now, tx| {
             if !s.persists() { return false; }
@@ -764,7 +746,6 @@ impl Feature<App> for RestoreFeature {
             let r = s.kernel.slots.untracked(&RESTORE);
             let focused = rune::Tracked::untracked(&s.window).focused;
             let blur_flush = !is_settings && cache.prev_focused.replace(focused) && !focused && r.has_pending_draft_debounce();
-            // Compare urgent versions before the clean-tick shortcut so untracked parked-draft bumps are never swallowed.
             let cur_urgent = urgent_persist_ver(s);
             let urgent_changed = cache.last_urgent.get() != Some(cur_urgent);
             if !changed && !blur_flush && !urgent_changed

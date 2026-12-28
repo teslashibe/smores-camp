@@ -289,6 +289,31 @@ impl PickerHost for App {
 }
 
 impl App {
+    pub(crate) fn apply_draft_default(&mut self, reused: bool) {
+        let Route::Draft(id) = &*self.route else { return };
+        let plugin = "smore-openwork";
+        if (!reused && self.pickers().selections.get(id).is_some())
+            || self.draft_has_content(id)
+            || !self.plugins.is_builtin_or_override_plugin(plugin)
+        {
+            return;
+        }
+        let ns = opencode_storage::plugin_namespace(plugin);
+        let Some(preferences) = crate::plugin_host::stores::text(plugin, &ns, "squad") else { return };
+        let Ok(prefs) = serde_json::from_str::<Value>(&preferences) else { return };
+        let Some((provider, model)) = prefs["defaultModel"].as_str().and_then(|key| key.split_once('/')) else { return };
+        let effort = match prefs["effort"].as_str() {
+            Some(level @ ("low" | "medium" | "high")) => level,
+            _ => "high",
+        };
+        let model = ModelRef { provider: provider.into(), id: model.into(), variant: effort.into() };
+        if !self.pickers().is_model_available(&model) { return; }
+        let selection = Selection { model, agent: self.selection().agent, effort: Effort::Chosen };
+        let scope = id.clone();
+        self.composer_ext.pickers.pick(scope.clone(), selection, true);
+        saved::save(self, &scope);
+    }
+
     pub(crate) fn with_selection<R>(&self, f: impl FnOnce(&str, &str, &str, &str) -> R) -> R {
         let pk = self.pickers();
         let scope = match rune::Tracked::untracked(&self.route) {
