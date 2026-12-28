@@ -1,6 +1,3 @@
-//! Per-window live stream reactions (`react_live`, `react`, `react_with`), tail-change motion
-//! handoffs, and window-local status/revert settlements extracted from [`super`].
-
 use std::sync::Arc;
 
 use rune::Tx;
@@ -14,8 +11,6 @@ use crate::{App, Route, Source, servers};
 
 impl App {
     pub(crate) fn launch_visible_queue_row(from: &str, target: &str, id: &str, opens_turn: bool, tx: &mut Tx) {
-        // Both reads see the same paint, before the inbox commit shrinks the tray.
-        // Mounted rows include the half-row peek and rows beyond the viewport.
         let clip = std::rc::Rc::new(std::cell::Cell::new(None));
         let bounds = clip.clone();
         tx.read_presented("queue-scroll", move |_: &mut App, drawn, tx| {
@@ -34,7 +29,6 @@ impl App {
             let fades = &session_view::TimelineHost::working_state(s).fades;
             let gate = opens_turn.then(|| fades.launch(&prompt));
             if target.ends_with("/attachments") {
-                // The merged frame Tx can have a zero clock; use the attachment row's clock.
                 let now = session_view::TimelineHost::clock(s);
                 fades.deliver_files(prompt, crate::queue::QueueHost::time_scale(s), now);
             }
@@ -49,8 +43,6 @@ impl App {
     pub(crate) fn react_live(&mut self, e: &StreamEvent, tx: &mut Tx) -> bool {
         let ty = e.ty.as_ref();
         let id = e.session_id.as_ref();
-        // Promote a pending start as soon as the server emits any event for its session ID
-        // (or roll it back quietly if the server deleted it).
         let mut promoted = false;
         if ty.starts_with("session.") && !id.is_empty() {
             promoted = self.note_start_event(ty, id, tx);
@@ -61,12 +53,6 @@ impl App {
             && !id.is_empty()
             && self.showing_here(id)
         {
-            // Opt Smooth timeline commits into motion when they open the queued-prompt tray, start
-            // a new streamed text block (linear reveal mask), or update tool-call counts (rolling
-            // odometers / subagent chips) — each snaps on `Commit::Unprompted` otherwise. A Code
-            // Mode script's nested calls arrive as `session.tool.progress`, so its "Ran N
-            // commands" rolls only when progress animates too; a call that fails ends on
-            // `session.tool.failed` (`opencode_kit::model::transcript`, official `data.ts`).
             let smooth = session_view::TimelineHost::smooth_timeline(self);
             let delivery_open = |kind: &str| {
                 e.done.inbox
@@ -77,16 +63,12 @@ impl App {
                         || (ty == "session.inbox.delivery.changed" && e.data["delivery"] == kind))
             };
             let (queue_open, steer_open) = (delivery_open("queue"), delivery_open("steer"));
-            // Undo can reach the stream before the HTTP receipt. Only this
-            // window knows if the row was on screen. When delivery shares
-            // the commit, leave all departing ink to the flight.
             if let Some(rev) = e.done.queue_cancel_rev
                 && self.inboxes.get(id).is_some_and(|i| i.revision() == rev)
                 && !matches!(self.kernel.slots.untracked(&TAIL_CHANGE), TailChange::Live { from: Some(_), .. })
             {
                 crate::queue::dismiss_row(self, id, Some(tx));
             }
-            // A delivered steer's Pending fades as its prompt lands.
             let animate = smooth
                 && (queue_open
                     || steer_open
@@ -103,11 +85,6 @@ impl App {
             if smooth && e.done.inbox {
                 tx.unclipped_flights();
             }
-            // A queued delivery launches out of the tray into its new bubble while the tray
-            // collapses. As for direct sends, never fly over pills or a detached timeline. Both
-            // ends are the rows this window and the projection drew: the strip row keeps its
-            // prompt's first key through an edit (`queued-{origin}`), and a files-only delivery
-            // mounts `ui-{id}`, never a bubble.
             let from = if e.done.queued_delivery
                 && crate::queue::QueueHost::queue_flights(self, id)
                 && self.timeline_fx.ends.can_launch_prompt(id)
@@ -135,7 +112,6 @@ impl App {
             }
         }
         let reacted = self.react_with(e, Some(tx));
-        // An inbox event can admit the next waiting Requeue; this commit still owns the `Tx`.
         reacted | promoted | crate::queue::flush_descents(self, tx)
     }
 
@@ -146,9 +122,6 @@ impl App {
         )
     }
 
-    /// The shown session's tail changes without a stream event: Stop turns a run's actions back
-    /// to Send, and a resumed run turns them around again. Opt the tail in as a stream event does,
-    /// so the resized row glides on its springs instead of snapping.
     pub(crate) fn tail_moves(&mut self, sid: &str) {
         if !self.showing_here(sid)
             || matches!(
@@ -180,7 +153,6 @@ impl App {
         let Route::Session { id, .. } = &route else {
             return;
         };
-        // Only a step the drop left open is a gap: `UNSEEN` alone marks none yet.
         let has_gap = self.transcript_edits.has_visible_gap(id);
         if !tx.window_visible()
             || *self.route != route
@@ -192,20 +164,15 @@ impl App {
         }
         let stack = format!("scroll-{id}/timeline");
         if !session_view::TimelineHost::smooth_timeline(self) {
-            // The shipped live-row growth and reordering stay on in either presentation.
             tx.grow_visible_tail(stack);
             return;
         }
-        // The tray's room is keyed inside the composer's region: the handoff names both, or
-        // Rune's key path finds no such panel and the row grows against a snapping viewport.
         if let Some(from) = from {
             tx.grow_visible_tail_from(stack.clone(), from, "composer-dock/queue-room");
         }
         tx.grow_visible_tail_with_ink(stack);
     }
 
-    /// An event the server's copy took, in this window: what it shows and does. True when its
-    /// view changed.
     #[cfg(any(not(target_arch = "wasm32"), feature = "web-preview"))]
     pub(crate) fn react(&mut self, e: &StreamEvent) -> bool {
         self.react_with(e, None)
@@ -335,9 +302,6 @@ impl App {
         changed |= crate::subagents::marks::event(self, ty, data, sid, &done.deleted);
         changed |= done.status | self.status_landed(ty, data) | self.note_review_event(ty, data);
         if ty == "session.moved" && let Some(directory) = data["location"]["directory"].as_str() {
-            // Re-selecting a restored folder leaves both directory and project unchanged; run
-            // before `watch_on_event` so `recover_location` owns the single refresh instead of
-            // bumping a just-started `session.moved` refresh from `Running` to `RunningStale`.
             changed |= crate::location_missing::moved(self, sid, directory);
         }
         if let Some(m) = crate::files::split::ready_module(self) { (m.watch_on_event)(self, ty, data, sid); }
@@ -418,15 +382,15 @@ impl App {
                 &done.deleted,
             );
         }
-        // A transcript shows only in its own family's page, and a child's steady text/reasoning
-        // deltas leave its parent card unchanged unless the child itself is open.
         changed |= done.transcript
             && (self.showing_transcript_directly(sid)
                 || (done.child_summary && self.shows_transcript(sid)));
         if ty == "session.step.failed" {
             changed |= crate::free_limit::on_step_failed(self, data);
             if matches!(&*self.route, Route::Session { id, .. } if id.as_str() == sid) {
-                changed |= crate::connect::on_step_failed(self, data);
+                if !self.plugins.is_builtin_plugin("smore-openwork") {
+                    changed |= crate::connect::on_step_failed(self, data);
+                }
                 changed |= crate::rewind::limit_recall::recall_on_limit(self, sid, data);
             }
         }
@@ -457,8 +421,6 @@ impl App {
                 }
                 "session.step.started" => {
                     if self.showing_here(sid) {
-                        // Re-read only on the first step after a new execution, prompt, or inbox delivery,
-                        // or when not yet synced/running or recovering from a stream gap.
                         let prompted = self.transcript_edits.step_reloads().remove(sid);
                         if prompted
                             || !rune::Tracked::untracked(&self.running).contains(sid)
@@ -546,9 +508,6 @@ impl App {
         changed
     }
 
-    /// After `apply_status`, in this window: its sidebar's request times, its question dock and
-    /// replies on their way. A focused window reports the open session's new idle mark viewed
-    /// (`session_viewed::poll`).
     fn status_landed(&mut self, ty: &str, data: &Value) -> bool {
         match ty {
             "vcs.branch.updated" => {
@@ -589,8 +548,6 @@ impl App {
         }
     }
 
-    /// After `apply_revert`, in this window: a revert it asked for keeps its own mark over a
-    /// stale event's.
     fn revert_landed(&mut self, ty: &str, data: &Value, sid: &str) -> bool {
         if let Some(next) = crate::rewind::landed(self, ty, data, sid)
             && let Some(idx) = self.session_index(sid)
