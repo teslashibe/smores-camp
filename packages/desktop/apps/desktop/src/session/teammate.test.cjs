@@ -7,9 +7,9 @@ const test = require("node:test");
 const desktop = path.resolve(__dirname, "../../../..");
 const task = { spawn: fn => fn(), wait: async () => {} };
 
-function load(name, deps = {}) {
+function load(name, deps = {}, expose = "") {
     const source = readFileSync(path.join(desktop, "plugins/smore-openwork", name + ".js"), "utf8");
-    const extra = name === "camp_team" ? "\nmodule.exports.createSessionAsync = createSessionAsync;" : "";
+    const extra = name === "camp_team" ? "\nmodule.exports.createSessionAsync = createSessionAsync;" : expose;
     const mod = { exports: {} };
     compileFunction(source + extra, ["module", "exports", "require", "task"])(mod, mod.exports,
         id => deps[id] || load(id.slice(2)), task);
@@ -100,7 +100,7 @@ async function checkReview() {
     const slow = new Promise(resolve => { release = resolve; });
     const discovery = load("camp_member_catalog");
     const selector = { select: async input => input.brief === "Research guests" ? slow : input.pin };
-    const review = reviewWizard(camp, selector, options => discovery.discover({ ...options, Server: undefined, Servers: undefined }));
+    const review = reviewWizard(camp, () => selector, options => discovery.discover({ ...options, Server: undefined, Servers: undefined }));
     ownDoes.SetText("Research guests");
     await new Promise(resolve => setImmediate(resolve));
     ownDoes.SetText("Draft podcast notes");
@@ -147,3 +147,170 @@ function checkWelcome() {
 test("Step 3 disabled tools stay off after rediscovery and are denied by the runtime", exercise);
 test("the wizard discards obsolete eligibility and shows unverified tools without granting access", checkReview);
 test("reopening Welcome preserves completed onboarding", checkWelcome);
+
+test("isolated previews verify the clean folder, route and answer, then retry model failures in a fresh folder", async () => {
+    const workspaceDir = "/project/with-instructions";
+    const root = "/private/temp/plugin";
+    const providerID = "openrouter";
+    const id = "nvidia/nemotron-3.5-super-vl:free";
+    const model = { providerID, id, modelID: id, enabled: true, status: "active", variants: [],
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }] };
+    const catalog = {
+        "/api/provider": [{ id: providerID, activation: "auto", package: "@opencode/ai/providers/openrouter",
+            settings: { baseURL: "https://openrouter.ai/api/v1" } }],
+        "/api/integration": [{ id: providerID, connections: [{ id: "cred_test", type: "credential", method: "key" }] }],
+        "/api/model": [model],
+    };
+    const failed = signal();
+    const updated = signal();
+    const mounted = new Set();
+    const folders = [];
+    const attempts = [];
+    const stopped = [];
+    let mode = "dirty";
+    let session, queued, answer, steered = 0;
+    const Server = {
+        Connected: signal(), IsLocal: () => true, IsLive: () => true, CanWrite: () => true, EncodeUri: encodeURIComponent,
+        OnEvent: event => event === "session.step.failed" ? failed : event === "model.updated" ? updated : signal(),
+        async RequestAsync(method, url, body, { directory, timeout }) {
+            const ok = data => ({ ok: true, status: 200, json: { location: { directory }, data } });
+            if (catalog[url]) {
+                if (directory !== workspaceDir && !mounted.has(directory)) {
+                    mounted.add(directory);
+                    updated.Fire({ directory });
+                    team.state.tools = { mcp: [], plugins: [] };
+                    team.changed.Fire();
+                }
+                return ok(catalog[url]);
+            }
+            assert.equal(directory, root + "/" + folders.at(-1));
+            if (url === "/api/session") {
+                attempts.push(directory);
+                assert.equal(body.location.directory, directory);
+                assert.deepEqual(body.permissions, [{ action: "*", resource: "*", effect: "deny" }]);
+                assert.equal(body.metadata.campScope, "local");
+                session = { ...body, id: "ses_" + attempts.length, time: { created: Date.now() } };
+                return ok(session);
+            }
+            if (url.endsWith("/prompt")) {
+                queued = { id: body.id, sessionID: session.id, type: "user", delivery: body.delivery,
+                    payload: { text: body.text, metadata: body.metadata } };
+                return ok(queued);
+            }
+            if (url.endsWith("/inbox")) return ok([queued]);
+            if (url.endsWith("/context/usage")) {
+                const system = [{ source: "core/system-model" }, { source: "plugin/identity" }];
+                if (mode === "instructions") system.push({ source: "core/instructions" });
+                return ok({ sessionID: session.id, throughSeq: 0, window: { model: session.model },
+                    prompt: { source: "live", system, tools: [] } });
+            }
+            if (method === "PATCH") { steered++; return ok(); }
+            if (method === "DELETE") return ok();
+            if (url.endsWith("/interrupt")) { stopped.push(session.id); return ok(); }
+            if (url.endsWith("/wait")) {
+                assert.ok(timeout < 60);
+                failed.Fire({ data: { sessionID: "ses_unrelated" } });
+                if (mode === "error") {
+                    failed.Fire({ data: { sessionID: session.id } });
+                    return new Promise(() => {});
+                }
+                session.outcome = "succeeded";
+                session.time.idle = Date.now();
+                return ok();
+            }
+            if (url.includes("/message?")) {
+                const time = { created: session.time.idle, completed: session.time.idle };
+                const text = JSON.stringify({ name: "Quill", role: "Editor", face: "bird", instructions: "brief", jobs: ["draft"], suggestions: [] });
+                answer = { id: "msg_result", type: "assistant", agent: "build", model: session.model, finish: "stop",
+                    credentialID: "cred_test", content: [{ type: "text", text }], time };
+                return ok([{ id: queued.id, type: "user", ...queued.payload, time }, answer, { type: "idle", outcome: "succeeded", time }]);
+            }
+            if (url.endsWith("/message/msg_result")) return ok(mode === "credential" ? { ...answer, credentialID: "changed" } : answer);
+            assert.equal(url, "/api/session/" + session.id);
+            return ok(session);
+        },
+    };
+    const services = {
+        Server, Servers: { Current: () => "local" }, Composer: { Model: () => null },
+        Models: { Changed: signal(), List: () => [{ providerId: providerID, modelId: id, paid: false }] },
+        System: { RandomId: () => require("node:crypto").randomUUID() },
+        App: {
+            TempDir: () => root,
+            async WriteDataFileAsync(marker, content, options) {
+                assert.equal(options.temp, true);
+                assert.equal(content, "");
+                folders.push(marker.split("/")[0]);
+                return { ok: true };
+            },
+            async DeleteDataFileAsync(file, options) { return options.temp && file.startsWith(folders.at(-1)); },
+            async ListDataDirAsync(folder, options) {
+                assert.equal(folder, folders.at(-1));
+                assert.equal(options.temp, true);
+                return mode === "dirty" ? [{ name: "AGENTS.md" }] : [];
+            },
+        },
+    };
+    const ownDoes = editor();
+    const team = { state: { phase: "own", tools: { mcp: [], plugins: [] } }, editors: { ownName: editor(), ownDoes }, changed: signal(), ownName: () => "",
+        roster: { changed: signal(), scope: () => "local", isCurrent: scope => scope === "local",
+            read: () => ({ available: true, scope: "local", members: [] }) } };
+    const camp = { team, ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() },
+        readOnboarding: () => ({ workspaceDir }), models: { usable: () => ({ providerId: providerID, modelId: id }), cannotRun: () => false } };
+    const review = load("camp_member_plan").reviewWizard(camp, load("camp_member_model").install, async input => {
+        assert.equal(input.directory, workspaceDir);
+        return { ok: true, capabilities: [] };
+    });
+    ownDoes.SetText("Draft podcast notes");
+    await new Promise(resolve => setImmediate(resolve));
+    for (mode of ["dirty", "instructions", "error", "credential", "success"]) {
+        const preview = review.preview();
+        assert.match(review.read().planning, /isolated session/);
+        await preview;
+        const state = review.read();
+        assert.equal(state.planning, false);
+        if (mode !== "success") {
+            assert.ok(state.route && state.error && !state.plan);
+            if (mode === "dirty") assert.equal(attempts.length, 0);
+            if (mode === "instructions") assert.equal(steered, 0);
+        } else assert.equal(state.plan.name, "Quill");
+    }
+    assert.equal(new Set(folders).size, 5);
+    assert.equal(attempts.length, 4);
+    assert.deepEqual(stopped, ["ses_1", "ses_2"]);
+    assert.equal(camp.readOnboarding().workspaceDir, workspaceDir);
+});
+
+test("the wizard distinguishes disconnected Scout from a failed MCP and agrees with named or unnamed teammates", () => {
+    const words = JSON.parse(readFileSync(path.join(desktop, "plugins/smore-openwork/locales/en.json"), "utf8"));
+    const wizard = load("view_add", { "@opencode/ui": {}, "./kit": {}, "./kit_core": {}, "./camp_scene_team": {},
+        "./view_add_board": {}, "./view_add_parts": {} }, `
+        module.exports = { tipWords, toolSub, configure(value) { env = value; } };`);
+    const camp = { changed: signal(), state: { google: "off" }, googleAccess: { changed: signal(), state: () => ({ authorized: false }) },
+        team: { read: () => ({ members: [{ id: "scout", preset: "scout" }] }) } };
+    wizard.configure({ camp,
+        I18n: { T: (key, args) => words[key].replace(/{{(\w+)}}/g, (_, name) => args[name]) } });
+    const status = (status, name = "camp-scout-google") => wizard.toolSub({ kind: "mcp", server: { name, status } });
+    assert.equal(status("failed"), "Connect Google first");
+    assert.equal(status("needs_auth"), "Connect Google first");
+    assert.equal(status("connected"), "Connected");
+    assert.equal(status("disabled"), words["add.disabled"]);
+    assert.equal(status("failed", "other"), words["add.failed"]);
+    camp.googleAccess.state = () => ({ authorized: true });
+    assert.equal(status("failed"), words["add.failed"]);
+    const tip = (name, count) => wizard.tipWords("tools", { name, tools: Array(count).fill({ on: true }) }).body;
+    assert.equal(tip("", 1), "They are asked to use only this one.");
+    assert.equal(tip("Finch", 2), "Finch is asked to use only these two.");
+    assert.match(tip("", 0), /^They are asked/);
+    assert.match(tip("Finch", 0), /^Finch is asked/);
+});
+
+test("both Scout consent surfaces disclose Workspace permissions, proactive limits and Mac approval", () => {
+    const tip = load("camp_google", { "./kit": {} }, '\nmodule.exports = WORDS["needs.body"];');
+    const page = readFileSync(path.join(desktop, "apps/desktop/google-camp/auth.go"), "utf8");
+    for (const copy of [tip, page]) {
+        assert.match(copy, /read and write access to Gmail, Calendar, Drive, Docs, Sheets and Contacts/);
+        assert.match(copy, /proactive checks are read-only/);
+        assert.match(copy, /approve each email on your Mac before it’s sent/);
+    }
+});

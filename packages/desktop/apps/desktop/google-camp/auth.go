@@ -208,6 +208,10 @@ func connect(ctx context.Context, dir string) error {
 	if os.Getenv("CAMP_GOOGLE_REVIEW") == "1" {
 		origin := "http://" + ln.Addr().String()
 		googleURL := authURL
+		access := "Camp requests permission to read Gmail, Calendar and Drive and send email."
+		if os.Getenv("CAMP_GOOGLE_SCOUT") == "1" {
+			access = "Camp requests read and write access to Gmail, Calendar, Drive, Docs, Sheets and Contacts, including permission to send email."
+		}
 		mux.HandleFunc("/connect", func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != ln.Addr().String() || r.Method != http.MethodGet {
 				http.NotFound(w, r)
@@ -220,7 +224,8 @@ func connect(ctx context.Context, dir string) error {
 			_, _ = io.WriteString(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect Google to Scout</title>
 <style>body{background:#f6f5ef;color:#273b2d;font:18px/1.5 system-ui;margin:12vh auto;padding:0 5%;max-width:550px}h1{font-size:32px;line-height:1.2}a{display:inline-block;border-radius:12px;background:#ff702e;color:#192c21;font-weight:600;padding:12px 20px;text-decoration:none}</style>
 <main><b>S’more Camp • Mac verification</b><h1>Connect Google to Scout</h1>
-<p>Scout can search and read Gmail, Calendar and Drive. Camp shows you each email before you decide whether to send it.</p>
+<p>`+access+` Camp uses your Google email address to identify the account.</p>
+<p>Scout’s proactive checks are read-only. You approve each email on your Mac before it’s sent.</p>
 <p>Use the browser where you’re signed in to the account you want to connect. You can open this local page in another browser on this Mac.</p>
 <a href="/start">Continue to Google</a></main></html>`)
 		})

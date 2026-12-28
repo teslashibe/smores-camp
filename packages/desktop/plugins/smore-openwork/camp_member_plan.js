@@ -68,12 +68,13 @@ const DUTIES = {
     },
 };
 const LIMIT = 8192;
+const PLAN_TIMEOUT = 35000;
 const RULES = "Use only approved information. Return suggestions and drafts for review. Do not send, book, publish, spend, change records or run commands.";
 const ERRORS = {
     input: "Describe the outcome in plain language without links, commands or credentials.",
     offline: "Choose an available model or continue with the manual draft.",
     route: "Check the selected model and its availability, then retry or continue manually.",
-    context: "Use a clean local setup folder without extra instructions or tools, or continue manually.",
+    context: "Camp couldn’t isolate the planning session. Retry or continue manually.",
     invalid: "The model returned an unusable plan. Edit the description or continue manually.",
     unavailable: "Camp could not verify the planning session. Reconnect and retry or continue manually.",
     timeout: "Planning took too long. Retry or continue manually.",
@@ -207,7 +208,7 @@ function sameModel(model, route) {
 function bound(session, id, input) {
     const rules = session?.permissions;
     return session?.id === id && !session.parentID && !session.fork && !session.revert &&
-        Number.isFinite(session.time?.created) && !session.time.archived && !session.time.busy && !session.outcome &&
+        Number.isFinite(session.time?.created) && !session.time.archived && !session.time.busy && !session.time.idle && !session.outcome &&
         session.location?.directory === input.directory && !session.location.workspaceID && session.agent === "build" &&
         session.metadata?.campMemberPlan === true && session.metadata.campScope === input.scope &&
         Array.isArray(rules) && rules.length === 1 && rules[0]?.action === "*" && rules[0].resource === "*" && rules[0].effect === "deny";
@@ -217,7 +218,8 @@ function cleanContext(usage, sessionId, route) {
     const baseline = ["core/system", "core/system-model", "plugin/identity", "core/date", "core/environment", "core/temp-dir"];
     return usage?.sessionID === sessionId && usage.throughSeq === 0 && sameModel(usage.window?.model, route) &&
         usage.prompt?.source === "live" && Array.isArray(usage.prompt.tools) && !usage.prompt.tools.length &&
-        Array.isArray(usage.prompt.system) && usage.prompt.system.every((part) => baseline.includes(part.source));
+        Array.isArray(usage.prompt.system) && usage.prompt.system.some((part) => ["core/system", "core/system-model"].includes(part.source)) &&
+        usage.prompt.system.every((part) => baseline.includes(part.source));
 }
 
 function original(value, prompt) {
@@ -294,7 +296,7 @@ async function turn(input, route, text, attempt, wait, current) {
         if (!sameModel(live.data.model, route)) throw new Error("route");
         await recheck();
         await request("PATCH", inbox, { delivery: "steer" }, { onLate: interrupt });
-        await request("POST", `${experimental}/wait`, null, { timeout: 90 });
+        await request("POST", `${experimental}/wait`, null, { timeout: PLAN_TIMEOUT / 1000 });
     } catch (error) {
         clear();
         interrupt();
@@ -322,7 +324,7 @@ async function planAsync(options) {
     if (!request) return manual("input");
     if (input.offline || !input.route || !Server?.IsLive() || !Server.IsLocal() || !Server.CanWrite()) return manual("offline");
     const { providerID, modelID, variant, reason } = input.route;
-    const route = Object.isFrozen(input.route) && exact(input.route, ["providerID", "modelID", "variant", "reason"])
+    let route = Object.isFrozen(input.route) && exact(input.route, ["providerID", "modelID", "variant", "reason"])
         ? input.route : Object.freeze({ providerID, modelID, variant, reason });
     if (typeof input.recheckRoute !== "function" || ![providerID, modelID].every((id) =>
         typeof id === "string" && /^[\w][\w./:+-]{0,191}$/.test(id) && !id.includes("//")) ||
@@ -330,7 +332,7 @@ async function planAsync(options) {
     const capabilities = catalog(input.capabilities || []);
     if (!capabilities || typeof scope !== "string" || !scope || typeof directory !== "string" ||
         !/^(?:\/|[a-z]:[\\/])/i.test(directory) || directory.includes("\0")) return manual("context");
-    const deadline = Date.now() + 90000;
+    const deadline = Date.now() + PLAN_TIMEOUT;
     function current() {
         const status = stopped();
         if (status) throw new Error(status);
@@ -340,7 +342,7 @@ async function planAsync(options) {
     let cancel;
     const interrupted = new Promise((_, reject) => { cancel = (reason) => reject(new Error(reason)); });
     const abort = () => cancel("cancelled");
-    const timer = setTimeout(() => cancel("timeout"), 90000);
+    const timer = setTimeout(() => cancel("timeout"), PLAN_TIMEOUT);
     signal?.addEventListener("abort", abort, { once: true });
     async function wait(operation, onLate) {
         const value = await Promise.race([operation, interrupted]).catch((error) => {
@@ -351,14 +353,28 @@ async function planAsync(options) {
         return value;
     }
     try {
+        if (input.prepare) {
+            if (typeof input.verifyAnswer !== "function") return manual("unavailable");
+            const prepared = await input.prepare(wait);
+            current();
+            if (!prepared?.directory || prepared.directory === directory) return manual("context");
+            if (prepared.route?.providerID !== providerID || prepared.route.modelID !== modelID ||
+                prepared.route.variant !== variant) return manual("route");
+            input.directory = prepared.directory;
+            route = prepared.route;
+        }
         for (let attempt = 1; attempt <= 2; attempt++) {
             const result = await turn(input, route, prompt(request, capabilities, attempt), attempt, wait, current);
             current();
             const selection = result && validate(result.text, capabilities);
-            if (selection) return {
-                ok: true, status: "planned", route, attempts: attempt, sessionId: result.sessionId,
-                messageId: result.messageId, ...assemble(request, selection, capabilities),
-            };
+            if (selection) {
+                const plan = {
+                    ok: true, status: "planned", route, attempts: attempt, sessionId: result.sessionId,
+                    messageId: result.messageId, ...assemble(request, selection, capabilities),
+                };
+                if (input.verifyAnswer && !await wait(input.verifyAnswer(route, plan))) return manual("unavailable");
+                return plan;
+            }
         }
         return manual("invalid");
     } catch (error) {
@@ -371,7 +387,7 @@ async function planAsync(options) {
     }
 }
 
-function reviewWizard(camp, selector, discover) {
+function reviewWizard(camp, installSelector, discover) {
     const team = camp.team;
     const roster = team.roster;
     const Server = camp.ctx.GetService("Server");
@@ -379,6 +395,13 @@ function reviewWizard(camp, selector, discover) {
     const changed = camp.ctx.CreateSignal();
     let review;
     let disposed = false;
+    const selector = installSelector({
+        ...camp,
+        readOnboarding() {
+            const state = camp.readOnboarding();
+            return review?.directory ? { ...state, workspaceDir: review.directory } : state;
+        },
+    });
 
     function inputs() {
         if (disposed || !["own", "jobs", "tools"].includes(team.state.phase)) return null;
@@ -394,14 +417,17 @@ function reviewWizard(camp, selector, discover) {
     function refresh(force) {
         const input = inputs();
         if (!input) {
+            review?.controller?.abort();
             review = null;
             return;
         }
         const key = JSON.stringify(input);
-        if (!force && review?.key === key && review.inventory === team.state.tools) return;
+        const inventory = JSON.stringify(team.state.tools);
+        if (!force && review?.key === key && review.inventory === inventory) return;
+        review?.controller?.abort();
         const current = () => !disposed && review === entry && roster.isCurrent(input.scope) && JSON.stringify(inputs()) === key;
         const options = { ...input, Server, Servers, isCurrent: current };
-        const entry = { key, options, inventory: team.state.tools, checking: true, draft: manualPlan(input) };
+        const entry = { key, options, inventory, checking: true, draft: manualPlan(input) };
         review = entry;
         changed.Fire();
         task.spawn(async () => {
@@ -426,23 +452,55 @@ function reviewWizard(camp, selector, discover) {
     async function preview() {
         const entry = review;
         if (!entry?.route || !entry.options.brief || entry.planning || !entry.options.isCurrent()) return;
-        entry.planning = true;
+        entry.controller = new AbortController();
+        entry.planning = "Preparing an isolated session…";
         entry.error = "";
         entry.plan = null;
         changed.Fire();
+        const App = camp.ctx.GetService("App");
+        const temp = { temp: true };
+        let folder;
+        async function prepare(wait) {
+            const root = App.TempDir();
+            const id = camp.ctx.GetService("System").RandomId();
+            if (!root || !/^(?:\/|[a-z]:[\\/])/i.test(root) || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error("context");
+            folder = "member-plan-" + id;
+            const marker = folder + "/.init";
+            const made = await wait(App.WriteDataFileAsync(marker, "", temp));
+            if (!made?.ok || !await wait(App.DeleteDataFileAsync(marker, temp))) throw new Error("context");
+            const files = await wait(App.ListDataDirAsync(folder, temp));
+            if (!Array.isArray(files) || files.length) throw new Error("context");
+            entry.directory = root + (root.startsWith("/") ? "/" : "\\") + folder;
+            const options = { ...entry.options, directory: entry.directory };
+            for (const delay of [0, 0.2, 0.5]) {
+                if (delay) await wait(task.wait(delay));
+                const route = await wait(selector.select(options));
+                if (route) return { directory: entry.directory, route };
+            }
+            throw new Error("route");
+        }
         try {
-            const result = await planAsync({ ...entry.options, route: entry.route, recheckRoute: selector.recheck,
+            const result = await planAsync({ ...entry.options, route: entry.route, prepare, signal: entry.controller.signal,
+                recheckRoute: selector.recheck, verifyAnswer: selector.verifyAnswer,
+                onSession(id, attempt) {
+                    entry.sessionId = id;
+                    entry.planning = attempt === 1 ? "Planning your teammate in isolation…" : "Checking a second plan…";
+                    changed.Fire();
+                },
                 capabilities: entry.tools?.capabilities || [] });
-            if (result.ok && await selector.verifyAnswer(entry.route, result)) entry.plan = result.plan;
-            else entry.error = result.error || "Couldn’t verify the model’s answer. Review the manual draft.";
+            if (result.ok) entry.plan = result.plan;
+            else entry.error = result.error || "The model couldn’t finish the plan. Retry or continue manually.";
         } catch (_) {
-            entry.error = "Planning failed. Review the manual draft.";
+            entry.error = "Planning failed. Retry or continue manually.";
         } finally {
+            if (folder) App.DeleteDataFileAsync(folder, temp).catch(() => {});
+            entry.controller = null;
+            entry.sessionId = null;
+            entry.directory = null;
             if (entry.options.isCurrent()) {
                 entry.planning = false;
                 entry.used = entry.route;
-                entry.route = null;
-                if (entry.error) console.error("Camp could not verify an isolated teammate plan.");
+                if (entry.plan) entry.route = null;
                 changed.Fire();
             }
         }
@@ -453,10 +511,16 @@ function reviewWizard(camp, selector, discover) {
     roster.changed.Connect(() => refresh(false));
     camp.ctx.GetService("Models").Changed.Connect(() => refresh(false));
     Server.Connected.Connect(() => refresh(true));
+    Server.OnEvent("session.step.failed", { server: "local" }).Connect((event) => {
+        if (review?.sessionId && event.data?.sessionID === review.sessionId) review.controller?.abort();
+    });
     for (const event of ["credential.", "provider.updated", "model.updated", "integration.updated"]) {
-        Server.OnEvent(event, { server: "local" }).Connect(() => refresh(true));
+        Server.OnEvent(event, { server: "local" }).Connect((notice) => {
+            if (event !== "credential." && review?.directory && !review.sessionId && notice?.directory === review.directory) return;
+            refresh(true);
+        });
     }
-    camp.ctx.Disposing.Connect(() => { disposed = true; review = null; });
+    camp.ctx.Disposing.Connect(() => { disposed = true; review?.controller?.abort(); review = null; });
     return { read() { changed.Version(); return review; }, preview, refresh: () => refresh(true) };
 }
 
