@@ -12,6 +12,13 @@ function google(access, tool, label) {
 
 const reviewed = [
     {
+        id: "camp-timing", kind: "mcp", origin: "embedded", sourceID: "camp-timing", version: "1.0.0",
+        name: "camp-timing", tool: "total", label: "Total supplied clip durations locally", actions: ["timing"],
+        memberPath: ".opencode/camp-timing.mcp.json",
+        sha256: "20cf1c9cc803786b48279a51eb4654d5c212443b923688ef00b90f9e3a563c9c",
+        stdioSha256: "9d03b5ebbd2eaafdd08729260bff73fcd494807f6be1d9b9fb18158fe1a8c4f9",
+    },
+    {
         id: "camp-outline", kind: "plugin", origin: "embedded", sourceID: "camp-outline", version: "1.0.0",
         name: "camp-outline", tool: "camp_outline", label: "Draft an episode or video outline from topics", actions: ["draft", "video"],
         memberPath: ".opencode/plugins/camp-outline.js",
@@ -44,9 +51,10 @@ function lookup(id) {
 }
 
 const rules = [
+    ["timing", /\b(?:(?:clip|episode|video|segment) (?:durations?|lengths?|timing|run ?time)|(?:total|sum|calculate|add up) (?:the )?(?:durations?|lengths?|running time|run ?time))\b/],
     ["research", /\b(?:research(?:er|ing)?|investigat(?:e|ing)|look up|background on|(?:find|source) (?:guests?|topics?)|topic ideas|guest bios?|fact check|podcasts?|episodes?)\b/],
     ["draft", /\b(?:draft(?:s|ing)?|writ(?:e|ing)|outlin(?:es?|ing)|scripts?|show notes|talking points|interview questions|podcasts?|episodes?)\b/],
-    ["video", /\b(?:videos?|clips?|footage|storyboards?|shorts?)\b/],
+    ["video", /\b(?:(?:videos?|clips?)\b(?! (?:durations?|lengths?|timing|run ?time)\b)|footage|storyboards?|shorts?)\b/],
     ["calendar", /\b(?:schedul(?:e|ing)|calendars?|availability|(?:meeting|free) times?|open slots?|(?:arrange|coordinate|line up) (?:interviews?|guests?)|podcasts?)\b/],
     ["inbox", /\b(?:inbox|search (?:my )?(?:e?mail|messages)|read (?:my )?(?:e?mail|messages))\b/],
     ["drive", /\b(?:cloud files|shared drive|google drive)\b/],
@@ -172,6 +180,8 @@ function connector(options, entry) {
 }
 
 function availability(options, entry, rows, version) {
+    if (entry.id === "camp-timing" && options.member &&
+        (options.member.preset || !/^own-\d+$/.test(options.member.id))) return "unavailable";
     if (!rows) return entry.origin === "embedded" || entry.origin === "bundled" ? "unknown" : "unavailable";
     const path = entry.memberPath && folder(options.directory) + "/" + entry.memberPath;
     const matches = rows.filter((row) => {
@@ -193,6 +203,7 @@ function availability(options, entry, rows, version) {
     const row = matches[0];
     if (row.version !== undefined && row.version !== entry.version) return "conflict";
     if (entry.kind === "mcp") {
+        if (entry.origin === "embedded") return "conflict";
         if (row.integrationID !== undefined) return "conflict";
         if (row.status?.status !== "connected") return "unavailable";
         if (entry.origin === "bundled") return "manual";

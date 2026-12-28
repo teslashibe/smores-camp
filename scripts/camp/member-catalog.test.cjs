@@ -55,6 +55,47 @@ function fixture(directory = folder) {
     return { options, rows, requests, external, discover };
 }
 
+test("different roles can request the same reviewed local server without supplying a command", async () => {
+    const entry = catalog.lookup("camp-timing");
+    assert.ok(Object.isFrozen(entry));
+    assert.match(entry.sha256, /^[a-f0-9]{64}$/);
+    assert.match(entry.stdioSha256, /^[a-f0-9]{64}$/);
+    assert.notEqual(entry.stdioSha256, entry.sha256);
+    for (const [id, description] of [["own-8", "An editor who adds up clip lengths"],
+        ["own-9", "A producer who checks segment timing"]]) {
+        const f = fixture();
+        const result = await f.discover({ description, member: { dir: folder, id, command: ["other"] } });
+        const tools = result.candidates.filter((candidate) => candidate.kind === "mcp");
+        assert.deepEqual(tools.map((c) => c.id), [entry.id]);
+        assert.equal(tools[0].command, undefined);
+        assert.equal(tools[0].program, undefined);
+        assert.deepEqual(f.external, []);
+    }
+});
+
+test("clip durations select only the pinned private MCP and never adopt a shared namesake", async () => {
+    for (const dir of [folder, "C:\\Fixture\\Team\\Editor"]) {
+        const f = fixture(dir);
+        const description = "Total the clip durations I supply";
+        const member = { dir, id: "own-3" };
+        for (const target of [undefined, member]) {
+            const result = await f.discover({ description, member: target });
+            assert.deepEqual(result.candidates.map((c) => [c.id, c.sourceID, c.kind, c.version, c.state]),
+                [["camp-timing", "camp-timing", "mcp", "1.0.0", "install"]]);
+            assert.deepEqual(result.gaps, []);
+        }
+        assert.deepEqual((await f.discover({ description: "Help with videos" })).candidates.map((c) => c.id), ["camp-outline"]);
+        for (const preset of ["scout", "penny"]) {
+            assert.deepEqual((await f.discover({ description, member: { dir, preset, id: preset } })).candidates, []);
+        }
+        f.rows["/api/mcp"].push(connected("camp-timing"));
+        const result = await f.discover({ description, member });
+        assert.deepEqual(result.capabilities, []);
+        assert.match(result.gaps[0].reason, /conflicting/);
+        assert.deepEqual(f.external, []);
+    }
+});
+
 function coldStart() {
     const f = fixture();
     f.rows["/api/plugin"] = [];
