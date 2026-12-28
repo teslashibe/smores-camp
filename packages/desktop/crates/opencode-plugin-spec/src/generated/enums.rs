@@ -4,6 +4,84 @@
 use crate::string_enum;
 
 string_enum! {
+    /// Local operation outcome. Only ok releases a result.
+    pub enum BookStatus {
+        /// The native implementation or route is absent.
+        Unavailable = "unavailable",
+        /// Unlock this user's system vault and try again.
+        Locked = "locked",
+        /// The caller or selection has no access.
+        Denied = "denied",
+        /// Refresh the active selection before continuing.
+        Stale = "stale",
+        /// The request was cancelled or paused.
+        Cancelled = "cancelled",
+        /// Work is pending. Check its state before retrying.
+        Incomplete = "incomplete",
+        /// The host verified this result.
+        Ok = "ok",
+    }
+}
+
+string_enum! {
+    /// Actions available before opening any business.
+    pub enum BookRecovery {
+        /// Check for earlier local records.
+        Inventory = "inventory",
+        /// Copy to the selected destination and verify before retiring originals.
+        Import = "import",
+        /// Ask for native confirmation to retire owned originals.
+        Remove = "remove",
+        /// Continue a previously confirmed cleanup.
+        Resume = "resume",
+    }
+}
+
+string_enum! {
+    /// Source kind, independent of direct access eligibility.
+    pub enum BookSource {
+        /// Offline statement with user-selected columns.
+        Manual = "manual",
+        /// QuickBooks Online.
+        Quickbooks = "quickbooks",
+        /// Brex.
+        Brex = "brex",
+        /// Rho.
+        Rho = "rho",
+        /// Ramp.
+        Ramp = "ramp",
+        /// Mercury.
+        Mercury = "mercury",
+        /// Local receipt folder.
+        Folder = "folder",
+        /// Receipt access to Gmail.
+        Gmail = "gmail",
+        /// Receipt access to Drive.
+        Drive = "drive",
+    }
+}
+
+string_enum! {
+    /// Local access controls. External access always needs a separate foreground choice.
+    pub enum BookGrantAction {
+        /// Check access without refreshing it.
+        Status = "status",
+        /// Ask the user to authorize a verified direct route.
+        Connect = "connect",
+        /// Cancel active work and suspend checks.
+        Pause = "pause",
+        /// Resume the selected books.
+        Resume = "resume",
+        /// Block access immediately and request provider revocation.
+        Revoke = "revoke",
+        /// Explicitly retry a pending revocation.
+        Retry = "retry",
+        /// Request separate native confirmation for local removal only.
+        Purge = "purge",
+    }
+}
+
+string_enum! {
     /// Which half of a plugin runs the code.
     pub enum Half {
         /// One instance per window: the plugin's UI.

@@ -3,11 +3,97 @@ on:
   workflow_dispatch:
   push:
     branches: [windows-preview]
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - .github/workflows/openwork-windows.yml
+      - .github/openwork/**
+      - scripts/camp/penny-native-tests/**
+      - scripts/camp/fixtures/penny-local/**
+      - scripts/camp/penny-local-*
+      - packages/desktop/apps/desktop/src/plugin_host/services/local_books/**
+      - packages/desktop/apps/desktop/Cargo.toml
+      - packages/desktop/crates/net-trust/**
+      - packages/desktop/crates/opencode-plugin-runtime/**
+      - packages/desktop/crates/opencode-plugin-spec/**
+      - packages/desktop/crates/opencode-storage/**
+      - packages/desktop/Cargo.lock
+      - packages/desktop/rust-toolchain.toml
+      - packages/desktop/plugins/smore-openwork/penny_local*.js
+      - packages/desktop/plugins/smore-openwork/plugin.toml
 permissions:
   contents: read
 jobs:
+  native-tests:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.repository == 'teslashibe/smores-camp' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            packages/desktop
+            .github/openwork
+            scripts/camp
+            bundled
+      - name: Install the desktop toolchain
+        working-directory: packages/desktop
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain | awk '{print "RUSTUP_TOOLCHAIN=" $1}' >> "$GITHUB_ENV"
+      - name: Run the native local books tests
+        shell: bash
+        env:
+          RUNE_DIRS_ROOT: ${{ runner.temp }}/books-profile
+          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$RUNNER_ARCH" = X64
+          test "$(git rev-parse HEAD)" = "$REVIEWED_SHA"
+          rustc -vV | grep -Fx 'host: x86_64-pc-windows-msvc'
+          test -s scripts/camp/penny-native-tests/tests/boundary.rs
+          mkdir "$RUNE_DIRS_ROOT"
+          cargo test --locked --manifest-path scripts/camp/penny-native-tests/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/native-tests.log"
+          set -- scripts/camp/penny-native-tests/tests/*.rs
+          printf '%s\n' "${@##*/}" | awk '
+            { sub(/\r$/, "") }
+            NR == FNR { pending[$0] = 1; remaining++; next }
+            /^[[:space:]]*Running tests[\\\/]/ {
+              if (suite) exit 1
+              suite = $2
+              sub(/^tests[\\\/]/, "", suite)
+              if (!(suite in pending)) exit 1
+              next
+            }
+            /^[[:space:]]*(Running unittests |Doc-tests )/ {
+              if (suite) exit 1
+              suite = "-"
+              next
+            }
+            /^test result:/ {
+              if (!suite || !/^test result: ok\. (0|[1-9][0-9]*) passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in [0-9]+(\.[0-9]+)?s$/) exit 1
+              if (suite != "-") {
+                if (($4 + 0) < 1) exit 1
+                delete pending[suite]
+                remaining--
+              }
+              suite = ""
+            }
+            END { if (remaining || suite) exit 1 }
+          ' - "$RUNNER_TEMP/native-tests.log"
   package:
-    if: github.repository == 'teslashibe/smores-camp'
+    if: github.repository == 'teslashibe/smores-camp' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: windows-2025
     timeout-minutes: 150
     env:

@@ -55,3 +55,5 @@ pub mod timeline;
 pub mod comments;
 pub mod shaders;
 pub mod secrets;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod local_books;

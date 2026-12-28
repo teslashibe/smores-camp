@@ -1,0 +1,12 @@
+#[path = "../../../../packages/desktop/apps/desktop/src/plugin_host/services/local_books/contract.rs"]
+pub mod contract;
+#[path = "../../../../packages/desktop/apps/desktop/src/plugin_host/services/local_books/providers/mod.rs"]
+pub mod providers;
+#[path = "../../../../packages/desktop/apps/desktop/src/plugin_host/services/local_books/receipts.rs"]
+pub mod receipts;
+#[path = "../../../../packages/desktop/apps/desktop/src/plugin_host/services/local_books/store.rs"]
+pub mod store;
+#[path = "../../../../packages/desktop/apps/desktop/src/plugin_host/services/local_books/transfer.rs"]
+pub mod transfer;
+#[path = "../../../../packages/desktop/apps/desktop/src/plugin_host/services/local_books/vault.rs"]
+pub mod vault;

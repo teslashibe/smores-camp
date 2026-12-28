@@ -1,8 +1,3 @@
-//! The contract's host services, as `ctx.GetService(name)` returns them. Each is a JS object of
-//! methods built once per VM; its signals (`Sessions.Changed`) are made lazily on first read via
-//! accessor getters, so the host fires only what a plugin listens to. Reads in a render record
-//! what they read ([`super::cx::read`]); changes are queued ([`super::cx::ask`]) and carried
-//! out after the entry.
 
 pub(super) mod app;
 pub mod mentions;
@@ -18,6 +13,8 @@ mod fs_net_adapter;
 mod fs_net_host;
 mod i18n;
 pub mod images;
+#[cfg(not(target_arch = "wasm32"))]
+mod local_books;
 mod net;
 pub mod notifications;
 #[cfg(all(feature = "office", not(target_arch = "wasm32")))]
@@ -76,14 +73,12 @@ pub(crate) use watch::{CachedSessionSweep, SessionInputs};
 #[cfg(not(target_arch = "wasm32"))]
 pub use opencode_plugin_runtime::contribs::Held;
 
-/// Per-VM cache of built host service objects, stored in `Session` user data. Keyed by host
-/// service names only (an unknown name errors before insert), so Fx hashing is safe here.
 #[derive(Default)]
 struct ServiceCache(FxHashMap<String, JsObj>);
 
-/// Lets go of what a half's VMs other than `keep_vm` started or hold: processes, display locks
-/// and prompt endpoints (the half turned off, failed or reloaded).
 pub fn reap(half: &Half, keep_vm: Option<u64>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    local_books::reap(half.instance_id, keep_vm);
     #[cfg(not(target_arch = "wasm32"))]
     process::reap(half, keep_vm);
     #[cfg(all(feature = "office", not(target_arch = "wasm32")))]
@@ -109,7 +104,6 @@ pub fn reap(half: &Half, keep_vm: Option<u64>) {
     }
 }
 
-/// Maps a desktop plugin half's [`Kind`] to its contract [`opencode_plugin_spec::Half`].
 #[inline]
 pub(super) fn spec_half(kind: Kind) -> opencode_plugin_spec::Half {
     match kind {
@@ -118,8 +112,6 @@ pub(super) fn spec_half(kind: Kind) -> opencode_plugin_spec::Half {
     }
 }
 
-/// Enforces fail-closed service-level capability gating and built-in-only admin lockouts
-/// generated directly from `contract.json` metadata.
 fn check_service_capability(half: &Half, name: &str) -> JsResult<()> {
     let Some(svc) = opencode_plugin_spec::ServiceName::parse(name) else {
         return Ok(());
@@ -133,8 +125,13 @@ fn check_service_capability(half: &Half, name: &str) -> JsResult<()> {
     Ok(())
 }
 
-/// `ctx.GetService(name)`, built once per VM.
 pub fn get_service(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult<Val> {
+    if name == "LocalBooks" {
+        #[cfg(target_arch = "wasm32")]
+        return Err(JsError::runtime("unavailable"));
+        #[cfg(not(target_arch = "wasm32"))]
+        local_books::acquire(ctx, vmx)?;
+    }
     let cached = ctx
         .with_user_data::<ServiceCache, _>(|c| c.0.get(name).cloned())
         .flatten();
@@ -156,6 +153,8 @@ pub fn get_service(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult
             super::native::build(ctx, vmx, name, obj)?;
         }
         "Secrets" => secrets::build(ctx, vmx, obj)?,
+        #[cfg(not(target_arch = "wasm32"))]
+        "LocalBooks" => local_books::build(ctx, vmx, obj)?,
         "WebSocket" => websocket::build(ctx, vmx, obj)?,
         "Plugins" => plugins::build(ctx, vmx, obj)?,
         #[cfg(not(target_arch = "wasm32"))]
@@ -197,10 +196,8 @@ pub fn get_service(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult
     Ok(obj)
 }
 
-/// Alias matching `bridge::ctx`'s call site `services::get`.
 pub use get_service as get;
 
-/// A host signal: created via `vmx.script_signal`, pinned in `vmx.half.signals` under `name`.
 pub fn make_signal(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult<Val> {
     let vm = vmx.vm.get();
     if let Some(s) = vmx.half.signals.borrow().get(&vm).and_then(|m| m.get(name)) {
@@ -250,8 +247,6 @@ pub fn make_signal(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult
     Ok(s)
 }
 
-/// Wraps a watched signal (`Composer.TextChanged` or `Contracts.*.Changed`) so `onChange(true/false)` fires strictly on `0 -> 1` and
-/// `1 -> 0` listener transitions across `Connect`, `Once`, `Wait`, and `Disconnect` / `Fire`.
 const TRACK_SIGNAL_JS: &str = r#"
 return (function(sig, onChange) {
   let count = 0;
@@ -316,12 +311,8 @@ return (function(sig, onChange) {
 });
 "#;
 
-/// Alias matching existing callers of `services::signal`.
 pub use make_signal as signal;
 
-/// Installs lazy accessor getters for signal fields (`Changed`, ...) on `obj`: reading a
-/// signal for the first time allocates it, baselines its watcher, and replaces the getter with
-/// the cached signal object.
 const LAZY_SIGNALS_JS: &str = r#"
 return (function(obj, names, make) {
   for (let i = 0; i < names.length; i++) {
@@ -344,7 +335,6 @@ return (function(obj, names, make) {
 });
 "#;
 
-/// Makes signal fields of `obj` (`Changed`, ...) lazily as they are first read.
 pub fn lazy_signals(
     ctx: &mut HostCtx<'_>,
     vmx: &Rc<Vmx>,
@@ -360,7 +350,6 @@ pub fn lazy_signals(
         let key = arg_str(ctx, args, 0).map_err(|e| e.to_val(ctx))?;
         let full = [svc.as_str(), ".", key.as_str()].concat();
         let s = make_signal(ctx, &v, &full).map_err(|e| e.to_val(ctx))?;
-        // What it follows now is its first value: a change from here on fires it.
         cx::with_app(|app| watch::baseline(app, &v.half, &full));
         Ok(s)
     });
@@ -373,8 +362,6 @@ pub fn lazy_signals(
     Ok(())
 }
 
-/// `ctx.CreateEditor(initial)`: the n-th editor this setup made is the window's n-th text field
-/// of the plugin, its text and caret kept across reloads.
 pub fn create_editor(
     ctx: &mut HostCtx<'_>,
     vmx: &Rc<Vmx>,
@@ -501,10 +488,8 @@ pub fn create_editor(
     Ok(obj)
 }
 
-/// Alias matching `bridge::ctx`'s call site `services::editor`.
 pub use create_editor as editor;
 
-/// What `dep` reads now, as a number that changes with it.
 pub fn dep_version(app: &App, dep: &Dep) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     match dep {
@@ -591,7 +576,6 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
             let single = super::native::sidebar::PanelSidebar::is_single_pane(pane_w);
             let ps = &app.workspace_panes.panel_sidebar;
             (ps.review_opened, ps.files_tree_shown, ps.narrow_pane, single, ps.width.map(f32::to_bits), ps.side, app.kernel.slots.version(&super::native::sidebar::PLUGIN_PANEL_SIDEBARS)).hash(&mut h);
-            // `Layout.SessionsSidebar` reads the Sessions in the sidebar choice under this too.
             app.settings.sessions_sidebar.hash(&mut h);
         }
         Dep::Plugin(id) => app
@@ -679,7 +663,6 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
     h.finish()
 }
 
-/// Component tuple backing [`servers_version`] for allocation-free equality checks.
 pub fn servers_version_parts(app: &App) -> (u64, u64, u64, u64, u64) {
     (
         super::server_sources::version(),
@@ -690,14 +673,12 @@ pub fn servers_version_parts(app: &App) -> (u64, u64, u64, u64, u64) {
     )
 }
 
-/// A number that changes with the listed servers and their health.
 pub fn servers_version(app: &App) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     servers_version_parts(app).hash(&mut h);
     h.finish()
 }
 
-/// Runs `f` with the active entry's `&App`, or raises the error a binding raises without one.
 pub fn with_app<R>(what: &str, f: impl FnOnce(&App) -> JsResult<R>) -> JsResult<R> {
     cx::with_app(f)
         .unwrap_or_else(|| Err(JsError::runtime(format!("{what} can only be read while the plugin runs"))))

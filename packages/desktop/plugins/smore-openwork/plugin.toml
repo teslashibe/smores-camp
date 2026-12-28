@@ -2,7 +2,7 @@
 id = "smore-openwork"
 name = "S’more Camp"
 version = "0.0.4"
-contract = "1.26"
+contract = "1.27"
 description = "The theme, the welcome screen, set-up, the camp team, the S’more account and the S’more cloud link"
 capabilities = [
   "network",
@@ -15,10 +15,7 @@ capabilities = [
   "secrets",
   "shaders",
 ]
-# The Welcome, sign-in and sign-up screens cover the whole window.
-# addmemberfix: "camp-team-setup" left; adding a team member is a page of the main pane now.
 window_pages = ["welcome"]
-# homefix: Home (camp_home.js) shows wherever the app's own Home would.
 home_page = "home"
 
 [[stores]]
@@ -29,23 +26,28 @@ scope = "global"
 name = "squad"
 scope = "global"
 
-# The chosen workspace's id and the name of the keychain item the model runtime reads. No secret.
 [[stores]]
 name = "account"
 scope = "global"
 
-# The camp team: who is on it, their jobs, and the ids of their sessions and automations.
 [[stores]]
 name = "camp"
 scope = "global"
 
-# homefix: Home's view, whether Done today is open in the list, and the log of what finished today.
 [[stores]]
 name = "home"
 scope = "global"
 
 [[stores]]
 name = "penny-books"
+scope = "global"
+
+[[stores]]
+name = "penny-local-setup"
+scope = "global"
+
+[[stores]]
+name = "penny-legacy-cleanup"
 scope = "global"
 
 [[stores]]
@@ -128,7 +130,6 @@ title = "Memories"
 description = "Review, edit, pause or remove personal and project memories"
 keywords = "memory import recall personal project folder Claude Code Codex OpenCode MCP"
 
-# accountfix: the Squad rows are on the plugin's Models page (view_settings_models.js, id "models").
 [[settings_search]]
 id = "smore-squad-lead"
 page = "models"

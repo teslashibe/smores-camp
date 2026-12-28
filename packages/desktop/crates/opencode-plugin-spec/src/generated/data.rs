@@ -11,6 +11,399 @@ use serde_json::Value;
 use super::*;
 use crate::{ColorSpec, impl_record};
 
+/// A request in the host-selected desktop profile. Replaying an admitted operation returns stale. Conflicting work returns incomplete. Retry only after checking the result, with a new operation ID.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookRequest {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+}
+impl_record!(BookRequest, ["operationId"], [], []);
+
+/// Start separate local books.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookCreate {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Local display label only. Names never select a business.
+    pub name: String,
+}
+impl_record!(BookCreate, ["operationId", "name"], [], []);
+
+/// Choose a business from this profile's list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookOpen {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque native selector.
+    pub business: String,
+}
+impl_record!(BookOpen, ["operationId", "business"], [], []);
+
+/// Only recovery can run while earlier local data is quarantined.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookRecover {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Inventory first. Retirement requires confirmation in native UI.
+    pub action: BookRecovery,
+    /// Host inventory reference required after inventory.
+    pub ticket: Option<String>,
+    /// Explicit business selector required only for import.
+    pub destination: Option<String>,
+}
+impl_record!(BookRecover, ["operationId", "action", "ticket", "destination"], [], []);
+
+/// The active host selection. Requests fail before access and at completion if this changes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookScope {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+}
+impl_record!(BookScope, ["operationId", "scope", "revision"], [], []);
+
+/// Inspect or change a native grant. No credentials enter the plugin.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookGrant {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Pause and resume apply to the active business.
+    pub action: BookGrantAction,
+    /// Requested source for direct authorization.
+    pub source: Option<BookSource>,
+    /// Opaque reference to an existing grant.
+    pub grant: Option<String>,
+}
+impl_record!(BookGrant, ["operationId", "scope", "revision", "action", "source", "grant"], [], []);
+
+/// Explicit manual CSV headers and conventions. Use one amount column or a debit and credit pair.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookMapping {
+    /// Date header.
+    pub date: String,
+    /// Merchant or description header.
+    pub merchant: String,
+    /// Currency header.
+    pub currency: String,
+    /// Account header for matching the selection.
+    pub account: Option<String>,
+    /// Company header for matching the selection.
+    pub company: Option<String>,
+    /// Source record identifier header.
+    pub id: Option<String>,
+    /// Explicit date convention.
+    pub calendar: String,
+    /// Explicit decimal separator.
+    pub radix: String,
+    /// Explicit charge convention.
+    pub sign: String,
+    /// One signed amount header.
+    pub amount: Option<String>,
+    /// Debit header for expense lines.
+    pub debit: Option<String>,
+    /// Credit header for expense lines.
+    pub credit: Option<String>,
+}
+impl_record!(BookMapping, ["date", "merchant", "currency", "account", "company", "id", "calendar", "radix", "sign", "amount", "debit", "credit"], [], []);
+
+/// Preview a checked file or an eligible direct source. The host resolves the business and confirms any missing account selection.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookPreview {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Statement format, independent of direct access.
+    pub source: BookSource,
+    /// Selected month as YYYY-MM.
+    pub period: String,
+    /// Opaque company selector, supplied with account and role.
+    pub company: Option<String>,
+    /// Opaque local account selector.
+    pub account: Option<String>,
+    /// Selected account role.
+    pub role: Option<String>,
+    /// Optional opaque cardholder selector for a card account.
+    pub cardholder: Option<String>,
+    /// Opaque native file grant. Omit both grants to open the native picker.
+    pub file_grant: Option<String>,
+    /// Existing authorized direct grant. Omit for offline import.
+    pub grant: Option<String>,
+    /// Required only for manual files. Named sources use their reviewed profile.
+    pub mapping: Option<BookMapping>,
+}
+impl_record!(BookPreview, ["operationId", "scope", "revision", "source", "period", "company", "account", "role", "cardholder", "fileGrant", "grant", "mapping"], [], []);
+
+/// One explicit decision from the active statement preview.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookPick {
+    /// Opaque row reference within this preview.
+    pub row_ref: String,
+    /// Add new rows. Review duplicate candidates, corrections and settlements before selecting them.
+    pub decision: String,
+}
+impl_record!(BookPick, ["rowRef", "decision"], [], []);
+
+/// Consume one native preview at its exact revision. The host validates every pick again before saving.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookCommit {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Opaque reference to this preview.
+    pub selection: String,
+    /// Unique row decisions. Rejected, superseded and replayed rows cannot be selected.
+    #[serde(deserialize_with = "crate::lenient::seq")]
+    pub picks: Vec<BookPick>,
+}
+impl_record!(BookCommit, ["operationId", "scope", "revision", "selection", "picks"], [], []);
+
+/// A host-owned selection at the expected revision.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookSelection {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Opaque reviewed selection or source reference specific to the operation.
+    pub selection: String,
+}
+impl_record!(BookSelection, ["operationId", "scope", "revision", "selection"], [], []);
+
+/// Native receipt access.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookReceipts {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Choose a directory, read through its grant or release it.
+    pub action: String,
+    /// Existing receipt grant for scan or release.
+    pub grant: Option<String>,
+}
+impl_record!(BookReceipts, ["operationId", "scope", "revision", "action", "grant"], [], []);
+
+/// The exact admitted local job. The host checks these references against the saved result.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookWork {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Opaque work reference.
+    pub work: String,
+    /// Opaque attempt reference.
+    pub attempt: String,
+    /// Opaque reference to the admitted child.
+    pub child: String,
+    /// Opaque reference to the admitted owner.
+    pub owner: String,
+    /// Opaque result reference bound to this admission.
+    pub reference: String,
+    /// Expected version of the protected evidence.
+    pub evidence_version: i64,
+}
+impl_record!(BookWork, ["operationId", "scope", "revision", "work", "attempt", "child", "owner", "reference", "evidenceVersion"], [], []);
+
+/// Open saved local evidence or request a read-only check for the admitted child. Only the host determines the result.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookReview {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Opaque work reference.
+    pub work: String,
+    /// Opaque attempt reference.
+    pub attempt: String,
+    /// Opaque reference to the admitted child.
+    pub child: String,
+    /// Opaque reference to the admitted owner.
+    pub owner: String,
+    /// Opaque result reference bound to this admission.
+    pub reference: String,
+    /// Expected version of the protected evidence.
+    pub evidence_version: i64,
+    /// Omit to open the protected review. A check saves evidence for this job and returns only a count, leaving the books revision unchanged.
+    pub check: Option<String>,
+}
+impl_record!(BookReview, ["operationId", "scope", "revision", "work", "attempt", "child", "owner", "reference", "evidenceVersion", "check"], [], []);
+
+/// Apply one local review decision.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookResolution {
+    /// Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations.
+    pub operation_id: String,
+    /// Opaque handle returned by Open. Carries no authority.
+    pub scope: String,
+    /// Expected current revision, a positive safe integer. Each successful mutation advances it by one.
+    pub revision: i64,
+    /// Opaque work reference.
+    pub work: String,
+    /// Opaque attempt reference.
+    pub attempt: String,
+    /// Opaque reference to the admitted child.
+    pub child: String,
+    /// Opaque reference to the admitted owner.
+    pub owner: String,
+    /// Opaque result reference bound to this admission.
+    pub reference: String,
+    /// Expected version of the protected evidence.
+    pub evidence_version: i64,
+    /// Opaque decision reference.
+    pub selection: String,
+    /// Local decision only.
+    pub decision: String,
+}
+impl_record!(BookResolution, ["operationId", "scope", "revision", "work", "attempt", "child", "owner", "reference", "evidenceVersion", "selection", "decision"], [], []);
+
+/// A business in the active profile.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookBusiness {
+    /// Opaque selector.
+    pub business: String,
+    /// Private display label for this local view only.
+    pub name: String,
+}
+impl_record!(BookBusiness, ["business", "name"], [], []);
+
+/// Verified by the host against the persisted result in the returned scope and revision.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookAttestation {
+    /// Saved work reference.
+    pub work: String,
+    /// Saved attempt reference.
+    pub attempt: String,
+    /// Saved child reference.
+    pub child: String,
+    /// Saved owner reference.
+    pub owner: String,
+    /// Saved result reference.
+    pub reference: String,
+    /// Saved version.
+    pub evidence_version: i64,
+    /// A verified check can still have incomplete source coverage.
+    pub outcome: String,
+}
+impl_record!(BookAttestation, ["work", "attempt", "child", "owner", "reference", "evidenceVersion", "outcome"], [], []);
+
+/// Private local view data. Reviews and actionable preview rows have selectors. Rejections carry only row, state and reason.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookEntry {
+    /// Opaque row reference, used as rowRef in a pick.
+    pub selection: Option<String>,
+    /// Local accounting date.
+    pub date: Option<String>,
+    /// Untrusted plain text.
+    pub description: Option<String>,
+    /// Signed minor units.
+    pub amount_minor: Option<i64>,
+    /// Currency code.
+    pub currency: Option<String>,
+    /// Positive source row number for previews.
+    pub row: Option<i64>,
+    /// Host classification for previews.
+    pub state: Option<String>,
+    /// Short local rejection code.
+    pub reason: Option<String>,
+    /// Local transaction kind.
+    pub kind: Option<String>,
+    /// Posting status.
+    pub status: Option<String>,
+}
+impl_record!(BookEntry, ["selection", "date", "description", "amountMinor", "currency", "row", "state", "reason", "kind", "status"], [], []);
+
+/// LocalBooks. Failures contain only status and, for interrupted cleanup, recovery metadata.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookReply {
+    /// Closed outcome code.
+    pub status: BookStatus,
+    /// Private choices for list and recovery.
+    #[serde(default, deserialize_with = "crate::lenient::opt_seq")]
+    pub businesses: Option<Vec<BookBusiness>>,
+    /// Selected or created business.
+    pub business: Option<String>,
+    /// Host selection, replaced on each open.
+    pub scope: Option<String>,
+    /// Current committed version.
+    pub revision: Option<i64>,
+    /// Recovery gate, also returned on interruption.
+    pub recovery: Option<String>,
+    /// Opaque recovery reference.
+    pub ticket: Option<String>,
+    /// Implemented operations only. Missing features are unavailable.
+    #[serde(default, deserialize_with = "crate::lenient::opt_seq")]
+    pub features: Option<Vec<String>>,
+    /// Available file formats, including manual when supported. File coverage is always partial.
+    #[serde(default, deserialize_with = "crate::lenient::opt_seq")]
+    pub imports: Option<Vec<BookSource>>,
+    /// Only currently verified eligible direct routes.
+    #[serde(default, deserialize_with = "crate::lenient::opt_seq")]
+    pub direct: Option<Vec<BookSource>>,
+    /// Pending revocation prevents reads and refresh.
+    pub grant_state: Option<String>,
+    /// Opaque reference for the next scoped action.
+    pub selection: Option<String>,
+    /// Safe item count. At commit this is the number added plus the number updated.
+    pub count: Option<i64>,
+    /// Rejected item count.
+    pub rejected: Option<i64>,
+    /// Rows updated at commit.
+    pub updated: Option<i64>,
+    /// Rows skipped as replays.
+    pub replayed: Option<i64>,
+    /// Verified sign convention for the preview.
+    pub sign: Option<String>,
+    /// A blocked preview cannot be committed.
+    pub blocked: Option<bool>,
+    /// Private preview or review rows only.
+    #[serde(default, deserialize_with = "crate::lenient::opt_seq")]
+    pub entries: Option<Vec<BookEntry>>,
+    /// Host-verified Evidence result only.
+    pub attestation: Option<BookAttestation>,
+}
+impl_record!(BookReply, ["status", "businesses", "business", "scope", "revision", "recovery", "ticket", "features", "imports", "direct", "grantState", "selection", "count", "rejected", "updated", "replayed", "sign", "blocked", "entries", "attestation"], [], []);
+
 /// Offsets from the parent's edges for an out-of-flow node. Give one or two per axis.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -956,175 +1349,3 @@ pub struct BrowserShowOptions {
     pub background: Option<bool>,
 }
 impl_record!(BrowserShowOptions, ["sessionId", "background"], [], []);
-
-/// One page of a session, as its tab lists it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserTabInfo {
-    /// The host's id for it.
-    pub id: String,
-    /// Its address; empty for a blank page.
-    pub url: String,
-    /// Its title; empty before the page names itself.
-    pub title: String,
-    /// The page exists. A stored tab the engine never opened in this run is listed, not open.
-    pub open: bool,
-}
-impl_record!(BrowserTabInfo, ["id", "url", "title", "open"], [], []);
-
-/// Where the browser engine stands.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserEngine {
-    /// Its state.
-    pub state: BrowserEngineState,
-    /// Why it failed, for `failed`.
-    pub message: Option<String>,
-    /// The engine that runs (or last ran) keeps a page's downloads for `BrowserTab.Files`; false before one has run, and for an engine from before downloads.
-    pub downloads: bool,
-    /// The engine that runs (or last ran) confines frame and sub-resource requests to the page's URL policy; false before one has run, and for an engine from before URL policy.
-    pub policy: bool,
-}
-impl_record!(BrowserEngine, ["state", "message", "downloads", "policy"], [], []);
-
-/// An element the user picked in a page with the element picker.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserPick {
-    /// The page.
-    pub tab_id: String,
-    /// The element's `@eN` reference.
-    pub r#ref: String,
-    /// A CSS selector for it.
-    pub selector: String,
-}
-impl_record!(BrowserPick, ["tabId", "ref", "selector"], [], []);
-
-/// An Office file the host opened, laid out on a thread of its own. `ui.officePages` and `ui.officeSheet` draw it; `Office.Close` releases it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OfficeDocument {
-    /// The host's id for it.
-    pub id: i64,
-    /// Its format.
-    pub kind: OfficeKind,
-    /// Pages or slides; 0 for a workbook.
-    pub pages: i64,
-    /// A workbook's sheet names, in order.
-    #[serde(deserialize_with = "crate::lenient::seq")]
-    pub sheets: Vec<String>,
-}
-impl_record!(OfficeDocument, ["id", "kind", "pages", "sheets"], [], []);
-
-/// What `Office.OpenAsync` found: the file's size and first bytes, and the document when they are an Office Open XML package that opened.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OfficeFile {
-    /// The file's size in bytes.
-    pub size: i64,
-    /// What its first bytes are.
-    pub signature: OfficeSignature,
-    /// The opened document; `null | undefined` when the bytes are no package or the engine failed.
-    pub document: Option<OfficeDocument>,
-    /// Why it did not open.
-    pub error: Option<String>,
-}
-impl_record!(OfficeFile, ["size", "signature", "document", "error"], [], []);
-
-/// Where the app updater stands.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdaterState {
-    /// The phase.
-    pub phase: UpdaterPhase,
-    /// The available version.
-    pub version: Option<String>,
-    /// How far the staging step (`stage`) is, 0 to 1. Missing while it can't say.
-    pub progress: Option<f64>,
-    /// The release notes, as Markdown.
-    pub notes: Option<String>,
-    /// Why it failed.
-    pub error: Option<String>,
-    /// The step a release staging now is at: while `downloading`, or behind a `ready` update a newer one replaces.
-    pub stage: Option<UpdaterStage>,
-    /// While `stage` is `downloading`: the bytes so far.
-    pub bytes_downloaded: Option<i64>,
-    /// While `stage` is `downloading`: the download's size in bytes.
-    pub total_bytes: Option<i64>,
-    /// The release staging now: `version` while downloading, or a newer one behind a `ready` update.
-    pub staging_version: Option<String>,
-    /// Whether this install supports staging and installing updates automatically on quit (macOS, Windows, and self-updatable Linux installs such as writable AppImages).
-    pub supports_install_on_quit: bool,
-}
-impl_record!(UpdaterState, ["phase", "version", "progress", "notes", "error", "stage", "bytesDownloaded", "totalBytes", "stagingVersion", "supportsInstallOnQuit"], [], []);
-
-/// A QR code's module matrix.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct QrCode {
-    /// Modules per side.
-    pub size: i64,
-    /// `size * size` modules, row by row: true is dark.
-    #[serde(deserialize_with = "crate::lenient::seq")]
-    pub modules: Vec<bool>,
-    /// Its dark modules inside a 4-module quiet zone, as an icon `ui.icon` draws crisp at any size in its color.
-    pub icon: String,
-}
-impl_record!(QrCode, ["size", "modules", "icon"], [], []);
-
-/// Where an image stands, from `Images.State`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImageState {
-    /// Loading, loaded or failed.
-    pub status: ImageStatus,
-    /// Its width in pixels, once loaded.
-    pub width: Option<f64>,
-    /// Its height in pixels, once loaded.
-    pub height: Option<f64>,
-    /// Why it failed.
-    pub error: Option<String>,
-}
-impl_record!(ImageState, ["status", "width", "height", "error"], [], []);
-
-/// Initial playback options for `Video.Open`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VideoOpenOptions {
-    /// Start playing immediately. Defaults to false.
-    pub playing: Option<bool>,
-    /// Start muted. Defaults to false.
-    pub muted: Option<bool>,
-    /// Loop playback at end-of-stream. Defaults to false.
-    pub r#loop: Option<bool>,
-    /// Initial audio gain in `[0, 1]`. Defaults to 1.
-    pub volume: Option<f64>,
-}
-impl_record!(VideoOpenOptions, ["playing", "muted", "loop", "volume"], [], []);
-
-/// Playback state and metadata of a video handle, from `Video.State`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VideoState {
-    /// Explicit playback lifecycle state.
-    pub status: VideoStatus,
-    /// Whether the player is currently playing.
-    pub playing: bool,
-    /// Whether audio is muted.
-    pub muted: bool,
-    /// Whether playback loops.
-    pub r#loop: bool,
-    /// Current audio gain in `[0, 1]`.
-    pub volume: f64,
-    /// Current playback position in seconds.
-    pub time: f64,
-    /// Total duration in seconds, or 0 until known.
-    pub duration: f64,
-    /// Natural video width in pixels, or 0 until known.
-    pub width: i64,
-    /// Natural video height in pixels, or 0 until known.
-    pub height: i64,
-    /// Failure message when `status` is `failed`.
-    pub error: Option<String>,
-}
-impl_record!(VideoState, ["status", "playing", "muted", "loop", "volume", "time", "duration", "width", "height", "error"], [], []);

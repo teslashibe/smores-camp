@@ -96,6 +96,140 @@ pub mod basic_auth {
     pub const KEY_PASSWORD: Key = Key::new("password");
 }
 
+/// Static property keys for `BookAttestation` (zero dynamic key interning).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod book_attestation {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_WORK: Key = Key::new("work");
+    pub const KEY_ATTEMPT: Key = Key::new("attempt");
+    pub const KEY_CHILD: Key = Key::new("child");
+    pub const KEY_OWNER: Key = Key::new("owner");
+    pub const KEY_REFERENCE: Key = Key::new("reference");
+    pub const KEY_EVIDENCE_VERSION: Key = Key::new("evidenceVersion");
+    pub const KEY_OUTCOME: Key = Key::new("outcome");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl EncodeData for spec::BookAttestation {
+    fn encode_data(self) -> Data {
+        let mut out = BTreeMap::new();
+        out.insert(book_attestation::KEY_WORK.as_str().to_owned(), self.work.encode_data());
+        out.insert(book_attestation::KEY_ATTEMPT.as_str().to_owned(), self.attempt.encode_data());
+        out.insert(book_attestation::KEY_CHILD.as_str().to_owned(), self.child.encode_data());
+        out.insert(book_attestation::KEY_OWNER.as_str().to_owned(), self.owner.encode_data());
+        out.insert(book_attestation::KEY_REFERENCE.as_str().to_owned(), self.reference.encode_data());
+        out.insert(book_attestation::KEY_EVIDENCE_VERSION.as_str().to_owned(), self.evidence_version.encode_data());
+        out.insert(book_attestation::KEY_OUTCOME.as_str().to_owned(), self.outcome.encode_data());
+        Data::Map(out)
+    }
+}
+
+/// Static property keys for `BookBusiness` (zero dynamic key interning).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod book_business {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_BUSINESS: Key = Key::new("business");
+    pub const KEY_NAME: Key = Key::new("name");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl EncodeData for spec::BookBusiness {
+    fn encode_data(self) -> Data {
+        let mut out = BTreeMap::new();
+        out.insert(book_business::KEY_BUSINESS.as_str().to_owned(), self.business.encode_data());
+        out.insert(book_business::KEY_NAME.as_str().to_owned(), self.name.encode_data());
+        Data::Map(out)
+    }
+}
+
+/// Static property keys for `BookEntry` (zero dynamic key interning).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod book_entry {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_SELECTION: Key = Key::new("selection");
+    pub const KEY_DATE: Key = Key::new("date");
+    pub const KEY_DESCRIPTION: Key = Key::new("description");
+    pub const KEY_AMOUNT_MINOR: Key = Key::new("amountMinor");
+    pub const KEY_CURRENCY: Key = Key::new("currency");
+    pub const KEY_ROW: Key = Key::new("row");
+    pub const KEY_STATE: Key = Key::new("state");
+    pub const KEY_REASON: Key = Key::new("reason");
+    pub const KEY_KIND: Key = Key::new("kind");
+    pub const KEY_STATUS: Key = Key::new("status");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl EncodeData for spec::BookEntry {
+    fn encode_data(self) -> Data {
+        let mut out = BTreeMap::new();
+        if let Some(v) = self.selection { out.insert(book_entry::KEY_SELECTION.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.date { out.insert(book_entry::KEY_DATE.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.description { out.insert(book_entry::KEY_DESCRIPTION.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.amount_minor { out.insert(book_entry::KEY_AMOUNT_MINOR.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.currency { out.insert(book_entry::KEY_CURRENCY.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.row { out.insert(book_entry::KEY_ROW.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.state { out.insert(book_entry::KEY_STATE.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.reason { out.insert(book_entry::KEY_REASON.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.kind { out.insert(book_entry::KEY_KIND.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.status { out.insert(book_entry::KEY_STATUS.as_str().to_owned(), v.encode_data()); }
+        Data::Map(out)
+    }
+}
+
+/// Static property keys for `BookReply` (zero dynamic key interning).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod book_reply {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_STATUS: Key = Key::new("status");
+    pub const KEY_BUSINESSES: Key = Key::new("businesses");
+    pub const KEY_BUSINESS: Key = Key::new("business");
+    pub const KEY_SCOPE: Key = Key::new("scope");
+    pub const KEY_REVISION: Key = Key::new("revision");
+    pub const KEY_RECOVERY: Key = Key::new("recovery");
+    pub const KEY_TICKET: Key = Key::new("ticket");
+    pub const KEY_FEATURES: Key = Key::new("features");
+    pub const KEY_IMPORTS: Key = Key::new("imports");
+    pub const KEY_DIRECT: Key = Key::new("direct");
+    pub const KEY_GRANT_STATE: Key = Key::new("grantState");
+    pub const KEY_SELECTION: Key = Key::new("selection");
+    pub const KEY_COUNT: Key = Key::new("count");
+    pub const KEY_REJECTED: Key = Key::new("rejected");
+    pub const KEY_UPDATED: Key = Key::new("updated");
+    pub const KEY_REPLAYED: Key = Key::new("replayed");
+    pub const KEY_SIGN: Key = Key::new("sign");
+    pub const KEY_BLOCKED: Key = Key::new("blocked");
+    pub const KEY_ENTRIES: Key = Key::new("entries");
+    pub const KEY_ATTESTATION: Key = Key::new("attestation");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl EncodeData for spec::BookReply {
+    fn encode_data(self) -> Data {
+        let mut out = BTreeMap::new();
+        out.insert(book_reply::KEY_STATUS.as_str().to_owned(), self.status.encode_data());
+        if let Some(v) = self.businesses { out.insert(book_reply::KEY_BUSINESSES.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.business { out.insert(book_reply::KEY_BUSINESS.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.scope { out.insert(book_reply::KEY_SCOPE.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.revision { out.insert(book_reply::KEY_REVISION.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.recovery { out.insert(book_reply::KEY_RECOVERY.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.ticket { out.insert(book_reply::KEY_TICKET.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.features { out.insert(book_reply::KEY_FEATURES.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.imports { out.insert(book_reply::KEY_IMPORTS.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.direct { out.insert(book_reply::KEY_DIRECT.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.grant_state { out.insert(book_reply::KEY_GRANT_STATE.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.selection { out.insert(book_reply::KEY_SELECTION.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.count { out.insert(book_reply::KEY_COUNT.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.rejected { out.insert(book_reply::KEY_REJECTED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.updated { out.insert(book_reply::KEY_UPDATED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.replayed { out.insert(book_reply::KEY_REPLAYED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.sign { out.insert(book_reply::KEY_SIGN.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.blocked { out.insert(book_reply::KEY_BLOCKED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.entries { out.insert(book_reply::KEY_ENTRIES.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.attestation { out.insert(book_reply::KEY_ATTESTATION.as_str().to_owned(), v.encode_data()); }
+        Data::Map(out)
+    }
+}
+
 /// Static property keys for `BrowserTabInfo` (zero dynamic key interning).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod browser_tab_info {
@@ -309,123 +443,6 @@ impl EncodeVal for spec::DiffSummary {
             out.key_val(diff_summary::KEY_ADDED, v_added);
             out.key_val(diff_summary::KEY_REMOVED, v_removed);
             out.key_val(diff_summary::KEY_DIRTY, v_dirty);
-        })
-    }
-}
-
-/// Static property keys for `DirEntry` (zero dynamic key interning).
-pub mod dir_entry {
-    use rune_psychoscript::bridge::Key;
-    pub const KEY_NAME: Key = Key::new("name");
-    pub const KEY_PATH: Key = Key::new("path");
-    pub const KEY_IS_DIR: Key = Key::new("isDir");
-    pub const KEY_SIZE: Key = Key::new("size");
-    pub const KEY_MODIFIED: Key = Key::new("modified");
-}
-
-impl EncodeData for spec::DirEntry {
-    fn encode_data(self) -> Data {
-        let mut out = BTreeMap::new();
-        out.insert(dir_entry::KEY_NAME.as_str().to_owned(), self.name.encode_data());
-        out.insert(dir_entry::KEY_PATH.as_str().to_owned(), self.path.encode_data());
-        out.insert(dir_entry::KEY_IS_DIR.as_str().to_owned(), self.is_dir.encode_data());
-        out.insert(dir_entry::KEY_SIZE.as_str().to_owned(), self.size.encode_data());
-        out.insert(dir_entry::KEY_MODIFIED.as_str().to_owned(), self.modified.encode_data());
-        Data::Map(out)
-    }
-}
-
-/// Static property keys for `DisplayInfo` (zero dynamic key interning).
-#[cfg(not(target_arch = "wasm32"))]
-pub mod display_info {
-    use rune_psychoscript::bridge::Key;
-    pub const KEY_NAME: Key = Key::new("name");
-    pub const KEY_X: Key = Key::new("x");
-    pub const KEY_Y: Key = Key::new("y");
-    pub const KEY_WIDTH: Key = Key::new("width");
-    pub const KEY_HEIGHT: Key = Key::new("height");
-    pub const KEY_WORK_X: Key = Key::new("workX");
-    pub const KEY_WORK_Y: Key = Key::new("workY");
-    pub const KEY_WORK_WIDTH: Key = Key::new("workWidth");
-    pub const KEY_WORK_HEIGHT: Key = Key::new("workHeight");
-    pub const KEY_SCALE: Key = Key::new("scale");
-    pub const KEY_PRIMARY: Key = Key::new("primary");
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl EncodeVal for spec::DisplayInfo {
-    fn encode_val(self, ctx: &mut HostCtx<'_>) -> Val {
-        let v_name = self.name.map(|v| v.encode_val(ctx));
-        let v_x = self.x.encode_val(ctx);
-        let v_y = self.y.encode_val(ctx);
-        let v_width = self.width.encode_val(ctx);
-        let v_height = self.height.encode_val(ctx);
-        let v_work_x = self.work_x.encode_val(ctx);
-        let v_work_y = self.work_y.encode_val(ctx);
-        let v_work_width = self.work_width.encode_val(ctx);
-        let v_work_height = self.work_height.encode_val(ctx);
-        let v_scale = self.scale.encode_val(ctx);
-        let v_primary = self.primary.encode_val(ctx);
-        record(ctx, 11, |out| {
-            if let Some(v) = v_name { out.key_val(display_info::KEY_NAME, v); }
-            out.key_val(display_info::KEY_X, v_x);
-            out.key_val(display_info::KEY_Y, v_y);
-            out.key_val(display_info::KEY_WIDTH, v_width);
-            out.key_val(display_info::KEY_HEIGHT, v_height);
-            out.key_val(display_info::KEY_WORK_X, v_work_x);
-            out.key_val(display_info::KEY_WORK_Y, v_work_y);
-            out.key_val(display_info::KEY_WORK_WIDTH, v_work_width);
-            out.key_val(display_info::KEY_WORK_HEIGHT, v_work_height);
-            out.key_val(display_info::KEY_SCALE, v_scale);
-            out.key_val(display_info::KEY_PRIMARY, v_primary);
-        })
-    }
-}
-
-/// Static property keys for `DraftComment` (zero dynamic key interning).
-pub mod draft_comment {
-    use rune_psychoscript::bridge::Key;
-    pub const KEY_ID: Key = Key::new("id");
-    pub const KEY_FILE: Key = Key::new("file");
-    pub const KEY_START_LINE: Key = Key::new("startLine");
-    pub const KEY_STOP_LINE: Key = Key::new("stopLine");
-    pub const KEY_COMMENT: Key = Key::new("comment");
-    pub const KEY_SIDE: Key = Key::new("side");
-}
-
-impl EncodeVal for spec::DraftComment {
-    fn encode_val(self, ctx: &mut HostCtx<'_>) -> Val {
-        let v_id = self.id.encode_val(ctx);
-        let v_file = self.file.encode_val(ctx);
-        let v_start_line = self.start_line.encode_val(ctx);
-        let v_stop_line = self.stop_line.encode_val(ctx);
-        let v_comment = self.comment.encode_val(ctx);
-        let v_side = self.side.map(|v| v.encode_val(ctx));
-        record(ctx, 6, |out| {
-            out.key_val(draft_comment::KEY_ID, v_id);
-            out.key_val(draft_comment::KEY_FILE, v_file);
-            out.key_val(draft_comment::KEY_START_LINE, v_start_line);
-            out.key_val(draft_comment::KEY_STOP_LINE, v_stop_line);
-            out.key_val(draft_comment::KEY_COMMENT, v_comment);
-            if let Some(v) = v_side { out.key_val(draft_comment::KEY_SIDE, v); }
-        })
-    }
-}
-
-/// Static property keys for `EditorSelection` (zero dynamic key interning).
-pub mod editor_selection {
-    use rune_psychoscript::bridge::Key;
-    pub const KEY_START: Key = Key::new("start");
-    pub const KEY_STOP: Key = Key::new("stop");
-}
-
-impl EncodeVal for spec::EditorSelection {
-    fn encode_val(self, ctx: &mut HostCtx<'_>) -> Val {
-        let v_start = self.start.encode_val(ctx);
-        let v_stop = self.stop.encode_val(ctx);
-        record(ctx, 2, |out| {
-            out.key_val(editor_selection::KEY_START, v_start);
-            out.key_val(editor_selection::KEY_STOP, v_stop);
         })
     }
 }
