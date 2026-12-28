@@ -4,7 +4,7 @@ description: Extract non-obvious learnings from session to DEVELOPMENT.md files 
 
 Analyze this session and extract non-obvious learnings to add to DEVELOPMENT.md files.
 
-Read the nearest DEVELOPMENT.md and the guides in its parent directories. Keep AGENTS.md and CLAUDE.md limited to the repository rule. Save each finding at the narrowest level that applies.
+Read the nearest DEVELOPMENT.md and the guides in its parent directories up to the repository root. Keep AGENTS.md and CLAUDE.md limited to the repository rule. Save each finding at the narrowest level that applies.
 
 - Project-wide learnings → root DEVELOPMENT.md
 - Package/module-specific → packages/foo/DEVELOPMENT.md

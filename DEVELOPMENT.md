@@ -155,7 +155,7 @@ function requireConfig(input: unknown) {
 - Do not over-abstract simple expressions into many single-use helpers; extract only when it names a real concept like `requireConfig` or `readMetadata`.
 - Do not return `Effect` from helpers unless they actually perform effectful work. Synchronous parsing, validation, and option building should stay synchronous.
 - Prefer Effect schema helpers such as `Schema.UnknownFromJsonString` and `Schema.decodeUnknownOption` over manual `JSON.parse` wrapped in `Effect.try` when parsing untrusted JSON strings.
-- Add comments for non-obvious constraints and surprising behavior, not for obvious assignments or control flow.
+- Do not add or retain code comments. Explain non-obvious constraints and surprising behavior in the relevant development guide. Preserve mandatory legal notices and syntax required by a compiler, interpreter or tool, including lint directives, required safety annotations, guardrail markers and code generation delimiters.
 
 ### Schema Definitions (Drizzle)
 
