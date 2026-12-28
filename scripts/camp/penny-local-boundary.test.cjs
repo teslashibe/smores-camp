@@ -8,7 +8,9 @@ const fixture = require("./fixtures/penny-local/contract.json");
 const spec = require("../../packages/desktop/crates/opencode-plugin-spec/contract.json");
 const plugin = path.resolve(__dirname, "../../packages/desktop/plugins/smore-openwork");
 const loaded = {};
-vm.compileFunction(readFileSync(path.join(plugin, "penny_local.js"), "utf8"), ["module"])(loaded);
+vm.compileFunction(readFileSync(path.join(plugin, "penny_local.js"), "utf8"), ["module", "task"])(loaded, {
+    spawn: (run) => run(),
+});
 const local = loaded.exports;
 const initial = fixture.flow.slice(0, 5);
 const reviewed = fixture.flow.find((row) => row.method === "Review" && !row.input.check);
@@ -192,7 +194,7 @@ test("closed failures do not expose payloads, change the revision, or retry a se
     assert.deepEqual(await invoke(books, source), { status: "unavailable" });
 });
 
-function startup({ signedIn = false, fail = false, forced = false, future = false } = {}) {
+function startup({ signedIn = false, fail = false, forced = false, future = false, inventory = "unavailable" } = {}) {
     const calls = [];
     const dialogs = [];
     const commands = [];
@@ -217,14 +219,14 @@ function startup({ signedIn = false, fail = false, forced = false, future = fals
         Dialog: { AlertAsync: (data) => dialogs.push(data) },
         LocalBooks: { RecoverLegacyAsync(input) {
             calls.push(["inventory", input.action]);
-            return { status: "unavailable" };
+            return { status: inventory };
         } },
     };
     const host = {
         GetService: (name) => services[name] || {},
         Disposing: signal, CreateSignal: () => signal, CreateEditor: noop, AddSlot: noop,
         AddTheme: noop, AddDialog: noop, AddTitlebarItem: noop, AddCodeBlock: noop,
-        AddCommand: (entry) => commands.push(entry.id),
+        AddCommand: (entry) => commands.push(entry),
     };
     let camp;
     const modules = {
@@ -264,12 +266,27 @@ test("the window entry installs only the local adapter for new and signed-in acc
         assert.deepEqual(logs, []);
         assert.deepEqual(calls, []);
         assert.equal(camp.pennyLocal.active(), null);
-        assert.equal(commands.filter((name) => name === "penny-books").length, 1);
+        assert.equal(commands.filter((entry) => entry.id === "penny-books").length, 1);
         await camp.pennyBooks.open();
         await camp.pennyRoutines.settings();
         assert.deepEqual(calls, [["inventory", "inventory"]]);
         assert.equal(dialogs.length, 2);
         assert.ok(dialogs.every((d) => d.title.includes("unavailable")));
+    }
+});
+
+test("the setup command requests inventory without claiming the system vault was verified", async () => {
+    for (const inventory of ["unavailable", "locked", "denied", "cancelled", "incomplete", "ok"]) {
+        const { camp, commands, calls, dialogs, logs } = startup({ inventory });
+        const setup = commands.find((entry) => entry.id === "penny-books");
+        assert.equal(setup.title, "Set up Penny’s books");
+        assert.deepEqual(calls, []);
+        await setup.run();
+        assert.deepEqual(calls, [["inventory", "inventory"]]);
+        assert.equal(camp.pennyLocal.active(), null);
+        assert.deepEqual(logs, []);
+        const title = inventory === "locked" ? "Local books are locked" : "Penny’s local books are unavailable";
+        assert.deepEqual(dialogs.map((dialog) => dialog.title), inventory === "cancelled" ? [] : [title]);
     }
 });
 

@@ -1,8 +1,13 @@
-use opencode_plugin_spec::{BookSource, BookStatus};
+use opencode_plugin_spec::{BookRecovery, BookSource, BookStatus};
 
-use super::contract::{Business, Checked, Output, Permit};
+use super::contract::{Action, Business, Checked, Output, Permit};
 
-pub fn dispatch(_: &Permit) -> Checked<Output> {
+pub fn dispatch(permit: &Permit) -> Checked<Output> {
+    if let Action::RecoverLegacy(request) = &permit.request.action
+        && request.action == BookRecovery::Inventory
+    {
+        super::vault::check_setup(permit)?;
+    }
     Err(BookStatus::Unavailable)
 }
 

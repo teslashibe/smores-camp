@@ -366,6 +366,21 @@ fn malformed_selectors_and_versions_fail_before_dispatch() {
 }
 
 #[test]
+fn failed_setup_never_clears_inventory_or_releases_a_late_result() {
+    use BookStatus::{Cancelled, Denied, Incomplete, Locked, Stale, Unavailable};
+    let (gate, p) = (Boundary::new(|| true), user("setup"));
+    for status in [Unavailable, Locked, Denied, Cancelled, Incomplete] {
+        let old = gate.begin(p.clone(), inventory()).unwrap();
+        let current = gate.begin(p.clone(), inventory()).unwrap();
+        assert_status(old.dispatch(), Stale);
+        let reply = current.finish(Ok(p.clone()), Err(status));
+        assert_eq!(reply.encode_data().to_json(), json!({"status":status}));
+        let list = request("ListBusinesses", json!({}));
+        assert_status(gate.begin(p.clone(), list), Incomplete);
+    }
+}
+
+#[test]
 fn recovery_requires_inventory_destination_ticket_and_durable_completion() {
     let (gate, p) = (Boundary::new(|| true), user("legacy"));
     let list = || request("ListBusinesses", json!({}));
