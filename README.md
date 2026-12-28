@@ -27,7 +27,7 @@ Open a project and ask an assistant to reproduce a bug. While it works, start an
 
 ## Choose what your assistant remembers
 
-Give one project its own release checklist, or tell all your projects how you like code reviews. During setup, select Claude Code, Codex or OpenCode. If the source has memory files, choose **Review memories**. You can also write or import a note later in **Settings → Memories**.
+Give one project its own release checklist, or tell all your projects how you like code reviews. In **Settings → Memories**, choose **New memory** to write a note. To import one, choose **Import**, select Claude Code, Codex or OpenCode, then choose **Review files**.
 
 Edit each note, choose a folder or make it personal, then decide whether to include it in model requests. Recall and MCP sharing start off for every new note.
 
@@ -36,13 +36,15 @@ Edit each note, choose a folder or make it personal, then decide whether to incl
   <img src="docs/openwork/memory-controls.webp" width="49%" alt="A saved personal preference with Disable, Edit and Pause all controls">
 </p>
 
-You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Saving an archive during setup leaves your memories alone.
+You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Archiving a memory file during setup leaves recall off.
 
 ## Install on Mac
 
-[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.4-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
+[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.5-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
 
-Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.4/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
+Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.5/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
+
+Each time you choose **Search my Mac**, Camp selects every source it finds, including **Memories** and **Past sessions**. The default range covers chats updated in the last 30 days. Uncheck anything you want to leave out before choosing **Bring it over**, or choose **Start fresh** to skip the import.
 
 **Coming soon** · Windows, iPhone, iPad and Android
 

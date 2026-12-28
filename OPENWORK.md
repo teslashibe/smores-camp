@@ -2,7 +2,7 @@
 
 S’more Camp adds a setup guide, the Field Guide theme and team tools to OpenCode for macOS, Windows and Linux (`anomalyco/opencode` `v2.6.6`)
 
-The desktop app is free. Select **No sign in** to use it without a S’more account. You can connect your own provider or choose **Set up later**. S’more cloud plans and model credits are optional.
+The desktop app is free. On the Mac preview, choose **Try for free** to start without a S’more account. You can use the included models or connect your own provider. S’more cloud plans and model credits are optional.
 
 ## Navigation and appearance
 
@@ -16,12 +16,12 @@ Home, Search sessions, New session, Automations, Settings and Help are available
 
 If you write release notes for one repository, you can save “Start with what changed for users” for that folder. For a preference you want in every project, select **Personal · all folders**.
 
-1. Open **Settings → Memories** or type `/memories`. Choose **New memory** to write a note. To bring one over, choose **Import**, select the source and open a file with **Review**. During setup, select a source with memory files and choose **Review memories**.
+1. Open **Settings → Memories** or type `/memories`. Choose **New memory** to write a note. To bring one over, choose **Import**, select a source and choose **Review files**. Choose **Review** beside the file you want to read.
 2. Keep just the text you want, up to 1,200 characters. Check the project folder or choose **Personal**. Project recall uses that exact folder. Other folders, including separate worktrees, won't receive it.
 3. Choose **Add memory** to save the note on this computer. **Use in model requests** starts off. When you turn it on, the local OpenCode server includes the note in requests to the selected model, including requests from connected clients. The server normally picks up the first note while it’s running. If the note doesn’t appear, check its scope and use `/reload` in OpenCode.
 4. Use **Disable** for one note or **Pause all** to stop recall and sharing. **Edit** lets you change the text, change its scope or remove it. These changes apply to future requests. They leave source files, past messages and any copies a provider received intact.
 
-Camp never turns a conversation into a saved memory automatically. **Save archive** is separate from importing notes. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
+Camp never turns a conversation into a saved memory automatically. On Mac, **Bring it over** saves selected memory files in the local archive. To use a note in model requests, review and add it in Settings, then turn on recall. If a file changes during review, open it again. Leave passwords, keys and other sensitive information out of your notes.
 
 <details>
 <summary>Storage, import locations and optional MCP access</summary>
@@ -44,11 +44,13 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 - `ctx.AddTheme` (`smore`, `S’more`): Light mode uses Paper (`#FBFAF6`) and Ink (`#2F382E`). Dark mode uses neutral gray surfaces (`#080808`, `#161616`, `#242424`) with light text (`#EDEDED`). Both use Flame (`#FF6A2B`) for primary actions. The built-in OpenCode theme (`oc-2`) remains available.
 - `ctx.AddSlot` (`window.overlay`): The welcome screen uses the winter camp scene in light and dark mode. The scene stays still on Windows and on Macs with reduced motion enabled. Sign-up and sign-in open in the default browser. The app also offers a native email code and a guest path.
-- `ctx.AddDialog` (`setup`, `signin`): Four-step setup wizard:
-  1. `Bring your set-up over`: Select any combination of Claude Code, Codex and OpenCode. All sources and past sessions start unchecked. Choose which instructions, skill guides, tool names and transcripts to save in a private local archive under `~/.config/smore-openwork/imported`, or select **Start fresh** to skip the archive. Open it in Finder or File Explorer from the results page or command palette. Nothing runs automatically. The archive omits tool settings and environment values. Instructions and transcripts may still contain sensitive text. Each archive includes at most 200 transcripts per tool and an index of up to 500 OpenCode sessions.
+- `ctx.AddDialog` (`setup`, `signin`): Setup and sign-in options:
+  1. `Bring your set-up over`: On Mac, **Open Camp** skips the search. Each **Search my Mac** selects every source and category it finds, even if you unchecked some on a previous search. **Past sessions** defaults to the last 30 days. You can narrow it to 7 or 14 days. Uncheck **Memories**, **Past sessions** or any other items you want to leave out. Choose **Bring it over** to copy your selections or **Start fresh** to skip the import.
+
+     Camp saves the local archive in `~/.config/smore-openwork/imported/archive`. Instructions, memory files and transcripts may contain sensitive text. Each import copies up to 200 transcripts each from Claude Code and Codex and lists up to 500 OpenCode sessions. If you select skills or connected tools, Camp can also add skill folders or compatible MCP servers to your settings.
   2. `Connect your models`: Choose S’more, Venice, Antigravity, ChatGPT, Claude Code, Alibaba Model Studio, OpenRouter, Ollama, LM Studio or an OpenAI-compatible endpoint. Claude uses the local Claude Code sign-in. Custom providers need the exact model ID. Browser connections depend on the methods the local runtime offers.
   3. `Squad`: Choose a lead model, a team member model and a count (`2, 3, 4, 6, 8, 12`). `/squad` opens Settings. `/camp-team <task>` asks the lead to delegate to the configured number of `camp-member` subagents. The lead model controls the actual tool calls. Check child sessions for progress.
-  4. `Choose where to work`: Starts in `~/Documents/Camp`, picks an existing folder, or clones a GitHub repository.
+  4. `Choose where to work`: A fresh Mac profile uses `~/Documents/S’more`. Camp keeps existing `Camp` and `S’mores` work folders. You can also select a folder or clone a GitHub repository.
 - `ctx.AddTitlebarItem`: Displays `S’more cloud` when signed in to S’more, or `Sign in` when running without a S’more account.
 - `ctx.AddCommand` (`sign-out`): Requests revocation and clears the local credential. If the server was unreachable, use Security in the web app to revoke the device.
 - `ctx.AddSettingsPage` (`S’more account`), `ctx.AddDialog` (`workspaces`, `buy`) and `ctx.AddSlot` (`composer.before`): Switch workspaces, check your plan and credits, or open Stripe in your browser. If a model request fails because you’ve run out of credits, a notice appears above the composer.
@@ -126,7 +128,7 @@ cd packages/desktop
 bash scripts/guardrails.sh
 bun check --no-script -p plugins/tsconfig.json
 
-OPENCODE_CLI_VERSION=2.6.6 \
+OPENCODE_CLI_VERSION=2.6.7 \
 OPENCODE_RUNE_VERSION=0.0.5-rc.5 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
