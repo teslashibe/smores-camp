@@ -80,9 +80,9 @@ bun run test
 bun typecheck
 ```
 
-Follow package-specific instructions in nearby `AGENTS.md` files. Note that `packages/desktop` (OpenCode Rune) has no automated tests by policy; verify changes there by running the app and `cd packages/desktop && scripts/guardrails.sh` (or `pwsh scripts/guardrails.ps1` on Windows) — see [`packages/desktop/AGENTS.md`](./packages/desktop/AGENTS.md). After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`; never edit generated client files directly.
+Follow package-specific instructions in nearby `DEVELOPMENT.md` files. Note that `packages/desktop` (OpenCode Rune) has no automated tests by policy; verify changes there by running the app and `cd packages/desktop && scripts/guardrails.sh` (or `pwsh scripts/guardrails.ps1` on Windows) — see [`packages/desktop/DEVELOPMENT.md`](./packages/desktop/DEVELOPMENT.md). After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`; never edit generated client files directly.
 
-Follow the repository [style guide](./AGENTS.md).
+Read the [repository guide](./DEVELOPMENT.md) and the nearest package guide before editing. Agents load only the code comment rule from `AGENTS.md` and `CLAUDE.md`. Open the guides explicitly for the [style guide](./DEVELOPMENT.md#style-guide), safety rules and release instructions.
 
 ## Pull Requests
 
@@ -92,7 +92,7 @@ Bug fixes, chores, and tests must reference an existing issue. Documentation, re
 
 Before implementing new functionality, open a feature request describing the problem, why it belongs in OpenCode, and your proposed approach if you have one. Wait for design approval before opening the implementation PR.
 
-Base branches on `dev` and complete the provided pull request template.
+For S’more Camp, branch from `origin/main`, target `teslashibe/smores-camp:main` and complete the pull request template.
 
 ### Keep It Focused
 

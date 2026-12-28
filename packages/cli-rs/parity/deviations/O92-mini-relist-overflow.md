@@ -15,5 +15,5 @@ under a new ticket; the older read no longer applies. Until a relist clears the 
 Below the limit, mini prints what TS prints. Past it, the terminal is cleared and written once more, and a
 `session.renamed` among the dropped events does not update the title until the next one.
 
-**Reason.** Every queue between tasks and the UI is bounded (`packages/cli-rs/AGENTS.md`). Bounded storage cannot
+**Reason.** Every queue between tasks and the UI is bounded (`packages/cli-rs/DEVELOPMENT.md`). Bounded storage cannot
 replay a slow read exactly, so the relist starts over after the dropped events.

@@ -49,7 +49,7 @@ Read `.github/pull_request_template.md` and preserve all required `###` headings
 
 - `### Issue for this PR` — `Closes #<number>` (required for `fix`/`chore`/`test`), or `N/A` / `Related to #<number>` for exempt types.
 - `### Type of change` — at least one `- [x]` checkbox selected.
-- `### What does this PR do?` — concise explanation of the problem, change, why it works, and which feature flag guards it (or why none is needed, per `AGENTS.md`). Remove template placeholder text and avoid long AI-generated walls of text.
+- `### What does this PR do?` — concise explanation of the problem, change, why it works, and which feature flag guards it (or why none is needed, per `DEVELOPMENT.md`). Remove template placeholder text and avoid long AI-generated walls of text.
 - `### How did you verify your code works?` — concrete commands and checks run (must be non-empty).
 - `### Screenshots / recordings` — before/after screenshots or a short recording for UI changes; brief `N/A` note otherwise.
 - `### Checklist` — both `- [x]` checkboxes checked (`check-compliance` requires at least 2 checked items).

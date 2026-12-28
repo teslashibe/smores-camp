@@ -241,7 +241,7 @@ sends no token, and a `{identity:acme}` header goes out as the literal text.
 - `SharedCache` (global, shared across Locations), keyed by a fingerprint of provider ID, discovery URL, the connection
   key, the secret (`identity:<id>` for an identity, since its token changes on every renewal but names the same person;
   a key's fingerprint otherwise) and the header templates. A new endpoint or account never sees another's list.
-- Loads in the background at plugin start and never blocks startup, model lists or chat (AGENTS.md, Plugin Loading).
+- Loads in the background at plugin start and never blocks startup, model lists or chat (DEVELOPMENT.md, Plugin Loading).
   Refreshes every `SharedCache.interval` (10 minutes), on `config.updated` / `provider.updated` /
   `integration.updated` when the auth inputs change, on a credential switch of the provider's integration, and on a
   sign-in or sign-out of its identity. `opencode models --refresh` forces it.

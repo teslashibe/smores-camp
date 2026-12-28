@@ -1,14 +1,14 @@
 ---
-description: Extract non-obvious learnings from session to AGENTS.md files to build codebase understanding
+description: Extract non-obvious learnings from session to DEVELOPMENT.md files to build codebase understanding
 ---
 
-Analyze this session and extract non-obvious learnings to add to AGENTS.md files.
+Analyze this session and extract non-obvious learnings to add to DEVELOPMENT.md files.
 
-AGENTS.md files can exist at any directory level, not just the project root. When an agent reads a file, any AGENTS.md in parent directories are automatically loaded into the context of the tool read. Place learnings as close to the relevant code as possible:
+Read the nearest DEVELOPMENT.md and the guides in its parent directories up to the repository root. Keep AGENTS.md and CLAUDE.md limited to the repository rule. Save each finding at the narrowest level that applies.
 
-- Project-wide learnings → root AGENTS.md
-- Package/module-specific → packages/foo/AGENTS.md
-- Feature-specific → src/auth/AGENTS.md
+- Project-wide learnings → root DEVELOPMENT.md
+- Package/module-specific → packages/foo/DEVELOPMENT.md
+- Feature-specific → src/auth/DEVELOPMENT.md
 
 What counts as a learning (non-obvious discoveries only):
 
@@ -25,7 +25,7 @@ What NOT to include:
 
 - Obvious facts from documentation
 - Standard language/framework behavior
-- Things already in an AGENTS.md
+- Things already in a DEVELOPMENT.md
 - Verbose explanations
 - Session-specific details
 
@@ -33,10 +33,10 @@ Process:
 
 1. Review session for discoveries, errors that took multiple attempts, unexpected connections
 2. Determine scope - what directory does each learning apply to?
-3. Read existing AGENTS.md files at relevant levels
-4. Create or update AGENTS.md at the appropriate level
+3. Read existing DEVELOPMENT.md files at relevant levels
+4. Create or update DEVELOPMENT.md at the appropriate level
 5. Keep entries to 1-3 lines per insight
 
-After updating, summarize which AGENTS.md files were created/updated and how many learnings per file.
+After updating, summarize which DEVELOPMENT.md files were created/updated and how many learnings per file.
 
 $ARGUMENTS

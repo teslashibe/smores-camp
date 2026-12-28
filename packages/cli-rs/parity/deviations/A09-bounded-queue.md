@@ -9,5 +9,5 @@ falls that far behind, the loop drops the stream, records "Event queue full", an
 consumer gets `server.connected` again and resynchronizes from the server, as it does after any
 reconnect.
 
-Reason: the Rust UI thread is separate from the network task, and `AGENTS.md` requires every queue
+Reason: the Rust UI thread is separate from the network task, and `packages/cli-rs/DEVELOPMENT.md` requires every queue
 between tasks and the UI to be bounded. A UI that stops reading cannot grow memory without bound.
