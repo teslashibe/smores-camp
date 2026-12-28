@@ -1,6 +1,10 @@
 use opencode_plugin_spec::{BookRecovery, BookSource, BookStatus};
 
-use super::contract::{Action, Business, Checked, Output, Permit};
+use super::contract::{Action, Business, Checked, Output, Permit, SavedEvidence};
+
+pub fn evidence(_: &Permit) -> Checked<SavedEvidence> {
+    Err(BookStatus::Unavailable)
+}
 
 pub fn dispatch(permit: &Permit) -> Checked<Output> {
     if let Action::RecoverLegacy(request) = &permit.request.action

@@ -91,31 +91,15 @@ fn choices() -> Vec<BookBusiness> {
 }
 
 fn ready(gate: &Boundary, principal: &Principal) {
-    let clean = Output::Inventory {
-        ticket: None,
-        pending: false,
-        choices: vec![],
-    };
-    assert_eq!(
-        run(gate, principal, inventory(), clean).recovery.as_deref(),
-        Some("clean")
-    );
-    let list = run(
-        gate,
-        principal,
-        request("ListBusinesses", json!({})),
-        Output::Businesses(choices()),
-    );
+    let clean = Output::Inventory { ticket: None, pending: false, choices: vec![] };
+    assert_eq!(run(gate, principal, inventory(), clean).recovery.as_deref(), Some("clean"));
+    let list = run(gate, principal, request("ListBusinesses", json!({})), Output::Businesses(choices()));
     assert_eq!(list.businesses.unwrap(), choices());
 }
 
 fn open(gate: &Boundary, principal: &Principal, key: &str) -> Selection {
-    let permit = gate
-        .begin(
-            principal.clone(),
-            request("Open", json!({"business":id(key)})),
-        )
-        .unwrap();
+    let req = request("Open", json!({"business":id(key)}));
+    let permit = gate.begin(principal.clone(), req).unwrap();
     let business = Business {
         profile: permit.profile().clone(),
         selector: id(key),
@@ -153,6 +137,28 @@ fn success(sel: &Selection, delta: i64) -> BookReply {
     }
 }
 
+fn case(group: &str, method: &str) -> &'static Value {
+    CASES[group].as_array().unwrap().iter().find(|r| r["method"] == method).unwrap()
+}
+
+fn input(group: &str, method: &str) -> Value {
+    case(group, method)["input"].clone()
+}
+
+fn result(sel: &Selection, group: &str, method: &str) -> BookReply {
+    let mut reply: BookReply = serde_json::from_value(case(group, method)["reply"].clone()).unwrap();
+    reply.scope = Some(sel.scope.clone());
+    reply
+}
+
+fn preview(gate: &Boundary, p: &Principal, sel: &Selection, group: &str) {
+    for method in ["Capabilities", "ImportPreview"] {
+        let req = scoped(sel, method, input(group, method));
+        let reply = result(sel, group, method);
+        assert_eq!(run(gate, p, req, Output::Scoped(reply.clone())), reply);
+    }
+}
+
 fn evidence(sel: &Selection) -> SavedEvidence {
     let mut result = CASES["work"].clone();
     result["outcome"] = json!("verified");
@@ -173,14 +179,7 @@ fn host_uses_real_manifest_capabilities_tier_and_embedded_origin() {
     assert!(BUILTIN.error.is_none());
     let root = profile("synthetic");
     for platform in [Platform::Macos, Platform::Windows] {
-        assert!(
-            Caller {
-                platform,
-                ..caller()
-            }
-            .authorize(&BUILTIN, root.clone())
-            .is_ok()
-        );
+        assert!(Caller { platform, ..caller() }.authorize(&BUILTIN, root.clone()).is_ok());
     }
     let mut other = BUILTIN.manifest.clone();
     other.id = "other".into();
@@ -205,54 +204,18 @@ fn host_uses_real_manifest_capabilities_tier_and_embedded_origin() {
         catalogs: b"",
     };
     for invalid in [
-        Caller {
-            manifest: &other,
-            ..caller()
-        },
-        Caller {
-            origin: &disk.origin,
-            ..caller()
-        },
-        Caller {
-            origin: &substituted,
-            ..caller()
-        },
-        Caller {
-            half: Half::App,
-            ..caller()
-        },
-        Caller {
-            platform: Platform::Web,
-            ..caller()
-        },
-        Caller {
-            platform: Platform::Linux,
-            ..caller()
-        },
-        Caller {
-            tool: true,
-            ..caller()
-        },
-        Caller {
-            trusted: false,
-            ..caller()
-        },
-        Caller {
-            server: Some("local"),
-            ..caller()
-        },
-        Caller {
-            adopted: None,
-            ..caller()
-        },
-        Caller {
-            adopted: Some(3),
-            ..caller()
-        },
-        Caller {
-            owner: Owner { instance: 0, vm: 2 },
-            ..caller()
-        },
+        Caller { manifest: &other, ..caller() },
+        Caller { origin: &disk.origin, ..caller() },
+        Caller { origin: &substituted, ..caller() },
+        Caller { half: Half::App, ..caller() },
+        Caller { platform: Platform::Web, ..caller() },
+        Caller { platform: Platform::Linux, ..caller() },
+        Caller { tool: true, ..caller() },
+        Caller { trusted: false, ..caller() },
+        Caller { server: Some("local"), ..caller() },
+        Caller { adopted: None, ..caller() },
+        Caller { adopted: Some(3), ..caller() },
+        Caller { owner: Owner { instance: 0, vm: 2 }, ..caller() },
     ] {
         assert_status(
             invalid.authorize(&BUILTIN, root.clone()),
@@ -270,7 +233,7 @@ fn host_uses_real_manifest_capabilities_tier_and_embedded_origin() {
 #[test]
 fn all_frozen_calls_decode_through_the_generated_records() {
     let mut methods = HashSet::new();
-    for group in ["flow", "recovery"] {
+    for group in ["flow", "named", "recovery"] {
         for case in CASES[group].as_array().unwrap() {
             let method = format!("{}Async", case["method"].as_str().unwrap());
             let mut input = case["input"].clone();
@@ -287,7 +250,7 @@ fn all_frozen_calls_decode_through_the_generated_records() {
             assert_eq!(reply.encode_data().to_json(), case["reply"]);
             for field in [
                 "header", "caller", "profile", "sql", "path", "shell", "token", "verified",
-                "outcome",
+                "outcome", "rpcId", "complete",
             ] {
                 input[field] = json!("smore-openwork");
                 assert_status(Request::decode(&method, &input), BookStatus::Denied);
@@ -309,33 +272,15 @@ fn all_frozen_calls_decode_through_the_generated_records() {
 fn malformed_selectors_and_versions_fail_before_dispatch() {
     for (method, mut fields) in [
         ("Open", json!({"business":"../fixture"})),
-        (
-            "Delete",
-            json!({"scope":id("scope"),"revision":9007199254740992_i64}),
-        ),
+        ("Delete", json!({"scope":id("scope"),"revision":9007199254740992_i64})),
         ("Delete", json!({"scope":id("scope"),"revision":0})),
         ("Delete", json!({"scope":id("scope"),"revision":"1"})),
         ("CreateBusiness", json!({"name":"\n"})),
-        (
-            "RecoverLegacy",
-            json!({"action":"import","ticket":id("source")}),
-        ),
-        (
-            "RecoverLegacy",
-            json!({"action":"remove","ticket":id("source"),"destination":id("other")}),
-        ),
-        (
-            "Grant",
-            json!({"scope":id("scope"),"revision":1,"action":"connect","source":"manual"}),
-        ),
-        (
-            "Receipts",
-            json!({"scope":id("scope"),"revision":1,"action":"scan"}),
-        ),
-        (
-            "ImportPreview",
-            json!({"scope":id("scope"),"revision":1,"source":"manual","period":"2026-13"}),
-        ),
+        ("RecoverLegacy", json!({"action":"import","ticket":id("source")})),
+        ("RecoverLegacy", json!({"action":"remove","ticket":id("source"),"destination":id("other")})),
+        ("Grant", json!({"scope":id("scope"),"revision":1,"action":"connect","source":"manual"})),
+        ("Receipts", json!({"scope":id("scope"),"revision":1,"action":"scan"})),
+        ("ImportPreview", json!({"scope":id("scope"),"revision":1,"source":"manual","period":"2026-13"})),
         (
             "ImportPreview",
             json!({"scope":id("scope"),"revision":1,"source":"manual","period":"2026-03","columns":[1,1,2,3]}),
@@ -352,16 +297,18 @@ fn malformed_selectors_and_versions_fail_before_dispatch() {
             BookStatus::Denied,
         );
     }
-    for value in [
-        json!(""),
-        json!("f".repeat(31)),
-        json!("F".repeat(32)),
-        json!(null),
-    ] {
-        assert_status(
-            Request::decode("ListBusinessesAsync", &json!({"operationId":value})),
-            BookStatus::Denied,
-        );
+    for value in [json!(""), json!("f".repeat(31)), json!("F".repeat(32)), json!(null)] {
+        assert_status(Request::decode("ListBusinessesAsync", &json!({"operationId":value})), BookStatus::Denied);
+    }
+    for field in ["owner", "reference", "child", "work", "attempt", "evidenceVersion"] {
+        let mut job = CASES["work"].clone();
+        job["scope"] = CASES["scope"].clone();
+        job["revision"] = json!(1);
+        job["operationId"] = json!(selector().unwrap());
+        job[field] = json!("foreign");
+        assert_status(Request::decode("EvidenceAsync", &job), BookStatus::Denied);
+        job.as_object_mut().unwrap().remove(field);
+        assert_status(Request::decode("EvidenceAsync", &job), BookStatus::Denied);
     }
 }
 
@@ -386,11 +333,7 @@ fn recovery_requires_inventory_destination_ticket_and_durable_completion() {
     let list = || request("ListBusinesses", json!({}));
     assert_status(gate.begin(p.clone(), list()), BookStatus::Denied);
     let ticket = id("scope");
-    let quarantine = Output::Inventory {
-        ticket: Some(ticket.clone()),
-        pending: false,
-        choices: choices(),
-    };
+    let quarantine = Output::Inventory { ticket: Some(ticket.clone()), pending: false, choices: choices() };
     let result = run(&gate, &p, inventory(), quarantine);
     assert_eq!(result.recovery.as_deref(), Some("quarantined"));
     assert_status(gate.begin(p.clone(), list()), BookStatus::Incomplete);
@@ -400,54 +343,22 @@ fn recovery_requires_inventory_destination_ticket_and_durable_completion() {
             json!({"action":"import","ticket":ticket,"destination":destination}),
         )
     };
-    assert_status(
-        gate.begin(p.clone(), import(id("source"))),
-        BookStatus::Stale,
-    );
+    assert_status(gate.begin(p.clone(), import(id("source"))), BookStatus::Stale);
     let cancelled = gate.begin(p.clone(), import(id("business"))).unwrap();
-    assert_eq!(
-        cancelled
-            .finish(Ok(p.clone()), Err(BookStatus::Cancelled))
-            .status,
-        BookStatus::Cancelled
-    );
+    let reply = cancelled.finish(Ok(p.clone()), Err(BookStatus::Cancelled));
+    assert_eq!(reply.status, BookStatus::Cancelled);
     assert_status(gate.begin(p.clone(), list()), BookStatus::Incomplete);
-    let pending = Output::Inventory {
-        ticket: Some(id("source")),
-        pending: true,
-        choices: choices(),
-    };
+    let pending = Output::Inventory { ticket: Some(id("source")), pending: true, choices: choices() };
     let reply = run(&gate, &p, import(id("business")), pending);
     assert_eq!(reply.status, BookStatus::Incomplete);
     assert!(reply.businesses.is_none());
-    assert_status(
-        gate.begin(p.clone(), import(id("other"))),
-        BookStatus::Incomplete,
-    );
-    assert_status(
-        gate.begin(
-            p.clone(),
-            request("Open", json!({"business":id("business")})),
-        ),
-        BookStatus::Incomplete,
-    );
-    let resume = request(
-        "RecoverLegacy",
-        json!({"action":"resume","ticket":id("source")}),
-    );
-    let clean = Output::Inventory {
-        ticket: None,
-        pending: false,
-        choices: vec![],
-    };
+    let reopen = || request("Open", json!({"business":id("business")}));
+    assert_status(gate.begin(p.clone(), import(id("other"))), BookStatus::Incomplete);
+    assert_status(gate.begin(p.clone(), reopen()), BookStatus::Incomplete);
+    let resume = request("RecoverLegacy", json!({"action":"resume","ticket":id("source")}));
+    let clean = Output::Inventory { ticket: None, pending: false, choices: vec![] };
     assert_eq!(run(&gate, &p, resume, clean).status, BookStatus::Ok);
-    assert_status(
-        gate.begin(
-            p.clone(),
-            request("Open", json!({"business":id("business")})),
-        ),
-        BookStatus::Denied,
-    );
+    assert_status(gate.begin(p.clone(), reopen()), BookStatus::Denied);
     let key = id("business");
     let created = run(
         &gate,
@@ -464,7 +375,7 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
     let (gate, p, first) = active();
     let mut store = HashMap::new();
     let source = id("source");
-    let commit = |sel| scoped(sel, "ImportCommit", json!({"selection":source}));
+    let commit = |sel| scoped(sel, "ImportCommit", input("flow", "ImportCommit"));
     let write = |permit: &Permit, data: &mut HashMap<_, _>| {
         permit.checked(|| {
             let current = permit.selection()?;
@@ -475,6 +386,7 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
             Ok(())
         })
     };
+    preview(&gate, &p, &first, "flow");
     let stale = gate.begin(p.clone(), commit(&first)).unwrap();
     write(&stale, &mut store).unwrap();
     assert_status(
@@ -491,6 +403,7 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
         BookStatus::Stale
     );
     assert_status(gate.begin(p.clone(), commit(&first)), BookStatus::Stale);
+    preview(&gate, &p, &next, "flow");
     let second = gate.begin(p.clone(), commit(&next)).unwrap();
     write(&second, &mut store).unwrap();
     let foreign = user("elsewhere");
@@ -501,6 +414,7 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
         gate.begin(foreign.clone(), commit(&next)),
         BookStatus::Stale,
     );
+    preview(&gate, &foreign, &third, "flow");
     let current = gate.begin(foreign.clone(), commit(&third)).unwrap();
     write(&current, &mut store).unwrap();
     assert_eq!(store.len(), 3);
@@ -513,16 +427,86 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
 }
 
 #[test]
+fn import_decode_rejects_untrusted_nested_fields_and_ambiguous_mappings() {
+    let decode = |name: &str, mut fields: Value| {
+        fields["scope"] = CASES["scope"].clone();
+        fields["revision"] = json!(1);
+        fields["operationId"] = json!(selector().unwrap());
+        Request::decode(name, &fields)
+    };
+    let manual = input("flow", "ImportPreview");
+    for (field, bad) in [
+        ("amount", "When"), ("calendar", "auto"), ("radix", "auto"), ("sign", "expenseLines"),
+        ("date", ""), ("path", "foreign"), ("credit", "Credit"),
+    ] {
+        let mut fields = manual.clone();
+        fields["mapping"][field] = json!(bad);
+        assert_status(decode("ImportPreviewAsync", fields), BookStatus::Denied);
+    }
+    let mut named = input("named", "ImportPreview");
+    named["mapping"] = manual["mapping"].clone();
+    assert_status(decode("ImportPreviewAsync", named), BookStatus::Denied);
+    let mut fields = input("flow", "ImportCommit");
+    let pick = fields["picks"][0].clone();
+    for picks in [json!([]), json!({}), json!([pick, pick]), json!([{"rowRef":id("other"),"decision":"skip"}]),
+        json!([{"rowRef":id("source"),"decision":"add","path":"foreign"}])] {
+        fields["picks"] = picks;
+        assert_status(decode("ImportCommitAsync", fields.clone()), BookStatus::Denied);
+    }
+}
+
+#[test]
+fn host_binds_every_pick_to_one_current_unblocked_preview() {
+    let (gate, p, sel) = active();
+    let start = |fields| gate.begin(p.clone(), scoped(&sel, "ImportCommit", fields));
+    let read = |group| scoped(&sel, "ImportPreview", input(group, "ImportPreview"));
+    assert_status(gate.begin(p.clone(), read("flow")), BookStatus::Unavailable);
+    preview(&gate, &p, &sel, "flow");
+    assert_status(gate.begin(p.clone(), read("named")), BookStatus::Unavailable);
+    let manual = input("flow", "ImportCommit");
+    assert_status(start(manual.clone()), BookStatus::Stale);
+    preview(&gate, &p, &sel, "named");
+    let mut direct = input("named", "ImportPreview");
+    direct.as_object_mut().unwrap().remove("fileGrant");
+    direct["grant"] = CASES["source"].clone();
+    let by_grant = scoped(&sel, "ImportPreview", direct);
+    assert_status(gate.begin(p.clone(), by_grant), BookStatus::Unavailable);
+    let mut blocked = result(&sel, "flow", "ImportPreview");
+    blocked.blocked = Some(true);
+    assert_eq!(run(&gate, &p, read("flow"), Output::Scoped(blocked)).blocked, Some(true));
+    assert_status(start(manual.clone()), BookStatus::Stale);
+    preview(&gate, &p, &sel, "named");
+    assert_status(start(manual), BookStatus::Stale);
+    let commit = input("named", "ImportCommit");
+    for i in 0_usize..3 {
+        let mut wrong = commit.clone();
+        wrong["picks"][i]["decision"] = json!("add");
+        assert_status(start(wrong), BookStatus::Denied);
+    }
+    let mut wrong = commit.clone();
+    wrong["picks"][0]["rowRef"] = CASES["source"].clone();
+    assert_status(start(wrong), BookStatus::Denied);
+    start(commit.clone()).unwrap().finish(Ok(p.clone()), Err(BookStatus::Cancelled));
+    assert_status(start(commit.clone()), BookStatus::Stale);
+    preview(&gate, &p, &sel, "named");
+    let ok = Output::Scoped(result(&sel, "named", "ImportCommit"));
+    assert_eq!(start(commit).unwrap().finish(Ok(p.clone()), Ok(ok)).revision, Some(2));
+}
+
+#[test]
 fn operation_replay_conflict_revision_and_disposal_are_checked() {
     let (gate, p, mut sel) = active();
-    let operation = selector().unwrap();
-    let input = json!({"operationId":operation,"scope":sel.scope,"revision":sel.revision,"selection":id("source")});
-    let same = || Request::decode("ImportCommitAsync", &input).unwrap();
+    preview(&gate, &p, &sel, "flow");
+    let mut fields = input("flow", "ImportCommit");
+    fields["operationId"] = json!(selector().unwrap());
+    fields["scope"] = json!(sel.scope);
+    fields["revision"] = json!(sel.revision);
+    let same = || Request::decode("ImportCommitAsync", &fields).unwrap();
     let first = gate.begin(p.clone(), same()).unwrap();
     assert_status(gate.begin(p.clone(), same()), BookStatus::Stale);
     let read = |s: &Selection| scoped(s, "Capabilities", json!({}));
     assert_status(gate.begin(p.clone(), read(&sel)), BookStatus::Incomplete);
-    let reply = first.finish(Ok(p.clone()), Ok(Output::Scoped(success(&sel, 1))));
+    let reply = first.finish(Ok(p.clone()), Ok(Output::Scoped(result(&sel, "flow", "ImportCommit"))));
     assert_eq!(reply.revision, Some(2));
     assert_status(gate.begin(p.clone(), same()), BookStatus::Stale);
     assert_status(gate.begin(p.clone(), read(&sel)), BookStatus::Stale);
@@ -534,12 +518,8 @@ fn operation_replay_conflict_revision_and_disposal_are_checked() {
     current.checked(|| Ok(())).unwrap();
     gate.reap(1, None);
     assert_status(current.checked(|| Ok(())), BookStatus::Stale);
-    assert_eq!(
-        current
-            .finish(Ok(p), Ok(Output::Scoped(success(&sel, 0))))
-            .status,
-        BookStatus::Stale
-    );
+    let late = current.finish(Ok(p), Ok(Output::Scoped(success(&sel, 0))));
+    assert_eq!(late.status, BookStatus::Stale);
 }
 
 #[test]
@@ -712,25 +692,23 @@ fn review_and_attestation_release_only_the_persisted_exact_job() {
             let out = if method == "Evidence" {
                 Output::Evidence(saved)
             } else {
-                Output::Review(
-                    saved,
-                    vec![BookEntry {
-                        description: "Synthetic".into(),
-                        ..BookEntry::default()
-                    }],
-                )
+                let review = CASES["flow"].as_array().unwrap().iter()
+                    .find(|r| r["method"] == "Review" && r["input"]["check"].is_null()).unwrap();
+                Output::Review(saved, serde_json::from_value(review["reply"]["entries"].clone()).unwrap())
             };
             run(&gate, &p, call(), out)
         };
         for field in [
             "work", "attempt", "child", "version", "scope", "revision", "profile", "business",
-            "outcome",
+            "outcome", "owner", "reference",
         ] {
             let mut proof = evidence(&sel);
             match field {
                 "work" => proof.result.work = id("source"),
                 "attempt" => proof.result.attempt = id("source"),
                 "child" => proof.result.child = id("source"),
+                "owner" => proof.result.owner = id("source"),
+                "reference" => proof.result.reference = id("source"),
                 "version" => proof.result.evidence_version += 1,
                 "scope" => proof.selected.scope = id("source"),
                 "revision" => proof.selected.revision += 1,
@@ -755,6 +733,14 @@ fn review_and_attestation_release_only_the_persisted_exact_job() {
         Output::Scoped(forged),
     );
     assert_eq!(denied.status, BookStatus::Stale);
+    let resolve = scoped(&sel, "Resolve", input("flow", "Resolve"));
+    let permit = gate.begin(p.clone(), resolve).unwrap();
+    let mut saved = evidence(&sel);
+    permit.verify(&saved).unwrap();
+    saved.result.owner = id("other");
+    assert_status(permit.verify(&saved), BookStatus::Stale);
+    let fake = permit.finish(Ok(p), Ok(Output::Evidence(saved)));
+    assert_eq!(fake.encode_data().to_json(), json!({"status":"denied"}));
 }
 
 #[test]
@@ -765,10 +751,7 @@ fn absent_backends_never_report_success_or_offer_direct_access() {
     for (method, fields) in [
         ("Capabilities", json!({})),
         ("Grant", json!({"action":"status","grant":id("source")})),
-        (
-            "ImportPreview",
-            json!({"source":"manual","period":"2026-03"}),
-        ),
+        ("Evidence", CASES["work"].clone()),
         ("Receipts", json!({"action":"choose"})),
         ("Export", json!({"selection":id("source")})),
         ("Disconnect", json!({"selection":id("source")})),
@@ -777,11 +760,12 @@ fn absent_backends_never_report_success_or_offer_direct_access() {
         let permit = gate.begin(p.clone(), scoped(&sel, method, fields)).unwrap();
         let result = permit.dispatch();
         let reply = permit.finish(Ok(p.clone()), result);
-        assert_eq!(
-            reply.encode_data().to_json(),
-            json!({"status":"unavailable"})
-        );
+        assert_eq!(reply.encode_data().to_json(), json!({"status":"unavailable"}));
     }
+    preview(&gate, &p, &sel, "flow");
+    let req = scoped(&sel, "ImportPreview", input("flow", "ImportPreview"));
+    let permit = gate.begin(p.clone(), req).unwrap();
+    assert_status(permit.dispatch(), BookStatus::Unavailable);
     let scope = VaultScope {
         business: sel.business,
         provider: BookSource::Brex,

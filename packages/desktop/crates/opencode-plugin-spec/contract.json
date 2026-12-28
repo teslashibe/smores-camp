@@ -688,15 +688,41 @@
       { "name": "source", "type": "BookSource?", "doc": "Requested source for direct authorization." },
       { "name": "grant", "type": "string?", "doc": "Opaque reference to an existing grant." }
     ] },
-    { "name": "BookPreview", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Ask the native picker for a statement or preview an eligible direct source.", "fields": [
+    { "name": "BookMapping", "kind": "record", "rust": true, "doc": "Explicit manual CSV headers and conventions. Use one amount column or a debit and credit pair.", "fields": [
+      { "name": "date", "type": "string", "doc": "Date header." },
+      { "name": "merchant", "type": "string", "doc": "Merchant or description header." },
+      { "name": "currency", "type": "string", "doc": "Currency header." },
+      { "name": "account", "type": "string?", "doc": "Account header for matching the selection." },
+      { "name": "company", "type": "string?", "doc": "Company header for matching the selection." },
+      { "name": "id", "type": "string?", "doc": "Source record identifier header." },
+      { "name": "calendar", "type": "\"iso\" | \"monthFirst\" | \"dayFirst\"", "doc": "Explicit date convention." },
+      { "name": "radix", "type": "\"point\" | \"comma\"", "doc": "Explicit decimal separator." },
+      { "name": "sign", "type": "\"negativeCharge\" | \"positiveCharge\" | \"expenseLines\"", "doc": "Explicit charge convention." },
+      { "name": "amount", "type": "string?", "doc": "One signed amount header." },
+      { "name": "debit", "type": "string?", "doc": "Debit header for expense lines." },
+      { "name": "credit", "type": "string?", "doc": "Credit header for expense lines." }
+    ] },
+    { "name": "BookPreview", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Preview a checked file or an eligible direct source. The host resolves the business and confirms any missing account selection.", "fields": [
       { "name": "source", "type": "BookSource", "doc": "Statement format, independent of direct access." },
       { "name": "period", "type": "string", "doc": "Selected month as YYYY-MM." },
+      { "name": "company", "type": "string?", "doc": "Opaque company selector, supplied with account and role." },
       { "name": "account", "type": "string?", "doc": "Opaque local account selector." },
+      { "name": "role", "type": "\"bank\" | \"card\" | \"ledger\"?", "doc": "Selected account role." },
+      { "name": "cardholder", "type": "string?", "doc": "Optional opaque cardholder selector for a card account." },
+      { "name": "fileGrant", "type": "string?", "doc": "Opaque native file grant. Omit both grants to open the native picker." },
       { "name": "grant", "type": "string?", "doc": "Existing authorized direct grant. Omit for offline import." },
-      { "name": "columns", "type": "{integer}?", "doc": "Manual zero-based date, description, amount and currency column indices." }
+      { "name": "mapping", "type": "BookMapping?", "doc": "Required only for manual files. Named sources use their reviewed profile." }
+    ] },
+    { "name": "BookPick", "kind": "record", "rust": true, "doc": "One explicit decision from the active statement preview.", "fields": [
+      { "name": "rowRef", "type": "string", "doc": "Opaque row reference within this preview." },
+      { "name": "decision", "type": "\"add\" | \"keepSeparate\" | \"update\"", "doc": "Add new rows. Review duplicate candidates, corrections and settlements before selecting them." }
+    ] },
+    { "name": "BookCommit", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Consume one native preview at its exact revision. The host validates every pick again before saving.", "fields": [
+      { "name": "selection", "type": "string", "doc": "Opaque reference to this preview." },
+      { "name": "picks", "type": "{BookPick}", "doc": "Unique row decisions. Rejected, superseded and replayed rows cannot be selected." }
     ] },
     { "name": "BookSelection", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "A host-owned selection at the expected revision.", "fields": [
-      { "name": "selection", "type": "string", "doc": "Opaque preview, reviewed selection or source reference specific to the operation." }
+      { "name": "selection", "type": "string", "doc": "Opaque reviewed selection or source reference specific to the operation." }
     ] },
     { "name": "BookReceipts", "kind": "record", "rust": true, "extends": ["BookScope"], "doc": "Native receipt access.", "fields": [
       { "name": "action", "type": "\"choose\" | \"scan\" | \"release\"", "doc": "Choose a directory, read through its grant or release it." },
@@ -706,6 +732,8 @@
       { "name": "work", "type": "string", "doc": "Opaque work reference." },
       { "name": "attempt", "type": "string", "doc": "Opaque attempt reference." },
       { "name": "child", "type": "string", "doc": "Opaque reference to the admitted child." },
+      { "name": "owner", "type": "string", "doc": "Opaque reference to the admitted owner." },
+      { "name": "reference", "type": "string", "doc": "Opaque result reference bound to this admission." },
       { "name": "evidenceVersion", "type": "integer", "doc": "Expected version of the protected evidence." }
     ] },
     { "name": "BookReview", "kind": "record", "rust": true, "extends": ["BookWork"], "doc": "Open saved local evidence or request a read-only check for the admitted child. Only the host determines the result.", "fields": [
@@ -723,17 +751,24 @@
       { "name": "work", "type": "string", "doc": "Saved work reference." },
       { "name": "attempt", "type": "string", "doc": "Saved attempt reference." },
       { "name": "child", "type": "string", "doc": "Saved child reference." },
+      { "name": "owner", "type": "string", "doc": "Saved owner reference." },
+      { "name": "reference", "type": "string", "doc": "Saved result reference." },
       { "name": "evidenceVersion", "type": "integer", "doc": "Saved version." },
       { "name": "outcome", "type": "\"verified\" | \"needs-you\"", "doc": "A verified check can still have incomplete source coverage." }
     ] },
-    { "name": "BookEntry", "kind": "record", "rust": true, "doc": "Private, read-only view data. Never copy to shared state.", "fields": [
-      { "name": "selection", "type": "string", "doc": "Opaque row reference." },
-      { "name": "date", "type": "string", "doc": "Local accounting date." },
-      { "name": "description", "type": "string", "doc": "Untrusted plain text." },
-      { "name": "amountMinor", "type": "integer", "doc": "Signed minor units." },
-      { "name": "currency", "type": "string", "doc": "Currency code." }
+    { "name": "BookEntry", "kind": "record", "rust": true, "doc": "Private local view data. Reviews and actionable preview rows have selectors. Rejections carry only row, state and reason.", "fields": [
+      { "name": "selection", "type": "string?", "doc": "Opaque row reference, used as rowRef in a pick." },
+      { "name": "date", "type": "string?", "doc": "Local accounting date." },
+      { "name": "description", "type": "string?", "doc": "Untrusted plain text." },
+      { "name": "amountMinor", "type": "integer?", "doc": "Signed minor units." },
+      { "name": "currency", "type": "string?", "doc": "Currency code." },
+      { "name": "row", "type": "integer?", "doc": "Positive source row number for previews." },
+      { "name": "state", "type": "\"new\" | \"candidate\" | \"correction\" | \"settlement\" | \"rejected\" | \"superseded\" | \"replay\"?", "doc": "Host classification for previews." },
+      { "name": "reason", "type": "string?", "doc": "Short local rejection code." },
+      { "name": "kind", "type": "string?", "doc": "Local transaction kind." },
+      { "name": "status", "type": "\"posted\" | \"pending\" | \"unknown\"?", "doc": "Posting status." }
     ] },
-    { "name": "BookReply", "kind": "record", "rust": true, "doc": "LocalBooks v1. Failures contain only status and, for interrupted cleanup, recovery metadata.", "fields": [
+    { "name": "BookReply", "kind": "record", "rust": true, "doc": "LocalBooks. Failures contain only status and, for interrupted cleanup, recovery metadata.", "fields": [
       { "name": "status", "type": "BookStatus", "doc": "Closed outcome code." },
       { "name": "businesses", "type": "{BookBusiness}?", "doc": "Private choices for list and recovery." },
       { "name": "business", "type": "string?", "doc": "Selected or created business." },
@@ -742,12 +777,17 @@
       { "name": "recovery", "type": "\"clean\" | \"quarantined\" | \"pending\"?", "doc": "Recovery gate, also returned on interruption." },
       { "name": "ticket", "type": "string?", "doc": "Opaque recovery reference." },
       { "name": "features", "type": "{string}?", "doc": "Implemented operations only. Missing features are unavailable." },
+      { "name": "imports", "type": "{BookSource}?", "doc": "Available file formats, including manual when supported. File coverage is always partial." },
       { "name": "direct", "type": "{BookSource}?", "doc": "Only currently verified eligible direct routes." },
       { "name": "grantState", "type": "\"active\" | \"paused\" | \"revoking\" | \"revoked\"?", "doc": "Pending revocation prevents reads and refresh." },
       { "name": "selection", "type": "string?", "doc": "Opaque reference for the next scoped action." },
-      { "name": "count", "type": "integer?", "doc": "Safe item count." },
+      { "name": "count", "type": "integer?", "doc": "Safe item count. At commit this is the number added plus the number updated." },
       { "name": "rejected", "type": "integer?", "doc": "Rejected item count." },
-      { "name": "entries", "type": "{BookEntry}?", "doc": "Private preview or review rows." },
+      { "name": "updated", "type": "integer?", "doc": "Rows updated at commit." },
+      { "name": "replayed", "type": "integer?", "doc": "Rows skipped as replays." },
+      { "name": "sign", "type": "\"negativeCharge\" | \"positiveCharge\" | \"expenseLines\"?", "doc": "Verified sign convention for the preview." },
+      { "name": "blocked", "type": "boolean?", "doc": "A blocked preview cannot be committed." },
+      { "name": "entries", "type": "{BookEntry}?", "doc": "Private preview or review rows only." },
       { "name": "attestation", "type": "BookAttestation?", "doc": "Host-verified Evidence result only." }
     ] },
     { "name": "SemanticToken", "kind": "tokens", "doc": "A theme color by meaning. The host resolves it for the current theme and color scheme." },
@@ -3621,11 +3661,11 @@
       { "name": "CapabilitiesAsync", "kind": "method", "sig": "(request: BookScope) -> BookReply", "yields": true, "doc": "List usable features and verified direct routes at this revision. Offline import needs no direct route." },
       { "name": "GrantAsync", "kind": "method", "sig": "(request: BookGrant) -> BookReply", "yields": true, "doc": "Inspect or change native access. Only status is read-only. Connect requires a current offer and separate informed consent." },
       { "name": "ImportPreviewAsync", "kind": "method", "sig": "(request: BookPreview) -> BookReply", "yields": true, "doc": "Preview a bounded selection locally." },
-      { "name": "ImportCommitAsync", "kind": "method", "sig": "(request: BookSelection) -> BookReply", "yields": true, "doc": "Commit the exact preview once, advancing the revision." },
+      { "name": "ImportCommitAsync", "kind": "method", "sig": "(request: BookCommit) -> BookReply", "yields": true, "doc": "Commit the exact reviewed picks once, advancing the revision." },
       { "name": "ReceiptsAsync", "kind": "method", "sig": "(request: BookReceipts) -> BookReply", "yields": true, "doc": "Choose or release a grant to advance the revision. Scan reads local evidence." },
       { "name": "ReviewAsync", "kind": "method", "sig": "(request: BookReview) -> BookReply", "yields": true, "doc": "Run a read-only local check for admitted work or read its saved review in the protected view." },
       { "name": "ResolveAsync", "kind": "method", "sig": "(request: BookResolution) -> BookReply", "yields": true, "doc": "Record a local review decision and advance the revision." },
-      { "name": "EvidenceAsync", "kind": "method", "sig": "(request: BookWork) -> BookReply", "yields": true, "doc": "Attest the saved result for this exact work, attempt, child and version." },
+      { "name": "EvidenceAsync", "kind": "method", "sig": "(request: BookWork) -> BookReply", "yields": true, "doc": "Read the persisted result for this exact scope, work, attempt, child, owner, reference and evidence version." },
       { "name": "ExportAsync", "kind": "method", "sig": "(request: BookSelection) -> BookReply", "yields": true, "doc": "Ask for a destination for reviewed entries." },
       { "name": "DisconnectAsync", "kind": "method", "sig": "(request: BookSelection) -> BookReply", "yields": true, "doc": "Stop using a source, advance the revision and keep the books." },
       { "name": "DeleteAsync", "kind": "method", "sig": "(request: BookScope) -> BookReply", "yields": true, "doc": "Request separate native confirmation for this business and revision. Success retires the scope." }

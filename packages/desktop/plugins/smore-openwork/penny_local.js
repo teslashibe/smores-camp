@@ -1,4 +1,8 @@
 const statuses = ["locked", "denied", "unavailable", "stale", "cancelled", "incomplete"];
+const references = ["work", "attempt", "child", "owner", "reference"];
+const work = [...references, "evidenceVersion"];
+const sources = ["quickbooks", "brex", "rho", "ramp", "mercury"];
+const signs = ["negativeCharge", "positiveCharge", "expenseLines"];
 const actions = {
     ListBusinesses: [],
     CreateBusiness: ["name"],
@@ -6,12 +10,12 @@ const actions = {
     RecoverLegacy: ["action", "destination"],
     Capabilities: [],
     Grant: ["action", "source", "grant"],
-    ImportPreview: ["source", "period", "account", "grant", "columns"],
-    ImportCommit: ["selection"],
+    ImportPreview: ["source", "period", "company", "account", "role", "cardholder", "fileGrant", "grant", "mapping"],
+    ImportCommit: ["selection", "picks"],
     Receipts: ["action", "grant"],
-    Review: ["work", "attempt", "child", "evidenceVersion", "check"],
-    Resolve: ["work", "attempt", "child", "evidenceVersion", "selection", "decision"],
-    Evidence: ["work", "attempt", "child", "evidenceVersion"],
+    Review: [...work, "check"],
+    Resolve: [...work, "selection", "decision"],
+    Evidence: work,
     Export: ["selection"],
     Disconnect: ["selection"],
     Delete: [],
@@ -27,6 +31,80 @@ const entries = (rows) => Array.isArray(rows) && rows.every((row) => row && opaq
     && Number.isSafeInteger(row.amountMinor)
     && Object.keys(row).every((key) => ["selection", "date", "description", "amountMinor", "currency"].includes(key)));
 
+function validPreview(request) {
+    if (![...sources, "manual"].includes(request.source) || typeof request.period !== "string"
+        || !/^\d{4}-(0[1-9]|1[0-2])$/.test(request.period)
+        || "fileGrant" in request && "grant" in request
+        || ["fileGrant", "grant", "account", "company", "cardholder"].some((k) => k in request && !opaque(request[k]))
+        || "cardholder" in request && request.role !== "card") return false;
+    if (["company", "account", "role"].some((k) => k in request)
+        && (!opaque(request.company) || !opaque(request.account) || !["bank", "card", "ledger"].includes(request.role))) return false;
+    if (request.source !== "manual") return !("mapping" in request);
+    const m = request.mapping;
+    if ("grant" in request || !m || typeof m !== "object" || Array.isArray(m)
+        || !["iso", "monthFirst", "dayFirst"].includes(m.calendar)
+        || !["point", "comma"].includes(m.radix) || !signs.includes(m.sign)) return false;
+    const required = ["date", "merchant", "currency", ...(m.sign === "expenseLines" ? ["debit", "credit"] : ["amount"])];
+    const headers = new Set();
+    const allowed = [...required, "account", "company", "id"];
+    for (const key of Object.keys(m)) {
+        if (["radix", "calendar", "sign"].includes(key)) continue;
+        const value = m[key];
+        if (!allowed.includes(key) || typeof value !== "string" || !value.trim() || value.length > 256
+            || /[\u0000-\u001f\u007f-\u009f]/.test(value) || headers.has(value)) return false;
+        headers.add(value);
+    }
+    return required.every((k) => Object.keys(m).includes(k));
+}
+
+function preview(request, reply) {
+    if (!opaque(reply.selection) || !signs.includes(reply.sign) || typeof reply.blocked !== "boolean"
+        || request.mapping && request.mapping.sign !== reply.sign || !Array.isArray(reply.entries)
+        || reply.entries.length > 500 || reply.count !== reply.entries.length) return null;
+    const seen = new Set();
+    const decisions = new Map();
+    let rejected = 0;
+    let replayed = 0;
+    for (const row of reply.entries) {
+        if (!row || !version(row.row) || seen.has(row.row)) return null;
+        seen.add(row.row);
+        if (row.state === "rejected") {
+            if (typeof row.reason !== "string" || !/^[A-Za-z0-9_]{1,64}$/.test(row.reason)
+                || Object.keys(row).some((k) => !["row", "state", "reason"].includes(k))) return null;
+            rejected++;
+            continue;
+        }
+        if (Object.keys(row).some((k) => !["row", "state", "selection", "date", "description", "amountMinor", "currency", "kind", "status"].includes(k))
+            || typeof row.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
+            || typeof row.description !== "string" || !row.description || typeof row.currency !== "string"
+            || !/^[A-Z]{3}$/.test(row.currency) || !Number.isSafeInteger(row.amountMinor) || !row.amountMinor
+            || !["charge", "expense", "payment", "refund", "transfer", "unknown"].includes(row.kind)
+            || !["posted", "pending", "unknown"].includes(row.status)) return null;
+        if (row.state === "replay" || row.state === "superseded") {
+            if ("selection" in row) return null;
+            if (row.state === "replay") replayed++;
+            continue;
+        }
+        if (!opaque(row.selection) || decisions.has(row.selection)
+            || !["new", "candidate", "correction", "settlement"].includes(row.state)) return null;
+        decisions.set(row.selection, row.state === "new" ? "add" : row.state === "candidate" ? "keepSeparate" : "update");
+    }
+    if (reply.rejected !== rejected) return null;
+    return { selection: reply.selection, decisions, rejected, replayed };
+}
+
+function validPicks(saved, picks) {
+    if (!Array.isArray(picks) || !picks.length || picks.length > saved.decisions.size) return false;
+    const seen = new Set();
+    for (const pick of picks) {
+        if (!pick || !opaque(pick.rowRef) || seen.has(pick.rowRef) || typeof pick.decision !== "string"
+            || Object.keys(pick).some((k) => k !== "rowRef" && k !== "decision")
+            || saved.decisions.get(pick.rowRef) !== pick.decision) return false;
+        seen.add(pick.rowRef);
+    }
+    return true;
+}
+
 function adapter(ctx) {
     let state = { phase: "cold" };
     const active = () => state.phase === "open" ? Object.freeze({
@@ -41,6 +119,7 @@ function adapter(ctx) {
         if (!fields || typeof fields !== "object" || Array.isArray(fields)
             || Object.keys(fields).some((key) => !actions[name].includes(key))) return failed("denied");
         const request = Object.assign({}, fields);
+        let committing;
         if (name === "RecoverLegacy") {
             const inventory = request.action === "inventory";
             if (!["inventory", "import", "remove", "resume"].includes(request.action)
@@ -65,9 +144,33 @@ function adapter(ctx) {
                         && request.grant === state.pendingGrant)) return failed("denied");
                 request.scope = expected.scope;
                 request.revision = expected.revision;
+                if (["Evidence", "Review", "Resolve"].includes(name)
+                    && (!references.every((key) => opaque(request[key])) || !version(request.evidenceVersion))) return failed("denied");
+                if (name === "Capabilities") {
+                    state.offers = null;
+                    state.preview = null;
+                }
+                if (name === "Grant" && request.action === "connect") {
+                    if (!state.offers || !state.offers.direct.includes(request.source)) return failed("unavailable");
+                    state.offers.direct = [];
+                }
+                if (name === "ImportPreview") {
+                    if (!validPreview(request)) return failed("denied");
+                    state.preview = null;
+                    const offers = state.offers;
+                    if (!offers || !offers.ready || !(request.grant ? offers.direct : offers.imports).includes(request.source)) return failed("unavailable");
+                    if (request.mapping) request.mapping = Object.assign({}, request.mapping);
+                }
+                if (name === "ImportCommit") {
+                    committing = state.preview;
+                    if (!committing || request.selection !== committing.selection) return failed("stale");
+                    if (!validPicks(committing, request.picks)) return failed("denied");
+                    request.picks = request.picks.map((p) => ({ rowRef: p.rowRef, decision: p.decision }));
+                    state.preview = null;
+                }
                 if (name === "Grant" && ["pause", "revoke"].includes(request.action)) {
                     if (request.action === "revoke" && !opaque(request.grant)) return failed("denied");
-                    state = Object.assign({}, state, request.action === "pause" ? { grantState: "paused" }
+                    state = Object.assign({}, state, { preview: null, offers: null }, request.action === "pause" ? { grantState: "paused" }
                         : { grantState: "revoking", pendingGrant: request.grant });
                 }
             }
@@ -125,25 +228,39 @@ function adapter(ctx) {
         }
         if (name === "Evidence") {
             const proof = reply.attestation;
-            if (!proof || !["verified", "needs-you"].includes(proof.outcome) || !version(proof.evidenceVersion)
-                || !["work", "attempt", "child"].every((key) => opaque(proof[key]) && request[key] === proof[key])
-                || proof.evidenceVersion !== request.evidenceVersion) return failed("stale");
-            return { status: "ok", scope: start.scope, revision: start.revision, work: proof.work, attempt: proof.attempt,
-                child: proof.child, evidenceVersion: proof.evidenceVersion, outcome: proof.outcome };
+            if (!proof || !["verified", "needs-you"].includes(proof.outcome)
+                || !work.every((key) => request[key] === proof[key] && fields[key] === request[key])) return failed("stale");
+            return { status: "ok", outcome: proof.outcome };
         }
+        if (name === "ImportCommit" && (!opaque(reply.selection) || reply.count !== request.picks.length
+            || reply.updated !== request.picks.filter((p) => p.decision === "update").length
+            || reply.replayed !== committing.replayed || reply.rejected !== committing.rejected)) return failed("incomplete");
         if (change) {
             const grantState = name === "Grant" && reply.grantState === "revoked" ? "active"
                 : name === "Grant" && ["active", "paused", "revoking"].includes(reply.grantState) ? reply.grantState : start.grantState;
-            state = Object.assign({}, start, { revision: reply.revision, grantState,
+            state = Object.assign({}, start, { revision: reply.revision, grantState, offers: null, preview: null,
                 pendingGrant: grantState === "revoking" ? start.pendingGrant : null });
         }
         const result = { status: "ok", scope: reply.scope, revision: reply.revision };
         if (name === "Capabilities") {
             result.features = Array.isArray(reply.features) ? reply.features.filter((f) => Object.keys(actions).includes(f)) : [];
+            const ready = result.features.includes("ImportPreview") && result.features.includes("ImportCommit");
+            result.imports = ready && Array.isArray(reply.imports) ? reply.imports.filter((id) => id === "manual" || sources.includes(id)) : [];
             result.direct = result.features.includes("Grant") && Array.isArray(reply.direct) ? reply.direct.filter((id) =>
-                ["quickbooks", "brex", "rho", "ramp", "mercury", "gmail", "drive"].includes(id)) : [];
+                sources.includes(id) || id === "gmail" || id === "drive") : [];
+            state.offers = { ready, imports: result.imports.slice(), direct: result.direct.slice() };
+            return result;
         }
-        if (["ImportPreview", "Review"].includes(name) && reply.entries !== undefined) {
+        if (name === "ImportPreview") {
+            const saved = preview(request, reply);
+            if (!saved) return failed("incomplete");
+            state.preview = reply.blocked ? null : saved;
+            return { ...result, selection: saved.selection, sign: reply.sign, blocked: reply.blocked,
+                entries: reply.entries, count: reply.count, rejected: saved.rejected };
+        }
+        if (name === "ImportCommit") return { ...result, selection: reply.selection, count: reply.count,
+            updated: reply.updated, replayed: reply.replayed, rejected: reply.rejected };
+        if (name === "Review") {
             if (!entries(reply.entries)) return failed("incomplete");
             result.entries = reply.entries;
         }

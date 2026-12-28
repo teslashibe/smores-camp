@@ -819,11 +819,11 @@ Penny's bundled desktop view only. The native host selects the profile, vault an
 | `.CapabilitiesAsync` | `(request: BookScope) => Promise<BookReply>` | List usable features and verified direct routes at this revision. Offline import needs no direct route. Async (`Promise`). |
 | `.GrantAsync` | `(request: BookGrant) => Promise<BookReply>` | Inspect or change native access. Only status is read-only. Connect requires a current offer and separate informed consent. Async (`Promise`). |
 | `.ImportPreviewAsync` | `(request: BookPreview) => Promise<BookReply>` | Preview a bounded selection locally. Async (`Promise`). |
-| `.ImportCommitAsync` | `(request: BookSelection) => Promise<BookReply>` | Commit the exact preview once, advancing the revision. Async (`Promise`). |
+| `.ImportCommitAsync` | `(request: BookCommit) => Promise<BookReply>` | Commit the exact reviewed picks once, advancing the revision. Async (`Promise`). |
 | `.ReceiptsAsync` | `(request: BookReceipts) => Promise<BookReply>` | Choose or release a grant to advance the revision. Scan reads local evidence. Async (`Promise`). |
 | `.ReviewAsync` | `(request: BookReview) => Promise<BookReply>` | Run a read-only local check for admitted work or read its saved review in the protected view. Async (`Promise`). |
 | `.ResolveAsync` | `(request: BookResolution) => Promise<BookReply>` | Record a local review decision and advance the revision. Async (`Promise`). |
-| `.EvidenceAsync` | `(request: BookWork) => Promise<BookReply>` | Attest the saved result for this exact work, attempt, child and version. Async (`Promise`). |
+| `.EvidenceAsync` | `(request: BookWork) => Promise<BookReply>` | Read the persisted result for this exact scope, work, attempt, child, owner, reference and evidence version. Async (`Promise`). |
 | `.ExportAsync` | `(request: BookSelection) => Promise<BookReply>` | Ask for a destination for reviewed entries. Async (`Promise`). |
 | `.DisconnectAsync` | `(request: BookSelection) => Promise<BookReply>` | Stop using a source, advance the revision and keep the books. Async (`Promise`). |
 | `.DeleteAsync` | `(request: BookScope) => Promise<BookReply>` | Request separate native confirmation for this business and revision. Success retires the scope. Async (`Promise`). |
@@ -2109,9 +2109,28 @@ Also takes every field of [`BookScope`](#bookscope).
 | `source` | `BookSource \| undefined` | Requested source for direct authorization. |
 | `grant` | `string \| undefined` | Opaque reference to an existing grant. |
 
+### BookMapping
+
+Explicit manual CSV headers and conventions. Use one amount column or a debit and credit pair.
+
+| Field | Type | Description |
+|---|---|---|
+| `date` | `string` | Date header. |
+| `merchant` | `string` | Merchant or description header. |
+| `currency` | `string` | Currency header. |
+| `account` | `string \| undefined` | Account header for matching the selection. |
+| `company` | `string \| undefined` | Company header for matching the selection. |
+| `id` | `string \| undefined` | Source record identifier header. |
+| `calendar` | `"iso" \| "monthFirst" \| "dayFirst"` | Explicit date convention. |
+| `radix` | `"point" \| "comma"` | Explicit decimal separator. |
+| `sign` | `"negativeCharge" \| "positiveCharge" \| "expenseLines"` | Explicit charge convention. |
+| `amount` | `string \| undefined` | One signed amount header. |
+| `debit` | `string \| undefined` | Debit header for expense lines. |
+| `credit` | `string \| undefined` | Credit header for expense lines. |
+
 ### BookPreview
 
-Ask the native picker for a statement or preview an eligible direct source.
+Preview a checked file or an eligible direct source. The host resolves the business and confirms any missing account selection.
 
 Also takes every field of [`BookScope`](#bookscope).
 
@@ -2119,9 +2138,33 @@ Also takes every field of [`BookScope`](#bookscope).
 |---|---|---|
 | `source` | `BookSource` | Statement format, independent of direct access. |
 | `period` | `string` | Selected month as YYYY-MM. |
+| `company` | `string \| undefined` | Opaque company selector, supplied with account and role. |
 | `account` | `string \| undefined` | Opaque local account selector. |
+| `role` | `"bank" \| "card" \| "ledger" \| undefined` | Selected account role. |
+| `cardholder` | `string \| undefined` | Optional opaque cardholder selector for a card account. |
+| `fileGrant` | `string \| undefined` | Opaque native file grant. Omit both grants to open the native picker. |
 | `grant` | `string \| undefined` | Existing authorized direct grant. Omit for offline import. |
-| `columns` | `number[] \| undefined` | Manual zero-based date, description, amount and currency column indices. |
+| `mapping` | `BookMapping \| undefined` | Required only for manual files. Named sources use their reviewed profile. |
+
+### BookPick
+
+One explicit decision from the active statement preview.
+
+| Field | Type | Description |
+|---|---|---|
+| `rowRef` | `string` | Opaque row reference within this preview. |
+| `decision` | `"add" \| "keepSeparate" \| "update"` | Add new rows. Review duplicate candidates, corrections and settlements before selecting them. |
+
+### BookCommit
+
+Consume one native preview at its exact revision. The host validates every pick again before saving.
+
+Also takes every field of [`BookScope`](#bookscope).
+
+| Field | Type | Description |
+|---|---|---|
+| `selection` | `string` | Opaque reference to this preview. |
+| `picks` | `BookPick[]` | Unique row decisions. Rejected, superseded and replayed rows cannot be selected. |
 
 ### BookSelection
 
@@ -2131,7 +2174,7 @@ Also takes every field of [`BookScope`](#bookscope).
 
 | Field | Type | Description |
 |---|---|---|
-| `selection` | `string` | Opaque preview, reviewed selection or source reference specific to the operation. |
+| `selection` | `string` | Opaque reviewed selection or source reference specific to the operation. |
 
 ### BookReceipts
 
@@ -2155,6 +2198,8 @@ Also takes every field of [`BookScope`](#bookscope).
 | `work` | `string` | Opaque work reference. |
 | `attempt` | `string` | Opaque attempt reference. |
 | `child` | `string` | Opaque reference to the admitted child. |
+| `owner` | `string` | Opaque reference to the admitted owner. |
+| `reference` | `string` | Opaque result reference bound to this admission. |
 | `evidenceVersion` | `number` | Expected version of the protected evidence. |
 
 ### BookReview
@@ -2196,24 +2241,31 @@ Verified by the host against the persisted result in the returned scope and revi
 | `work` | `string` | Saved work reference. |
 | `attempt` | `string` | Saved attempt reference. |
 | `child` | `string` | Saved child reference. |
+| `owner` | `string` | Saved owner reference. |
+| `reference` | `string` | Saved result reference. |
 | `evidenceVersion` | `number` | Saved version. |
 | `outcome` | `"verified" \| "needs-you"` | A verified check can still have incomplete source coverage. |
 
 ### BookEntry
 
-Private, read-only view data. Never copy to shared state.
+Private local view data. Reviews and actionable preview rows have selectors. Rejections carry only row, state and reason.
 
 | Field | Type | Description |
 |---|---|---|
-| `selection` | `string` | Opaque row reference. |
-| `date` | `string` | Local accounting date. |
-| `description` | `string` | Untrusted plain text. |
-| `amountMinor` | `number` | Signed minor units. |
-| `currency` | `string` | Currency code. |
+| `selection` | `string \| undefined` | Opaque row reference, used as rowRef in a pick. |
+| `date` | `string \| undefined` | Local accounting date. |
+| `description` | `string \| undefined` | Untrusted plain text. |
+| `amountMinor` | `number \| undefined` | Signed minor units. |
+| `currency` | `string \| undefined` | Currency code. |
+| `row` | `number \| undefined` | Positive source row number for previews. |
+| `state` | `"new" \| "candidate" \| "correction" \| "settlement" \| "rejected" \| "superseded" \| "replay" \| undefined` | Host classification for previews. |
+| `reason` | `string \| undefined` | Short local rejection code. |
+| `kind` | `string \| undefined` | Local transaction kind. |
+| `status` | `"posted" \| "pending" \| "unknown" \| undefined` | Posting status. |
 
 ### BookReply
 
-LocalBooks v1. Failures contain only status and, for interrupted cleanup, recovery metadata.
+LocalBooks. Failures contain only status and, for interrupted cleanup, recovery metadata.
 
 | Field | Type | Description |
 |---|---|---|
@@ -2225,12 +2277,17 @@ LocalBooks v1. Failures contain only status and, for interrupted cleanup, recove
 | `recovery` | `"clean" \| "quarantined" \| "pending" \| undefined` | Recovery gate, also returned on interruption. |
 | `ticket` | `string \| undefined` | Opaque recovery reference. |
 | `features` | `string[] \| undefined` | Implemented operations only. Missing features are unavailable. |
+| `imports` | `BookSource[] \| undefined` | Available file formats, including manual when supported. File coverage is always partial. |
 | `direct` | `BookSource[] \| undefined` | Only currently verified eligible direct routes. |
 | `grantState` | `"active" \| "paused" \| "revoking" \| "revoked" \| undefined` | Pending revocation prevents reads and refresh. |
 | `selection` | `string \| undefined` | Opaque reference for the next scoped action. |
-| `count` | `number \| undefined` | Safe item count. |
+| `count` | `number \| undefined` | Safe item count. At commit this is the number added plus the number updated. |
 | `rejected` | `number \| undefined` | Rejected item count. |
-| `entries` | `BookEntry[] \| undefined` | Private preview or review rows. |
+| `updated` | `number \| undefined` | Rows updated at commit. |
+| `replayed` | `number \| undefined` | Rows skipped as replays. |
+| `sign` | `"negativeCharge" \| "positiveCharge" \| "expenseLines" \| undefined` | Verified sign convention for the preview. |
+| `blocked` | `boolean \| undefined` | A blocked preview cannot be committed. |
+| `entries` | `BookEntry[] \| undefined` | Private preview or review rows only. |
 | `attestation` | `BookAttestation \| undefined` | Host-verified Evidence result only. |
 
 ### HexColor

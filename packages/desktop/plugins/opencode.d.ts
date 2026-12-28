@@ -429,7 +429,35 @@ interface BookGrant {
     grant?: string;
 }
 
-/** Ask the native picker for a statement or preview an eligible direct source. */
+/** Explicit manual CSV headers and conventions. Use one amount column or a debit and credit pair. */
+interface BookMapping {
+    /** Date header. */
+    date: string;
+    /** Merchant or description header. */
+    merchant: string;
+    /** Currency header. */
+    currency: string;
+    /** Account header for matching the selection. */
+    account?: string;
+    /** Company header for matching the selection. */
+    company?: string;
+    /** Source record identifier header. */
+    id?: string;
+    /** Explicit date convention. */
+    calendar: "iso" | "monthFirst" | "dayFirst";
+    /** Explicit decimal separator. */
+    radix: "point" | "comma";
+    /** Explicit charge convention. */
+    sign: "negativeCharge" | "positiveCharge" | "expenseLines";
+    /** One signed amount header. */
+    amount?: string;
+    /** Debit header for expense lines. */
+    debit?: string;
+    /** Credit header for expense lines. */
+    credit?: string;
+}
+
+/** Preview a checked file or an eligible direct source. The host resolves the business and confirms any missing account selection. */
 interface BookPreview {
     /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
     operationId: string;
@@ -441,12 +469,42 @@ interface BookPreview {
     source: BookSource;
     /** Selected month as YYYY-MM. */
     period: string;
+    /** Opaque company selector, supplied with account and role. */
+    company?: string;
     /** Opaque local account selector. */
     account?: string;
+    /** Selected account role. */
+    role?: "bank" | "card" | "ledger";
+    /** Optional opaque cardholder selector for a card account. */
+    cardholder?: string;
+    /** Opaque native file grant. Omit both grants to open the native picker. */
+    fileGrant?: string;
     /** Existing authorized direct grant. Omit for offline import. */
     grant?: string;
-    /** Manual zero-based date, description, amount and currency column indices. */
-    columns?: number[];
+    /** Required only for manual files. Named sources use their reviewed profile. */
+    mapping?: BookMapping;
+}
+
+/** One explicit decision from the active statement preview. */
+interface BookPick {
+    /** Opaque row reference within this preview. */
+    rowRef: string;
+    /** Add new rows. Review duplicate candidates, corrections and settlements before selecting them. */
+    decision: "add" | "keepSeparate" | "update";
+}
+
+/** Consume one native preview at its exact revision. The host validates every pick again before saving. */
+interface BookCommit {
+    /** Fresh random 128-bit identifier, 32 lowercase hexadecimal digits. Never reuse across operations. */
+    operationId: string;
+    /** Opaque handle returned by Open. Carries no authority. */
+    scope: string;
+    /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
+    revision: number;
+    /** Opaque reference to this preview. */
+    selection: string;
+    /** Unique row decisions. Rejected, superseded and replayed rows cannot be selected. */
+    picks: BookPick[];
 }
 
 /** A host-owned selection at the expected revision. */
@@ -457,7 +515,7 @@ interface BookSelection {
     scope: string;
     /** Expected current revision, a positive safe integer. Each successful mutation advances it by one. */
     revision: number;
-    /** Opaque preview, reviewed selection or source reference specific to the operation. */
+    /** Opaque reviewed selection or source reference specific to the operation. */
     selection: string;
 }
 
@@ -489,6 +547,10 @@ interface BookWork {
     attempt: string;
     /** Opaque reference to the admitted child. */
     child: string;
+    /** Opaque reference to the admitted owner. */
+    owner: string;
+    /** Opaque result reference bound to this admission. */
+    reference: string;
     /** Expected version of the protected evidence. */
     evidenceVersion: number;
 }
@@ -507,6 +569,10 @@ interface BookReview {
     attempt: string;
     /** Opaque reference to the admitted child. */
     child: string;
+    /** Opaque reference to the admitted owner. */
+    owner: string;
+    /** Opaque result reference bound to this admission. */
+    reference: string;
     /** Expected version of the protected evidence. */
     evidenceVersion: number;
     /** Omit to open the protected review. A check saves evidence for this job and returns only a count, leaving the books revision unchanged. */
@@ -527,6 +593,10 @@ interface BookResolution {
     attempt: string;
     /** Opaque reference to the admitted child. */
     child: string;
+    /** Opaque reference to the admitted owner. */
+    owner: string;
+    /** Opaque result reference bound to this admission. */
+    reference: string;
     /** Expected version of the protected evidence. */
     evidenceVersion: number;
     /** Opaque decision reference. */
@@ -551,27 +621,41 @@ interface BookAttestation {
     attempt: string;
     /** Saved child reference. */
     child: string;
+    /** Saved owner reference. */
+    owner: string;
+    /** Saved result reference. */
+    reference: string;
     /** Saved version. */
     evidenceVersion: number;
     /** A verified check can still have incomplete source coverage. */
     outcome: "verified" | "needs-you";
 }
 
-/** Private, read-only view data. Never copy to shared state. */
+/** Private local view data. Reviews and actionable preview rows have selectors. Rejections carry only row, state and reason. */
 interface BookEntry {
-    /** Opaque row reference. */
-    selection: string;
+    /** Opaque row reference, used as rowRef in a pick. */
+    selection?: string;
     /** Local accounting date. */
-    date: string;
+    date?: string;
     /** Untrusted plain text. */
-    description: string;
+    description?: string;
     /** Signed minor units. */
-    amountMinor: number;
+    amountMinor?: number;
     /** Currency code. */
-    currency: string;
+    currency?: string;
+    /** Positive source row number for previews. */
+    row?: number;
+    /** Host classification for previews. */
+    state?: "new" | "candidate" | "correction" | "settlement" | "rejected" | "superseded" | "replay";
+    /** Short local rejection code. */
+    reason?: string;
+    /** Local transaction kind. */
+    kind?: string;
+    /** Posting status. */
+    status?: "posted" | "pending" | "unknown";
 }
 
-/** LocalBooks v1. Failures contain only status and, for interrupted cleanup, recovery metadata. */
+/** LocalBooks. Failures contain only status and, for interrupted cleanup, recovery metadata. */
 interface BookReply {
     /** Closed outcome code. */
     status: BookStatus;
@@ -589,17 +673,27 @@ interface BookReply {
     ticket?: string;
     /** Implemented operations only. Missing features are unavailable. */
     features?: string[];
+    /** Available file formats, including manual when supported. File coverage is always partial. */
+    imports?: BookSource[];
     /** Only currently verified eligible direct routes. */
     direct?: BookSource[];
     /** Pending revocation prevents reads and refresh. */
     grantState?: "active" | "paused" | "revoking" | "revoked";
     /** Opaque reference for the next scoped action. */
     selection?: string;
-    /** Safe item count. */
+    /** Safe item count. At commit this is the number added plus the number updated. */
     count?: number;
     /** Rejected item count. */
     rejected?: number;
-    /** Private preview or review rows. */
+    /** Rows updated at commit. */
+    updated?: number;
+    /** Rows skipped as replays. */
+    replayed?: number;
+    /** Verified sign convention for the preview. */
+    sign?: "negativeCharge" | "positiveCharge" | "expenseLines";
+    /** A blocked preview cannot be committed. */
+    blocked?: boolean;
+    /** Private preview or review rows only. */
     entries?: BookEntry[];
     /** Host-verified Evidence result only. */
     attestation?: BookAttestation;
@@ -14152,15 +14246,15 @@ interface LocalBooksService {
     GrantAsync(request: BookGrant): Promise<BookReply>;
     /** Preview a bounded selection locally. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
     ImportPreviewAsync(request: BookPreview): Promise<BookReply>;
-    /** Commit the exact preview once, advancing the revision. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
-    ImportCommitAsync(request: BookSelection): Promise<BookReply>;
+    /** Commit the exact reviewed picks once, advancing the revision. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    ImportCommitAsync(request: BookCommit): Promise<BookReply>;
     /** Choose or release a grant to advance the revision. Scan reads local evidence. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
     ReceiptsAsync(request: BookReceipts): Promise<BookReply>;
     /** Run a read-only local check for admitted work or read its saved review in the protected view. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
     ReviewAsync(request: BookReview): Promise<BookReply>;
     /** Record a local review decision and advance the revision. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
     ResolveAsync(request: BookResolution): Promise<BookReply>;
-    /** Attest the saved result for this exact work, attempt, child and version. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
+    /** Read the persisted result for this exact scope, work, attempt, child, owner, reference and evidence version. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
     EvidenceAsync(request: BookWork): Promise<BookReply>;
     /** Ask for a destination for reviewed entries. Async: returns a Promise (call with `await` from an async handler, task or signal callback). */
     ExportAsync(request: BookSelection): Promise<BookReply>;

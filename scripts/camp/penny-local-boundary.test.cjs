@@ -15,6 +15,8 @@ const local = loaded.exports;
 const initial = fixture.flow.slice(0, 5);
 const reviewed = fixture.flow.find((row) => row.method === "Review" && !row.input.check);
 const source = fixture.flow.find((row) => row.method === "ImportPreview");
+const offer = fixture.flow.find((row) => row.method === "Capabilities");
+const commit = fixture.flow.find((row) => row.method === "ImportCommit");
 
 function bridge(answer) {
     const calls = [];
@@ -49,6 +51,7 @@ async function opened(answer) {
 }
 
 test("the public contract pins every request, reply, enum and desktop capability", () => {
+    assert.equal(fixture.version, 2);
     const service = spec.services.find((s) => s.name === fixture.service);
     assert.equal(spec.contract, fixture.contract);
     assert.equal(service.since, fixture.contract);
@@ -58,6 +61,7 @@ test("the public contract pins every request, reply, enum and desktop capability
     assert.deepEqual(service.platforms, ["desktop"]);
     assert.deepEqual(service.members.map((m) => [m.name, m.sig, m.yields]), Object.entries(fixture.methods)
         .map(([method, type]) => [method + "Async", `(request: ${type}) -> BookReply`, true]));
+    assert.deepEqual(spec.types.filter((r) => r.name.startsWith("Book")).map((r) => r.name), Object.keys(fixture.records));
     for (const [type, fields] of Object.entries(fixture.records)) {
         const row = spec.types.find((t) => t.name === type);
         assert.deepEqual([...(row.extends || []), ...row.fields.map((f) => f.name + ":" + f.type)], fields, type);
@@ -68,12 +72,19 @@ test("the public contract pins every request, reply, enum and desktop capability
 });
 
 test("the signed-out adapter runs the complete fixture, with fresh operation IDs and exact revisions", async () => {
-    const { books, calls } = bridge((method, input, index) => reply(fixture.flow[index]));
+    const sent = fixture.flow.filter((row) => !row.adapterOnly);
+    const { books, calls } = bridge((method, input, index) => reply(sent[index]));
     assert.equal(books.active(), null);
     const ids = new Set();
     for (const row of fixture.flow) {
+        const before = calls.length;
         const result = await invoke(books, row);
         assert.equal(result.status, row.reply.status, row.method);
+        if (row.adapterOnly) {
+            assert.equal(calls.length, before);
+            assert.deepEqual(result, row.reply);
+            continue;
+        }
         const { method, input } = calls.at(-1);
         assert.equal(method, row.method);
         const { operationId, ...rest } = input;
@@ -81,17 +92,17 @@ test("the signed-out adapter runs the complete fixture, with fresh operation IDs
         assert.ok(!ids.has(operationId));
         ids.add(operationId);
         assert.deepEqual(rest, row.revision ? { ...row.input, scope: fixture.scope, revision: row.revision } : row.input);
-        if (row.method === "Capabilities") assert.deepEqual(result.direct, []);
-        if (row.method === "ImportPreview") assert.equal(result.selection, fixture.source);
+        if (["Capabilities", "ImportPreview", "ImportCommit"].includes(row.method)) assert.deepEqual(result, reply(row));
+        if (row.method === "ImportCommit") assert.equal(books.active().revision, result.revision);
         if (row.method === "Review" && row.input.check) {
             assert.deepEqual(result, { status: "ok", revision: row.revision, scope: fixture.scope, count: 1 });
         } else if (row.method === "Review") assert.deepEqual(result.entries, row.reply.entries);
         if (row.method === "Evidence") {
-            assert.deepEqual(result, { status: "ok", scope: fixture.scope, revision: row.revision, ...row.reply.attestation });
+            assert.deepEqual(result, { status: "ok", outcome: row.reply.attestation.outcome });
         }
         if (row.method === "Delete" && result.status === "denied") assert.equal(books.active().business, fixture.business);
     }
-    assert.equal(ids.size, fixture.flow.length);
+    assert.equal(ids.size, sent.length);
     assert.equal(books.active(), null);
 });
 
@@ -125,7 +136,7 @@ test("switch, pause, revoke and disposal suppress a late private review", async 
         assert.deepEqual(await read, { status: event ? "stale" : "cancelled" });
         if (event?.method === "Open") {
             assert.equal(books.active().business, fixture.other);
-            assert.deepEqual(await books.ImportCommit(original, { selection: fixture.source }), { status: "stale" });
+            assert.deepEqual(await books.ImportCommit(original, commit.input), { status: "stale" });
         } else if (event?.method === "Grant") {
             const status = event.input.action === "pause" ? "cancelled" : "denied";
             assert.deepEqual(await books.Review(books.active(), fixture.work), { status });
@@ -158,8 +169,9 @@ test("only an exact native attestation can reach the board, without raw details"
     const { books, calls } = await opened(() => ({ ...response, attestation }));
     const selected = books.active();
     const check = () => books.Evidence(selected, fixture.work);
-    assert.deepEqual(await check(), { status: "ok", scope: fixture.scope, revision: 1, ...valid });
+    assert.deepEqual(await check(), { status: "ok", outcome: "verified" });
     for (const patch of [{ work: fixture.other }, { attempt: fixture.other }, { child: fixture.other },
+        { owner: fixture.other }, { reference: fixture.other }, { owner: undefined }, { reference: undefined },
         { evidenceVersion: 3 }, { outcome: "done" }]) {
         attestation = { ...valid, ...patch };
         assert.deepEqual(await check(), { status: "stale" });
@@ -170,28 +182,191 @@ test("only an exact native attestation can reach the board, without raw details"
     response = { ...response, revision: 1, scope: fixture.other };
     assert.deepEqual(await check(), { status: "stale" });
     const count = calls.length;
-    for (const key of ["verified", "complete", "profile", "operationId", "scope", "header", "caller", "token", "path", "sql", "shell"]) {
+    for (const key of ["verified", "complete", "profile", "operationId", "scope", "header", "caller", "token", "path", "sql", "shell", "rpcId", "outcome"]) {
         assert.deepEqual(await books.Evidence(selected, { ...fixture.work, [key]: true }), { status: "denied" });
+    }
+    for (const key of Object.keys(fixture.work)) {
+        const fields = { ...fixture.work };
+        delete fields[key];
+        for (const method of ["Review", "Resolve", "Evidence"]) {
+            assert.deepEqual(await books[method](selected, fields), { status: "denied" });
+        }
     }
     assert.deepEqual(await books.Evidence({ ...selected, business: fixture.other }, fixture.work), { status: "stale" });
     assert.equal(calls.length, count);
 });
 
+test("a matching broadcast ID never substitutes for a new host read of the saved result", async () => {
+    let attestation;
+    const { books, calls } = await opened((method, input) => ({
+        status: "ok", scope: input.scope, revision: input.revision, rpcId: input.operationId,
+        outcome: "verified", verified: true, attestation,
+    }));
+    const saved = books.active();
+    const admitted = { ...fixture.work };
+    const verify = () => books.Evidence(saved, admitted);
+    assert.deepEqual(await verify(), { status: "stale" });
+    attestation = { ...fixture.work, outcome: "needs-you" };
+    assert.deepEqual(await verify(), { status: "ok", outcome: "needs-you" });
+    const read = verify();
+    admitted.owner = fixture.other;
+    assert.deepEqual(await read, { status: "stale" });
+    assert.deepEqual(await verify(), { status: "stale" });
+    assert.deepEqual(calls.slice(-4).map((c) => c.method), Array(4).fill("Evidence"));
+    assert.equal(new Set(calls.slice(-4).map((c) => c.input.operationId)).size, 4);
+    assert.equal(calls.at(-2).input.owner, fixture.work.owner);
+});
+
+test("lost authority while reading Evidence suppresses both successful and blocked outcomes", async () => {
+    for (const event of [...fixture.interruption, null]) {
+        for (const outcome of ["verified", "needs-you"]) {
+            const pending = Promise.withResolvers();
+            const { books } = await opened((method) => method === "Evidence" ? pending.promise : event.reply);
+            const read = books.Evidence(books.active(), fixture.work);
+            if (event) await invoke(books, event);
+            else books.dispose();
+            pending.resolve({ status: "ok", scope: fixture.scope, revision: 1, attestation: { ...fixture.work, outcome } });
+            assert.deepEqual(await read, { status: event ? "stale" : "cancelled" });
+        }
+    }
+});
+
+test("statement profiles, direct eligibility and manual import have independent offers", async () => {
+    let capabilities = reply(offer);
+    const { books, calls } = await opened((method) => method === "Capabilities" ? capabilities : reply(source));
+    const selected = books.active();
+    const named = fixture.named[1].input;
+    const { fileGrant, ...withoutFile } = named;
+    const direct = { ...withoutFile, grant: fixture.source };
+    assert.deepEqual(await invoke(books, source), { status: "unavailable" });
+    const result = await books.Capabilities(selected);
+    assert.deepEqual(result.imports, ["manual"]);
+    result.imports.push("ramp");
+    result.direct.push("ramp");
+    const before = calls.length;
+    assert.deepEqual(await books.ImportPreview(selected, named), { status: "unavailable" });
+    assert.deepEqual(await books.ImportPreview(selected, direct), { status: "unavailable" });
+    assert.deepEqual(await books.Grant(selected, { action: "connect", source: "ramp" }), { status: "unavailable" });
+    assert.equal(calls.length, before);
+    assert.deepEqual(await invoke(books, source), reply(source));
+    capabilities = { ...capabilities, features: ["Grant"], direct: ["manual", "ramp"], imports: ["folder", "ramp"] };
+    const onlyDirect = await books.Capabilities(selected);
+    assert.deepEqual(onlyDirect.direct, ["ramp"]);
+    assert.deepEqual(onlyDirect.imports, []);
+    assert.deepEqual(await books.ImportPreview(selected, direct), { status: "unavailable" });
+    capabilities = { status: "locked" };
+    assert.deepEqual(await books.Capabilities(selected), capabilities);
+    assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    assert.deepEqual(await books.Grant(selected, { action: "connect", source: "ramp" }), { status: "unavailable" });
+});
+
+test("manual formats require explicit, distinct headers and an unambiguous date, decimal and sign", async () => {
+    const { books, calls } = await opened((method, input) => method === "Capabilities" ? reply(fixture.named[0])
+        : { ...reply(source), sign: input.mapping.sign });
+    const selected = books.active();
+    await books.Capabilities(selected);
+    const { mapping, ...manual } = source.input;
+    const { amount, ...base } = mapping;
+    const pair = { ...base, sign: "expenseLines", debit: "Debit", credit: "Credit" };
+    const before = calls.length;
+    for (const fields of [manual, { ...manual, columns: [0, 1, 2, 3] }, { ...source.input, path: "/synthetic" },
+        { ...source.input, fileGrant: "file.csv" }, { ...source.input, grant: fixture.source },
+        { ...source.input, cardholder: fixture.other }, { ...source.input, company: undefined },
+        { ...source.input, period: "2026-13" }, { ...fixture.named[1].input, mapping },
+        ...[base, { ...mapping, id: "Value" }, { ...mapping, amount: " " }, { ...mapping, path: "x" },
+            { ...mapping, radix: "auto" }, { ...mapping, calendar: "guess" }, { ...mapping, sign: "auto" },
+            { ...pair, amount }, { ...pair, credit: undefined }].map((mapping) => ({ ...manual, mapping }))]) {
+        assert.deepEqual(await books.ImportPreview(selected, fields), { status: "denied" });
+    }
+    assert.equal(calls.length, before);
+    for (const m of [mapping, { ...mapping, calendar: "monthFirst", sign: "positiveCharge" }, { ...pair, calendar: "dayFirst", radix: "comma" }]) {
+        const result = await books.ImportPreview(selected, { ...manual, mapping: m });
+        assert.equal(result.sign, m.sign);
+        assert.deepEqual(calls.at(-1).input.mapping, m);
+    }
+});
+
+test("picks are single-use decisions on the exact native preview and committed revision", async () => {
+    const [available, named, save] = fixture.named;
+    const { books, calls } = await opened((method, input) =>
+        reply(method === "Capabilities" ? available : method === "ImportCommit" ? save : input.source === "manual" ? source : named));
+    const selected = books.active();
+    await invoke(books, available);
+    assert.deepEqual(await invoke(books, source), reply(source));
+    assert.deepEqual(await invoke(books, named), reply(named));
+    const before = calls.length;
+    assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    const [candidate, correction, settlement] = save.input.picks;
+    for (const picks of [[], [candidate, candidate], [candidate, ...commit.input.picks],
+        [{ ...candidate, decision: "add" }], [{ ...correction, decision: "keepSeparate" }],
+        [{ ...settlement, decision: "add" }], [{ ...candidate, path: "x" }], [{ rowRef: fixture.other, decision: "add" }]]) {
+        assert.deepEqual(await books.ImportCommit(selected, { selection: save.input.selection, picks }), { status: "denied" });
+    }
+    assert.equal(calls.length, before);
+    assert.deepEqual(await invoke(books, save), reply(save));
+    assert.equal(books.active().revision, 2);
+    assert.deepEqual(await invoke(books, save), { status: "stale" });
+    assert.deepEqual(await books.ImportCommit(selected, save.input), { status: "stale" });
+    assert.equal(calls.length, before + 1);
+});
+
+test("blocked and malformed previews cannot authorize any picks", async () => {
+    const [first, repeated, rejected] = source.reply.entries;
+    let patch;
+    const { books } = await opened((method) => method === "Capabilities" ? reply(offer) : { ...reply(source), ...patch });
+    await invoke(books, offer);
+    for (patch of [{ blocked: true }, { sign: "positiveCharge" }, { selection: undefined }, { rejected: 0 },
+        { entries: [first, { ...repeated, selection: fixture.other }, rejected] },
+        { entries: [first, repeated, { ...rejected, description: "private" }] },
+        { entries: [first, { ...first, row: 3 }, rejected] },
+        { entries: [{ ...first, amountMinor: 4.2 }, repeated, rejected] }]) {
+        const result = await invoke(books, source);
+        assert.equal(result.status, patch.blocked ? "ok" : "incomplete");
+        assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    }
+});
+
+test("a committed statement normalizes locally with partial coverage and integer minor units", () => {
+    const matching = {};
+    const module = {};
+    vm.compileFunction(readFileSync(path.join(plugin, "penny_match.js"), "utf8"), ["module"])(matching);
+    vm.compileFunction(readFileSync(path.join(plugin, "penny_ledger.js"), "utf8"), ["module", "require"])(module, (name) => {
+        assert.equal(name, "./penny_match");
+        return matching.exports;
+    });
+    const ledger = module.exports;
+    const expected = { scope: fixture.scope, business: fixture.business, company: source.input.company, period: source.input.period };
+    const normalized = ledger.normalize(fixture.ledger, expected);
+    assert.equal(normalized.records.length, commit.reply.count);
+    assert.equal(normalized.records[0].connection, commit.reply.selection);
+    assert.equal(normalized.records[0].amount, source.reply.entries[0].amountMinor);
+    assert.equal(normalized.records[0].account, source.input.account);
+    assert.equal(normalized.coverage.sources[0].status, "partial");
+    assert.equal(normalized.coverage.sources[0].pending, "unknown");
+    assert.equal(normalized.coverage.ledgerComplete || normalized.coverage.receiptsComplete || normalized.coverage.pendingKnown, false);
+    assert.equal(ledger.propose(fixture.ledger, expected).coverage.complete, false);
+    assert.throws(() => ledger.normalize(fixture.ledger, { ...expected, business: fixture.other }));
+});
+
 test("closed failures do not expose payloads, change the revision, or retry a send", async () => {
     let status;
-    const { books, calls } = await opened(() => {
+    const { books, calls } = await opened((method) => {
+        if (method === "Capabilities") return reply(offer);
+        if (method === "ImportPreview") return reply(source);
         if (status === "throw") throw Error("synthetic marker");
         return { status, revision: 2, scope: fixture.scope, detail: "synthetic marker", entries: reviewed.reply.entries };
     });
     const saved = books.active();
-    let total = calls.length;
+    await invoke(books, offer);
     for (status of [...fixture.status.filter((s) => s !== "ok"), "throw", "unknown"]) {
-        const result = await books.ImportCommit(saved, { selection: fixture.source });
+        assert.deepEqual(await invoke(books, source), reply(source));
+        const before = calls.length;
+        const result = await books.ImportCommit(saved, commit.input);
         assert.deepEqual(result, { status: fixture.status.includes(status) ? status : "unavailable" });
-        assert.equal(calls.length, ++total);
+        assert.deepEqual(await books.ImportCommit(saved, commit.input), { status: "stale" });
+        assert.equal(calls.length, before + 1);
         assert.deepEqual(books.active(), saved);
     }
-    assert.deepEqual(await invoke(books, source), { status: "unavailable" });
 });
 
 function startup({ signedIn = false, fail = false, forced = false, future = false, inventory = "unavailable" } = {}) {

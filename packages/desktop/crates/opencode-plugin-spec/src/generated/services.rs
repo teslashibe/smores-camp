@@ -777,7 +777,7 @@ pub static LOCAL_BOOKS_SERVICE: ServiceSpec = ServiceSpec {
         MethodSpec { name: "CapabilitiesAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookScope", optional: false }], ret: "BookReply" },
         MethodSpec { name: "GrantAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookGrant", optional: false }], ret: "BookReply" },
         MethodSpec { name: "ImportPreviewAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookPreview", optional: false }], ret: "BookReply" },
-        MethodSpec { name: "ImportCommitAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookSelection", optional: false }], ret: "BookReply" },
+        MethodSpec { name: "ImportCommitAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookCommit", optional: false }], ret: "BookReply" },
         MethodSpec { name: "ReceiptsAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookReceipts", optional: false }], ret: "BookReply" },
         MethodSpec { name: "ReviewAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookReview", optional: false }], ret: "BookReply" },
         MethodSpec { name: "ResolveAsync", yields: true, halves: &[], params: &[ParamSpec { name: "request", ty: "BookResolution", optional: false }], ret: "BookReply" },

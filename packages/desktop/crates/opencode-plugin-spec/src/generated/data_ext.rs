@@ -11,6 +11,36 @@ use serde_json::Value;
 use super::*;
 use crate::{ColorSpec, impl_record};
 
+/// One page of a session, as its tab lists it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTabInfo {
+    /// The host's id for it.
+    pub id: String,
+    /// Its address; empty for a blank page.
+    pub url: String,
+    /// Its title; empty before the page names itself.
+    pub title: String,
+    /// The page exists. A stored tab the engine never opened in this run is listed, not open.
+    pub open: bool,
+}
+impl_record!(BrowserTabInfo, ["id", "url", "title", "open"], [], []);
+
+/// Where the browser engine stands.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserEngine {
+    /// Its state.
+    pub state: BrowserEngineState,
+    /// Why it failed, for `failed`.
+    pub message: Option<String>,
+    /// The engine that runs (or last ran) keeps a page's downloads for `BrowserTab.Files`; false before one has run, and for an engine from before downloads.
+    pub downloads: bool,
+    /// The engine that runs (or last ran) confines frame and sub-resource requests to the page's URL policy; false before one has run, and for an engine from before URL policy.
+    pub policy: bool,
+}
+impl_record!(BrowserEngine, ["state", "message", "downloads", "policy"], [], []);
+
 /// An element the user picked in a page with the element picker.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

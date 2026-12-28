@@ -103,6 +103,8 @@ pub mod book_attestation {
     pub const KEY_WORK: Key = Key::new("work");
     pub const KEY_ATTEMPT: Key = Key::new("attempt");
     pub const KEY_CHILD: Key = Key::new("child");
+    pub const KEY_OWNER: Key = Key::new("owner");
+    pub const KEY_REFERENCE: Key = Key::new("reference");
     pub const KEY_EVIDENCE_VERSION: Key = Key::new("evidenceVersion");
     pub const KEY_OUTCOME: Key = Key::new("outcome");
 }
@@ -114,6 +116,8 @@ impl EncodeData for spec::BookAttestation {
         out.insert(book_attestation::KEY_WORK.as_str().to_owned(), self.work.encode_data());
         out.insert(book_attestation::KEY_ATTEMPT.as_str().to_owned(), self.attempt.encode_data());
         out.insert(book_attestation::KEY_CHILD.as_str().to_owned(), self.child.encode_data());
+        out.insert(book_attestation::KEY_OWNER.as_str().to_owned(), self.owner.encode_data());
+        out.insert(book_attestation::KEY_REFERENCE.as_str().to_owned(), self.reference.encode_data());
         out.insert(book_attestation::KEY_EVIDENCE_VERSION.as_str().to_owned(), self.evidence_version.encode_data());
         out.insert(book_attestation::KEY_OUTCOME.as_str().to_owned(), self.outcome.encode_data());
         Data::Map(out)
@@ -147,17 +151,27 @@ pub mod book_entry {
     pub const KEY_DESCRIPTION: Key = Key::new("description");
     pub const KEY_AMOUNT_MINOR: Key = Key::new("amountMinor");
     pub const KEY_CURRENCY: Key = Key::new("currency");
+    pub const KEY_ROW: Key = Key::new("row");
+    pub const KEY_STATE: Key = Key::new("state");
+    pub const KEY_REASON: Key = Key::new("reason");
+    pub const KEY_KIND: Key = Key::new("kind");
+    pub const KEY_STATUS: Key = Key::new("status");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl EncodeData for spec::BookEntry {
     fn encode_data(self) -> Data {
         let mut out = BTreeMap::new();
-        out.insert(book_entry::KEY_SELECTION.as_str().to_owned(), self.selection.encode_data());
-        out.insert(book_entry::KEY_DATE.as_str().to_owned(), self.date.encode_data());
-        out.insert(book_entry::KEY_DESCRIPTION.as_str().to_owned(), self.description.encode_data());
-        out.insert(book_entry::KEY_AMOUNT_MINOR.as_str().to_owned(), self.amount_minor.encode_data());
-        out.insert(book_entry::KEY_CURRENCY.as_str().to_owned(), self.currency.encode_data());
+        if let Some(v) = self.selection { out.insert(book_entry::KEY_SELECTION.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.date { out.insert(book_entry::KEY_DATE.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.description { out.insert(book_entry::KEY_DESCRIPTION.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.amount_minor { out.insert(book_entry::KEY_AMOUNT_MINOR.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.currency { out.insert(book_entry::KEY_CURRENCY.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.row { out.insert(book_entry::KEY_ROW.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.state { out.insert(book_entry::KEY_STATE.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.reason { out.insert(book_entry::KEY_REASON.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.kind { out.insert(book_entry::KEY_KIND.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.status { out.insert(book_entry::KEY_STATUS.as_str().to_owned(), v.encode_data()); }
         Data::Map(out)
     }
 }
@@ -174,11 +188,16 @@ pub mod book_reply {
     pub const KEY_RECOVERY: Key = Key::new("recovery");
     pub const KEY_TICKET: Key = Key::new("ticket");
     pub const KEY_FEATURES: Key = Key::new("features");
+    pub const KEY_IMPORTS: Key = Key::new("imports");
     pub const KEY_DIRECT: Key = Key::new("direct");
     pub const KEY_GRANT_STATE: Key = Key::new("grantState");
     pub const KEY_SELECTION: Key = Key::new("selection");
     pub const KEY_COUNT: Key = Key::new("count");
     pub const KEY_REJECTED: Key = Key::new("rejected");
+    pub const KEY_UPDATED: Key = Key::new("updated");
+    pub const KEY_REPLAYED: Key = Key::new("replayed");
+    pub const KEY_SIGN: Key = Key::new("sign");
+    pub const KEY_BLOCKED: Key = Key::new("blocked");
     pub const KEY_ENTRIES: Key = Key::new("entries");
     pub const KEY_ATTESTATION: Key = Key::new("attestation");
 }
@@ -195,11 +214,16 @@ impl EncodeData for spec::BookReply {
         if let Some(v) = self.recovery { out.insert(book_reply::KEY_RECOVERY.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.ticket { out.insert(book_reply::KEY_TICKET.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.features { out.insert(book_reply::KEY_FEATURES.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.imports { out.insert(book_reply::KEY_IMPORTS.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.direct { out.insert(book_reply::KEY_DIRECT.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.grant_state { out.insert(book_reply::KEY_GRANT_STATE.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.selection { out.insert(book_reply::KEY_SELECTION.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.count { out.insert(book_reply::KEY_COUNT.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.rejected { out.insert(book_reply::KEY_REJECTED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.updated { out.insert(book_reply::KEY_UPDATED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.replayed { out.insert(book_reply::KEY_REPLAYED.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.sign { out.insert(book_reply::KEY_SIGN.as_str().to_owned(), v.encode_data()); }
+        if let Some(v) = self.blocked { out.insert(book_reply::KEY_BLOCKED.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.entries { out.insert(book_reply::KEY_ENTRIES.as_str().to_owned(), v.encode_data()); }
         if let Some(v) = self.attestation { out.insert(book_reply::KEY_ATTESTATION.as_str().to_owned(), v.encode_data()); }
         Data::Map(out)
@@ -420,27 +444,5 @@ impl EncodeVal for spec::DiffSummary {
             out.key_val(diff_summary::KEY_REMOVED, v_removed);
             out.key_val(diff_summary::KEY_DIRTY, v_dirty);
         })
-    }
-}
-
-/// Static property keys for `DirEntry` (zero dynamic key interning).
-pub mod dir_entry {
-    use rune_psychoscript::bridge::Key;
-    pub const KEY_NAME: Key = Key::new("name");
-    pub const KEY_PATH: Key = Key::new("path");
-    pub const KEY_IS_DIR: Key = Key::new("isDir");
-    pub const KEY_SIZE: Key = Key::new("size");
-    pub const KEY_MODIFIED: Key = Key::new("modified");
-}
-
-impl EncodeData for spec::DirEntry {
-    fn encode_data(self) -> Data {
-        let mut out = BTreeMap::new();
-        out.insert(dir_entry::KEY_NAME.as_str().to_owned(), self.name.encode_data());
-        out.insert(dir_entry::KEY_PATH.as_str().to_owned(), self.path.encode_data());
-        out.insert(dir_entry::KEY_IS_DIR.as_str().to_owned(), self.is_dir.encode_data());
-        out.insert(dir_entry::KEY_SIZE.as_str().to_owned(), self.size.encode_data());
-        out.insert(dir_entry::KEY_MODIFIED.as_str().to_owned(), self.modified.encode_data());
-        Data::Map(out)
     }
 }

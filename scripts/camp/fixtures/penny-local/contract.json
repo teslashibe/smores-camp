@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "contract": "1.27",
   "service": "LocalBooks",
   "status": ["unavailable", "locked", "denied", "stale", "cancelled", "incomplete", "ok"],
@@ -11,7 +11,7 @@
     "Capabilities": "BookScope",
     "Grant": "BookGrant",
     "ImportPreview": "BookPreview",
-    "ImportCommit": "BookSelection",
+    "ImportCommit": "BookCommit",
     "Receipts": "BookReceipts",
     "Review": "BookReview",
     "Resolve": "BookResolution",
@@ -27,16 +27,19 @@
     "BookRecover": ["BookRequest", "action:BookRecovery", "ticket:string?", "destination:string?"],
     "BookScope": ["BookRequest", "scope:string", "revision:integer"],
     "BookGrant": ["BookScope", "action:BookGrantAction", "source:BookSource?", "grant:string?"],
-    "BookPreview": ["BookScope", "source:BookSource", "period:string", "account:string?", "grant:string?", "columns:{integer}?"],
+    "BookMapping": ["date:string", "merchant:string", "currency:string", "account:string?", "company:string?", "id:string?", "calendar:\"iso\" | \"monthFirst\" | \"dayFirst\"", "radix:\"point\" | \"comma\"", "sign:\"negativeCharge\" | \"positiveCharge\" | \"expenseLines\"", "amount:string?", "debit:string?", "credit:string?"],
+    "BookPreview": ["BookScope", "source:BookSource", "period:string", "company:string?", "account:string?", "role:\"bank\" | \"card\" | \"ledger\"?", "cardholder:string?", "fileGrant:string?", "grant:string?", "mapping:BookMapping?"],
+    "BookPick": ["rowRef:string", "decision:\"add\" | \"keepSeparate\" | \"update\""],
+    "BookCommit": ["BookScope", "selection:string", "picks:{BookPick}"],
     "BookSelection": ["BookScope", "selection:string"],
     "BookReceipts": ["BookScope", "action:\"choose\" | \"scan\" | \"release\"", "grant:string?"],
-    "BookWork": ["BookScope", "work:string", "attempt:string", "child:string", "evidenceVersion:integer"],
+    "BookWork": ["BookScope", "work:string", "attempt:string", "child:string", "owner:string", "reference:string", "evidenceVersion:integer"],
     "BookReview": ["BookWork", "check:\"first\" | \"source\" | \"daily\" | \"weekly\" | \"monthly\" | \"manual\"?"],
     "BookResolution": ["BookWork", "selection:string", "decision:\"accept\" | \"reject\" | \"skip\""],
     "BookBusiness": ["business:string", "name:string"],
-    "BookAttestation": ["work:string", "attempt:string", "child:string", "evidenceVersion:integer", "outcome:\"verified\" | \"needs-you\""],
-    "BookEntry": ["selection:string", "date:string", "description:string", "amountMinor:integer", "currency:string"],
-    "BookReply": ["status:BookStatus", "businesses:{BookBusiness}?", "business:string?", "scope:string?", "revision:integer?", "recovery:\"clean\" | \"quarantined\" | \"pending\"?", "ticket:string?", "features:{string}?", "direct:{BookSource}?", "grantState:\"active\" | \"paused\" | \"revoking\" | \"revoked\"?", "selection:string?", "count:integer?", "rejected:integer?", "entries:{BookEntry}?", "attestation:BookAttestation?"]
+    "BookAttestation": ["work:string", "attempt:string", "child:string", "owner:string", "reference:string", "evidenceVersion:integer", "outcome:\"verified\" | \"needs-you\""],
+    "BookEntry": ["selection:string?", "date:string?", "description:string?", "amountMinor:integer?", "currency:string?", "row:integer?", "state:\"new\" | \"candidate\" | \"correction\" | \"settlement\" | \"rejected\" | \"superseded\" | \"replay\"?", "reason:string?", "kind:string?", "status:\"posted\" | \"pending\" | \"unknown\"?"],
+    "BookReply": ["status:BookStatus", "businesses:{BookBusiness}?", "business:string?", "scope:string?", "revision:integer?", "recovery:\"clean\" | \"quarantined\" | \"pending\"?", "ticket:string?", "features:{string}?", "imports:{BookSource}?", "direct:{BookSource}?", "grantState:\"active\" | \"paused\" | \"revoking\" | \"revoked\"?", "selection:string?", "count:integer?", "rejected:integer?", "updated:integer?", "replayed:integer?", "sign:\"negativeCharge\" | \"positiveCharge\" | \"expenseLines\"?", "blocked:boolean?", "entries:{BookEntry}?", "attestation:BookAttestation?"]
   },
   "enums": {
     "BookSource": ["manual", "quickbooks", "brex", "rho", "ramp", "mercury", "folder", "gmail", "drive"],
@@ -53,10 +56,13 @@
   "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "other": "cccccccccccccccccccccccccccccccc",
   "source": "dddddddddddddddddddddddddddddddd",
+  "preview": "00000000000000000000000000000001",
   "work": {
     "work": "11111111111111111111111111111111",
     "attempt": "22222222222222222222222222222222",
     "child": "33333333333333333333333333333333",
+    "owner": "44444444444444444444444444444444",
+    "reference": "55555555555555555555555555555555",
     "evidenceVersion": 4
   },
   "recovery": [
@@ -73,18 +79,61 @@
     { "method": "CreateBusiness", "input": { "name": "Fixture" }, "reply": { "status": "ok", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } },
     { "method": "ListBusinesses", "input": {}, "reply": { "status": "ok", "businesses": [{ "name": "Fixture", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }] } },
     { "method": "Open", "input": { "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, "reply": { "status": "ok", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "revision": 1, "grantState": "active" } },
-    { "method": "Capabilities", "input": {}, "revision": 1, "reply": { "status": "ok", "revision": 1, "features": ["ImportPreview", "ImportCommit"], "direct": [] } },
-    { "method": "Grant", "input": { "action": "connect", "source": "brex" }, "revision": 1, "reply": { "status": "unavailable" } },
-    { "method": "ImportPreview", "input": { "source": "manual", "period": "2026-03", "columns": [0, 1, 2, 3] }, "revision": 1, "reply": { "status": "ok", "revision": 1, "selection": "dddddddddddddddddddddddddddddddd", "count": 1, "rejected": 0 } },
-    { "method": "ImportCommit", "input": { "selection": "dddddddddddddddddddddddddddddddd" }, "revision": 1, "reply": { "status": "ok", "revision": 2, "count": 1 } },
+    { "method": "Capabilities", "input": {}, "revision": 1, "reply": { "status": "ok", "revision": 1, "features": ["ImportPreview", "ImportCommit"], "imports": ["manual"], "direct": [] } },
+    { "method": "Grant", "input": { "action": "connect", "source": "brex" }, "revision": 1, "adapterOnly": true, "reply": { "status": "unavailable" } },
+    { "method": "ImportPreview", "revision": 1, "input": {
+      "source": "manual", "period": "2026-03", "fileGrant": "66666666666666666666666666666666",
+      "company": "77777777777777777777777777777777", "account": "88888888888888888888888888888888", "role": "bank",
+      "mapping": { "date": "When", "merchant": "Who", "amount": "Value", "currency": "Unit", "account": "Account", "company": "Company", "id": "ID", "calendar": "iso", "radix": "point", "sign": "negativeCharge" }
+    }, "reply": {
+      "status": "ok", "revision": 1, "selection": "00000000000000000000000000000001", "sign": "negativeCharge", "blocked": false, "count": 3, "rejected": 1,
+      "entries": [
+        { "row": 2, "selection": "00000000000000000000000000000002", "state": "new", "date": "2026-03-01", "description": "Synthetic marker", "amountMinor": -42, "currency": "JPY", "kind": "charge", "status": "posted" },
+        { "row": 3, "state": "replay", "date": "2026-03-01", "description": "Synthetic marker", "amountMinor": -42, "currency": "JPY", "kind": "charge", "status": "posted" },
+        { "row": 4, "state": "rejected", "reason": "otherAccount" }
+      ]
+    } },
+    { "method": "ImportCommit", "input": { "selection": "00000000000000000000000000000001", "picks": [{ "rowRef": "00000000000000000000000000000002", "decision": "add" }] }, "revision": 1, "reply": { "status": "ok", "revision": 2, "selection": "dddddddddddddddddddddddddddddddd", "count": 1, "updated": 0, "replayed": 1, "rejected": 1 } },
     { "method": "Receipts", "input": { "action": "choose" }, "revision": 2, "reply": { "status": "cancelled" } },
-    { "method": "Review", "input": { "check": "first", "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "count": 1 } },
-    { "method": "Review", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "entries": [{ "selection": "dddddddddddddddddddddddddddddddd", "date": "2026-03-01", "description": "Synthetic marker", "amountMinor": -42, "currency": "JPY" }] } },
-    { "method": "Resolve", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 4, "selection": "dddddddddddddddddddddddddddddddd", "decision": "accept" }, "revision": 2, "reply": { "status": "ok", "revision": 3 } },
-    { "method": "Evidence", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 5 }, "revision": 3, "reply": { "status": "ok", "revision": 3, "attestation": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "evidenceVersion": 5, "outcome": "verified" } } },
+    { "method": "Review", "input": { "check": "first", "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "count": 1 } },
+    { "method": "Evidence", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "attestation": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 4, "outcome": "needs-you" } } },
+    { "method": "Review", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 4 }, "revision": 2, "reply": { "status": "ok", "revision": 2, "entries": [{ "selection": "00000000000000000000000000000003", "date": "2026-03-01", "description": "Synthetic marker", "amountMinor": -42, "currency": "JPY" }] } },
+    { "method": "Resolve", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 4, "selection": "00000000000000000000000000000003", "decision": "accept" }, "revision": 2, "reply": { "status": "ok", "revision": 3 } },
+    { "method": "Evidence", "input": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 5 }, "revision": 3, "reply": { "status": "ok", "revision": 3, "attestation": { "work": "11111111111111111111111111111111", "attempt": "22222222222222222222222222222222", "child": "33333333333333333333333333333333", "owner": "44444444444444444444444444444444", "reference": "55555555555555555555555555555555", "evidenceVersion": 5, "outcome": "verified" } } },
     { "method": "Export", "input": { "selection": "dddddddddddddddddddddddddddddddd" }, "revision": 3, "reply": { "status": "locked" } },
     { "method": "Disconnect", "input": { "selection": "dddddddddddddddddddddddddddddddd" }, "revision": 3, "reply": { "status": "ok", "revision": 4 } },
     { "method": "Delete", "input": {}, "revision": 4, "reply": { "status": "denied" } },
     { "method": "Delete", "input": {}, "revision": 4, "reply": { "status": "ok", "revision": 4 } }
-  ]
+  ],
+  "named": [
+    { "method": "Capabilities", "input": {}, "revision": 1, "reply": { "status": "ok", "revision": 1, "features": ["Grant", "ImportPreview", "ImportCommit"], "imports": ["manual", "ramp"], "direct": [] } },
+    { "method": "ImportPreview", "revision": 1, "input": {
+      "source": "ramp", "period": "2026-03", "fileGrant": "66666666666666666666666666666667",
+      "company": "77777777777777777777777777777777", "account": "88888888888888888888888888888889", "role": "card", "cardholder": "99999999999999999999999999999999"
+    }, "reply": {
+      "status": "ok", "revision": 1, "selection": "00000000000000000000000000000004", "sign": "positiveCharge", "blocked": false, "count": 4, "rejected": 0,
+      "entries": [
+        { "row": 2, "selection": "00000000000000000000000000000005", "state": "candidate", "date": "2026-03-03", "description": "Example ink", "amountMinor": -2140, "currency": "USD", "kind": "charge", "status": "posted" },
+        { "row": 3, "selection": "00000000000000000000000000000006", "state": "correction", "date": "2026-03-04", "description": "Example paper", "amountMinor": -1200, "currency": "USD", "kind": "charge", "status": "posted" },
+        { "row": 4, "selection": "00000000000000000000000000000007", "state": "settlement", "date": "2026-03-05", "description": "Example postage", "amountMinor": -810, "currency": "USD", "kind": "charge", "status": "posted" },
+        { "row": 5, "state": "superseded", "date": "2026-03-05", "description": "Example postage", "amountMinor": -800, "currency": "USD", "kind": "charge", "status": "pending" }
+      ]
+    } },
+    { "method": "ImportCommit", "input": { "selection": "00000000000000000000000000000004", "picks": [
+      { "rowRef": "00000000000000000000000000000005", "decision": "keepSeparate" },
+      { "rowRef": "00000000000000000000000000000006", "decision": "update" },
+      { "rowRef": "00000000000000000000000000000007", "decision": "update" }
+    ] }, "revision": 1, "reply": { "status": "ok", "revision": 2, "selection": "ddddddddddddddddddddddddddddddde", "count": 3, "updated": 2, "replayed": 0, "rejected": 0 } }
+  ],
+  "ledger": {
+    "scope": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "company": "77777777777777777777777777777777", "period": "2026-03", "mappingConfirmed": true,
+    "accounts": [{ "connection": "dddddddddddddddddddddddddddddddd", "id": "88888888888888888888888888888888", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "company": "77777777777777777777777777777777", "currency": "JPY", "role": "bank", "active": true }],
+    "records": [{ "connection": "dddddddddddddddddddddddddddddddd", "account": "88888888888888888888888888888888", "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "company": "77777777777777777777777777777777", "id": "example-purchase", "version": "one", "date": "2026-03-01", "merchant": "Synthetic marker", "amount_minor": -42, "currency": "JPY", "kind": "charge", "status": "posted", "references": [] }],
+    "receipts": [], "vendorHistory": [],
+    "coverage": {
+      "sources": [{ "connection": "dddddddddddddddddddddddddddddddd", "account": "88888888888888888888888888888888", "company": "77777777777777777777777777777777", "period": "2026-03", "status": "partial", "pending": "unknown" }],
+      "ledger": { "company": "77777777777777777777777777777777", "period": "2026-03", "posted": "unavailable", "pending": "unknown" },
+      "receipts": { "business": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "period": "2026-03", "status": "unavailable" }
+    }
+  }
 }

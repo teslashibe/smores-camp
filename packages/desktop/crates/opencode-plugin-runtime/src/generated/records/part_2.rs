@@ -13,6 +13,28 @@ use rune_psychoscript::{Data, JsError, JsResult};
 use crate::bindings::{EncodeData, EncodeVal};
 use crate::js::record;
 
+/// Static property keys for `DirEntry` (zero dynamic key interning).
+pub mod dir_entry {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_NAME: Key = Key::new("name");
+    pub const KEY_PATH: Key = Key::new("path");
+    pub const KEY_IS_DIR: Key = Key::new("isDir");
+    pub const KEY_SIZE: Key = Key::new("size");
+    pub const KEY_MODIFIED: Key = Key::new("modified");
+}
+
+impl EncodeData for spec::DirEntry {
+    fn encode_data(self) -> Data {
+        let mut out = BTreeMap::new();
+        out.insert(dir_entry::KEY_NAME.as_str().to_owned(), self.name.encode_data());
+        out.insert(dir_entry::KEY_PATH.as_str().to_owned(), self.path.encode_data());
+        out.insert(dir_entry::KEY_IS_DIR.as_str().to_owned(), self.is_dir.encode_data());
+        out.insert(dir_entry::KEY_SIZE.as_str().to_owned(), self.size.encode_data());
+        out.insert(dir_entry::KEY_MODIFIED.as_str().to_owned(), self.modified.encode_data());
+        Data::Map(out)
+    }
+}
+
 /// Static property keys for `DisplayInfo` (zero dynamic key interning).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod display_info {
@@ -413,21 +435,5 @@ impl EncodeVal for spec::OpenInApp {
             out.key_val(open_in_app::KEY_ID, v_id);
             out.key_val(open_in_app::KEY_NAME, v_name);
         })
-    }
-}
-
-/// Static property keys for `PairingCode` (zero dynamic key interning).
-pub mod pairing_code {
-    use rune_psychoscript::bridge::Key;
-    pub const KEY_CODE: Key = Key::new("code");
-    pub const KEY_EXPIRES_IN: Key = Key::new("expiresIn");
-}
-
-impl EncodeData for spec::PairingCode {
-    fn encode_data(self) -> Data {
-        let mut out = BTreeMap::new();
-        out.insert(pairing_code::KEY_CODE.as_str().to_owned(), self.code.encode_data());
-        out.insert(pairing_code::KEY_EXPIRES_IN.as_str().to_owned(), self.expires_in.encode_data());
-        Data::Map(out)
     }
 }

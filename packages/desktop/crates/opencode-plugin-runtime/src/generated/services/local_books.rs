@@ -58,15 +58,15 @@ pub trait Service: 'static {
     fn grant_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookGrant, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
     /// Preview a bounded selection locally.
     fn import_preview_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookPreview, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
-    /// Commit the exact preview once, advancing the revision.
-    fn import_commit_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookSelection, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
+    /// Commit the exact reviewed picks once, advancing the revision.
+    fn import_commit_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookCommit, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
     /// Choose or release a grant to advance the revision. Scan reads local evidence.
     fn receipts_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookReceipts, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
     /// Run a read-only local check for admitted work or read its saved review in the protected view.
     fn review_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookReview, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
     /// Record a local review decision and advance the revision.
     fn resolve_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookResolution, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
-    /// Attest the saved result for this exact work, attempt, child and version.
+    /// Read the persisted result for this exact scope, work, attempt, child, owner, reference and evidence version.
     fn evidence_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookWork, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
     /// Ask for a destination for reviewed entries.
     fn export_async(&self, ctx: &mut HostCtx<'_>, request: spec::BookSelection, done: TypedCompleter<spec::BookReply>) -> JsResult<()>;
@@ -116,7 +116,7 @@ pub fn register<S: Service>(ctx: &mut HostCtx<'_>, obj: Val, half: spec::Half, s
     })?;
     let svc_7 = Rc::clone(&svc);
     async_method(ctx, obj, KEY_IMPORT_COMMIT_ASYNC.as_str(), move |ctx, args, done| {
-        let p0 = arg_decode::<spec::BookSelection>(ctx, args, 0, "BookSelection")?;
+        let p0 = arg_decode::<spec::BookCommit>(ctx, args, 0, "BookCommit")?;
         svc_7.import_commit_async(ctx, p0, TypedCompleter::new(done))
     })?;
     let svc_8 = Rc::clone(&svc);

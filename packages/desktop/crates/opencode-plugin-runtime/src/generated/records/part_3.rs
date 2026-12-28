@@ -13,6 +13,22 @@ use rune_psychoscript::{Data, JsError, JsResult};
 use crate::bindings::{EncodeData, EncodeVal};
 use crate::js::record;
 
+/// Static property keys for `PairingCode` (zero dynamic key interning).
+pub mod pairing_code {
+    use rune_psychoscript::bridge::Key;
+    pub const KEY_CODE: Key = Key::new("code");
+    pub const KEY_EXPIRES_IN: Key = Key::new("expiresIn");
+}
+
+impl EncodeData for spec::PairingCode {
+    fn encode_data(self) -> Data {
+        let mut out = BTreeMap::new();
+        out.insert(pairing_code::KEY_CODE.as_str().to_owned(), self.code.encode_data());
+        out.insert(pairing_code::KEY_EXPIRES_IN.as_str().to_owned(), self.expires_in.encode_data());
+        Data::Map(out)
+    }
+}
+
 /// Static property keys for `PanelSidebarInfo` (zero dynamic key interning).
 pub mod panel_sidebar_info {
     use rune_psychoscript::bridge::Key;

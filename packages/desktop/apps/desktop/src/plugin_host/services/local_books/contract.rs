@@ -8,12 +8,14 @@ use opencode_plugin_runtime::capabilities::{self, CapabilitySet};
 use opencode_plugin_runtime::sources::{Found, Origin, Tier};
 use opencode_plugin_spec::BookGrantAction::{Connect, Pause, Purge, Resume, Retry, Revoke, Status};
 use opencode_plugin_spec::{
-    BookAttestation, BookCreate, BookGrant, BookOpen, BookPreview, BookReceipts, BookRecover,
+    BookAttestation, BookCommit, BookCreate, BookGrant, BookOpen, BookPreview, BookReceipts, BookRecover,
     BookRecovery, BookReply, BookRequest, BookResolution, BookReview, BookScope, BookSelection,
     BookSource, BookStatus, BookWork, Half, Manifest, Platform, Record, ServiceName,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+use super::providers;
 
 pub const PLUGIN: &str = "smore-openwork";
 pub type Checked<T> = Result<T, BookStatus>;
@@ -125,17 +127,9 @@ fn decode<T: Record + DeserializeOwned>(input: &Value) -> Checked<T> {
         let key = key.as_str();
         let reference = matches!(
             key,
-            "operationId"
-                | "scope"
-                | "business"
-                | "ticket"
-                | "destination"
-                | "selection"
-                | "account"
-                | "grant"
-                | "work"
-                | "attempt"
-                | "child"
+            "operationId" | "scope" | "business" | "ticket" | "destination" | "selection"
+                | "company" | "account" | "cardholder" | "fileGrant" | "grant" | "work"
+                | "attempt" | "child" | "owner" | "reference"
         );
         if !T::FIELDS.contains(&key)
             || value.is_null()
@@ -154,8 +148,8 @@ pub enum Action {
     RecoverLegacy(BookRecover),
     Capabilities,
     Grant(BookGrant),
-    ImportPreview(BookPreview),
-    ImportCommit(BookSelection),
+    ImportPreview(Box<BookPreview>),
+    ImportCommit(BookCommit),
     Receipts(BookReceipts),
     Review(BookReview),
     Resolve(BookResolution),
@@ -187,8 +181,8 @@ impl Request {
                 Capabilities
             }
             "GrantAsync" => Grant(decode(input)?),
-            "ImportPreviewAsync" => ImportPreview(decode(input)?),
-            "ImportCommitAsync" => ImportCommit(decode(input)?),
+            "ImportPreviewAsync" => ImportPreview(Box::new(decode(input)?)),
+            "ImportCommitAsync" if providers::valid_picks(&input["picks"]) => ImportCommit(decode(input)?),
             "ReceiptsAsync" => Receipts(decode(input)?),
             "ReviewAsync" => Review(decode(input)?),
             "ResolveAsync" => Resolve(decode(input)?),
@@ -234,26 +228,7 @@ impl Request {
                 }
                 _ => r.source.is_none() && r.grant.is_some(),
             },
-            ImportPreview(r) => {
-                let p = r.period.as_bytes();
-                p.len() == 7
-                    && p[..4].iter().all(u8::is_ascii_digit)
-                    && p[4] == b'-'
-                    && matches!(&p[5..], [b'0', b'1'..=b'9'] | [b'1', b'0'..=b'2'])
-                    && !matches!(
-                        r.source,
-                        BookSource::Folder | BookSource::Gmail | BookSource::Drive
-                    )
-                    && (r.source != BookSource::Manual || r.grant.is_none())
-                    && r.columns.as_deref().is_none_or(|cols| {
-                        r.source == BookSource::Manual
-                            && cols.len() == 4
-                            && cols
-                                .iter()
-                                .enumerate()
-                                .all(|(i, n)| (0..256).contains(n) && !cols[..i].contains(n))
-                    })
-            }
+            ImportPreview(r) => providers::valid_preview(r, &input["mapping"]),
             Receipts(r) => match r.action.as_str() {
                 "choose" => r.grant.is_none(),
                 "scan" | "release" => r.grant.is_some(),
@@ -323,7 +298,7 @@ struct State {
     flight: Option<String>,
     seen: HashSet<u128>,
     choices: HashSet<String>,
-    routes: Vec<BookSource>,
+    routes: providers::Routes,
 }
 
 impl State {
@@ -332,7 +307,7 @@ impl State {
         self.flight = None;
         self.phase = Phase::Cold;
         self.choices.clear();
-        self.routes.clear();
+        self.routes = providers::Routes::default();
     }
 
     fn offer(&mut self, list: &[opencode_plugin_spec::BookBusiness]) -> Checked<()> {
@@ -439,7 +414,7 @@ impl Boundary {
                 if !state.choices.contains(&open.business) {
                     return Err(BookStatus::Denied);
                 }
-                state.routes.clear();
+                state.routes = providers::Routes::default();
                 state.phase = Phase::Ready;
                 None
             }
@@ -463,6 +438,7 @@ impl Boundary {
                     (Grant(g), Access::Paused) if g.action == Resume => {}
                     (Grant(g), _) if g.action == Revoke => {
                         let grant = g.grant.clone().ok_or(BookStatus::Denied)?;
+                        state.routes = providers::Routes::default();
                         *access = if *access == Access::Paused {
                             Access::PausedRevoking(grant)
                         } else {
@@ -470,17 +446,17 @@ impl Boundary {
                         };
                     }
                     (_, Access::Paused) => return Err(BookStatus::Cancelled),
-                    (Grant(g), _) if g.action == Connect => {
-                        if !g.source.is_some_and(|s| state.routes.contains(&s)) {
-                            return Err(BookStatus::Unavailable);
-                        }
-                        state.routes.clear();
-                    }
+                    (Grant(g), _) if g.action == Connect => state.routes.connect(g.source)?,
                     (Grant(g), _) if matches!(g.action, Resume | Retry | Purge) => {
                         return Err(BookStatus::Denied);
                     }
-                    (Grant(g), _) if g.action == Pause => *access = Access::Paused,
-                    (Capabilities, _) => state.routes.clear(),
+                    (Grant(g), _) if g.action == Pause => {
+                        *access = Access::Paused;
+                        state.routes = providers::Routes::default();
+                    }
+                    (Capabilities, _) => state.routes = providers::Routes::default(),
+                    (ImportPreview(r), _) => state.routes.preview(r)?,
+                    (ImportCommit(r), _) => state.routes.consume(r)?,
                     _ => {}
                 }
                 Some(active.clone())
@@ -563,7 +539,8 @@ impl Permit {
         self.checked(|| Ok(()))?;
         match &self.request.action {
             Action::Grant(_) => super::vault::grant(self),
-            Action::ImportPreview(_) | Action::ImportCommit(_) => super::providers::dispatch(self),
+            Action::ImportPreview(_) | Action::ImportCommit(_) => providers::dispatch(self),
+            Action::Evidence(_) => super::store::evidence(self).map(Output::Evidence),
             Action::Receipts(_) => super::receipts::dispatch(self),
             Action::Export(_) | Action::Disconnect(_) | Action::Delete => {
                 super::transfer::dispatch(self)
@@ -677,26 +654,29 @@ impl Permit {
                 );
             }
             (Review(job), Output::Review(saved, entries)) => {
-                self.verify(
-                    (&job.work, &job.attempt, &job.child, job.evidence_version),
-                    &saved,
-                )?;
+                self.verify(&saved)?;
                 if job.check.is_some() {
                     reply.count = Some(saved.count);
                 } else {
+                    if entries.iter().any(|e| {
+                        !e.selection.as_deref().is_some_and(opaque)
+                            || e.date.is_none() || e.description.is_none() || e.currency.is_none()
+                            || !e.amount_minor.is_some_and(|n| n.unsigned_abs() <= 9_007_199_254_740_991)
+                            || e.row.is_some() || e.state.is_some() || e.reason.is_some()
+                            || e.kind.is_some() || e.status.is_some()
+                    }) {
+                        return Err(BookStatus::Incomplete);
+                    }
                     reply.entries = Some(entries);
                 }
             }
-            (Evidence(job), Output::Evidence(saved)) => {
-                self.verify(
-                    (&job.work, &job.attempt, &job.child, job.evidence_version),
-                    &saved,
-                )?;
+            (Evidence(_), Output::Evidence(saved)) => {
+                self.verify(&saved)?;
                 reply.attestation = Some(saved.result);
             }
             (Delete, Output::Deleted(removed)) if &removed == self.selection()? => {
                 state.choices.remove(&removed.business.selector);
-                state.routes.clear();
+                state.routes = providers::Routes::default();
                 state.phase = Phase::Ready;
                 reply.scope = Some(removed.scope);
                 reply.revision = Some(removed.revision);
@@ -726,26 +706,12 @@ impl Permit {
                     || result.ticket.is_some()
                     || result.recovery.is_some()
                     || result.selection.as_ref().is_some_and(|s| !opaque(s))
-                    || result.entries.is_some() && !matches!(self.request.action, ImportPreview(_))
-                    || (result.features.is_some() || result.direct.is_some())
-                        && !matches!(self.request.action, Capabilities)
                     || result.grant_state.is_some() && !matches!(self.request.action, Grant(_))
                     || result.scope.as_ref() != Some(&active.scope)
                 {
                     return Err(BookStatus::Stale);
                 }
-                if mutation {
-                    state.routes.clear();
-                } else if matches!(self.request.action, Capabilities) {
-                    if !result
-                        .features
-                        .as_ref()
-                        .is_some_and(|fs| fs.iter().any(|f| f == "Grant"))
-                    {
-                        result.direct = None;
-                    }
-                    state.routes = result.direct.clone().unwrap_or_default();
-                }
+                state.routes.publish(&self.request.action, &mut result)?;
                 if let Grant(g) = &self.request.action {
                     match (g.action, result.grant_state.as_deref()) {
                         (Resume, Some("active")) => *access = Access::Active,
@@ -763,6 +729,9 @@ impl Permit {
                         _ => return Err(BookStatus::Stale),
                     }
                 }
+                if mutation {
+                    state.routes = providers::Routes::default();
+                }
                 active.revision = expected;
                 reply = result;
             }
@@ -777,7 +746,13 @@ impl Permit {
         Ok(reply)
     }
 
-    fn verify(&self, job: (&str, &str, &str, i64), saved: &SavedEvidence) -> Checked<()> {
+    pub fn verify(&self, saved: &SavedEvidence) -> Checked<()> {
+        let job = match &self.request.action {
+            Action::Review(j) => (&j.work, &j.attempt, &j.child, &j.owner, &j.reference, j.evidence_version),
+            Action::Evidence(j) => (&j.work, &j.attempt, &j.child, &j.owner, &j.reference, j.evidence_version),
+            Action::Resolve(j) => (&j.work, &j.attempt, &j.child, &j.owner, &j.reference, j.evidence_version),
+            _ => return Err(BookStatus::Denied),
+        };
         let result = &saved.result;
         if self.selection()? != &saved.selected
             || !(0..=9_007_199_254_740_991).contains(&saved.count)
@@ -786,6 +761,8 @@ impl Permit {
                     &result.work,
                     &result.attempt,
                     &result.child,
+                    &result.owner,
+                    &result.reference,
                     result.evidence_version,
                 )
             || !matches!(result.outcome.as_str(), "verified" | "needs-you")
