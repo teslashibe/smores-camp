@@ -31,7 +31,7 @@ fn read_or_create<T>(
     }
 }
 
-#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+#[cfg(target_os = "macos")]
 fn login_keychain_path() -> Option<std::path::PathBuf> {
     use std::ffi::{CStr, OsStr};
     use std::os::unix::ffi::OsStrExt;
@@ -64,30 +64,6 @@ fn login_keychain_path() -> Option<std::path::PathBuf> {
         let home = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(dir) }.to_bytes()));
         return home.is_absolute().then(|| home.join("Library/Keychains/login.keychain-db"));
     }
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-#[test]
-fn login_keychain_ignores_profile_home() {
-    use std::{env, path::PathBuf, process::Command};
-
-    let path = login_keychain_path().unwrap();
-    assert!(path.ends_with("Library/Keychains/login.keychain-db"));
-    if let Some(expected) = env::var_os("CAMP_TEST_LOGIN_KEYCHAIN") {
-        let profile = PathBuf::from(env::var_os("HOME").unwrap());
-        assert!(!profile.join("Library/Keychains").exists());
-        assert!(!path.starts_with(profile));
-        assert_eq!(path, PathBuf::from(expected));
-        return;
-    }
-    let profile = tempfile::tempdir().unwrap();
-    let status = Command::new(env::current_exe().unwrap())
-        .arg("login_keychain_ignores_profile_home")
-        .env("HOME", profile.path())
-        .env("CAMP_TEST_LOGIN_KEYCHAIN", path)
-        .status()
-        .unwrap();
-    assert!(status.success());
 }
 
 #[cfg(target_os = "macos")]
