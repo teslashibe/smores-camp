@@ -1,5 +1,6 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use opencode_plugin_spec::{BookBusiness, BookRecovery, BookSource, BookStatus};
@@ -15,12 +16,47 @@ pub fn evidence(_: &Permit) -> Checked<SavedEvidence> {
     Err(BookStatus::Unavailable)
 }
 
+fn prepare_profile(root: &Path) -> io::Result<()> {
+    if !root.is_absolute() || root.components().any(|part| part == Component::ParentDir) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut path = PathBuf::new();
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    for part in root.components() {
+        path.push(part);
+        if !matches!(part, Component::Normal(_)) {
+            continue;
+        }
+        let metadata = match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                builder.create(&path)?;
+                fs::symlink_metadata(&path)?
+            }
+            result => result?,
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+    }
+    Ok(())
+}
+
+fn unavailable(stage: &'static str) -> impl FnOnce(io::Error) -> BookStatus {
+    move |error| {
+        super::diagnose(format!("{stage} ({:?})", error.kind()));
+        BookStatus::Unavailable
+    }
+}
+
 fn load(path: &std::path::Path, key: &LessSafeKey, account: &str) -> Checked<Vec<BookBusiness>> {
-    let meta = fs::symlink_metadata(path).map_err(|_| BookStatus::Unavailable)?;
+    let meta = fs::symlink_metadata(path).map_err(unavailable("catalog metadata"))?;
     if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
         return Err(BookStatus::Incomplete);
     }
-    let mut bytes = Zeroizing::new(fs::read(path).map_err(|_| BookStatus::Unavailable)?);
+    let mut bytes = Zeroizing::new(fs::read(path).map_err(unavailable("catalog read"))?);
     let (nonce, ciphertext) = bytes.split_at_mut_checked(12).ok_or(BookStatus::Incomplete)?;
     let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| BookStatus::Incomplete)?;
     let plain = key.open_in_place(nonce, Aad::from(account.as_bytes()), ciphertext)
@@ -36,10 +72,10 @@ fn save(permit: &Permit, path: &std::path::Path, key: &LessSafeKey, account: &st
     key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(account.as_bytes()), &mut *bytes)
         .map_err(|_| BookStatus::Unavailable)?;
     let mut file = tempfile::NamedTempFile::new_in(&permit.profile().root)
-        .map_err(|_| BookStatus::Unavailable)?;
+        .map_err(unavailable("catalog temporary file"))?;
     file.write_all(&nonce).and_then(|_| file.write_all(&bytes)).and_then(|_| file.as_file().sync_all())
-        .map_err(|_| BookStatus::Unavailable)?;
-    permit.checked(|| file.persist(path).map(|_| ()).map_err(|_| BookStatus::Unavailable))
+        .map_err(unavailable("catalog write"))?;
+    permit.checked(|| file.persist(path).map(|_| ()).map_err(|e| unavailable("catalog persist")(e.error)))
 }
 
 pub fn dispatch(permit: &Permit) -> Checked<Output> {
@@ -49,11 +85,8 @@ pub fn dispatch(permit: &Permit) -> Checked<Output> {
         return Err(BookStatus::Unavailable);
     }
     let profile = permit.profile();
-    if !profile.root.is_dir() {
-        return Err(BookStatus::Unavailable);
-    }
     let _guard = CATALOG.lock().map_err(|_| BookStatus::Unavailable)?;
-    permit.checked(|| Ok(()))?;
+    permit.checked(|| prepare_profile(&profile.root).map_err(unavailable("profile state directory")))?;
     let mut identity = profile.channel.as_bytes().to_vec();
     identity.push(0);
     identity.extend_from_slice(profile.root.as_os_str().as_encoded_bytes());
@@ -61,9 +94,13 @@ pub fn dispatch(permit: &Permit) -> Checked<Output> {
         .map(|byte| format!("{byte:02x}")).collect::<String>();
     let path = profile.root.join(format!("penny-{account}.books"));
     let exists = match fs::symlink_metadata(&path) {
-        Ok(_) => true,
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => {
+            super::diagnose("catalog is not a regular file".into());
+            return Err(BookStatus::Incomplete);
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && inventory => false,
-        Err(_) => return Err(BookStatus::Unavailable),
+        Err(error) => return Err(unavailable("catalog lookup")(error)),
     };
     let key = super::vault::catalog_key(&account, !exists)?;
     if !exists {

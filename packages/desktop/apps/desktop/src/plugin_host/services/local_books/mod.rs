@@ -5,7 +5,7 @@ mod store;
 mod transfer;
 mod vault;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -22,7 +22,20 @@ use crate::plugin_host::{Life, commands, cx, sources, tasks, vm};
 use contract::{Boundary, Caller, Checked, Owner, PLUGIN, Principal, Profile, Request, failure};
 
 thread_local! {
+    static DIAGNOSTIC: Cell<Option<String>> = const { Cell::new(None) };
     static BOOKS: RefCell<HashMap<(u64, u64), Boundary>> = RefCell::default();
+}
+
+fn diagnose(message: String) {
+    DIAGNOSTIC.set(Some(message));
+}
+
+fn report(message: &str) {
+    crate::plugin_host::console::push(
+        PLUGIN,
+        rune_psychoscript::LogLevel::Error,
+        &format!("Penny Books {message}"),
+    );
 }
 
 fn boundary(id: Owner) -> Boundary {
@@ -106,9 +119,13 @@ fn live(app: &App, owner: Owner) -> Checked<Principal> {
         return Err(BookStatus::Denied);
     }
     if !leased() || !crate::storage::on_disk() {
+        report("profile storage unavailable or lease missing");
         return Err(BookStatus::Unavailable);
     }
-    let dirs = crate::dirs::app().ok_or(BookStatus::Unavailable)?;
+    let dirs = crate::dirs::app().ok_or_else(|| {
+        report("profile directories unavailable");
+        BookStatus::Unavailable
+    })?;
     let profile = Profile {
         channel: format!(
             "{}:{}",
@@ -165,8 +182,13 @@ pub(super) fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<vm::Vmx>, obj: Val) -> JsRes
             };
             match start() {
                 Ok((id, permit, deliver)) => tasks::run(move || {
+                    DIAGNOSTIC.set(None);
                     let output = permit.dispatch().and_then(inventory);
+                    let diagnostic = DIAGNOSTIC.take();
                     deliver(Box::new(move |app, _| {
+                        if let Some(message) = diagnostic {
+                            report(&message);
+                        }
                         done.resolve(permit.finish(live(app, id), output));
                     }));
                 }),
