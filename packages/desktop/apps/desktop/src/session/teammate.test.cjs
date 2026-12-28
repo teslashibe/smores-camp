@@ -117,6 +117,32 @@ async function checkReview() {
     team.changed.Fire();
     assert.equal(review.read(), null);
 }
+test("the wizard rechecks planning eligibility on model and effort changes alone", async () => {
+    const picker = signal();
+    const services = { Server: { Connected: signal(), OnEvent: signal }, Models: { Changed: signal() },
+        Composer: { PickerChanged: picker } };
+    const team = { state: { phase: "own" }, editors: { ownName: editor(), ownDoes: editor() }, changed: signal(),
+        ownName: () => "Finch", roster: { changed: signal(), scope: () => "local", isCurrent: () => true } };
+    let choice = { providerId: "local", modelId: "unavailable", variant: "low" };
+    const camp = { team, ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() },
+        readOnboarding: () => ({ workspaceDir: "/camp/qa" }), models: { usable: () => choice } };
+    const selector = { select: async ({ pin }) => pin.modelID === "available" ? pin : null };
+    const review = load("camp_member_plan").reviewWizard(camp, () => selector, async () => ({}));
+    team.editors.ownDoes.SetText("Draft podcast notes");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(review.read().route, null);
+    choice = { ...choice, modelId: "available" };
+    picker.Fire("model");
+    assert.equal(review.read().checking, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(review.read().route.modelID, "available");
+    choice = { ...choice, variant: "high" };
+    picker.Fire();
+    assert.equal(review.read().checking, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(review.read().route.variant, "high");
+});
+
 function checkWelcome() {
     let command;
     let page;
@@ -313,4 +339,49 @@ test("both Scout consent surfaces disclose Workspace permissions, proactive limi
         assert.match(copy, /proactive checks are read-only/);
         assert.match(copy, /approve each email on your Mac before it’s sent/);
     }
+});
+
+test("the app bundles the selected local planning CLI or keeps the npm path", { skip: process.platform === "win32" }, t => {
+    const { spawnSync } = require("node:child_process");
+    const { mkdtempSync, mkdirSync, rmSync, writeFileSync, statSync } = require("node:fs");
+    const app = mkdtempSync(path.join(require("node:os").tmpdir(), "camp bundle-"));
+    t.after(() => rmSync(app, { recursive: true, force: true }));
+    const resources = path.join(app, "Contents/Resources");
+    mkdirSync(resources, { recursive: true });
+    const source = path.join(app, "local cli");
+    writeFileSync(source, "local planning binary", { mode: 0o755 });
+    const script = readFileSync(path.join(desktop, "apps/desktop/scripts/build-app.sh"), "utf8");
+    const start = script.indexOf('if [ "${OPENCODE_RUNE_BUNDLE_CLI:-1}"');
+    const end = script.indexOf("\nfi\n", start);
+    assert.ok(start >= 0 && end > start);
+    const block = script.slice(start, end + 3);
+    const run = env => spawnSync("bash", ["-euc", [
+        'lipo() { echo arm64; }',
+        'codesign() { test "$4" = "$APP/Contents/Resources/opencode-cli"; }',
+        'bash() { printf "%s\\n" "$@"; }',
+        block,
+    ].join("\n")], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH, ROOT: desktop, APP: app, expected_arch: "arm64", target_triple: "aarch64-apple-darwin",
+            OPENCODE_RUNE_BUILD_CHANNEL: "dev", ...env },
+    });
+    const cli = path.join(resources, "opencode-cli");
+    for (const version of ["", "qa-build"]) {
+        const result = run({ OPENCODE_RUNE_CLI_BIN: source, OPENCODE_RUNE_CLI_VERSION: version });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, "");
+        assert.equal(readFileSync(cli, "utf8"), readFileSync(source, "utf8"));
+        assert.ok(statSync(cli).mode & 0o111);
+        assert.equal(readFileSync(cli + ".version", "utf8"), (version || "local") + "\n");
+    }
+    const npm = run({});
+    assert.equal(npm.status, 0, npm.stderr);
+    assert.deepEqual(npm.stdout.trim().split("\n"), [path.join(desktop, "scripts/guardrails/run-js.sh"),
+        path.join(desktop, "scripts/fetch-cli.mjs"), "--target", "darwin-arm64", "--dest", resources, "--channel", "dev"]);
+    const invalid = run({ OPENCODE_RUNE_CLI_BIN: app });
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /OPENCODE_RUNE_CLI_BIN/);
+    const disabled = run({ OPENCODE_RUNE_BUNDLE_CLI: "0", OPENCODE_RUNE_CLI_BIN: app });
+    assert.equal(disabled.status, 0, disabled.stderr);
+    assert.equal(disabled.stdout, "");
 });
