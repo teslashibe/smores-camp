@@ -86,7 +86,6 @@ function pinBar(env: OutreachEnv, pad: number) {
 
 function postBody(post: Post, env: OutreachEnv, small: boolean) {
   const lines: UiNode[] = []
-  // Separate paragraph nodes preserve X's blank lines in the native text renderer.
   for (const paragraph of post.text.replace(/\r\n/g, "\n").split(/\n[ \t]*\n+/)) {
     if (paragraph.trim()) lines.push(ui.text(paragraph, { key: `p${lines.length}`, w: "full", minW: 0, wrap: true, selectable: true,
       dir: "auto", size: small ? 13 : 14, lineHeight: small ? 19 : 21, color: small ? "text-base" : "text-strong" }))

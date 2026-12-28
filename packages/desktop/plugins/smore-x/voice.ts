@@ -17,7 +17,6 @@ interface Recording {
   started: number
 }
 
-// The Desktop JS runtime has no Buffer or btoa.
 export function encodeWav(bytes: Uint8Array) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
   const chunks: string[] = []
@@ -31,17 +30,12 @@ export function encodeWav(bytes: Uint8Array) {
   return chunks.join("") + chunk
 }
 
-// Desktop returns 16 kHz, mono, signed PCM16 in a 44-byte WAV container.
-// The local recognizer filters quiet recordings before inference. A short
-// spoken phrase between pauses can fall below its whole-recording threshold.
 export function prepareSpeech(wav: Uint8Array) {
   if (!wav || wav.length < 44 + 8000) throw new Error("Recording too short. Wait for the meter, speak, then press Stop")
   if (wav[0] !== 82 || wav[8] !== 87 || wav[20] !== 1 || wav[22] !== 1 ||
       wav[24] !== 128 || wav[25] !== 62 || wav[34] !== 16 || wav[36] !== 100 || wav.length % 2)
     throw new Error("OpenCode returned an unexpected audio format. Try Live preview")
 
-  // Measure 20 ms windows. Avoid turning digital silence or steady low-level
-  // background noise into speech, and leave normal recordings untouched.
   let peak = 0, loudest = 0, quietest = Infinity, total = 0
   for (let start = 44; start < wav.length; start += 640) {
     const end = Math.min(start + 640, wav.length)
@@ -120,8 +114,6 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
     redraw()
   }
 
-  // Use the installed Voice dictation plugin's local streaming backend, without
-  // attaching a sessionID. Its chat submission hook must never own this capture.
   async function rpc<T>(r: Recording, method: string, input: object): Promise<T> {
     const result = await server.RpcAsync<{ output: T; message?: string }>("voice-dictation.voice", method, input,
       { server: "local", directory: r.directory, timeout: method === "nemotronCapturePoll" ? 10 : 40 })
@@ -130,7 +122,7 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
   }
 
   function discard(r: Recording) {
-    try { r.handle?.Cancel() } catch { /* Already stopped. */ }
+    try { r.handle?.Cancel() } catch {}
     if (r.id) void rpc(r, "nemotronCancel", { id: r.id }).catch(() => {})
   }
 
@@ -142,7 +134,6 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
     const { editor, original, selection } = r
     const unchanged = editor.Text() === r.preview
     if (unchanged) {
-      // Only the final result is an edit. Undo returns to the user's original text.
       if (original !== r.preview) editor.SetText(original)
       editor.SetSelectionUtf16(selection.start, selection.stop)
       if (transcript) {
@@ -205,7 +196,6 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
 
   async function listen(r: Recording) {
     if (take !== r || state.phase !== "recording") return
-    // A timed stop must not cancel the task that will transcribe the audio.
     timer = undefined
     if (!active()) return cancel()
     state.seconds = Math.floor((Date.now() - r.started) / 1000)
@@ -279,7 +269,6 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
       if (r.handle) r.levels = r.handle.Level.Connect(level => {
         if (take !== r || state.phase !== "recording") return
         if (level > 0.001) state.heard = true
-        // A logarithmic meter gives quiet speech a visible range.
         state.level = Math.max(0, Math.min(1, (20 * Math.log10(Math.max(0.0001, level)) + 72) / 66))
         redraw()
       })

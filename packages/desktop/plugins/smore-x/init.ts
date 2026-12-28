@@ -30,14 +30,12 @@ interface ChatMessage {
   description?: string
 }
 
-// A synthetic item has a short public label in the transcript. Its full text
-// is delivered once to the agent, without changing any session instructions.
 async function postToChat(server: ServerService, session: Destination, id: string, kind: "reply" | "dm" | "feedback",
                           description: string, instructions: string) {
   const base = `/api/session/${server.EncodeUri(session.id)}`
   const options = { server: session.serverId, directory: session.directory, timeout: 10 }
   const body = {
-    id, text: instructions, description, metadata: { source: "smore-outreach", kind },
+    id, text: instructions, description, metadata: { source: "smore-x", kind },
     delivery: kind === "feedback" ? "queue" : "steer", resume: true,
   }
   const matches = (m?: ChatMessage) => !!m && m.id === id &&
@@ -48,17 +46,16 @@ async function postToChat(server: ServerService, session: Destination, id: strin
     if (response.ok && admitted(response.json?.data)) return { accepted: true } as const
     if (!response.ok && [400, 401, 403, 404, 422].includes(response.status))
       return { accepted: false, rejected: response.status } as const
-  } catch { /* A connection can drop after admission. Look up this ID without another POST. */ }
+  } catch {}
   try {
     const inbox = await server.RequestAsync<{ data: ChatMessage[] }>("GET", `${base}/inbox`, undefined, options)
     if (inbox.ok && inbox.json?.data?.some(admitted)) return { accepted: true } as const
-  } catch { /* The message may already be in history. */ }
+  } catch {}
   try {
     const delivered = await server.RequestAsync<{ data: ChatMessage }>("GET", `${base}/message/${server.EncodeUri(id)}`, undefined, options)
-    // Delivered messages omit sessionID. The message lookup is scoped to this session.
     const msg = delivered.json?.data
     if (delivered.ok && (!msg?.sessionID || msg.sessionID === session.id) && matches(msg)) return { accepted: true } as const
-  } catch { /* Keep uncertain approvals locked for manual reconciliation. */ }
+  } catch {}
   return { accepted: false, rejected: undefined } as const
 }
 
@@ -86,8 +83,6 @@ export function setup(ctx: WindowContext) {
     () => currentRoute() && state.screen === "draft" && layout.PanelState("main") === "visible", redraw, flush,
     ctx.GetService("Audio"), mic)
   const recording = () => voice.state.phase !== "idle"
-  // Workspace operations only address the routed folder. Hold unsaved edits in
-  // this window until the user returns instead of writing to a different folder.
   const unsaved = new Map<string, { queue: OutreachQueue; context: State["context"]; raw: string }>()
   let sid = ""
   let serverId = ""
@@ -131,7 +126,7 @@ export function setup(ctx: WindowContext) {
           if (latest.error || !samePin(pin, parsePin(latest.text, scope))) destination = undefined
         }
       }
-    } catch { /* Keep editing available even if the saved session cannot be reached. */ }
+    } catch {}
     if (!valid()) return
     state.destination = destination
     state.pinMessage = destination ? "" : message
@@ -206,8 +201,6 @@ export function setup(ctx: WindowContext) {
     state.dirty = true
     saveTimer?.cancel()
     saveTimer = task.delay(immediate ? 0 : 0.28, () => {
-      // Cancelling a running Desktop task also cancels its pending I/O.
-      // Let save() cancel only timers that haven't fired yet.
       saveTimer = undefined
       return save()
     })
@@ -222,8 +215,6 @@ export function setup(ctx: WindowContext) {
       if (update(item, key, editors[key].Text())) modified = true
     }
     if (!modified) return
-    // A first edit turns a blocked or approved message back into a draft.
-    // Keep the same editor mounted so typing and dictation retain the caret.
     if (!visibleItems([item], state.filter).length) {
       state.filter = "all"
       views.Set(sid, { selectedId: item.id, filter: state.filter })
@@ -232,7 +223,6 @@ export function setup(ctx: WindowContext) {
   }
   for (const e of [editors.reply, editors.dm, editors.notes]) e.Changed.Connect(flush)
 
-  // Serialize writes, and refuse to overwrite a newer queue from the agent or another window.
   async function writeChanges(route: number) {
     try {
       while (state.dirty && state.queue && route === epoch && currentRoute()) {
@@ -281,8 +271,6 @@ export function setup(ctx: WindowContext) {
     const route = epoch
     const attempt = ++reading
     const before = revision
-    // A watcher echo from autosave can arrive right as the user taps Review.
-    // Keep controls available until a changed file actually needs rebinding.
     state.loading = !state.queue || force
     if (state.loading) redraw()
     try {
@@ -298,7 +286,7 @@ export function setup(ctx: WindowContext) {
       try {
         const file = await workspace.ReadFileAsync(contextPath)
         if (file.text) context = JSON.parse(file.text) || {}
-      } catch { /* Embedded post text is available even without the thread archive. */ }
+      } catch {}
       if (route !== epoch || attempt !== reading || !currentRoute() || state.busy || recording() || revision !== before) return
       const previous = current()
       lastRaw = result.text
@@ -311,7 +299,6 @@ export function setup(ctx: WindowContext) {
       if (!visibleItems(q.items, state.filter).length) state.filter = "all"
       const visible = visibleItems(q.items, state.filter)
       const selected = visible.find(i => i.id === saved?.selectedId) || visible.find(i => displayStatus(i) === "pending") || visible[0]
-      // A status update for another recipient must not move the caret.
       if (force || !previous || JSON.stringify(previous) !== JSON.stringify(selected))
         bind(selected, selected?.id === state.selectedId ? state.field : undefined)
     } catch {
@@ -397,11 +384,11 @@ export function setup(ctx: WindowContext) {
       watcher.Changed.Connect(() => {
         if (!state.dirty && !state.busy && !recording()) void load()
       })
-    } catch { /* The refresh button also works in folders without a file watcher. */ }
+    } catch {}
     try {
       pinWatcher = workspace.WatchPath(destinationPath)
       pinWatcher.Changed.Connect(() => { if (!state.busy) void refreshPin() })
-    } catch { /* Every handoff rechecks the file independently. */ }
+    } catch {}
     void refreshPin()
     if (state.dirty) void save()
     else void load()
@@ -477,7 +464,6 @@ export function setup(ctx: WindowContext) {
     const sending = kind === "send"
     const target = current()
     if (!target) return
-    // Preview a copy. Cancel, edits and delayed confirmations can never authorize a send.
     const candidate = { ...target }
     if (sending) {
       if (state.field !== target.mode || locked(status(target)) || status(target) === "skipped") return
@@ -502,8 +488,6 @@ export function setup(ctx: WindowContext) {
     const receipt = (kind: "working" | "success" | "warning", text: string) => {
       if (route === epoch) { state.receipt = { kind, text }; redraw() }
     }
-    // Another approval may finish while the dialog is open. Incorporate its
-    // result without allowing changes to the reviewed message or its sender.
     const stillCurrent = (raw?: string) => {
       if (!raw) return false
       if (raw === lastRaw) return true
@@ -568,7 +552,6 @@ export function setup(ctx: WindowContext) {
         Object.assign(target, prior)
       }
       if (sending) {
-        // Reserve before posting. An interrupted request needs reconciliation, never an automatic retry.
         archiveHandoff(target)
         setState(target, "checking")
         target.handoffId = id
@@ -593,8 +576,6 @@ export function setup(ctx: WindowContext) {
         receipt("warning", "Pinned session changed or unavailable. Nothing was submitted")
         return
       }
-      // A busy session receives the approval before its next model call.
-      // The chat composer and any text the user is typing stay untouched.
       submitted = true
       const result = await postToChat(server, session, id, sending ? target.mode : "feedback", label, prompt.join("\n\n"))
       if (route !== epoch || !currentRoute()) return
@@ -613,7 +594,6 @@ export function setup(ctx: WindowContext) {
       if (sending) {
         const latest = await workspace.ReadFileAsync(queuePath)
         if (route !== epoch || !currentRoute()) return
-        // An immediate delivery report supersedes "queued". Reload it below.
         if (!latest.error && stillCurrent(latest.text)) {
           setState(target, "queued")
           dirty()

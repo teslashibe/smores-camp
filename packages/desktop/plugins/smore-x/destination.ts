@@ -1,6 +1,3 @@
-// This file belongs to the workspace, independently of its drafts and open tabs.
-// Resolve titles from OpenCode. A copied file, a renamed tab or a matching title
-// must never silently select a different session.
 export const destinationPath = ".opencode/outreach-session.json"
 
 export type Scope = Pick<Session, "serverId" | "directory">
@@ -26,7 +23,7 @@ export function parsePin(raw: string | undefined, scope: Scope): Pin | undefined
     if (pin?.directory === scope.directory && pin.serverId === scope.serverId &&
         validID(pin.id) && Number.isSafeInteger(pin.createdAt) && pin.createdAt > 0)
       return { ...scope, id: pin.id, createdAt: pin.createdAt }
-  } catch { /* An invalid pin disables all handoffs until explicitly replaced. */ }
+  } catch {}
 }
 
 export function samePin(a?: Pin, b?: Pin) {
@@ -50,13 +47,11 @@ export async function verifyDestination(server: ServerService, pin: Pin) {
     const result = await server.RequestAsync<{ data: SessionInfo }>("GET", path, undefined, options(pin))
     const session = result.ok ? destination(pin, result.json?.data) : undefined
     if (samePin(pin, session)) return session
-  } catch { /* Offline, moved, deleted and inaccessible all fail closed. */ }
+  } catch {}
 }
 
 export async function chooseDestination(server: ServerService, dialog: DialogService, scope: Scope,
                                         active: string, pinned: string | undefined, current: () => boolean) {
-  // A closed tab is still a valid destination. Query the server, including
-  // sessions outside the set Desktop has cached for its sidebar.
   const path = `/api/session?directory=${server.EncodeUri(scope.directory)}&parentID=null&archived=false&limit=100`
   let cursor: string | undefined
   do {

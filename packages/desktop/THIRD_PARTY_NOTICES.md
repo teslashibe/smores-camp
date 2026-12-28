@@ -1574,7 +1574,7 @@ All remaining external Rust dependencies locked in `Cargo.lock` and `apps/browse
 
 ## 8. S’more X for OpenCode
 
-[opencode-smore-x v0.6.0](https://github.com/teslashibe/opencode-smore-x/tree/7d36ebdadc1e189ba7a60ad883f5f3e6d9ec75f5)
+[smore-x v0.6.0](https://github.com/teslashibe/smore-x/tree/b490a5a9c0892e83b286d5fe2cbd91b61a7f31ef) · [Bundled plugin](plugins/smore-x/)
 
 MIT License
 

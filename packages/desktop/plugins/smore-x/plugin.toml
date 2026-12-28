@@ -1,5 +1,5 @@
 #:schema ../plugin.schema.json
-id = "smore-outreach"
+id = "smore-x"
 name = "S’more X"
 version = "0.6.0"
 contract = "1.22"

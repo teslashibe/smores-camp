@@ -21,8 +21,6 @@ export function locked(state: OutreachStatus) {
   return state === "checking" || state === "queued" || state === "submitted" || state === "sent"
 }
 
-// A confirmed block returns to pending on disk with its handoff intact.
-// That is a previous attempt, never authority to submit again.
 export function displayStatus(item: OutreachItem, mode: OutreachMode = item.mode) {
   const s = status(item, mode)
   return s === "pending" && item.mode === mode && item.handoffId ? "blocked" : s
@@ -58,12 +56,9 @@ export function visibleItems(items: OutreachItem[], filter: FilterTab) {
 }
 
 export function postLink(url: string) {
-  // The outreach API returns /i/web/status/<id> for confirmed public replies.
   return /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/\d+(?:[?#].*)?$/i.test(url)
 }
 
-// X assigns two units to most non-Latin characters. Count conservatively for
-// compound emoji. Public outreach never includes links.
 export function replyLength(value: string) {
   let n = 0
   for (const char of value) {
@@ -136,15 +131,12 @@ export function parseQueue(raw: string): OutreachQueue {
     i.originalReply ??= i.replyText
     i.originalDm ??= i.dmText
     i.notes ??= ""
-    // A legacy combined choice never counts as consent to send either message.
     i.mode = i.status === "sent" && i.optedInAt && i.mode === "dm" ? "dm" : "reply"
     if (status(i) === "approved" && (q.delivery === "manual" || i.approvedText !== snapshot(q, i) || issue(i, i.mode))) setState(i, "pending")
   }
   return q
 }
 
-// An agent can report delivery for an earlier reply while the next is being
-// edited. Accept only changes on other, locally untouched recipients.
 export function mergeUpdates(q: OutreachQueue, selected: string, before: string, latest: string) {
   const base = parseQueue(before)
   const disk = parseQueue(latest)
