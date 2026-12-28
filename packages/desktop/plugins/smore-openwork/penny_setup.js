@@ -66,7 +66,6 @@ function install(camp) {
         ] });
         if (!action || read().scope !== context || read().active !== current.id) return;
         if (action === "connect") {
-            // Receipt assignments use S2, not generic native finance tokens.
             if (!current.period || !current.lookback) { Toast.Info("Confirm the period and lookback first"); return; }
             const member = penny();
             if (!member || !camp.googleAccess) return;
@@ -124,7 +123,13 @@ function install(camp) {
  if (!state.businesses.some((b)=>b.id===id)) return false;
  return commit(state.scope,{active:state.active,businesses:state.businesses.map((b)=>b.id===id?Object.assign({},b,{paused}):b)});
  } };
-    ctx.AddCommand({ id: "penny-books", title: "Set up Penny’s books", section: "general", slash: { name: "penny-books", description: "Choose a business and receipt sources" }, run() { task.spawn(open); } });
+    register(ctx, kit, changed, penny, open);
+    saved.Changed.Connect(() => changed.Fire());
+    camp.team.changed.Connect(() => changed.Fire());
+    ctx.Disposing.Connect(() => { disposed = true; });
+}
+function register(ctx, kit, changed, penny, open) {
+    ctx.AddCommand({ id: "penny-books", title: "Set up Penny’s books", section: "general", slash: { name: "penny-books", description: "Open local books on this computer" }, run() { return task.spawn(open); } });
     ctx.AddSlot({ id: "penny-books", at: "session.header", render(view, props) {
         const member = penny();
         if (!member || member.sessionId !== props.sessionId || member.dir !== props.directory) return null;
@@ -132,8 +137,130 @@ function install(camp) {
         kit.begin(view);
         return kit.button({ key: "penny-books-setup", variant: "outline", text: "Books setup", onPress: view.Handler(() => task.spawn(open)) });
     } });
-    saved.Changed.Connect(() => changed.Fire());
-    camp.team.changed.Connect(() => changed.Fire());
+}
+
+const recoverySteps = {
+    locked: "Unlock your login keychain and reopen Books setup.",
+    denied: "Camp was denied access. Close the plugin inspector, use the signed Camp app and allow Keychain access. If access is still denied, ask support to check the app’s entitlements.",
+    unavailable: "The local profile or Keychain could not be opened. Close other copies of Camp, check that your profile is writable and reopen Books setup.",
+    incomplete: "Camp could not verify the protected catalog. Reopen Books setup. If this continues, contact support before changing your Keychain or app data.",
+    stale: "The selected business changed. Reopen Books setup and choose it again.",
+    pending: "Earlier Penny records have an unfinished recovery. Contact support to resume it on this Mac before opening these books.",
+    quarantined: "Earlier Penny records need a recovery review. Contact support before moving or deleting them. Your records are unchanged.",
+};
+
+function installLocal(camp) {
+    if (camp.forced || !camp.pennyLocal) return;
+    const ctx = camp.ctx;
+    const books = camp.pennyLocal;
+    const dialog = ctx.GetService("Dialog");
+    const server = ctx.GetService("Server");
+    const changed = ctx.CreateSignal();
+    const penny = () => camp.team.read().members.find((member) => member.preset === "penny");
+    const context = () => camp.team.roster.read().scope;
+    let bound = null;
+    let opening = null;
+    let disposed = false;
+    let generation = 0;
+    function reset() {
+        generation++;
+        bound = null;
+        books.clear();
+        changed.Fire();
+    }
+    const current = (owner) => !disposed && owner.generation === generation && server.IsLocal()
+        && owner.scope === context() && owner.session === penny()?.sessionId;
+    function read() {
+        const active = books.active();
+        return bound && current(bound) && active?.business === bound.id
+            ? { active: bound.id, business: { id: bound.id, name: bound.name }, scope: bound.scope }
+            : { active: "", business: null, scope: context() };
+    }
+    async function failure(step, reply) {
+        if (reply.status === "cancelled") return;
+        const reason = reply.recovery || reply.status;
+        console.error("Penny Books " + step + ": " + reason);
+        await dialog.AlertAsync({
+            title: reason === "locked" ? "Local books are locked"
+                : reply.recovery ? "Earlier Penny records need attention" : "Cannot open Penny’s books",
+            body: recoverySteps[reason] || recoverySteps.unavailable,
+        });
+    }
+    async function open() {
+        const member = penny();
+        if (opening || disposed || !member) return;
+        if (!server.IsLocal()) return ctx.GetService("Toast").Info("Open Penny’s Books setup on this Mac");
+        const owner = { scope: context(), session: member.sessionId, generation };
+        opening = owner;
+        let selected = read().active;
+        let step = "inventory";
+        try {
+            const result = await books.RecoverLegacy({ action: "inventory" });
+            if (!current(owner)) return;
+            if (result.recovery !== "clean") return await failure(step, result);
+            while (current(owner)) {
+                step = "list businesses";
+                const list = await books.ListBusinesses();
+                if (!current(owner)) return;
+                if (list.status !== "ok") return await failure(step, list);
+                let business = list.businesses.find((row) => row.business === selected);
+                if (!business) {
+                    const choice = list.businesses.length ? await dialog.SelectAsync({
+                        title: "Choose a business",
+                        body: "This selection applies only to this window.",
+                        options: list.businesses.map((row) => ({ value: row.business, label: row.name }))
+                            .concat([{ value: "+", label: "Add a local business" }]),
+                    }) : "+";
+                    if (!choice || !current(owner)) return;
+                    if (choice === "+") {
+                        const name = await dialog.PromptAsync({ title: "Business name", body: "Your books stay on this Mac.", confirmLabel: "Add business" });
+                        if (!name || !current(owner)) return;
+                        if (!name.trim() || name.trim().length > 120 || /[\u0000-\u001f\u007f-\u009f]/.test(name)) {
+                            ctx.GetService("Toast").Info("Use a business name of up to 120 characters");
+                            continue;
+                        }
+                        step = "create business";
+                        const made = await books.CreateBusiness({ name: name.trim() });
+                        if (!current(owner)) return;
+                        if (made.status !== "ok") return await failure(step, made);
+                        business = { business: made.business, name: name.trim() };
+                    } else {
+                        business = list.businesses.find((row) => row.business === choice);
+                        if (!business) return await failure(step, { status: "stale" });
+                    }
+                }
+                step = "open business";
+                const opened = await books.Open({ business: business.business });
+                if (!current(owner)) return;
+                if (opened.status !== "ok") return await failure(step, opened);
+                bound = { ...owner, id: opened.business, name: business.name };
+                changed.Fire();
+                const action = await dialog.SelectAsync({
+                    title: "Books for " + business.name,
+                    body: "Protected local books are open in this window. " + (opened.grantState === "paused"
+                        ? "Automatic collection is paused." : opened.grantState === "revoking"
+                            ? "A connection is being removed." : "No financial accounts are accessed during setup."),
+                    options: [{ value: "business", label: "Switch or add a business" }, { value: "done", label: "Done" }],
+                });
+                if (action !== "business") return;
+                selected = "";
+            }
+        } catch {
+            if (current(owner)) await failure(step, { status: "unavailable" });
+        } finally {
+            opening = null;
+            if (!disposed && !current(owner)) reset();
+        }
+    }
+    camp.pennyBooks = { read, open, changed };
+    register(ctx, require("./kit"), changed, penny, open);
+    function checkOwner() {
+        const owner = opening || bound;
+        if (owner && owner.generation === generation && !current(owner)) reset();
+    }
+    camp.team.changed.Connect(checkOwner);
+    camp.team.roster.changed?.Connect(checkOwner);
     ctx.Disposing.Connect(() => { disposed = true; });
 }
-module.exports = { install };
+
+module.exports = { install, installLocal };

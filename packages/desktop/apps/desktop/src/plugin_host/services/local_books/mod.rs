@@ -5,8 +5,9 @@ mod store;
 mod transfer;
 mod vault;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 use opencode_plugin_runtime::bindings::{TypedCompleter, services::local_books as binding};
 use opencode_plugin_spec::{BookStatus, Platform, ServiceName};
@@ -20,14 +21,30 @@ use crate::plugin_host::ui::inspector::{InspectorState, PLUGIN_INSPECTOR};
 use crate::plugin_host::{Life, commands, cx, sources, tasks, vm};
 use contract::{Boundary, Caller, Checked, Owner, PLUGIN, Principal, Profile, Request, failure};
 
-static BOOKS: LazyLock<Boundary> = LazyLock::new(|| Boundary::new(leased));
+thread_local! {
+    static BOOKS: RefCell<HashMap<(u64, u64), Boundary>> = RefCell::default();
+}
+
+fn boundary(id: Owner) -> Boundary {
+    BOOKS.with_borrow_mut(|windows| {
+        windows.entry((id.instance, id.vm)).or_insert_with(|| Boundary::new(leased)).clone()
+    })
+}
 
 fn leased() -> bool {
     crate::storage::is_ready() && opencode_storage::holds_profile() == Some(true)
 }
 
 pub(super) fn reap(instance: u64, keep_vm: Option<u64>) {
-    BOOKS.reap(instance, keep_vm);
+    BOOKS.with_borrow_mut(|windows| {
+        windows.retain(|&(owner, vm), gate| {
+            if owner != instance || keep_vm == Some(vm) {
+                return true;
+            }
+            gate.reap(instance, keep_vm);
+            false
+        });
+    });
 }
 
 fn owner(ctx: &HostCtx<'_>, vmx: &Rc<vm::Vmx>) -> Checked<Owner> {
@@ -138,7 +155,8 @@ pub(super) fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<vm::Vmx>, obj: Val) -> JsRes
                     .to_json();
                 let request = Request::decode(method, &input)?;
                 cx::with_app(|app| {
-                    let permit = BOOKS.begin(live(app, id)?, request)?;
+                    let caller = live(app, id)?;
+                    let permit = boundary(id).begin(caller, request)?;
                     let deliver: Box<dyn FnOnce(crate::jobs::Apply) + Send> =
                         Box::new(app.deliverer());
                     Ok((id, permit, deliver))
@@ -147,7 +165,7 @@ pub(super) fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<vm::Vmx>, obj: Val) -> JsRes
             };
             match start() {
                 Ok((id, permit, deliver)) => tasks::run(move || {
-                    let output = permit.dispatch();
+                    let output = permit.dispatch().and_then(inventory);
                     deliver(Box::new(move |app, _| {
                         done.resolve(permit.finish(live(app, id), output));
                     }));
@@ -158,4 +176,38 @@ pub(super) fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<vm::Vmx>, obj: Val) -> JsRes
         })?;
     }
     Ok(())
+}
+
+fn inventory(output: contract::Output) -> Checked<contract::Output> {
+    use contract::Output;
+    use opencode_storage::{Lookup, plugin_namespace};
+
+    if !matches!(&output, Output::Inventory { ticket: None, .. }) {
+        return Ok(output);
+    }
+    let namespace = plugin_namespace(PLUGIN);
+    for key in ["penny-legacy-cleanup", "penny-books", "penny-checks", "penny-reviews",
+        "penny-confirmations", "penny-result-reports"] {
+        let Lookup::Ready(value) = crate::storage::plugin_value(&namespace, key) else {
+            return Err(BookStatus::Incomplete);
+        };
+        let Some(value) = value else { continue };
+        let data: serde_json::Value =
+            serde_json::from_str(&value).map_err(|_| BookStatus::Incomplete)?;
+        let empty = match key {
+            "penny-books" => serde_json::json!({"contexts": {}}),
+            "penny-checks" => serde_json::json!({"businesses": {}, "prompted": {}}),
+            "penny-reviews" => serde_json::json!({"active": "", "reviews": {}}),
+            _ => serde_json::json!({}),
+        };
+        if data.is_null() || data == serde_json::json!({}) || data == empty {
+            continue;
+        }
+        return Ok(Output::Inventory {
+            ticket: Some(contract::selector()?),
+            pending: key == "penny-legacy-cleanup",
+            choices: Vec::new(),
+        });
+    }
+    Ok(output)
 }
