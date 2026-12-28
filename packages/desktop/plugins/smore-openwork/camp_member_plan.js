@@ -510,6 +510,7 @@ function reviewWizard(camp, installSelector, discover) {
     for (const editor of [team.editors.ownName, team.editors.ownDoes]) editor.Changed.Connect(() => refresh(false));
     roster.changed.Connect(() => refresh(false));
     camp.ctx.GetService("Models").Changed.Connect(() => refresh(false));
+    camp.ctx.GetService("Composer")?.PickerChanged?.Connect(() => refresh(true));
     Server.Connected.Connect(() => refresh(true));
     Server.OnEvent("session.step.failed", { server: "local" }).Connect((event) => {
         if (review?.sessionId && event.data?.sessionID === review.sessionId) review.controller?.abort();
