@@ -34,6 +34,12 @@ var (
 const scopePrefix = "https://www.googleapis.com/auth/"
 
 var scoutScopes = []string{
+	scopePrefix + "gmail.modify", scopePrefix + "gmail.send",
+	scopePrefix + "calendar", scopePrefix + "drive", scopePrefix + "documents",
+	scopePrefix + "spreadsheets", scopePrefix + "contacts", "openid", "email",
+}
+
+var standardScopes = []string{
 	scopePrefix + "gmail.readonly", scopePrefix + "gmail.send",
 	scopePrefix + "calendar.readonly", scopePrefix + "drive.readonly", "openid", "email",
 }
@@ -46,7 +52,6 @@ type grant struct {
 	Scopes       string        `json:"scopes"`
 }
 
-// privateFile refuses links, foreign owners, permissive modes and oversized input.
 func privateFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -115,8 +120,6 @@ func saveGrant(dir string, g grant) error {
 	return nil
 }
 
-// Only the explicit verification profile can use the desktop client under review.
-// Never fall back to a bundled credential or a different Google project.
 func desktopConfig() (*oauth2.Config, error) {
 	path := os.Getenv("CAMP_GOOGLE_CLIENT_FILE")
 	if !filepath.IsAbs(path) {
@@ -140,7 +143,11 @@ func desktopConfig() (*oauth2.Config, error) {
 	if json.Unmarshal(b, &v) != nil || v.Installed == nil || v.Installed.Project != project || v.Installed.ID == "" || v.Installed.Secret == "" {
 		return nil, errNoClient
 	}
-	return &oauth2.Config{ClientID: v.Installed.ID, ClientSecret: v.Installed.Secret, Endpoint: goauth.Endpoint, Scopes: append([]string(nil), scoutScopes...)}, nil
+	scopes := standardScopes
+	if os.Getenv("CAMP_GOOGLE_SCOUT") == "1" {
+		scopes = scoutScopes
+	}
+	return &oauth2.Config{ClientID: v.Installed.ID, ClientSecret: v.Installed.Secret, Endpoint: goauth.Endpoint, Scopes: append([]string(nil), scopes...)}, nil
 }
 
 func randomString() (string, error) {
@@ -198,9 +205,6 @@ func connect(ctx context.Context, dir string) error {
 		_, _ = io.WriteString(w, "Authorization received. Return to S'more Camp for the result.")
 	})
 	authURL := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "select_account consent"), oauth2.SetAuthURLParam("include_granted_scopes", "false"), oauth2.S256ChallengeOption(verifier))
-	// For a verification recording the signed-in browser can differ from
-	// the Mac default. Show a local handoff before Google creates its
-	// browser-specific session. No code, state or token is copied by the user.
 	if os.Getenv("CAMP_GOOGLE_REVIEW") == "1" {
 		origin := "http://" + ln.Addr().String()
 		googleURL := authURL
@@ -276,11 +280,17 @@ waiting:
 	if tok.RefreshToken == "" {
 		return errAuthFailed
 	}
+	scope, _ := tok.Extra("scope").(string)
+	if os.Getenv("CAMP_GOOGLE_SCOUT") == "1" {
+		if missing := missingScoutScopes(scope); len(missing) != 0 {
+			_ = json.NewEncoder(os.Stdout).Encode(missing)
+			return errDenied
+		}
+	}
 	email, err := validateGrant(ctx, tok)
 	if err != nil {
 		return err
 	}
-	scope, _ := tok.Extra("scope").(string)
 	connectionID, err := randomString()
 	if err != nil {
 		return err
@@ -290,14 +300,21 @@ waiting:
 
 func scopesOK(raw string) bool {
 	service := false
+	expanded := false
 	for _, scope := range strings.Fields(raw) {
 		switch scope {
 		case scopePrefix + "gmail.readonly", scopePrefix + "gmail.send", scopePrefix + "calendar.readonly", scopePrefix + "drive.readonly":
 			service = true
+		case scopePrefix + "gmail.modify", scopePrefix + "calendar", scopePrefix + "drive",
+			scopePrefix + "documents", scopePrefix + "spreadsheets", scopePrefix + "contacts":
+			expanded = true
 		case "openid", "email", scopePrefix + "userinfo.email":
 		default:
 			return false
 		}
+	}
+	if expanded {
+		return len(missingScoutScopes(raw)) == 0
 	}
 	return service
 }
@@ -320,7 +337,6 @@ func validateGrant(ctx context.Context, tok *oauth2.Token) (string, error) {
 			identityScope = true
 		}
 	}
-	// A mailbox-only consent can prove its address without an identity scope.
 	if !identityScope {
 		if !hasScope(grant{Scopes: scope}, "gmail.readonly") {
 			return "", errDenied
@@ -365,8 +381,6 @@ type savedSource struct {
 func (s *savedSource) Token() (*oauth2.Token, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Share the browser flow's directory lock across teammate connector processes.
-	// A refresh started for an older connection must never replace a new account.
 	lock, err := os.Open(s.dir)
 	if err != nil {
 		return nil, errNoGrant
