@@ -3,7 +3,7 @@ const kit = require("./kit");
 const WORDS = {
     "needs.label": "Guide, connect Google",
     "needs.title": "Connect Google to {{name}}",
-    "needs.body": "{{name}} can read Gmail, Calendar and Drive, and send email after you approve each message",
+    "needs.body": "Camp requests read and write access to Gmail, Calendar, Drive, Docs, Sheets and Contacts. {{name}}’s proactive checks are read-only. You approve each email on your Mac before it’s sent.",
     "needs.quiet": "Later",
     "needs.main": "Connect Google",
     "ready.label": "Guide, try {{name}}",

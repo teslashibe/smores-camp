@@ -50,6 +50,15 @@ function lookup(id) {
     return reviewed.find((entry) => entry.id === id) || null;
 }
 
+function needsGoogle(server, camp) {
+    if (server?.name !== lookup("google-inbox").name || ["connected", "pending", "disabled"].includes(server.status)) return false;
+    camp.changed.Version();
+    camp.googleAccess?.changed.Version();
+    const scout = camp.team.read().members.find((member) => member.preset === "scout" && member.id === "scout");
+    const authorized = scout && camp.googleAccess?.state(scout).authorized;
+    return !authorized && camp.state.google !== "ready";
+}
+
 const rules = [
     ["timing", /\b(?:(?:clip|episode|video|segment) (?:durations?|lengths?|timing|run ?time)|(?:total|sum|calculate|add up) (?:the )?(?:durations?|lengths?|running time|run ?time))\b/],
     ["research", /\b(?:research(?:er|ing)?|investigat(?:e|ing)|look up|background on|(?:find|source) (?:guests?|topics?)|topic ideas|guest bios?|fact check|podcasts?|episodes?)\b/],
@@ -312,4 +321,4 @@ async function discover(options = {}) {
     return { ok: true, status: "ok", ...selected, review, metadata, missingInventory };
 }
 
-module.exports = Object.freeze({ discover, lookup });
+module.exports = Object.freeze({ discover, lookup, needsGoogle });

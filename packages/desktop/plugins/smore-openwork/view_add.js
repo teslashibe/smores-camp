@@ -45,7 +45,7 @@ function install(camp) {
     env = { camp, T, I18n: ctx.GetService("I18n"), Popover, Layout, Menu: ctx.GetService("Menu"), sample, scene };
 
     if (!camp.forced) {
-        env.review = planner.reviewWizard(camp, camp.memberModel || selector.install(camp), discovery.discover);
+        env.review = planner.reviewWizard(camp, selector.install, discovery.discover);
     }
     const seenStore = sample ? null : Store.Value("camp-add-tips", {});
     const seen = Object.assign({}, (seenStore && seenStore.Get()) || {});
@@ -240,10 +240,9 @@ function tipWords(step, m) {
     if (step === "jobs") return { title: say("tipJobsTitle"), body: say("tipJobsBody") };
     if (step === "tools") {
         const on = m && m.tools ? m.tools.filter((t) => t.on).length : 0;
-        const who = name || say("they");
         const these = on === 1 ? say("these1") : on === 2 ? say("these2") : on === 3 ? say("these3") : say("theseN", { n: on });
-        if (m && m.forced) return { title: say("tipToolsTitle"), body: say("tipToolsBody", { name: who, these }) };
-        return { title: say("tipToolsTitle"), body: on ? say("tipToolsAsked", { name: who, these }) : say("tipToolsAskedNone", { name: who }) };
+        if (m && m.forced) return { title: say("tipToolsTitle"), body: say("tipToolsBody", { name: name || say("they"), these }) };
+        return { title: say("tipToolsTitle"), body: named(on ? "tipToolsAsked" : "tipToolsAskedNone", name, { these }) };
     }
     return { title: say("tipTeamTitle"), body: say("tipTeamBody") };
 }
@@ -380,6 +379,7 @@ function liveModel(T) {
 function toolSub(t) {
     if (t.kind === "mcp") {
         const s = t.server || {};
+        if (discovery.needsGoogle(s, env.camp)) return say("connectGoogle");
         const status = { connected: "connected", pending: "pending", disabled: "disabled", needs_auth: "needsAuth", failed: "failed" }[s.status];
         return status ? say(status) : say("mcp");
     }
@@ -429,8 +429,10 @@ function reviewCard(view, m) {
         }
         if (!draft) rows.push(plainLine("Use a short description without links or private information to preview a plan."));
         rows.push(plainLine("Suggestions only. Review the jobs and tools before adding your teammate."));
-        if (review.route && draft) rows.push(kit.button({ key: "add-preview-plan", text: "Preview in an isolated session",
-            variant: "outline", busy: review.planning, disabled: m.busy || review.planning,
+        if (review.planning) rows.push(kit.text(review.planning, "body", "text-muted", { role: "status", wrap: true }));
+        if (review.error) rows.push(plainLine(review.error));
+        if (review.route && draft) rows.push(kit.button({ key: "add-preview-plan", text: review.error ? "Retry isolated preview" : "Preview in an isolated session",
+            variant: "outline", busy: Boolean(review.planning), disabled: m.busy || Boolean(review.planning),
             onPress: view.Handler(() => task.spawn(env.review.preview)) }));
     }
     if (!review.checking) {
@@ -444,7 +446,6 @@ function reviewCard(view, m) {
             for (const gap of tools.gaps) rows.push(plainLine(gap.reason));
         }
         if (m.step === "tools") rows.push(plainLine("Switches record requests. Runtime access requires separate approval. Disabled tools stay blocked."));
-        if (review.error) rows.push(plainLine(review.error));
         if (!review.planning && (!review.route || !tools?.ok)) rows.push(kit.button({ key: "add-refresh-review", text: "Check again",
             variant: "ghost", disabled: m.busy, onPress: view.Handler(env.review.refresh) }));
     }
