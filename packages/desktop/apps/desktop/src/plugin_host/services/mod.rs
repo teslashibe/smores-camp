@@ -1,4 +1,3 @@
-
 pub(super) mod app;
 pub mod mentions;
 pub mod app_meta;
@@ -130,7 +129,9 @@ pub fn get_service(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult
         #[cfg(target_arch = "wasm32")]
         return Err(JsError::runtime("unavailable"));
         #[cfg(not(target_arch = "wasm32"))]
-        local_books::acquire(ctx, vmx)?;
+        local_books::acquire(ctx, vmx).inspect_err(|_| {
+            crate::plugin_host::console::push(&vmx.half.id, rune_psychoscript::LogLevel::Error, "Protected books service unavailable");
+        })?;
     }
     let cached = ctx
         .with_user_data::<ServiceCache, _>(|c| c.0.get(name).cloned())

@@ -1,28 +1,7 @@
-// The welcome page and the signed-in page: boards Desktop and DesktopSignedIn (`welcome`, `signed-in`).
-// Exports `draw(view, screen, camp)`, the node for the whole window in the window's overlay layer, and
-// `install(camp)`.
-//
-// `welcome` is the first thing a new profile sees. Its two buttons:
-//   Try for free     `camp.actions.welcome.startFree()`: no S’more account, on to set-up
-//   Log in           looks for S’more first, then `camp.actions.welcome.signIn()`, which sets
-//                    `camp.state.welcomeAuth` to "signin" and opens the browser. While it looks the
-//                    card says so in one line under the buttons; when S’more cannot be reached that
-//                    line says so and no browser opens
-// `signed-in` is what follows a sign-in that ended in the browser. init.js routes here by the name
-// `signed-in`; live that is while `camp.state.authStep` is "done". Its button, Open Camp, runs the
-// plugin command `run-setup`.
-//
-// Neither board shows sample content (no name, email, count or time), so a forced screen and a live
-// one draw the same page and nothing here reads `camp.sample()`.
-
 const ui = require("@opencode/ui");
 const kit = require("./kit");
 const parts = require("./parts");
 
-// The boards' words, by the screen's name. The wordmark differs between the two boards as drawn.
-// No phrase here names a platform. Each is read from the plugin's catalog under the screen's
-// prefix in `CATALOG` (`welcome.page.title`, `signedIn.open`); the English here shows when the
-// catalog lacks a key.
 const CATALOG = { welcome: "welcome.page", "signed-in": "signedIn" };
 const WORDS = {
     welcome: {
@@ -43,20 +22,11 @@ const WORDS = {
         privacy: "Privacy",
     },
 };
-// The plugin command Open Camp runs, as the app names it: plugin id, then the command's own id.
 const RUN_SETUP = "smore-openwork.run-setup";
-// Asked for before the browser opens, with no sign-in attached: any answer means S’more is in reach.
 const REACH_PATH = "/api/me";
 const REACH_TIMEOUT_S = 6;
-// A whole-window page's top row, with the wordmark on its centre line.
 const HEADER_H = 64;
 
-// The Log in button, one value and one transition function.
-//   idle      nothing asked
-//   checking  looking for S’more before the browser opens. The card says so in one line, the
-//             button keeps its look and the keyboard's place, and a second press does nothing
-//   offline   S’more could not be reached: the same line says so until the next press
-// Events: "press" (Log in), "reached", "unreached", "leave" (Try for free).
 function step(state, event) {
     if (event === "leave") return { state: "idle" };
     if (event === "press") return state === "checking" ? { state } : { state: "checking", effect: "look" };
@@ -66,7 +36,6 @@ function step(state, event) {
     return { state };
 }
 
-// The words of the screen `name`, each the catalog's when it has the key.
 function wordsOf(camp, name) {
     const I18n = camp.ctx.GetService("I18n");
     const words = {};
@@ -77,7 +46,6 @@ function wordsOf(camp, name) {
     return words;
 }
 
-// One Log in state a window: `camp` is the window's own handle.
 const LOGIN = new WeakMap();
 
 function loginOf(camp) {
@@ -102,7 +70,6 @@ async function look(camp) {
 }
 
 function pressLogin(camp) {
-    // A forced screen reaches nothing outside its window, so it goes straight to the sign-in page.
     if (camp.forced) return camp.actions.welcome.signIn();
     send(camp, "press");
 }
@@ -116,24 +83,18 @@ function openCamp(camp) {
     camp.ctx.GetService("Commands").Run(RUN_SETUP);
 }
 
-// The 64 high top row with the wordmark. `pad` is the board's own padding before the wordmark's
-// 8: 24 on the welcome page, 32 on the web-style pages. The window's own buttons come first:
-// `insets` is `parts.windowInsets`' answer.
 function header(insets, pad, word) {
     return ui.row({ key: "welcome-top", w: "full", h: HEADER_H, pl: insets.start + pad, pr: insets.end + pad, align: "center", shrink: false }, [
         kit.brand({ key: "welcome-brand", text: word }),
     ]);
 }
 
-// The plate, 480 wide, or the window less 16 a side where the window is narrower.
 function plate(key, label, align, kids) {
     return ui.box({ key: `${key}-fit`, w: "full", maxW: 480, shrink: false, role: "group", label }, [
         kit.plate({ key, w: "full", pad: 40, gap: 20, align }, kids),
     ]);
 }
 
-// The title over the lede. The host does not break inside a word, so the column cuts a word wider
-// than itself at its own edge, and it cannot run across the plate and the window.
 function words(title, lede, align) {
     return ui.col({ w: "full", gap: 4, align, clip: true }, [
         kit.text(title, "displayTitle", "text-strong", { role: "heading", wrap: true, textAlign: align, w: "full" }),
@@ -141,8 +102,6 @@ function words(title, lede, align) {
     ]);
 }
 
-// The one line under the welcome buttons: looking for S’more, or not finding it. Both take the
-// same room, so the card keeps one height from the press to the answer.
 function loginLine(camp, login) {
     if (login === "idle") return null;
     const offline = login === "offline";
@@ -156,28 +115,23 @@ function loginLine(camp, login) {
     });
 }
 
-function welcomePage(view, camp, insets) {
+function welcomePage(view, camp, insets, revisit = false) {
     const text = wordsOf(camp, "welcome");
     const login = loginOf(camp);
     return ui.box({ key: "smore-welcome-splash", w: "full", h: "full", fill: "bg-base", clip: true }, [
-        // The winter camp scene across the bottom of the window (`.oc-art`, 1440 x 760).
         camp.campScene(view, { placement: "welcome" }),
         ui.col({ key: "welcome-column", w: "full", h: "full", raise: true }, [
             header(insets, 24, text.wordmark),
-            // The card sits in the middle of the window: the room under the 64 high header, less
-            // the same 64 at the bottom. Where the window is too short for it the middle scrolls,
-            // so the card never rises over the wordmark or the window's own buttons. The two
-            // springs share what room is left and give it all up when there is none, so a card
-            // taller than the room starts at the top, where scrolling can reach all of it.
             ui.col({ key: "welcome-middle", w: "full", grow: 1, minH: 0, px: 16, pb: HEADER_H, align: "center", scrollY: true }, [
                 ui.box({ grow: 1 }, []),
                 plate("smore-welcome-card", text.title, "center", [
                     words(text.title, text.lede, "center"),
-                    ui.col({ w: "full", gap: 8 }, [
+                    revisit ? kit.webButton({ key: "welcome-return", text: "Return to Camp", variant: "go", full: true,
+                        onPress: view.Handler(() => camp.pages.closePage()) }) : ui.col({ w: "full", gap: 8 }, [
                         kit.webButton({ key: "welcome-start-free", text: text.free, variant: "go", full: true, onPress: view.Handler(() => pressFree(camp)) }),
                         kit.webButton({ key: "welcome-sign-in", text: text.login, variant: "line", full: true, onPress: view.Handler(() => pressLogin(camp)) }),
                     ]),
-                    loginLine(camp, login),
+                    revisit ? null : loginLine(camp, login),
                 ]),
                 ui.box({ grow: 1 }, []),
             ]),
@@ -197,7 +151,6 @@ function signedInPage(view, camp, insets) {
             ]),
         ]),
         ui.row({ key: "signed-in-foot", w: "full", pad: 20, gap: 20, justify: "center", align: "center", wrap: true, shrink: false }, [
-            // Plain words on the board, not links. In a window too narrow for one row each wraps.
             kit.text(text.owner, "webFooter", "text-muted", { wrap: true, textAlign: "center", shrink: true }),
             kit.text(text.terms, "webFooter", "text-muted", { wrap: true, textAlign: "center", shrink: true }),
             kit.text(text.privacy, "webFooter", "text-muted", { wrap: true, textAlign: "center", shrink: true }),
@@ -217,6 +170,25 @@ function draw(view, screen, camp) {
 
 function install(camp) {
     kit.init(camp.ctx);
+    if (camp.forced) return;
+    camp.pages.addPage({
+        id: "camp-welcome",
+        render(view) {
+            kit.begin(view);
+            const service = (name) => camp.ctx.GetService(name);
+            const insets = parts.windowInsets({ Layout: service("Layout"), I18n: service("I18n"), App: service("App") });
+            return welcomePage(view, camp, insets, true);
+        },
+    });
+    camp.ctx.AddCommand({
+        id: "reopen-welcome",
+        title: "S’more Camp · Show Welcome",
+        section: "general",
+        enabled: () => camp.readOnboarding().stage === "done",
+        run() {
+            if (camp.readOnboarding().stage === "done") camp.pages.openPage("camp-welcome");
+        },
+    });
 }
 
 module.exports = { draw, install };
