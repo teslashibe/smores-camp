@@ -29,8 +29,6 @@ fn open_draft_with_prompt(
         crate::launch::onboarding::complete_from_plugin();
         *app.default_dir = directory.clone();
         let server = crate::servers::runtime::active(app).clone();
-        // Open the draft immediately. Registering the folder before the local writer is
-        // attached would report a failed send even though nobody submitted a prompt.
         if crate::servers::runtime::is_local_sidecar(&server)
             && matches!(&*app.source, crate::Source::Live { writes: None, allow_send: true, .. })
         {
@@ -60,6 +58,12 @@ fn path_data(p: impl AsRef<std::path::Path>) -> Data {
 }
 
 pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, tx: &mut Tx) {
+    if &**plugin == "smore-openwork"
+        && let Request::Toast { variant, .. } | Request::UpdateToast { variant, .. } = &request
+        && variant == "error"
+    {
+        crate::plugin_host::console::push(plugin, rune_psychoscript::LogLevel::Error, "Camp reported an error. See the notification for details.");
+    }
     match request {
         Request::OpenPanel { panel, session, instance, pane, background, mode, instant } => {
             let Some(sid) = session.or_else(|| app.active_session_id().map(str::to_owned)) else { return };
@@ -140,7 +144,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
         Request::SetPanelCompact { panel, compact } => {
             let Some(sid) = app.panel_session_id().map(str::to_owned) else { return };
             let Some(key) = validated_panel_key(app, plugin, &panel, None) else { return };
-            // Own panels only: a plugin may never force another plugin's panel into compact mode.
             if !crate::panels::split_panel_key(&key).is_some_and(|(owner, _)| owner == plugin.as_ref()) {
                 return;
             }
@@ -209,8 +212,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
                 return;
             }
             tx.instant();
-            // Where focus goes back as it closes: its trigger, as Kobalte's popover returns it
-            // even when a shortcut opened it, else what had focus.
             let back = trigger.or_else(|| tx.focused().map(str::to_owned));
             tx.focus(format!("plugin-popover-{plugin}.{id}"), tx.focus_visible());
             app.plugins.overlay = Overlay::Popover { plugin: plugin.clone(), id, anchor, point, offset, side, align, gap, data, flyout: Box::default(), back };
@@ -221,7 +222,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
         }
         Request::ClosePopover => close_popover(app, tx),
         Request::OpenTip(tip) => crate::plugin_host::ui::tips::open(plugin, *tip, tx),
-        // An id that names the ordinary popover closes that one.
         Request::CloseTip(id) => {
             if !crate::plugin_host::ui::tips::close(app, plugin, &id, tx) && app.plugins.overlay.popover_open(plugin, &id) {
                 close_popover(app, tx);
@@ -231,10 +231,7 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
         Request::Flyout(event) => step_flyout(app, Some(plugin), event, tx),
         Request::OpenDialog { id, data } => {
             tx.instant();
-            // A dialog takes over from a popover, as Kobalte's does as focus leaves it.
             close_popover(app, tx);
-            // Replacing an already-open plugin dialog keeps the original pre-dialog focus target
-            // rather than capturing a control inside the dialog that is about to unmount.
             let return_focus = if app.plugins.dialog.is_some() {
                 app.kernel.overlays.entries().iter().rev()
                     .find(|entry| entry.id == "plugin.dialog" || entry.id == "plugin.dialog.standard")
@@ -257,7 +254,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
             app.plugins.dialog = Some(OpenDialog { plugin: plugin.clone(), id, data });
             opencode_kernel::AppOverlays::on_overlay_opened(app, target_overlay, return_focus);
         }
-        // Only the drawer kind view of this plugin that the More drawer shows opens one.
         Request::DrawerView { title, data } => {
             let Some(view) = app.layout.narrow.more.drawn_view().filter(|v| crate::panels::split_panel_key(v).is_some_and(|(p, _)| p == &**plugin)).map(str::to_owned) else { return };
             let data = if data == Data::Nil { Data::Map(Default::default()) } else { data };
@@ -276,8 +272,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
                 crate::status_toast::dismiss_id(app, id);
             }
         }
-        // In place, timer too: a loading toast that turns into its answer starts its five seconds
-        // now, and one made persistent stops counting.
         Request::UpdateToast { handle, variant, title, description, reveal, persistent, buttons } => {
             let Some(id) = app.toast.id_for_handle(handle) else { return };
             let loading = variant == "loading";
@@ -295,7 +289,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
         Request::OpenIn { app: id, path } => app.open_in_at(&id, &path),
         Request::Toast { variant, title, description, reveal, persistent, buttons, handle } => {
             match variant.as_str() {
-                // A persistent toast stays until dismissed, as an error does.
                 "error" => app.toast_fail(title, description),
                 v if persistent && v != "loading" => app.toast_fail(title, description),
                 "loading" => {
@@ -352,9 +345,7 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
         Request::OpenProject { server, title } => project_request::request(app, server, title, tx),
         Request::RunCommand { id, input } => match (id.strip_prefix("server:"), input) {
             (Some(key), _) => crate::plugin_host::connect_server(app, key, tx),
-            // Session details' Automations list opens the page on one automation.
             (None, Some(input)) if id == "automations.open" => crate::automations::open_by_id(app, &input, tx),
-            // Context panel's export button exports that session off the UI thread (including subagents).
             (None, Some(input))
                 if id == "session.export"
                     && !input.is_empty()
@@ -441,8 +432,6 @@ pub(super) fn apply(app: &mut App, plugin: &std::rc::Rc<str>, request: Request, 
         }
         Request::Notify(req) => crate::plugin_host::services::notifications::deliver(app, plugin, req),
         Request::Menu { anchor, mut menu, done } => {
-            // `ServerRowItems` (`packages/app/src/servers/registry/row-items.tsx:24-33`, `opencode#67520`):
-            // plugin server rows (WSL, SSH) also offer Show/Hide in their Settings › Servers row menu.
             let server_row_key = match &anchor {
                 crate::popup::PopupAnchor::Key(k) => [("wsl-row-menu-", "wsl"), ("ssh-row-menu-", "ssh")]
                     .into_iter()

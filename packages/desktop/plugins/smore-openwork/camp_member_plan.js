@@ -371,4 +371,93 @@ async function planAsync(options) {
     }
 }
 
-module.exports = { planAsync, manualPlan };
+function reviewWizard(camp, selector, discover) {
+    const team = camp.team;
+    const roster = team.roster;
+    const Server = camp.ctx.GetService("Server");
+    const Servers = camp.ctx.GetService("Servers");
+    const changed = camp.ctx.CreateSignal();
+    let review;
+    let disposed = false;
+
+    function inputs() {
+        if (disposed || !["own", "jobs", "tools"].includes(team.state.phase)) return null;
+        const chosen = camp.models.usable();
+        const pin = chosen && { providerID: chosen.providerId, modelID: chosen.modelId, variant: chosen.variant || "default" };
+        const scope = roster.scope();
+        const directory = camp.readOnboarding().workspaceDir;
+        const brief = team.editors.ownDoes.Text().trim();
+        const name = team.ownName();
+        return { pin, scope, directory, brief, name };
+    }
+
+    function refresh(force) {
+        const input = inputs();
+        if (!input) {
+            review = null;
+            return;
+        }
+        const key = JSON.stringify(input);
+        if (!force && review?.key === key && review.inventory === team.state.tools) return;
+        const current = () => !disposed && review === entry && roster.isCurrent(input.scope) && JSON.stringify(inputs()) === key;
+        const options = { ...input, Server, Servers, isCurrent: current };
+        const entry = { key, options, inventory: team.state.tools, checking: true, draft: manualPlan(input) };
+        review = entry;
+        changed.Fire();
+        task.spawn(async () => {
+            await task.wait(0.3);
+            if (!current()) return;
+            try {
+                const [route, tools] = await Promise.all([selector.select(options), discover(options)]);
+                if (!current()) return;
+                entry.route = route;
+                entry.tools = tools;
+            } catch (_) {
+                if (current()) console.error("Camp could not check the planning model or tool inventory.");
+            } finally {
+                if (current()) {
+                    entry.checking = false;
+                    changed.Fire();
+                }
+            }
+        });
+    }
+
+    async function preview() {
+        const entry = review;
+        if (!entry?.route || !entry.options.brief || entry.planning || !entry.options.isCurrent()) return;
+        entry.planning = true;
+        entry.error = "";
+        entry.plan = null;
+        changed.Fire();
+        try {
+            const result = await planAsync({ ...entry.options, route: entry.route, recheckRoute: selector.recheck,
+                capabilities: entry.tools?.capabilities || [] });
+            if (result.ok && await selector.verifyAnswer(entry.route, result)) entry.plan = result.plan;
+            else entry.error = result.error || "Couldn’t verify the model’s answer. Review the manual draft.";
+        } catch (_) {
+            entry.error = "Planning failed. Review the manual draft.";
+        } finally {
+            if (entry.options.isCurrent()) {
+                entry.planning = false;
+                entry.used = entry.route;
+                entry.route = null;
+                if (entry.error) console.error("Camp could not verify an isolated teammate plan.");
+                changed.Fire();
+            }
+        }
+    }
+
+    team.changed.Connect(() => refresh(false));
+    for (const editor of [team.editors.ownName, team.editors.ownDoes]) editor.Changed.Connect(() => refresh(false));
+    roster.changed.Connect(() => refresh(false));
+    camp.ctx.GetService("Models").Changed.Connect(() => refresh(false));
+    Server.Connected.Connect(() => refresh(true));
+    for (const event of ["credential.", "provider.updated", "model.updated", "integration.updated"]) {
+        Server.OnEvent(event, { server: "local" }).Connect(() => refresh(true));
+    }
+    camp.ctx.Disposing.Connect(() => { disposed = true; review = null; });
+    return { read() { changed.Version(); return review; }, preview, refresh: () => refresh(true) };
+}
+
+module.exports = { planAsync, manualPlan, reviewWizard };

@@ -1,6 +1,3 @@
-//! The composer's agent, model and effort live in `opencode_pickers`, shared with other Rune apps.
-//! This module is the app's side: where picks are kept, what the open session runs with, the
-//! project picker, and the server's word on a switch.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -16,14 +13,23 @@ use opencode_kit::model::ModelRef;
 
 pub use opencode_pickers::*;
 
-/// Background staleness threshold for refreshing provider/model catalogs on picker open or when
-/// viewing a synced session whose model is absent from the currently loaded catalog.
 const CATALOG_STALE_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
-/// Short cooldown when opening the model picker with an empty catalog or unavailable model so
-/// rapid double-clicks do not spam duplicate catalog requests.
 const PICKER_MISSING_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
+mod teammate;
+pub(crate) use teammate::agent_label;
+
 impl PickerHost for App {
+    fn picker_items(&self) -> PickerItems {
+        match self.pickers().open() {
+            Some(Kind::Agent) => PickerItems::from_vec(self.pickers().catalog.agents.iter()
+                .map(|id| Item::new(id.clone(), agent_label(id)))
+                .collect()),
+            Some(kind) => self.picker_items_for(kind),
+            None => PickerItems::empty(),
+        }
+    }
+
     fn knobs(&self) -> &rune_knobs::Knobs {
         &self.diag.knobs
     }
@@ -47,13 +53,6 @@ impl PickerHost for App {
         Some(crate::widgets::provider_mark(provider, p.icon))
     }
     fn picker_scope(&self) -> String {
-        // Each draft tab has its own picks, as official's drafts do (`composer/persistence.tsx`,
-        // `new-session/route.tsx`: a draft tab's own composer state and providers). Official
-        // keeps a draft's model and effort but shows the first agent again whenever the draft
-        // is shown again; here the draft keeps the agent it was given too, with its model.
-        // Read route untracked so nested composer toolbar regions (`composer-toolbar-items` /
-        // `composer-toolbar-trailing`) do not bubble `s.route` into `"composer-dock"`; callers
-        // stamp `selected` explicitly in their region inputs.
         match rune::Tracked::untracked(&self.route) {
             Route::Session { id, .. } | Route::Draft(id) => id.clone(),
             _ => DRAFT.into(),
@@ -62,8 +61,6 @@ impl PickerHost for App {
     fn picker_draft(&self) -> bool {
         !matches!(*rune::Tracked::untracked(&self.route), Route::Session { .. })
     }
-    /// A new session's composer sits at the window's foot in Camp as a session's does, so the
-    /// boards' picker opens over it there too (`.oc-modelpop`), never under it and off the window.
     fn picker_presets_side(&self) -> rune::Side {
         if opencode_pickers::presets::view::groups::on() || !self.picker_draft() { rune::Side::Top } else { rune::Side::Bottom }
     }
@@ -79,7 +76,6 @@ impl PickerHost for App {
         let Route::Session { id, .. } = rune::Tracked::untracked(&self.route) else { return false };
         self.session_untracked(id).is_some_and(opencode_kit::model::SessionInfo::has_revert)
     }
-    /// Desktop's order, not another session's model: a server with no sessions still names one.
     fn picker_fallback_model(&self) -> Option<ModelRef> {
         self.composer_ext.pickers.fallback_model()
     }
@@ -120,11 +116,9 @@ impl PickerHost for App {
             && (session_view::style::narrow() || (kind == Kind::Agent && self.web_touch_composer()))
     }
     fn picker_model_presets(&self) -> bool {
-        // popover: the S’more picker also lists a free-only or empty catalog, with its own way to connect.
         if opencode_pickers::presets::view::groups::on() {
             return !self.narrow();
         }
-        // Narrow windows use the drawer. Empty and free-only catalogs keep the connection flow.
         !self.narrow()
             && !self.composer_ext.pickers.catalog.models.is_empty()
             && self.composer_ext.pickers.has_paid_provider()
@@ -141,7 +135,6 @@ impl PickerHost for App {
             Route::Session { id, .. } => self.session(id).map(|s| s.directory.clone()).filter(|d| !d.is_empty()),
             _ => Some(self.draft_dir().to_owned()).filter(|d| !d.is_empty()),
         };
-        // Project cached lists and fetch any unloaded slots without bypassing failed-slot cooldowns.
         crate::connect::picker_reads::ensure_active(
             self,
             &[
@@ -156,10 +149,6 @@ impl PickerHost for App {
             return;
         }
         crate::plugin_host::notify_picker_opening(self, Kind::Model, tx);
-        // A valid list can still be incomplete while a provider starts or after upstream catalog
-        // additions in a long-running desktop session. Route all picker-open refreshes (including
-        // missing Integrations) through `picker_reads` so in-flight and failure cooldowns apply
-        // uniformly without duplicate fetches or empty-picker flicker.
         let selected = self.selection().model;
         let missing_selected = !selected.id.is_empty() && !self.composer_ext.pickers.is_model_available(&selected);
         if self.composer_ext.pickers.catalog.models.is_empty() || missing_selected {
@@ -198,21 +187,15 @@ impl PickerHost for App {
     fn picker_agent_opening(&mut self, tx: &mut Tx) {
         crate::connect::picker_reads::ensure_active_agents(self, true, tx);
     }
-    /// `+` connects an integration (`select-dialog.tsx:1010-1034`), then the sliders.
     fn model_budget(&self, key: &str) -> Option<(String, bool)> {
         rune::Tracked::untracked(&self.plugins).model_badge(key)
     }
     fn model_budget_left(&self, key: &str) -> Option<f64> {
         rune::Tracked::untracked(&self.plugins).model_budget_left(key)
     }
-    // popover: the model picker's "Your key" caption.
     fn picker_own_key(&self, integration: &str) -> bool {
         self.integrations(None).is_some_and(|list| list.iter().any(|i| i.id == integration && i.connections.iter().any(|c| c.method == "key")))
     }
-    // popover: a platform the config names with no key, none saved and none in the environment
-    // waits to be connected, by Settings, Platforms' rule; the picker leaves its models out.
-    // Read the folder the picker's own reads store the lists under: after a restart nothing reads
-    // the default slot, and a shown session can be missing from the store while its tab names it.
     fn picker_waiting(&self, provider: &str) -> bool {
         use opencode_kit::integration::MethodKind;
         let dir = crate::connect::ConnectHost::agent_directory_ref(self);
@@ -276,7 +259,6 @@ impl PickerHost for App {
         }
     }
     fn picker_open_unpaid(&mut self, tx: &mut Tx) -> bool {
-        // popover: the S’more picker lists a free-only or loading catalog itself, with Add a platform.
         if opencode_pickers::presets::view::groups::on() && self.picker_model_presets() {
             return false;
         }
@@ -307,10 +289,6 @@ impl PickerHost for App {
 }
 
 impl App {
-    /// Resolves the active composer selection `(agent, provider, id, variant)` matching
-    /// [`PickerHost::selection`] and its `Tracked` reads without cloning owned selection `String`s
-    /// (zero-allocation for `"{provider}:{id}"` keys `<= 128` bytes; longer keys fall back to a
-    /// heap `String` inside `opencode_pickers`).
     pub(crate) fn with_selection<R>(&self, f: impl FnOnce(&str, &str, &str, &str) -> R) -> R {
         let pk = self.pickers();
         let scope = match rune::Tracked::untracked(&self.route) {
@@ -368,17 +346,12 @@ impl App {
     }
 }
 
-/// The picker edit each prompt went out with, by message id, until the server has it. This
-/// window's alone: another window's send carries an edit this one doesn't hold, and an edit is
-/// never replayed from disk.
 #[derive(Default)]
 struct SentPicks(HashMap<String, (String, Arc<Selection>)>);
 
-/// Where a window keeps them: not a pick by session, so not `Pickers`' map.
 static SENT_PICKS: Slot<SentPicks> = Slot::new();
 
 impl SentPicks {
-    /// Prompt `id` goes to `scope` carrying `pick`, which goes once the server has it.
     fn record(&mut self, id: &str, scope: &str, pick: Option<Arc<Selection>>) {
         match pick {
             Some(pick) => self.0.insert(id.to_owned(), (scope.to_owned(), pick)),
@@ -386,26 +359,18 @@ impl SentPicks {
         };
     }
 
-    /// The edit prompt `id` carried.
     fn release(&mut self, id: &str) -> Option<(String, Arc<Selection>)> {
         self.0.remove(id)
     }
 }
 
 impl App {
-    /// Device-level eligibility for the Rune Web touch composer (wasm32 + touch pointer + no
-    /// story stage, without subscribing to `s.route`; route/view/dock mount checks stay in
-    /// `composer::touch::mounted`).
     fn web_touch_composer(&self) -> bool {
         cfg!(target_arch = "wasm32")
             && session_view::style::touch_controls()
             && rune::Tracked::untracked(&self.fixture_run.stage).is_none()
     }
 
-    /// Whether agent switching is enabled for a session or draft: `settings.show_agent`, a
-    /// subagent session, or on Rune Web touch when another selectable primary agent is available
-    /// (`opencode#62332`: multiple primary agents exist, or the current agent differs from a
-    /// listed primary agent so the session can switch back).
     fn agent_enabled_for(&self, is_subagent: bool, current_agent: Option<&str>) -> bool {
         if self.settings.show_agent || is_subagent {
             return true;
@@ -420,8 +385,6 @@ impl App {
                 .is_some_and(|cur| agents.iter().any(|a| a != cur))
     }
 
-    /// `session.agent.selected` and `session.model.selected`: what the session runs with now,
-    /// in the server's copy (`App::apply_shared`).
     pub fn apply_selected(&mut self, ty: &str, data: &Value, sid: &str) -> Option<Box<SelectedEvent>> {
         let kind = match ty {
             "session.agent.selected" => SelectedKind::Agent,
@@ -474,10 +437,6 @@ impl App {
         }))
     }
 
-    /// After `apply_selected`, in each window: clears the cached local switch on durable model
-    /// reports and reconciles any local override against the confirmed selection so external
-    /// switches update the composer immediately while preserving per-agent memory and ignoring
-    /// partial or delayed echoes of local commits (`providers/models/selection.tsx` `reconcile`).
     pub fn selected_landed(&mut self, sid: &str, event: &SelectedEvent) {
         if event.kind == SelectedKind::Model && event.has_durable {
             self.composer_ext.pickers.clear_switched(sid);
@@ -495,9 +454,6 @@ impl App {
         }
     }
 
-    /// Triggers a per-model throttled background refresh of `/api/provider` and `/api/model`
-    /// when `model` is absent from the active directory's loaded and projected catalog (for example
-    /// a synced thread using a newly available model in a long-running desktop session).
     pub(crate) fn refresh_catalog_if_model_ref_unavailable(&mut self, model: &ModelRef) {
         if !self.live()
             || !self.composer_ext.pickers.models_loaded()
@@ -509,8 +465,6 @@ impl App {
         crate::connect::picker_reads::recover_missing_model(self, &model.key(), CATALOG_STALE_REFRESH);
     }
 
-    /// Triggers a per-model throttled background catalog refresh when session `sid`'s durable
-    /// model is absent from the active directory's loaded and projected catalog.
     pub(crate) fn refresh_catalog_if_model_unavailable(&mut self, sid: &str) {
         if !self.live() || !self.composer_ext.pickers.models_loaded() {
             return;
@@ -526,8 +480,6 @@ impl App {
         self.refresh_catalog_if_model_ref_unavailable(&model);
     }
 
-    /// Runs missing-model recovery for the active routed session after `sync_active_stamped` has
-    /// projected the destination directory's catalog.
     pub(crate) fn recover_active_session_missing_model(&mut self) {
         let active_srv = self.checkout.active_untracked();
         let sid = match rune::Tracked::untracked(&self.route) {
@@ -537,8 +489,6 @@ impl App {
         self.refresh_catalog_if_model_unavailable(&sid);
     }
 
-    /// Resolves and tracks the in-flight [`CommitTarget`] for a matching held selection on
-    /// `scope`, returning the held edit so callers can cancel or settle it later.
     pub(crate) fn track_pick_commit(
         &mut self,
         scope: &str,
@@ -561,8 +511,6 @@ impl App {
         Some(held)
     }
 
-    /// Notes the pick prompt `id` goes out with. A queued prompt is left out: it only records a
-    /// choice, without switching the running session, so its pick stays held.
     pub(crate) fn note_pick(&mut self, id: &str, prompt: &Prompt) {
         let scope = self.picker_scope();
         let pick = if prompt.delivery != Some(opencode_kit::model::Delivery::Queue)
@@ -580,8 +528,6 @@ impl App {
         self.note_switched(&scope, prompt);
     }
 
-    /// Records a non-queued model switch sent for `session` so rapid sends ahead of SSE echo still
-    /// re-switch when the user picks back to the previously confirmed model (`submit.ts` `switched`).
     pub(crate) fn note_switched(&mut self, session: &str, prompt: &Prompt) {
         if prompt.delivery == Some(opencode_kit::model::Delivery::Queue) {
             return;
@@ -593,7 +539,6 @@ impl App {
         }
     }
 
-    /// True while any prompt sent from this window is still awaiting pick-echo settlement.
     #[inline]
     pub(crate) fn has_sent_picks(&self) -> bool {
         self.kernel
@@ -602,10 +547,6 @@ impl App {
             .is_some_and(|p| !p.0.is_empty())
     }
 
-    /// The server has a prompt this window sent with a pick: the session runs with that edit, so
-    /// it goes and the session follows changes made elsewhere. The outbox is every window's, so
-    /// the release lands in the window holding the pick whichever one heard back first; a failed
-    /// prompt keeps its edit for the retry.
     pub(crate) fn settle_picks(&mut self) -> bool {
         let waiting: Vec<String> = match self.kernel.slots.try_untracked(&SENT_PICKS) {
             Some(picks) if !picks.0.is_empty() => picks.0.keys().cloned().collect(),
@@ -623,21 +564,17 @@ impl App {
                         landed = true;
                     }
                 }
-                // A refused send, a story's, or another server's: stop awaiting its echo.
                 None => {
                     if let Some((scope, pick)) = self.kernel.slots.get_or_default(&SENT_PICKS).release(&id) {
                         self.composer_ext.pickers.selections.cancel_commit(&scope, &pick);
                     }
                 }
-                // Still on its way, or failed and waiting on its retry: the edit stays.
                 Some(_) => {}
             }
         }
         landed
     }
 
-    /// The fixture's server: a prompt that switches the session says so in its stream, before
-    /// its reply, as a live server does.
     pub fn serve_choice(&mut self, session: &str, prompt: &opencode_kit::client::Prompt, at: f64) {
         if let Some(agent) = &prompt.agent {
             self.schedule(at, "session.agent.selected", serde_json::json!({ "sessionID": session, "agent": agent }));
@@ -648,7 +585,6 @@ impl App {
         }
     }
 
-    /// The project a new session would start in: the one whose folder holds the draft's.
     pub fn draft_project(&self) -> Option<&opencode_kit::model::Project> {
         self.project_at(self.draft_dir())
     }
