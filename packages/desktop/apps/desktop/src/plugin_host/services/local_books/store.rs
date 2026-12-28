@@ -15,6 +15,7 @@ pub fn dispatch(permit: &Permit) -> Checked<Output> {
     Err(BookStatus::Unavailable)
 }
 
+#[allow(dead_code)]
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct VaultScope {
     pub business: Business,
@@ -22,6 +23,7 @@ pub struct VaultScope {
     pub grant: String,
 }
 
+#[allow(dead_code)]
 pub struct SealedGrant {
     pub scope: VaultScope,
     pub version: u64,
@@ -29,6 +31,7 @@ pub struct SealedGrant {
     pub ciphertext: Vec<u8>,
 }
 
+#[allow(dead_code)]
 pub trait GrantStore {
     fn put(&self, sealed: SealedGrant) -> Checked<()>;
     fn read(&self, scope: &VaultScope, version: u64) -> Checked<SealedGrant>;
@@ -36,6 +39,7 @@ pub trait GrantStore {
     fn purge(&self, scope: &VaultScope, expected: u64) -> Checked<()>;
 }
 
+#[allow(dead_code)]
 pub struct Grants;
 
 impl GrantStore for Grants {
@@ -59,6 +63,7 @@ impl GrantStore for Grants {
 pub mod access {
     use super::{BookStatus, Checked, Permit};
 
+    #[allow(dead_code)]
     pub fn open(_: &Permit, _: &str) -> Checked<impl std::io::Read> {
         Err::<std::fs::File, _>(BookStatus::Unavailable)
     }

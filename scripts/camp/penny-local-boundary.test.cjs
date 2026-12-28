@@ -272,6 +272,94 @@ function withOffers(...lookups) {
     });
 }
 
+for (const [action, extra] of [
+    ["pause", { source: "ramp" }], ["pause", { grant: fixture.source }],
+    ["pause", { source: "ramp", grant: fixture.source }], ["revoke", { source: "ramp", grant: fixture.source }],
+    ["connect", { source: "ramp", grant: fixture.source }],
+    ["resume", { source: "ramp" }], ["resume", { grant: fixture.source }],
+]) {
+    test(`Grant ${action} with ${Object.keys(extra).join(" and ")} is denied locally and preserves the current offer`, async () => {
+        const saved = { status: "ok", scope: fixture.scope, revision: 2, grantState: "active", selection: fixture.source };
+        const { books, calls } = await opened((method, input) => {
+            if (method === "Capabilities") return rampOffer;
+            return input.action === "connect" && input.source === "ramp" && !("grant" in input) ? saved : { status: "denied" };
+        });
+        const selected = books.active();
+        assert.deepEqual(await books.Capabilities(selected), rampOffer);
+        const before = calls.length;
+        const invalid = books.Grant(selected, { action, ...extra });
+        assert.deepEqual(books.active(), selected);
+        assert.deepEqual(await invalid, { status: "denied" });
+        assert.equal(calls.length, before);
+        assert.deepEqual(books.active(), selected);
+        assert.deepEqual(await books.Grant(selected, connectRamp), saved);
+        const { operationId, ...sent } = calls.at(-1).input;
+        assert.match(operationId, /^[0-9a-f]{32}$/);
+        assert.deepEqual(sent, { ...connectRamp, scope: selected.scope, revision: selected.revision });
+        assert.deepEqual(books.active(), { ...selected, revision: saved.revision });
+        assert.deepEqual(await books.Grant(selected, connectRamp), { status: "stale" });
+        assert.deepEqual(await books.Grant(books.active(), connectRamp), { status: "unavailable" });
+        assert.deepEqual(calls.slice(before).map((call) => call.method), ["Grant"]);
+    });
+}
+
+test("Grant rejects unknown actions, invalid sources and malformed references without retiring reviewed picks", async () => {
+    const { books, calls } = await opened((method) => method === "Capabilities" ? rampOffer
+        : method === "ImportPreview" ? reply(source) : method === "ImportCommit" ? reply(commit) : { status: "denied" });
+    const selected = books.active();
+    await books.Capabilities(selected);
+    assert.deepEqual(await invoke(books, source), reply(source));
+    const before = calls.length;
+    for (const fields of [{}, { action: "unknown", grant: fixture.source }, { action: "pause", source: undefined },
+        { action: "resume", grant: null }, { action: "connect" }, { ...connectRamp, grant: undefined },
+        ...["manual", "folder", "unknown", null, 1].map((source) => ({ action: "connect", source }))]) {
+        assert.deepEqual(await books.Grant(selected, fields), { status: "denied" });
+    }
+    for (const action of ["status", "revoke", "retry", "purge"]) {
+        assert.deepEqual(await books.Grant(selected, { action }), { status: "denied" });
+        assert.deepEqual(await books.Grant(selected, { action, grant: fixture.source, source: "ramp" }), { status: "denied" });
+        for (const grant of [undefined, null, 1, "a".repeat(31), "a".repeat(33), "A".repeat(32), "g".repeat(32)]) {
+            assert.deepEqual(await books.Grant(selected, { action, grant }), { status: "denied" });
+        }
+    }
+    assert.equal(calls.length, before);
+    assert.deepEqual(books.active(), selected);
+    assert.deepEqual(await books.ImportCommit(selected, commit.input), reply(commit));
+});
+
+test("valid pause and revoke interrupt immediately and remain in effect after a failed reply", async () => {
+    for (const { input } of fixture.interruption.filter((row) => row.method === "Grant")) {
+        const pending = Promise.withResolvers();
+        const { books, calls } = await opened((method, fields) => {
+            if (method === "Capabilities") return rampOffer;
+            return fields.action === input.action ? pending.promise : { status: "incomplete" };
+        });
+        const selected = books.active();
+        await books.Capabilities(selected);
+        for (const change of [{ scope: fixture.other }, { business: fixture.other }, { revision: 2 }]) {
+            assert.deepEqual(await books.Grant({ ...selected, ...change }, input), { status: "stale" });
+        }
+        const write = books.Grant(selected, input);
+        const paused = input.action === "pause";
+        const stopped = paused ? { ...selected, grantState: "paused" }
+            : { ...selected, grantState: "revoking", pendingGrant: input.grant };
+        assert.deepEqual(books.active(), stopped);
+        assert.deepEqual(await books.Grant(stopped, connectRamp), { status: paused ? "cancelled" : "denied" });
+        pending.resolve({ status: "denied" });
+        assert.deepEqual(await write, { status: "denied" });
+        assert.deepEqual(books.active(), stopped);
+        assert.deepEqual(await books.Capabilities(stopped), { status: paused ? "cancelled" : "denied" });
+        const allowed = paused ? ["resume"] : ["status", "retry", "purge"];
+        for (const action of allowed) {
+            const fields = paused ? { action } : { action, grant: input.grant };
+            if (!paused) assert.deepEqual(await books.Grant(stopped, { action, grant: fixture.other }), { status: "denied" });
+            assert.deepEqual(await books.Grant(stopped, { ...fields, source: "ramp" }), { status: "denied" });
+            assert.deepEqual(await books.Grant(stopped, fields), { status: "incomplete" });
+        }
+        assert.deepEqual(calls.slice(initial.length).map((c) => c.input.action || c.method), ["Capabilities", input.action, ...allowed]);
+    }
+});
+
 for (const [event, latest, sent] of [
     ["a manual-only refresh", reply(offer), ["ImportPreview"]],
     ["a locked refresh", { status: "locked" }, []],

@@ -154,8 +154,8 @@ pub enum Action {
     Review(BookReview),
     Resolve(BookResolution),
     Evidence(BookWork),
-    Export(BookSelection),
-    Disconnect(BookSelection),
+    Export(#[allow(dead_code)] BookSelection),
+    Disconnect(#[allow(dead_code)] BookSelection),
     Delete,
 }
 
@@ -481,21 +481,28 @@ pub struct SavedEvidence {
 }
 
 pub enum Output {
+    #[allow(dead_code)]
     Inventory {
         ticket: Option<String>,
         pending: bool,
         choices: Vec<opencode_plugin_spec::BookBusiness>,
     },
+    #[allow(dead_code)]
     Businesses(Vec<opencode_plugin_spec::BookBusiness>),
+    #[allow(dead_code)]
     Created(String),
+    #[allow(dead_code)]
     Opened {
         business: Business,
         revision: i64,
         access: Access,
     },
-    Scoped(BookReply),
+    #[allow(dead_code)]
+    Scoped(Box<BookReply>),
+    #[allow(dead_code)]
     Review(SavedEvidence, Vec<opencode_plugin_spec::BookEntry>),
     Evidence(SavedEvidence),
+    #[allow(dead_code)]
     Deleted(Selection),
 }
 
@@ -733,7 +740,7 @@ impl Permit {
                     state.routes = providers::Routes::default();
                 }
                 active.revision = expected;
-                reply = result;
+                reply = *result;
             }
             _ => return Err(BookStatus::Denied),
         }

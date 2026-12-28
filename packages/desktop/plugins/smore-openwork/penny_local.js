@@ -2,6 +2,7 @@ const statuses = ["locked", "denied", "unavailable", "stale", "cancelled", "inco
 const references = ["work", "attempt", "child", "owner", "reference"];
 const work = [...references, "evidenceVersion"];
 const sources = ["quickbooks", "brex", "rho", "ramp", "mercury"];
+const directSource = (id) => sources.includes(id) || id === "gmail" || id === "drive";
 const signs = ["negativeCharge", "positiveCharge", "expenseLines"];
 const actions = {
     ListBusinesses: [],
@@ -30,6 +31,12 @@ const entries = (rows) => Array.isArray(rows) && rows.every((row) => row && opaq
     && typeof row.date === "string" && typeof row.description === "string" && typeof row.currency === "string"
     && Number.isSafeInteger(row.amountMinor)
     && Object.keys(row).every((key) => ["selection", "date", "description", "amountMinor", "currency"].includes(key)));
+
+function validGrant(request) {
+    if (request.action === "pause" || request.action === "resume") return !("source" in request) && !("grant" in request);
+    if (request.action === "connect") return !("grant" in request) && directSource(request.source);
+    return ["status", "revoke", "retry", "purge"].includes(request.action) && !("source" in request) && opaque(request.grant);
+}
 
 function validPreview(request) {
     if (![...sources, "manual"].includes(request.source) || typeof request.period !== "string"
@@ -144,6 +151,7 @@ function adapter(ctx) {
                 state = { phase: "ready" };
             } else if (!beforeOpen.includes(name)) {
                 if (!current(expected)) return failed("stale");
+                if (name === "Grant" && !validGrant(request)) return failed("denied");
                 if (state.grantState === "paused" && name !== "Delete"
                     && !(name === "Grant" && ["resume", "status", "revoke"].includes(request.action))) return failed("cancelled");
                 if (state.grantState === "revoking" && name !== "Delete"
@@ -172,7 +180,6 @@ function adapter(ctx) {
                     state.preview = null;
                 }
                 if (name === "Grant" && ["pause", "revoke"].includes(request.action)) {
-                    if (request.action === "revoke" && !opaque(request.grant)) return failed("denied");
                     state = Object.assign({}, state, { preview: null, offers: null }, request.action === "pause" ? { grantState: "paused" }
                         : { grantState: "revoking", pendingGrant: request.grant });
                 }
@@ -249,8 +256,7 @@ function adapter(ctx) {
             result.features = Array.isArray(reply.features) ? reply.features.filter((f) => Object.keys(actions).includes(f)) : [];
             const canPreview = result.features.includes("ImportPreview") && result.features.includes("ImportCommit");
             result.imports = canPreview && Array.isArray(reply.imports) ? reply.imports.filter((id) => id === "manual" || sources.includes(id)) : [];
-            result.direct = result.features.includes("Grant") && Array.isArray(reply.direct) ? reply.direct.filter((id) =>
-                sources.includes(id) || id === "gmail" || id === "drive") : [];
+            result.direct = result.features.includes("Grant") && Array.isArray(reply.direct) ? reply.direct.filter(directSource) : [];
             state.offers = { phase: "ready", canPreview, imports: result.imports.slice(), direct: result.direct.slice() };
             return result;
         }

@@ -70,6 +70,10 @@ fn scoped(active: &Selection, method: &str, mut fields: Value) -> Request {
     request(method, fields)
 }
 
+fn scoped_output(reply: BookReply) -> Output {
+    Output::Scoped(Box::new(reply))
+}
+
 fn run(gate: &Boundary, principal: &Principal, req: Request, out: Output) -> BookReply {
     gate.begin(principal.clone(), req)
         .unwrap()
@@ -155,7 +159,7 @@ fn preview(gate: &Boundary, p: &Principal, sel: &Selection, group: &str) {
     for method in ["Capabilities", "ImportPreview"] {
         let req = scoped(sel, method, input(group, method));
         let reply = result(sel, group, method);
-        assert_eq!(run(gate, p, req, Output::Scoped(reply.clone())), reply);
+        assert_eq!(run(gate, p, req, scoped_output(reply.clone())), reply);
     }
 }
 
@@ -398,7 +402,7 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
     assert_status(write(&stale, &mut store), BookStatus::Stale);
     assert_eq!(
         stale
-            .finish(Ok(p.clone()), Ok(Output::Scoped(success(&first, 1))))
+            .finish(Ok(p.clone()), Ok(scoped_output(success(&first, 1))))
             .status,
         BookStatus::Stale
     );
@@ -421,7 +425,7 @@ fn host_owns_selection_and_cancels_the_old_business_before_read_commit_and_retur
     for sel in [&first, &next, &third] {
         assert_eq!(store[&(sel.business.clone(), source.clone())], sel.scope);
     }
-    let changed = current.finish(Ok(p), Ok(Output::Scoped(success(&third, 1))));
+    let changed = current.finish(Ok(p), Ok(scoped_output(success(&third, 1))));
     assert_eq!(changed.encode_data().to_json(), json!({"status":"stale"}));
     assert_status(gate.begin(foreign, commit(&third)), BookStatus::Denied);
 }
@@ -473,7 +477,7 @@ fn host_binds_every_pick_to_one_current_unblocked_preview() {
     assert_status(gate.begin(p.clone(), by_grant), BookStatus::Unavailable);
     let mut blocked = result(&sel, "flow", "ImportPreview");
     blocked.blocked = Some(true);
-    assert_eq!(run(&gate, &p, read("flow"), Output::Scoped(blocked)).blocked, Some(true));
+    assert_eq!(run(&gate, &p, read("flow"), scoped_output(blocked)).blocked, Some(true));
     assert_status(start(manual.clone()), BookStatus::Stale);
     preview(&gate, &p, &sel, "named");
     assert_status(start(manual), BookStatus::Stale);
@@ -489,7 +493,7 @@ fn host_binds_every_pick_to_one_current_unblocked_preview() {
     start(commit.clone()).unwrap().finish(Ok(p.clone()), Err(BookStatus::Cancelled));
     assert_status(start(commit.clone()), BookStatus::Stale);
     preview(&gate, &p, &sel, "named");
-    let ok = Output::Scoped(result(&sel, "named", "ImportCommit"));
+    let ok = scoped_output(result(&sel, "named", "ImportCommit"));
     assert_eq!(start(commit).unwrap().finish(Ok(p.clone()), Ok(ok)).revision, Some(2));
 }
 
@@ -506,19 +510,19 @@ fn operation_replay_conflict_revision_and_disposal_are_checked() {
     assert_status(gate.begin(p.clone(), same()), BookStatus::Stale);
     let read = |s: &Selection| scoped(s, "Capabilities", json!({}));
     assert_status(gate.begin(p.clone(), read(&sel)), BookStatus::Incomplete);
-    let reply = first.finish(Ok(p.clone()), Ok(Output::Scoped(result(&sel, "flow", "ImportCommit"))));
+    let reply = first.finish(Ok(p.clone()), Ok(scoped_output(result(&sel, "flow", "ImportCommit"))));
     assert_eq!(reply.revision, Some(2));
     assert_status(gate.begin(p.clone(), same()), BookStatus::Stale);
     assert_status(gate.begin(p.clone(), read(&sel)), BookStatus::Stale);
     sel.revision = 2;
-    let wrong = run(&gate, &p, read(&sel), Output::Scoped(success(&sel, 1)));
+    let wrong = run(&gate, &p, read(&sel), scoped_output(success(&sel, 1)));
     assert_eq!(wrong.status, BookStatus::Stale);
     let current = gate.begin(p.clone(), read(&sel)).unwrap();
     gate.reap(1, Some(2));
     current.checked(|| Ok(())).unwrap();
     gate.reap(1, None);
     assert_status(current.checked(|| Ok(())), BookStatus::Stale);
-    let late = current.finish(Ok(p), Ok(Output::Scoped(success(&sel, 0))));
+    let late = current.finish(Ok(p), Ok(scoped_output(success(&sel, 0))));
     assert_eq!(late.status, BookStatus::Stale);
 }
 
@@ -571,7 +575,7 @@ fn pause_or_revoke_interrupts_reads_even_if_cleanup_fails() {
             );
             let mut ok = success(&sel, 1);
             ok.grant_state = Some("revoked".into());
-            assert_eq!(run(&gate, &p, retry, Output::Scoped(ok)).revision, Some(2));
+            assert_eq!(run(&gate, &p, retry, scoped_output(ok)).revision, Some(2));
             assert_status(gate.begin(p.clone(), read()), BookStatus::Stale);
         }
         let review = Output::Review(evidence(&sel), vec![BookEntry::default()]);
@@ -591,7 +595,7 @@ fn revocation_never_resumes_a_paused_business() {
         let req = scoped(&sel, "Grant", fields);
         let mut reply = success(&sel, 1);
         reply.grant_state = Some(status.into());
-        let completed = run(&gate, &p, req, Output::Scoped(reply));
+        let completed = run(&gate, &p, req, scoped_output(reply));
         assert_eq!(completed.grant_state.as_deref(), Some("paused"));
         sel.revision = completed.revision.unwrap();
         let read = scoped(&sel, "Review", CASES["work"].clone());
@@ -606,7 +610,7 @@ fn direct_authorization_requires_a_current_offer_for_the_exact_provider() {
     available.features = Some(vec!["Grant".into()]);
     available.direct = Some(vec![BookSource::Brex]);
     let capabilities = || scoped(&sel, "Capabilities", json!({}));
-    let offer = || run(&gate, &p, capabilities(), Output::Scoped(available.clone())).status;
+    let offer = || run(&gate, &p, capabilities(), scoped_output(available.clone())).status;
     assert_eq!(offer(), BookStatus::Ok);
     let connect = |s: &Selection, source: &str| {
         scoped(s, "Grant", json!({"action":"connect","source":source}))
@@ -632,7 +636,7 @@ fn direct_authorization_requires_a_current_offer_for_the_exact_provider() {
     let mut reply = success(&sel, 1);
     reply.grant_state = Some("active".into());
     reply.selection = Some(id("source"));
-    let granted = run(&gate, &p, connect(&sel, "brex"), Output::Scoped(reply));
+    let granted = run(&gate, &p, connect(&sel, "brex"), scoped_output(reply));
     assert_eq!(granted.selection, Some(id("source")));
     sel.revision = granted.revision.unwrap();
     assert_status(
@@ -730,7 +734,7 @@ fn review_and_attestation_release_only_the_persisted_exact_job() {
         &gate,
         &p,
         scoped(&sel, "Capabilities", json!({})),
-        Output::Scoped(forged),
+        scoped_output(forged),
     );
     assert_eq!(denied.status, BookStatus::Stale);
     let resolve = scoped(&sel, "Resolve", input("flow", "Resolve"));
