@@ -58,17 +58,31 @@ func accountID(g grant) string {
 	sum := sha256.Sum256([]byte(g.ClientID + "\x00" + strings.ToLower(g.Email) + "\x00" + connection + "\x00" + strings.Join(scopes, " ")))
 	return hex.EncodeToString(sum[:])
 }
+func missingScoutScopes(raw string) []string {
+	granted := strings.Fields(raw)
+	var missing []string
+	for _, scope := range scoutScopes {
+		if scope == "email" && slices.Contains(granted, scopePrefix+"userinfo.email") {
+			continue
+		}
+		if !slices.Contains(granted, scope) {
+			missing = append(missing, strings.TrimPrefix(scope, scopePrefix))
+		}
+	}
+	return missing
+}
+
 func hasScope(g grant, scope string) bool {
 	return slices.Contains(strings.Fields(g.Scopes), scopePrefix+scope)
 }
 func capability(g grant, name string) bool {
 	switch name {
 	case "inbox", "gmail_receipts":
-		return hasScope(g, "gmail.readonly")
+		return hasScope(g, "gmail.readonly") || hasScope(g, "gmail.modify")
 	case "calendar":
-		return hasScope(g, "calendar.readonly")
+		return hasScope(g, "calendar.readonly") || hasScope(g, "calendar")
 	case "drive", "drive_receipts":
-		return hasScope(g, "drive.readonly")
+		return hasScope(g, "drive.readonly") || hasScope(g, "drive")
 	case "send":
 		return hasScope(g, "gmail.send")
 	}
@@ -231,7 +245,6 @@ func (a memberAccess) allowsFile(parents []string) bool {
 
 var errAccess = errors.New("Google access is unavailable for this teammate or source")
 
-// Recheck even when OAuth's reusable token is cached, including after a native send review.
 type accessTransport struct {
 	base  http.RoundTripper
 	check func() error
@@ -244,8 +257,6 @@ func (t *accessTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req)
 }
 
-// MCP processes inherit the owning workspace's cwd from OpenCode. A copied
-// connector configuration cannot borrow another teammate's assignment.
 func servingAccess(dir, id, version string) (memberAccess, grant, error) {
 	a, g, err := currentAccess(dir, id, version)
 	cwd, cwdErr := os.Getwd()

@@ -1,0 +1,5 @@
+{
+  "Replace": {
+    "scopes_test.go": "../src/scout/scopes_test.go"
+  }
+}
