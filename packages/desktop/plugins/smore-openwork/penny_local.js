@@ -310,7 +310,11 @@ function install(camp, modules) {
         if (result.recovery === "pending" || result.recovery === "quarantined") return ctx.GetService("Dialog").AlertAsync({
             title: "Earlier Penny records need attention", body: "Checks are paused until you finish recovery on this computer.",
         });
-        console.error("Penny Books setup: missing local installer (" + result.status + ")");
+        if (result.status !== "ok") {
+            console.error("Penny Books inventory: " + result.status);
+        } else {
+            console.error("Penny Books setup: missing local installer");
+        }
         return unavailable();
     };
     camp.pennyBooks = { open };

@@ -141,8 +141,8 @@ function register(ctx, kit, changed, penny, open) {
 
 const recoverySteps = {
     locked: "Unlock your login keychain and reopen Books setup.",
-    denied: "Camp was denied access. Close the plugin inspector, use the signed Camp app and allow Keychain access. If access is still denied, ask support to check the app’s entitlements.",
-    unavailable: "The local profile or Keychain could not be opened. Close other copies of Camp, check that your profile is writable and reopen Books setup.",
+    denied: "Close the plugin inspector and allow Keychain access in the signed Camp app. If access is still denied, share the Keychain OSStatus with support so they can check signing and entitlements.",
+    unavailable: "Close other copies of Camp and check that your profile is writable. Retry Books setup. If it still fails, look for the profile or Keychain step in the plugin inspector.",
     incomplete: "Camp could not verify the protected catalog. Reopen Books setup. If this continues, contact support before changing your Keychain or app data.",
     stale: "The selected business changed. Reopen Books setup and choose it again.",
     pending: "Earlier Penny records have an unfinished recovery. Contact support to resume it on this Mac before opening these books.",
