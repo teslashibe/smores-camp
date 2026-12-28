@@ -1,30 +1,9 @@
-// The sidebar's Camp block, on every board with a sidebar (`DesktopHome.dc.html`, `aside.oc-side`):
-// Camp leader, Home with its count, the Camp team heading with its + button, then one row per team
-// member with face, name and state. A secondary click opens that member's settings.
-// Exports `draw(view, screen, camp)`, the node for the sidebar's section (`screen.hook` is "sidebar"),
-// and `install(camp)`, which adds the two commands `open-leader` and `open-home`.
-//
-// Element keys, which the guide tips point at: `side-leader`, `side-home`, `side-team` (the heading),
-// `side-team-add` (its + button), `side-member-<member id>`, and `side-team-empty` (the one row of a
-// team with nobody on it). Before set-up is finished the block is empty, or, once the person has
-// closed set-up, the one row `side-setup`, which opens set-up again (`camp.actions.setup.open()`).
-//
-// What it leans on in other modules, each behind a check so this one draws while it is missing:
-//   camp_leader.js openLeader(camp)            opens the camp leader; without it the page "leader" opens
-//   camp_home.js needsYou(camp)                Home's count; without it no count shows
-//   camp_home.js memberState(camp, memberId)   "needs", "working" or "idle"; without it only the session is checked
-//   the plugin command `camp-team`             what the + button runs
-// The team is read from the saved `camp` value through camp_team.js `normalize`, and `teamOf` below
-// then keeps what a row can draw. A press on a member asks the server about a session the app does
-// not hold, so that one the server no longer has is not opened.
-
 const ui = require("@opencode/ui");
 const kit = require("./kit");
 const campTeam = require("./camp_team");
 const campLeader = require("./camp_leader");
 const campHome = require("./camp_home");
 
-// The block's own words. A key the plugin's catalog holds as `sidebar.<key>` wins over the text here.
 const WORDS = {
     leader: "Camp leader",
     home: "Home",
@@ -51,15 +30,11 @@ const WORDS = {
     setup: "Finish set-up",
 };
 
-// The camp leader's face on every board.
 const LEADER_FACE = "deer";
 
-// A team of more members than this scrolls in its own column, six and a half rows high (a row is 32
-// and they sit 1 apart), so that the app's own rows under the block stay on the window.
 const MEMBERS_SHOWN = 6;
 const MEMBERS_HEIGHT = 214;
 
-// Forced screens use the same quiet idle rows and activity marks as live sessions.
 const SCOUT = { id: "scout", name: "Scout", face: "fox", role: "Assistant", jobs: 2, when: "every weekday at 7:30 am" };
 const HOOT = { id: "hoot", name: "Hoot", face: "owl", role: "Planner", jobs: 1, when: "" };
 const JUNIPER = { id: "own-1", name: "Juniper", face: "bird", role: "Weekly update", jobs: 1, when: "" };
@@ -94,13 +69,11 @@ const SAMPLES = {
     "member-scout": { on: SCOUT.id, count: 2, members: BUSY_TEAM },
 };
 
-// A forced screen's sample: its own, else the one of the older name's board, else a session's.
 function sampleFor(row) {
     if (!row) return IN_SESSION;
     return SAMPLES[row.name] || SAMPLES[row.alias] || IN_SESSION;
 }
 
-// Set in `install`: the services, the saved team and the signal that redraws the block.
 let env = null;
 
 function fill(text, args) {
@@ -117,8 +90,6 @@ function counted(key, n) {
     return word(`${key}.${n === 1 ? "one" : "other"}`, { n });
 }
 
-// Another module's answer, or `fallback` when the function is not there yet or throws. A throw is
-// said once, as a warning: an error written while the section draws takes the section off the sidebar.
 const failed = {};
 function ask(mod, name, fallback, args) {
     if (!mod || typeof mod[name] !== "function") return fallback;
@@ -133,17 +104,11 @@ function ask(mod, name, fallback, args) {
     }
 }
 
-// Set-up is finished: the block shows, and its commands run.
 function ready(camp) {
     const stage = camp.readOnboarding().stage;
     return stage !== "welcome" && stage !== "setup";
 }
 
-// The person closed set-up before finishing it (the dialog is held closed, init.js `SETUP_DIALOG`).
-// The block is then one row that opens set-up again at its first step. The pane's landing composer
-// does the same when it is pressed or typed into, since there is no folder for it to send from
-// until set-up is finished. While set-up shows, or before the welcome page is left, the block shows
-// nothing. No board draws this row.
 function setupRow(view, camp) {
     if (camp.readOnboarding().stage !== "setup" || camp.state.setupDialog !== "held") return null;
     kit.begin(view);
@@ -153,10 +118,6 @@ function setupRow(view, camp) {
     ]);
 }
 
-// The saved team's members as a row can draw them: a member with no name is left out, and a role,
-// session or job list of the wrong kind reads as none. A stand-in kept to this module until
-// camp_team.js `normalize` answers typed members itself: one throw while the section draws takes the
-// whole block off the sidebar for the rest of the run.
 function teamOf(raw) {
     return campTeam.normalize(raw).members.filter((m) => typeof m.name === "string" && m.name).map((m) =>
         Object.assign({}, m, {
@@ -171,7 +132,6 @@ function readTeam() {
     return teamOf(env.store.Get());
 }
 
-// A member's jobs that are on.
 function jobsOn(member) {
     return member.jobs.filter((j) => j.on);
 }
@@ -185,9 +145,6 @@ function openHome(camp) {
     camp.pages.openPage("home");
 }
 
-// A member's row opens that member's session. One plain line says so when there is none to open.
-// The app makes a tab for any id it is given, so a session it does not hold yet is asked of the
-// server first, and one the server no longer has is not opened.
 async function openMember(member) {
     if (!member.sessionId) {
         env.Toast.Info(word("member.noChat", { name: member.name }));
@@ -200,8 +157,6 @@ async function openMember(member) {
     return false;
 }
 
-// The native model picker applies to the active session. Wait for the member's
-// tab to be current so a click from Home cannot change the leader's model.
 async function chooseModel(member, scope) {
     if (!await openMember(member)) return;
     for (let i = 0; i < 20 && env.roster.isCurrent(scope); i++) {
@@ -244,21 +199,17 @@ async function memberSettings(camp, member) {
     if (choice === "engineering") env.Commands.Run(`${env.pluginId}.rivet-run`);
 }
 
-// The server says it has no such session. No answer, or any other one, is not a no. The time limit
-// is what makes the host pass the status on: a GET with no options answers 0 for every failure.
 async function gone(sessionId) {
     if (!env.Server.IsLive()) return false;
     const res = await env.Server.RequestAsync("GET", `/api/session/${env.Server.EncodeUri(sessionId)}`, undefined, { timeout: 10 });
     return Boolean(res && res.status === 404);
 }
 
-// The + button and the empty team's row: the add-a-team-member flow, through its command.
 function addMember(camp) {
     if (env.Commands.Run(`${env.pluginId}.camp-team`)) return;
     if (camp.team && typeof camp.team.open === "function") camp.team.open("team");
 }
 
-// What the block shows on a live run: { on, count, members: [{ member, state, when }] }.
 function liveState(camp) {
     const route = env.App.Route() || {};
     const page = camp.pages.currentPage();
@@ -280,7 +231,6 @@ function liveState(camp) {
     };
 }
 
-// A forced screen's sample in the same shape. A press that opens a page moves the open row with it.
 function forcedState(camp, row) {
     const sample = sampleFor(row);
     const page = camp.pages.currentPage();
@@ -291,15 +241,12 @@ function forcedState(camp, row) {
     };
 }
 
-// When a member's first job that is on runs, in the middle of a sentence: "every weekday at 7:30 am".
 function whenOf(member) {
     const first = jobsOn(member)[0];
     const label = first ? ask(campTeam, "scheduleLabel", "", [first.schedule]) : "";
     return label ? label.charAt(0).toLowerCase() + label.slice(1) : "";
 }
 
-// Let the native renderer animate the Camp flame. No timer or redraw loop
-// is needed, and removing the mark stops the animation with the work.
 function activity(view, state) {
     if (state === "needs") return kit.icon("alert-circle", 16, "status-warning", { shrink: false });
     if (state !== "working") return null;
@@ -324,13 +271,17 @@ function memberRow(view, camp, entry, on, forced) {
     });
 }
 
+function navigation(view, forced) {
+    if (forced) return [];
+    return [["sessions", "Search sessions", "search"], ["automations.open", "Automations", "list"]].map(([command, text, icon]) =>
+        kit.navRow({ key: "side-" + command, text, icon, onPress: view.Handler(() => env.Commands.Run(command)) }));
+}
+
 function draw(view, screen, camp) {
     if (!env) return null;
-    // Set-up's stage and its dialog: closing set-up fires this as well.
     camp.changed.Version();
     if (!ready(camp)) return screen.forced ? null : setupRow(view, camp);
     kit.begin(view);
-    // Everything the block shows: the saved team, its sessions, the open page and the language.
     env.changed.Version();
     env.store.Version();
     camp.pages.changed.Version();
@@ -338,7 +289,6 @@ function draw(view, screen, camp) {
     const state = screen.forced ? forcedState(camp, screen.row) : liveState(camp);
     const add = view.Handler(() => addMember(camp));
     const count = state.on === "home" ? 0 : state.count;
-    // `.oc-side` is a column 2 apart; the heading brings its own 12 above, and the members sit 1 apart.
     return ui.col({ key: "camp-side", w: "full", gap: 2 }, [
         kit.navRow({
             key: "side-leader",
@@ -358,6 +308,7 @@ function draw(view, screen, camp) {
             shortcut: count > 0 ? String(count) : undefined,
             onPress: view.Handler(() => openHome(camp)),
         }),
+        ...navigation(view, screen.forced),
         kit.sideHeading({
             key: "side-team",
             text: word("team"),
@@ -391,8 +342,6 @@ function install(camp) {
         store: ctx.GetService("Store").Value("camp", campTeam.DEFAULT_TEAM),
         changed: ctx.CreateSignal(),
     };
-    // A change in a member's session or the camp leader's redraws the block, so that what camp_home.js
-    // answers about it is asked again.
     let watched = [];
     const watch = () => {
         watched = readTeam().map((m) => m.sessionId).filter(Boolean);
@@ -402,14 +351,11 @@ function install(camp) {
     Sessions.Changed.Connect((session) => {
         if (session && (watched.includes(session.id) || session.id === camp.readOnboarding().leaderSessionId)) env.changed.Fire();
     });
-    // Both rows as commands, so each is reachable from the palette in a layout with no sidebar.
     ctx.AddCommand({
         id: "open-leader",
         title: word("command.leader"),
         section: "general",
         enabled: () => ready(camp),
-        // `enabled` keeps it off the palette during set-up. Commands.Run answers true for it then as
-        // well, so the run looks for itself.
         run() {
             if (ready(camp)) openLeader(camp);
         },

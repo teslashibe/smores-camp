@@ -1,5 +1,3 @@
-//! Desktop host adapter for `opencode-feature-switcher` (`features/switcher`).
-
 mod remote_seeds;
 
 pub use opencode_feature_switcher::*;
@@ -21,7 +19,6 @@ use crate::{App, Route};
 pub(crate) static SWITCHER: Slot<Switcher> = Slot::new();
 static PALETTE_COMMANDS_CACHE: Slot<PaletteCommandsCache> = Slot::new();
 
-/// Exact O(1) stamp covering every host state input read by [`App::palette_commands`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PaletteCommandStamp {
     route: u64,
@@ -157,8 +154,6 @@ fn build_palette_commands(app: &App) -> Arc<[PaletteCommand]> {
     )
 }
 
-/// Whether any session-search surface in this window is open or active (untracked read for quiet
-/// periodic memory maintenance; mirrors `search_index::is_wanted`).
 pub(crate) fn is_search_open(s: &App) -> bool {
     let palette = s
         .kernel
@@ -284,8 +279,6 @@ impl SwitcherHost for App {
     }
 
     fn unarchive_row(&mut self, server: &ServerKey, id: &str) -> bool {
-        // A session the window never listed (from `server`'s snapshot, or `loaded` only when
-        // `server` is the foreground peer) is listed first so its move can roll back.
         let active_server = self.foreground_server();
         let seed = self.switcher().known_session(&active_server, server, id, crate::servers::runtime::same_peer_key).cloned();
         crate::servers::runtime::with_server(self, server, |s| {
@@ -394,8 +387,6 @@ impl SwitcherHost for App {
     }
 
     fn before_switcher_open(&mut self, return_focus: Option<String>) -> (bool, Option<String>) {
-        // Queue dormant plugins whose `enabled`/`hidden` callbacks are not evaluated natively so
-        // opening the palette never starts a plugin VM synchronously inside `input.on_key`.
         crate::plugin_host::dormant::want_kind(self, "commands", &["enabled", "hidden"]);
         let restore = merge_restore_origin(self.kernel.slots.get(&crate::project_switcher::PROJECT_SWITCHER).restore_origin(), self.composer.focused, return_focus);
         self.close_picker(false);
@@ -424,8 +415,6 @@ impl SwitcherHost for App {
 
     fn open_session(&mut self, id: &str, find: Option<(&str, &str)>, tx: &mut Tx) {
         self.open(id, tx);
-        // The palette is gone: show the chosen shell, not the previous transcript,
-        // while the existing page request finishes. Keep its retry/back state.
         if let Some(open) = &mut *self.opening {
             open.step(crate::session_pages::OpenEvent::Expired);
         }
@@ -511,15 +500,12 @@ impl SwitcherHost for App {
 impl App {
     pub fn open_switcher(&mut self) { open(self); }
 
-    /// Search sessions. Follows Sessions in the sidebar: with the list hidden it opens nothing.
     pub fn open_session_search(&mut self, tx: &mut Tx) {
-        if crate::view::sidebar::camp::sessions_in_reach(self) { open_session_search(self, tx); }
+        open_session_search(self, tx);
     }
 
     pub fn open_command_search(&mut self, tx: &mut Tx) { open_command_search(self, tx); }
 
-    /// ⌘O: Quick Open, except in the draft's project picker, whose Add project row keeps it
-    /// (the window's shortcuts run before the picker's keys).
     pub fn open_quick_open(&mut self, tx: &mut Tx) {
         if self.pickers().open() == Some(crate::pickers::Kind::Project) {
             return self.picker_choose_project(crate::pickers::ADD_PROJECT_KEY, tx);
@@ -531,13 +517,6 @@ impl App {
     pub fn open_archived_search(&mut self, tx: &mut Tx) { open_archived_search(self, tx); }
     pub fn close_switcher(&mut self, restore: bool) { close(self, restore); }
     pub fn switcher_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        // Every dialog layer draws above the palette's and the project switcher's
-        // (`overlays::layer::SWITCHER`), and the one drawn on top has the keys, so neither opens
-        // while a dialog is up: it would sit behind it, out of reach, and Escape would close the
-        // dialog instead. Their chords do nothing then. `any_dialog_open` is the check that keeps
-        // typing, dictation and dropped files out of the composer behind a dialog; an open project
-        // switcher or wide model picker counts there, but the palette closes those and takes their
-        // place (`before_switcher_open`), as before.
         if !self.switcher().is_open()
             && [Bind::Palette, Bind::SessionSearch, Bind::CommandSearch, Bind::FileOpen, Bind::QuickOpen, Bind::SelectProject].iter().any(|b| b.matches_tx(ev, tx))
             && !self.kernel.slots.get(&crate::project_switcher::PROJECT_SWITCHER).is_open()
@@ -546,9 +525,7 @@ impl App {
         {
             return true;
         }
-        // The session search chord follows Sessions in the sidebar, as the command above does.
-        let hidden = Bind::SessionSearch.matches_tx(ev, tx) && !self.switcher().is_open() && !crate::view::sidebar::camp::sessions_in_reach(self);
-        !hidden && key(self, ev, tx)
+        key(self, ev, tx)
     }
     pub(crate) fn switcher_restore_replied(&mut self, id: String, ok: bool, why: &str, tx: &mut Tx) { restore_replied(self, id, ok, why, tx); }
     pub fn poll_switcher(&mut self, tx: &mut Tx, local_answers: bool) -> bool { poll(self, tx, local_answers) }
@@ -561,7 +538,6 @@ impl App {
     pub(crate) fn project_label(&self, s: &SessionInfo) -> String { project_label(self, s) }
 }
 
-/// Kernel feature registration for the command/file/session palette and project switcher.
 pub struct SwitcherFeature;
 
 impl Feature<App> for SwitcherFeature {
@@ -586,19 +562,14 @@ impl Feature<App> for SwitcherFeature {
                 crate::commands::order::SESSIONS,
                 |s, tx| s.open_session_search(tx),
             )
-            .bind_id(Bind::SessionSearch.id())
-            .when(crate::view::sidebar::camp::sessions_in_reach),
+            .bind_id(Bind::SessionSearch.id()),
         );
-        // Beyond Desktop, which shows archived sessions only typed into a session search or in
-        // the Inbox's Archived section: the archived ones alone, newest first, each restored as
-        // it's picked (`SwitcherMode::Archived`).
         builder.add_command(CommandEntry::<App>::from_key(
             crate::switcher::ARCHIVED_SEARCH_ID,
             opencode_i18n::key!("rune.command.session.archived"),
             crate::commands::order::SESSIONS_ARCHIVED,
             |s, tx| s.open_archived_search(tx),
         ));
-        // `quick.open` (`titlebar.tsx`): the session search with recent projects ahead.
         builder.add_command(
             CommandEntry::<App>::from_key(
                 "quick.open",
@@ -617,7 +588,6 @@ impl Feature<App> for SwitcherFeature {
             )
             .bind_id(Bind::CommandSearch.id()),
         );
-        // Desktop's `file.open` (`use-session-commands.tsx:551-558`): Ctrl+P's search, as `/open`.
         builder.add_command(
             CommandEntry::<App>::from_key(
                 "file.open",
@@ -658,8 +628,6 @@ impl Feature<App> for SwitcherFeature {
                 })
                 .above(OVERLAY_ID)
                 .with_key(|s, ev, tx| s.project_switcher_key(ev, tx))
-                // Visually above `switcher`, runs after `switcher` so global palette/search chords
-                // (`Cmd+K`, `Cmd+P`, `Cmd+Shift+F`) still switch out of the project switcher.
                 .after_key(OVERLAY_ID)
                 .with_dismiss(|s, tx| {
                     tx.instant();
@@ -675,15 +643,11 @@ impl Feature<App> for SwitcherFeature {
         builder.register_slot(&PALETTE_COMMANDS_CACHE);
         builder.register_slot(&remote_seeds::REMOTE_SEEDS_CACHE);
         builder.register_slot(&crate::project_switcher::PROJECT_SWITCHER);
-        // Precaution: reads listed server projects/worktrees; `projects.home` can open a project dir.
         builder
             .schedule(crate::tick::stage::INGEST_SERVERS, "project_switcher.poll", |s, _, _| {
                 crate::project_switcher::poll(s)
             })
             .after("projects.home");
-        // Ingest local answers before settling the list: its rows, highlight and empty state must
-        // all see the same sources. Previously a full-text landing changed the rows after this poll.
-        // Known: `poll_fulltext` reads `home_search` updated by `workspace_tools.home_search`.
         builder
             .schedule(crate::tick::stage::DERIVE_SEARCH, "switcher.poll", |s, now, tx| {
                 let local_answers = s.poll_session_search(now, tx) | s.poll_fulltext();
