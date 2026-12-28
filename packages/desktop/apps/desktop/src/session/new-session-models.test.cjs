@@ -6,8 +6,8 @@ const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 
-function fixture(saved = { defaultModel: "provider/model/path", effort: "high" }, tabs = []) {
-    const f = { picks: [], dialogs: [], errors: [], tabs, saved };
+function fixture(saved = { defaultModel: "provider/model/path", effort: "high" }, tabs = [], options = {}) {
+    const f = { picks: [], dialogs: [], errors: [], tabs, saved, ...options };
     const models = [{ providerId: "provider", modelId: "model/path", free: true }, { providerId: "fallback", modelId: "other", free: true }];
     const changes = {};
     const signal = (name) => ({ Connect: (fn) => { changes[name] = fn; } });
@@ -15,13 +15,13 @@ function fixture(saved = { defaultModel: "provider/model/path", effort: "high" }
     const task = { defer(fn) { jobs.push(fn()); }, spawn(fn) { jobs.push(fn()); } };
     const services = {
         I18n: { T: (key, args) => args?.name || key },
-        Store: { Value: () => ({ Changed: signal("squad") }) },
+        Store: { Value: () => ({ Get: () => f.saved, Changed: signal("squad") }) },
         Menu: { OpenAsync: async ({ items }) => items[0].id },
-        Process: { RunAsync: (request) => f.run(request) },
+        Process: { RunAsync: (request) => f.run?.(request) },
         Toast: { Error: (...args) => f.errors.push(args) },
         App: { Route: () => ({ kind: f.tabs[0].kind }), RouteChanged: signal("route") },
-        Server: { IsLive: () => true, OnEvent: signal, Connected: signal("up"),
-            RequestAsync: async () => ({ ok: true, json: { data: { providerID: "fallback", id: "other" } } }) },
+        Server: { IsLive: () => !f.offline, OnEvent: signal, Connected: signal("up"),
+            RequestAsync: f.request || (async () => ({ ok: true, json: { data: f.def || { providerID: "fallback", id: "other" } } })) },
         Models: { List: () => models, Changed: signal("models") },
         Tabs: { List: () => f.tabs, Changed: signal("tabs") },
         Composer: { Active: () => true, PickerChanged: signal("picker"), Text: () => "", Model: () => f.current, SetModel(...args) { f.picks.push(args); } },
@@ -87,18 +87,90 @@ test("quota choices only affect the failing chat and expire on navigation", asyn
     assert.deepEqual(f.picks[1], ["provider", "model/path", "high"]);
 });
 
+function configWriter(home) {
+    return ({ program, args, stdin }) => {
+        assert.equal(program, "openwork-python");
+        return { ok: true, stdout: execFileSync("python3", args, {
+            input: stdin, encoding: "utf8", env: { PATH: process.env.PATH, SMORE_OPENWORK_MIGRATION_HOME: home },
+        }) };
+    };
+}
+
+test("startup migrates a saved default once and a matching new window leaves it alone", async (t) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "camp-upgrade-"));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const file = path.join(home, ".config/opencode/opencode.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ theme: "dark" }));
+    const saved = { defaultModel: "provider/model/path", effort: "high" };
+    const writes = [];
+    const run = request => {
+        writes.push(JSON.parse(request.stdin));
+        return configWriter(home)(request);
+    };
+    const f = fixture(saved, [], { run });
+    await f.fire("up");
+    await f.fire("models");
+    await f.fire("up");
+    const model = { providerID: "provider", model: "model/path", variant: "high" };
+    assert.deepEqual(writes, [model]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { theme: "dark", model });
+    const next = fixture(saved, [{ active: true, id: "first", kind: "draft" }], {
+        run, def: { providerID: "provider", id: "model/path", variant: "high" },
+    });
+    await next.fire("route");
+    assert.deepEqual(writes, [model]);
+    assert.deepEqual(next.picks, [["provider", "model/path", "high"]]);
+});
+
+test("connect migrates just the saved effort and skips missing or unavailable preferences", async () => {
+    const writes = [];
+    const run = ({ stdin }) => {
+        writes.push(JSON.parse(stdin));
+        return { ok: true, stdout: JSON.stringify({ ok: true, changed: true }) };
+    };
+    const f = fixture({ effort: "medium" }, [], { run, offline: true });
+    await f.fire("models");
+    assert.deepEqual(writes, []);
+    f.offline = false;
+    await f.fire("up");
+    await fixture({}, [], { run }).fire("up");
+    await fixture({ defaultModel: "missing/model", effort: "high" }, [], { run }).fire("up");
+    assert.deepEqual(writes, [{ providerID: "fallback", model: "other", variant: "medium" }]);
+});
+
+test("top tabs and new windows ignore a late host fallback but respect a manual picker change", async () => {
+    for (const id of ["top-tab", "new-window"]) {
+        let finish;
+        const request = () => new Promise(resolve => {
+            finish = () => resolve({ ok: true, json: { data: { providerID: "fallback", id: "other" } } });
+        });
+        const tabs = id === "new-window" ? [{ active: true, kind: "draft", id }] : [];
+        const f = fixture({}, tabs, { request });
+        const opening = tabs.length ? f.fire("route") : f.draft(id);
+        f.current = { ...f.models[1], variant: "low" };
+        f.saved = { defaultModel: "provider/model/path", effort: "high" };
+        finish();
+        await opening;
+        assert.deepEqual(f.picks, [["provider", "model/path", "high"]]);
+        f.saved = {};
+        const manual = f.draft(id + "-manual");
+        await f.fire("picker", "model");
+        f.current = { ...f.models[0], variant: "medium" };
+        await f.fire("picker");
+        finish();
+        await manual;
+        assert.equal(f.picks.length, 1);
+    }
+});
+
 test("Settings persists the exact model and effort for existing and newly opened windows", async (t) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "camp-draft-"));
     t.after(() => fs.rmSync(home, { recursive: true, force: true }));
     const saved = { defaultModel: "fallback/other", effort: "low", count: "3" };
     const settings = fixture(saved);
     const existing = fixture(saved);
-    settings.run = ({ program, args, stdin }) => {
-        assert.equal(program, "openwork-python");
-        return { ok: true, stdout: execFileSync("python3", args, {
-            input: stdin, encoding: "utf8", env: { PATH: process.env.PATH, SMORE_OPENWORK_MIGRATION_HOME: home },
-        }) };
-    };
+    settings.run = configWriter(home);
     await Promise.all([settings.save("defaultModel", "provider/model/path"), settings.save("effort", "high")]);
     assert.deepEqual(settings.errors, []);
     assert.deepEqual(settings.picks, []);

@@ -37,37 +37,69 @@ function sessionModels(camp) {
     const active = () => Tabs.List().find((tab) => tab.active);
     const key = (model) => model && model.providerId + "/" + model.modelId;
     const pending = new Set();
-    const changed = (a, b) => key(a) !== key(b) || a?.variant !== b?.variant;
+    const store = service(camp, "Store").Value("squad", null);
+    const validEffort = (value) => squad.EFFORT_OPTIONS.some((item) => item.value === value);
+    const hasPreference = () => {
+        const stored = store.Get();
+        return stored?.defaultModel || validEffort(stored?.effort);
+    };
+    const readDefault = () => Server.RequestAsync("GET", "/api/model/default", null, { timeout: 5 }).catch(() => null);
     let editing = null;
     let disposed = false;
+    let reconciled = false;
+    let reconciling = false;
+    async function reconcile() {
+        if (disposed || reconciled || reconciling || !Server.IsLive() || !Models.List().length) return;
+        if (!hasPreference()) return;
+        reconciling = true;
+        try {
+            const reply = await readDefault();
+            if (!reply?.ok || disposed || !Server.IsLive()) return;
+            const def = reply.json?.data;
+            const serverModel = def?.providerID && def.id ? def.providerID + "/" + def.id : null;
+            const turn = (saving.defaultModel || Promise.resolve()).then(async () => {
+                if (disposed || !Server.IsLive() || !hasPreference()) return;
+                const saved = camp.squad.read();
+                const target = saved.defaultModel || serverModel;
+                if (!target || !Models.List().some((row) => key(row) === target)) return;
+                const effort = validEffort(saved.effort) ? saved.effort : "high";
+                if (target === serverModel && effort === def?.variant) {
+                    reconciled = true;
+                    return;
+                }
+                const result = await saveDefault(service(camp, "Process"), { defaultModel: target, effort }, words(camp));
+                reconciled = result.ok;
+                if (result.ok && result.changed && !disposed) refresh?.Fire();
+            });
+            saving.defaultModel = turn.catch(() => {});
+            await turn;
+        } finally {
+            reconciling = false;
+        }
+    }
     async function initialize() {
         const tabs = Tabs.List();
         for (const id of seen) if (!tabs.some((tab) => tab.id === id)) seen.delete(id);
         const tab = tabs.find((item) => item.active);
         if (!tab || tab.kind !== "draft" || seen.has(tab.id) || disposed || pending.has(tab.id) || editing?.id === tab.id
             || !Composer.Active() || App.Route()?.kind !== "draft" || !Models.List().length) return;
-        const previous = Composer.Model();
         pending.add(tab.id);
         try {
             const prefs = camp.squad.read();
             let def = null;
             if (!prefs.defaultModel) {
                 if (!Server.IsLive()) return;
-                const reply = await Server.RequestAsync("GET", "/api/model/default", null, { timeout: 5 }).catch(() => null);
+                const reply = await readDefault();
                 if (reply?.ok && reply.json?.data?.providerID && reply.json.data.id) def = reply.json.data;
             }
             if (disposed || seen.has(tab.id) || editing?.id === tab.id || active()?.id !== tab.id
                 || !Composer.Active() || App.Route()?.kind !== "draft") return;
             const current = Composer.Model();
-            if (previous && changed(current, previous)) {
-                seen.add(tab.id);
-                return;
-            }
             const saved = camp.squad.read();
             const target = saved.defaultModel || (def && def.providerID + "/" + def.id);
             const model = Models.List().find((row) => key(row) === target);
             if (!model) return;
-            const effort = squad.EFFORT_OPTIONS.some((item) => item.value === saved.effort) ? saved.effort : "high";
+            const effort = validEffort(saved.effort) ? saved.effort : "high";
             if (key(current) !== target || current.variant !== effort) {
                 Composer.SetModel(model.providerId, model.modelId, effort);
             }
@@ -79,17 +111,24 @@ function sessionModels(camp) {
     const schedule = () => task.defer(initialize);
     Tabs.Changed.Connect(schedule);
     App.RouteChanged.Connect(schedule);
-    Models.Changed.Connect(schedule);
-    Server.Connected.Connect(schedule);
-    service(camp, "Store").Value("squad", null).Changed.Connect(schedule);
+    const sync = () => {
+        schedule();
+        task.defer(reconcile);
+    };
+    Models.Changed.Connect(sync);
+    Server.Connected.Connect(sync);
+    store.Changed.Connect(sync);
     Composer.PickerChanged.Connect((kind) => {
         const tab = active();
-        if (editing && editing.id === tab?.id && changed(editing.model, Composer.Model())) seen.add(tab.id);
+        const current = tab?.kind === "draft" ? Composer.Model() : null;
+        if (editing && editing.id === tab?.id && (editing.key !== key(current) || editing.variant !== current?.variant)) {
+            seen.add(tab.id);
+        }
         editing = tab?.kind === "draft" && (kind === "model" || kind === "effort")
-            ? { id: tab.id, model: Composer.Model() } : null;
+            ? { id: tab.id, key: key(current), variant: current?.variant } : null;
         if (!editing) schedule();
     });
-    schedule();
+    sync();
     camp.ctx.Disposing.Connect(() => { disposed = true; });
 
     function alternatives(failed) {
