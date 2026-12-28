@@ -1,5 +1,3 @@
-//! Desktop host adapter implementing [`AutomationsHost`] and [`Feature<App>`] for Automations.
-
 use opencode_kernel::{CommandEntry, Feature, KernelBuilder, OverlayRegistration, Slot};
 use opencode_kit::model::SessionInfo;
 use opencode_kit::servers::ServerKey;
@@ -9,7 +7,7 @@ use crate::slash::{CommandRead, SlashHost};
 use crate::{App, Route};
 
 use super::host::{AutomationsHost, ListedServer, PollInputs, SharedCommand};
-use super::{DELETE_OVERLAY_ID, State, cancel_delete, delete_dialog, edit, source, toggle};
+use super::{DELETE_OVERLAY_ID, State, cancel_delete, delete_dialog, edit, toggle};
 
 pub(crate) static AUTOMATIONS: Slot<State> = Slot::new();
 
@@ -264,6 +262,7 @@ impl Feature<App> for AutomationsFeature {
 
     fn register(&self, builder: &mut KernelBuilder<App>) {
         builder.register_slot(&AUTOMATIONS);
+        builder.register_slot(&super::LOAD);
         builder.add_command(
             CommandEntry::<App>::from_key(
                 "automations.open",
@@ -296,7 +295,7 @@ impl Feature<App> for AutomationsFeature {
         builder.schedule(
             crate::tick::stage::REACT_SHELL,
             "automations.poll",
-            |s, now, tx| source::poll(s, now, tx),
+            super::poll,
         );
     }
 }
