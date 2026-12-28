@@ -192,8 +192,8 @@ function adapter(ctx) {
             request.operationId = ctx.GetService("System").RandomId().replace(/-/g, "");
             if (!opaque(request.operationId)) return failed("unavailable");
             reply = await host[name + "Async"](request);
-        } catch {
-            if (name !== "Capabilities") return failed("unavailable");
+        } catch (error) {
+            reply = failed(typeof error === "string" ? error : error?.message);
         }
         if (state !== start || slot && state[slot] !== attempt) return failed(state.phase === "disposed" ? "cancelled" : "stale");
         if (!reply || typeof reply !== "object") return failed("unavailable");
@@ -280,7 +280,9 @@ function adapter(ctx) {
         }
         return result;
     }
-    const api = { active, dispose: invalidate };
+    const api = { active, dispose: invalidate, clear() {
+        if (state.phase !== "disposed") state = { phase: "cold" };
+    } };
     for (const name of Object.keys(actions)) {
         api[name] = beforeOpen.includes(name) ? (fields = {}) => invoke(name, fields)
             : (selection, fields = {}) => invoke(name, fields, selection);
@@ -297,7 +299,7 @@ function install(camp, modules) {
     const installed = (name) => modules && modules[name] && typeof modules[name].installLocal === "function";
     const unavailable = () => ctx.GetService("Dialog").AlertAsync({
         title: "Penny’s local books are unavailable",
-        body: "This build can’t open protected books yet. Your existing records stay where they are. No sign-in is required.",
+        body: "This Penny feature is missing from the installed plugin. Reopen Camp with the signed app and try again. Your records stay on this computer.",
     });
     const open = async () => {
         const result = await books.RecoverLegacy({ action: "inventory" });
@@ -308,6 +310,7 @@ function install(camp, modules) {
         if (result.recovery === "pending" || result.recovery === "quarantined") return ctx.GetService("Dialog").AlertAsync({
             title: "Earlier Penny records need attention", body: "Checks are paused until you finish recovery on this computer.",
         });
+        console.error("Penny Books setup: missing local installer (" + result.status + ")");
         return unavailable();
     };
     camp.pennyBooks = { open };
