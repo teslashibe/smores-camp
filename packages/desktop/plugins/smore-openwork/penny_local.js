@@ -118,8 +118,12 @@ function adapter(ctx) {
     }
     async function invoke(name, fields, expected) {
         if (state.phase === "disposed") return failed("cancelled");
-        const attempt = name === "ImportPreview" ? { phase: "unissued" } : null;
-        if ((attempt || name === "Capabilities") && current(expected)) state.preview = attempt;
+        const slot = name === "Capabilities" ? "offers" : name === "ImportPreview" ? "preview" : null;
+        const attempt = slot ? { phase: "unissued" } : null;
+        if (slot && current(expected)) {
+            if (slot === "offers") state.preview = null;
+            state[slot] = attempt;
+        }
         if (!fields || typeof fields !== "object" || Array.isArray(fields)
             || Object.keys(fields).some((key) => !actions[name].includes(key))) return failed("denied");
         const request = Object.assign({}, fields);
@@ -149,15 +153,15 @@ function adapter(ctx) {
                 request.revision = expected.revision;
                 if (["Evidence", "Review", "Resolve"].includes(name)
                     && (!references.every((key) => opaque(request[key])) || !version(request.evidenceVersion))) return failed("denied");
-                if (name === "Capabilities") state.offers = null;
                 if (name === "Grant" && request.action === "connect") {
-                    if (!state.offers || !state.offers.direct.includes(request.source)) return failed("unavailable");
+                    if (state.offers?.phase !== "ready" || !state.offers.direct.includes(request.source)) return failed("unavailable");
                     state.offers.direct = [];
                 }
                 if (name === "ImportPreview") {
                     if (!validPreview(request)) return failed("denied");
                     const offers = state.offers;
-                    if (!offers || !offers.ready || !(request.grant ? offers.direct : offers.imports).includes(request.source)) return failed("unavailable");
+                    if (offers?.phase !== "ready" || !offers.canPreview
+                        || !(request.grant ? offers.direct : offers.imports).includes(request.source)) return failed("unavailable");
                     if (request.mapping) request.mapping = Object.assign({}, request.mapping);
                 }
                 if (name === "ImportCommit") {
@@ -182,9 +186,9 @@ function adapter(ctx) {
             if (!opaque(request.operationId)) return failed("unavailable");
             reply = await host[name + "Async"](request);
         } catch {
-            return failed("unavailable");
+            if (name !== "Capabilities") return failed("unavailable");
         }
-        if (state !== start || attempt && state.preview !== attempt) return failed(state.phase === "disposed" ? "cancelled" : "stale");
+        if (state !== start || slot && state[slot] !== attempt) return failed(state.phase === "disposed" ? "cancelled" : "stale");
         if (!reply || typeof reply !== "object") return failed("unavailable");
         if (name === "RecoverLegacy" && (reply.status === "ok" || reply.status === "incomplete")) {
             if (reply.recovery === "clean" && reply.status === "ok") {
@@ -243,11 +247,11 @@ function adapter(ctx) {
         const result = { status: "ok", scope: reply.scope, revision: reply.revision };
         if (name === "Capabilities") {
             result.features = Array.isArray(reply.features) ? reply.features.filter((f) => Object.keys(actions).includes(f)) : [];
-            const ready = result.features.includes("ImportPreview") && result.features.includes("ImportCommit");
-            result.imports = ready && Array.isArray(reply.imports) ? reply.imports.filter((id) => id === "manual" || sources.includes(id)) : [];
+            const canPreview = result.features.includes("ImportPreview") && result.features.includes("ImportCommit");
+            result.imports = canPreview && Array.isArray(reply.imports) ? reply.imports.filter((id) => id === "manual" || sources.includes(id)) : [];
             result.direct = result.features.includes("Grant") && Array.isArray(reply.direct) ? reply.direct.filter((id) =>
                 sources.includes(id) || id === "gmail" || id === "drive") : [];
-            state.offers = { ready, imports: result.imports.slice(), direct: result.direct.slice() };
+            state.offers = { phase: "ready", canPreview, imports: result.imports.slice(), direct: result.direct.slice() };
             return result;
         }
         if (name === "ImportPreview") {

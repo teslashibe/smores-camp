@@ -260,6 +260,155 @@ test("statement profiles, direct eligibility and manual import have independent 
     assert.deepEqual(await books.Grant(selected, { action: "connect", source: "ramp" }), { status: "unavailable" });
 });
 
+const rampOffer = { ...reply(fixture.named[0]), direct: ["ramp"] };
+const connectRamp = { action: "connect", source: "ramp" };
+const directRamp = { source: "ramp", period: source.input.period, grant: fixture.source };
+
+function withOffers(...lookups) {
+    return opened((method, input) => {
+        if (method === "Capabilities") return lookups.shift();
+        if (method === "ImportPreview") return reply(input.source === "manual" ? source : fixture.named[1]);
+        return { status: "cancelled" };
+    });
+}
+
+for (const [event, latest, sent] of [
+    ["a manual-only refresh", reply(offer), ["ImportPreview"]],
+    ["a locked refresh", { status: "locked" }, []],
+    ["a cancelled refresh", { status: "cancelled" }, []],
+    ["a cancelled Connect", rampOffer, ["Grant", "ImportPreview"]],
+]) {
+    test(`a late direct offer cannot restore eligibility after ${event}`, async () => {
+        const pending = Promise.withResolvers();
+        const { books, calls } = await withOffers(pending.promise, latest);
+        const selected = books.active();
+        const old = books.Capabilities(selected);
+        assert.deepEqual(await books.Capabilities(selected), latest);
+        if (latest.direct?.length) assert.deepEqual(await books.Grant(selected, connectRamp), { status: "cancelled" });
+        pending.resolve(rampOffer);
+        const late = await old;
+        const direct = await books.ImportPreview(selected, directRamp);
+        const connect = await books.Grant(selected, connectRamp);
+        const manual = await invoke(books, source);
+        assert.deepEqual(calls.slice(initial.length).map((c) => c.method), ["Capabilities", "Capabilities", ...sent]);
+        assert.deepEqual(late, { status: "stale" });
+        assert.deepEqual(connect, { status: "unavailable" });
+        assert.deepEqual(direct, { status: "unavailable" });
+        assert.deepEqual(manual, latest.status === "ok" ? reply(source) : { status: "unavailable" });
+    });
+}
+
+test("a late offline offer or failure cannot replace a fresh direct choice or its file formats", async () => {
+    for (const late of [reply(offer), { status: "locked" }, null]) {
+        const pending = Promise.withResolvers();
+        const { books, calls } = await withOffers(pending.promise, rampOffer);
+        const selected = books.active();
+        const old = books.Capabilities(selected);
+        assert.deepEqual(await books.Capabilities(selected), rampOffer);
+        if (late) pending.resolve(late);
+        else pending.reject(Error("synthetic failure"));
+        assert.deepEqual(await old, { status: "stale" });
+        assert.deepEqual(await books.ImportPreview(selected, directRamp), reply(fixture.named[1]));
+        assert.deepEqual(await books.Grant(selected, connectRamp), { status: "cancelled" });
+        assert.deepEqual(await books.Grant(selected, connectRamp), { status: "unavailable" });
+        assert.deepEqual(await invoke(books, fixture.named[1]), reply(fixture.named[1]));
+        assert.deepEqual(await invoke(books, source), reply(source));
+        assert.deepEqual(calls.slice(initial.length).map((c) => c.method),
+            ["Capabilities", "Capabilities", "ImportPreview", "Grant", "ImportPreview", "ImportPreview"]);
+    }
+});
+
+test("eligibility stays retired while overlapping lookups finish in request order", async () => {
+    const first = Promise.withResolvers();
+    const last = Promise.withResolvers();
+    const { books, calls } = await withOffers(rampOffer, first.promise, last.promise);
+    const selected = books.active();
+    assert.deepEqual(await books.Capabilities(selected), rampOffer);
+    assert.deepEqual(await invoke(books, source), reply(source));
+    const old = books.Capabilities(selected);
+    assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    assert.deepEqual(await books.Grant(selected, connectRamp), { status: "unavailable" });
+    const fresh = books.Capabilities(selected);
+    first.resolve(rampOffer);
+    assert.deepEqual(await old, { status: "stale" });
+    assert.deepEqual(await books.Grant(selected, connectRamp), { status: "unavailable" });
+    assert.deepEqual(await invoke(books, source), { status: "unavailable" });
+    last.resolve(reply(offer));
+    assert.deepEqual(await fresh, reply(offer));
+    assert.deepEqual(await invoke(books, source), reply(source));
+    assert.deepEqual(calls.slice(initial.length).map((c) => c.method),
+        ["Capabilities", "ImportPreview", "Capabilities", "Capabilities", "ImportPreview"]);
+});
+
+test("a malformed refresh retires issued and pending offers only for the current selection", async () => {
+    const pending = Promise.withResolvers();
+    const { books, calls } = await withOffers(rampOffer, pending.promise);
+    const selected = books.active();
+    await books.Capabilities(selected);
+    for (const change of [{ business: fixture.other }, { scope: fixture.other }, { revision: 2 }]) {
+        assert.deepEqual(await books.Capabilities({ ...selected, ...change }), { status: "stale" });
+    }
+    assert.deepEqual(await invoke(books, source), reply(source));
+    assert.deepEqual(await books.Capabilities(selected, null), { status: "denied" });
+    assert.deepEqual(await books.Grant(selected, connectRamp), { status: "unavailable" });
+    assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    const old = books.Capabilities(selected);
+    assert.deepEqual(await books.Capabilities(selected, { source: "ramp" }), { status: "denied" });
+    pending.resolve(rampOffer);
+    assert.deepEqual(await old, { status: "stale" });
+    assert.deepEqual(await invoke(books, source), { status: "unavailable" });
+    assert.deepEqual(calls.slice(initial.length).map((c) => c.method), ["Capabilities", "ImportPreview", "Capabilities"]);
+});
+
+test("a lookup suspended across a business switch or pause and resume cannot retire the new offer", async () => {
+    const [other, pause] = fixture.interruption;
+    for (const event of [other, pause]) {
+        const pending = Promise.withResolvers();
+        const resume = { ...pause.reply, revision: 3, grantState: "active" };
+        const { scope, revision } = event === pause ? resume : other.reply;
+        const fresh = { ...rampOffer, scope, revision };
+        const replies = [pending.promise, event.reply, ...(event === pause ? [resume] : []), fresh, { status: "cancelled" }];
+        const { books, calls } = await opened(() => replies.shift());
+        const original = books.active();
+        const old = books.Capabilities(original);
+        assert.equal((await invoke(books, event)).status, "ok");
+        if (event === pause) {
+            assert.deepEqual(await books.Capabilities(books.active()), { status: "cancelled" });
+            assert.deepEqual(await books.Grant(books.active(), { action: "resume" }), resume);
+        }
+        const selected = books.active();
+        assert.deepEqual(await books.Capabilities(selected), fresh);
+        pending.resolve(reply(offer));
+        assert.deepEqual(await old, { status: "stale" });
+        assert.deepEqual(await books.Capabilities(original), { status: "stale" });
+        assert.deepEqual(await books.Grant(selected, connectRamp), { status: "cancelled" });
+        assert.deepEqual(calls.slice(initial.length).map((c) => c.input.action || c.method),
+            ["Capabilities", ...(event === pause ? ["pause", "resume"] : ["Open"]), "Capabilities", "connect"]);
+        assert.equal(calls.at(-1).input.scope, selected.scope);
+    }
+});
+
+test("refreshes preserve an in-flight Connect and its new revision retires pending offers", async () => {
+    const grant = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    const replies = [rampOffer, grant.promise, reply(offer), pending.promise];
+    const { books, calls } = await opened(() => replies.shift());
+    const selected = books.active();
+    await books.Capabilities(selected);
+    const write = books.Grant(selected, connectRamp);
+    assert.deepEqual(await books.Grant(selected, connectRamp), { status: "unavailable" });
+    assert.deepEqual(await books.Capabilities(selected), reply(offer));
+    const old = books.Capabilities(selected);
+    const saved = { status: "ok", scope: selected.scope, revision: 2, grantState: "active", selection: fixture.source };
+    grant.resolve(saved);
+    assert.deepEqual(await write, saved);
+    pending.resolve(rampOffer);
+    assert.deepEqual(await old, { status: "stale" });
+    assert.equal(books.active().revision, 2);
+    assert.deepEqual(await books.Grant(books.active(), connectRamp), { status: "unavailable" });
+    assert.deepEqual(calls.slice(initial.length).map((c) => c.method), ["Capabilities", "Grant", "Capabilities", "Capabilities"]);
+});
+
 test("manual formats require explicit, distinct headers and an unambiguous date, decimal and sign", async () => {
     const { books, calls } = await opened((method, input) => method === "Capabilities" ? reply(fixture.named[0])
         : { ...reply(source), sign: input.mapping.sign });
