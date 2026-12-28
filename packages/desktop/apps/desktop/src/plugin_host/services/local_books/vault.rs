@@ -32,22 +32,68 @@ fn read_or_create<T>(
 }
 
 #[cfg(target_os = "macos")]
+fn login_keychain_path() -> Option<std::path::PathBuf> {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    let mut buffer = vec![0u8; 4096];
+    loop {
+        let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+        let mut result = std::ptr::null_mut();
+        let status = unsafe {
+            libc::getpwuid_r(
+                libc::getuid(),
+                entry.as_mut_ptr(),
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() < 1024 * 1024 {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || result.is_null() {
+            return None;
+        }
+        let dir = unsafe { (*result).pw_dir };
+        if dir.is_null() {
+            return None;
+        }
+        let home = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(dir) }.to_bytes()));
+        return home.is_absolute().then(|| home.join("Library/Keychains/login.keychain-db"));
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn catalog_key(account: &str, create: bool) -> Checked<ring::aead::LessSafeKey> {
     use ring::aead::{AES_256_GCM, LessSafeKey, UnboundKey};
-    use security_framework::passwords::{get_generic_password, set_generic_password};
+    use security_framework::os::macos::keychain::SecKeychain;
     use zeroize::Zeroizing;
 
     const SERVICE: &str = "smore-openwork.penny.local-books.v1";
+    let keychain = login_keychain_path()
+        .filter(|path| path.is_file())
+        .and_then(|path| SecKeychain::open(path).ok())
+        .map_or_else(SecKeychain::default, Ok)
+        .map_err(|e| keychain_error("open", e.code()))?;
     let bytes = read_or_create(
         create,
-        || get_generic_password(SERVICE, account).map(Zeroizing::new).map_err(|e| e.code()),
+        || {
+            keychain
+                .find_generic_password(SERVICE, account)
+                .map(|(password, _)| Zeroizing::new(password.to_vec()))
+                .map_err(|e| e.code())
+        },
         || {
             let mut value = Zeroizing::new(vec![0; AES_256_GCM.key_len()]);
             getrandom::fill(&mut value).map_err(|_| {
                 super::diagnose("catalog key generation failed".into());
                 BookStatus::Unavailable
             })?;
-            set_generic_password(SERVICE, account, &value)
+            keychain
+                .add_generic_password(SERVICE, account, &value)
                 .map_err(|e| keychain_error("create", e.code()))
         },
     )?;
