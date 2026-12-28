@@ -90,7 +90,7 @@ function preview(request, reply) {
         decisions.set(row.selection, row.state === "new" ? "add" : row.state === "candidate" ? "keepSeparate" : "update");
     }
     if (reply.rejected !== rejected) return null;
-    return { selection: reply.selection, decisions, rejected, replayed };
+    return { phase: "ready", selection: reply.selection, decisions, rejected, replayed };
 }
 
 function validPicks(saved, picks) {
@@ -107,6 +107,8 @@ function validPicks(saved, picks) {
 
 function adapter(ctx) {
     let state = { phase: "cold" };
+    const current = (expected) => state.phase === "open" && expected && expected.scope === state.scope
+        && expected.revision === state.revision && expected.business === state.business;
     const active = () => state.phase === "open" ? Object.freeze({
         business: state.business, scope: state.scope, revision: state.revision, grantState: state.grantState,
         ...(state.pendingGrant ? { pendingGrant: state.pendingGrant } : {}),
@@ -116,6 +118,8 @@ function adapter(ctx) {
     }
     async function invoke(name, fields, expected) {
         if (state.phase === "disposed") return failed("cancelled");
+        const attempt = name === "ImportPreview" ? { phase: "unissued" } : null;
+        if ((attempt || name === "Capabilities") && current(expected)) state.preview = attempt;
         if (!fields || typeof fields !== "object" || Array.isArray(fields)
             || Object.keys(fields).some((key) => !actions[name].includes(key))) return failed("denied");
         const request = Object.assign({}, fields);
@@ -135,8 +139,7 @@ function adapter(ctx) {
                 if (!opaque(request.business)) return failed("denied");
                 state = { phase: "ready" };
             } else if (!beforeOpen.includes(name)) {
-                if (!expected || state.phase !== "open" || expected.scope !== state.scope
-                    || expected.revision !== state.revision || expected.business !== state.business) return failed("stale");
+                if (!current(expected)) return failed("stale");
                 if (state.grantState === "paused" && name !== "Delete"
                     && !(name === "Grant" && ["resume", "status", "revoke"].includes(request.action))) return failed("cancelled");
                 if (state.grantState === "revoking" && name !== "Delete"
@@ -146,24 +149,20 @@ function adapter(ctx) {
                 request.revision = expected.revision;
                 if (["Evidence", "Review", "Resolve"].includes(name)
                     && (!references.every((key) => opaque(request[key])) || !version(request.evidenceVersion))) return failed("denied");
-                if (name === "Capabilities") {
-                    state.offers = null;
-                    state.preview = null;
-                }
+                if (name === "Capabilities") state.offers = null;
                 if (name === "Grant" && request.action === "connect") {
                     if (!state.offers || !state.offers.direct.includes(request.source)) return failed("unavailable");
                     state.offers.direct = [];
                 }
                 if (name === "ImportPreview") {
                     if (!validPreview(request)) return failed("denied");
-                    state.preview = null;
                     const offers = state.offers;
                     if (!offers || !offers.ready || !(request.grant ? offers.direct : offers.imports).includes(request.source)) return failed("unavailable");
                     if (request.mapping) request.mapping = Object.assign({}, request.mapping);
                 }
                 if (name === "ImportCommit") {
                     committing = state.preview;
-                    if (!committing || request.selection !== committing.selection) return failed("stale");
+                    if (committing?.phase !== "ready" || request.selection !== committing.selection) return failed("stale");
                     if (!validPicks(committing, request.picks)) return failed("denied");
                     request.picks = request.picks.map((p) => ({ rowRef: p.rowRef, decision: p.decision }));
                     state.preview = null;
@@ -185,7 +184,7 @@ function adapter(ctx) {
         } catch {
             return failed("unavailable");
         }
-        if (state !== start) return failed(state.phase === "disposed" ? "cancelled" : "stale");
+        if (state !== start || attempt && state.preview !== attempt) return failed(state.phase === "disposed" ? "cancelled" : "stale");
         if (!reply || typeof reply !== "object") return failed("unavailable");
         if (name === "RecoverLegacy" && (reply.status === "ok" || reply.status === "incomplete")) {
             if (reply.recovery === "clean" && reply.status === "ok") {

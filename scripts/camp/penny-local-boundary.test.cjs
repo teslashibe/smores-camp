@@ -286,6 +286,110 @@ test("manual formats require explicit, distinct headers and an unambiguous date,
     }
 });
 
+const remap = { ...source.input, mapping: { ...source.input.mapping, radix: "comma" } };
+const duplicateHeader = { ...source.input, mapping: { ...source.input.mapping, date: source.input.mapping.amount } };
+
+test("a rejected remap retires a completed preview without dispatching the remap or old picks", async () => {
+    const { books, calls } = await opened((method) => method === "Capabilities" ? reply(offer)
+        : method === "ImportPreview" ? reply(source) : { status: "cancelled" });
+    const selected = books.active();
+    assert.deepEqual(await books.Capabilities(selected), reply(offer));
+    for (const fields of [duplicateHeader, { ...remap, columns: [] }, null]) {
+        assert.deepEqual(await books.ImportPreview(selected, source.input), reply(source));
+        const before = calls.length;
+        assert.deepEqual(await books.ImportPreview(selected, fields), { status: "denied" });
+        const old = await books.ImportCommit(selected, commit.input);
+        assert.equal(calls.length, before);
+        assert.deepEqual(old, { status: "stale" });
+        assert.deepEqual(books.active(), selected);
+    }
+});
+
+for (const [event, method, fields] of [["capability refresh", "Capabilities", {}], ["radix change", "ImportPreview", remap]]) {
+    test(`a ${event} returning incomplete still retires a pending preview`, async () => {
+        const pending = Promise.withResolvers();
+        const replies = [reply(offer), pending.promise, { status: "incomplete" }];
+        const { books, calls } = await opened((name) => name === "ImportCommit" ? { status: "cancelled" } : replies.shift());
+        const selected = books.active();
+        assert.deepEqual(await books.Capabilities(selected), reply(offer));
+        const read = books.ImportPreview(selected, source.input);
+        assert.deepEqual(await books[method](selected, fields), { status: "incomplete" });
+        if (method === "ImportPreview") assert.equal(calls.at(-1).input.mapping.radix, "comma");
+        pending.resolve(reply(source));
+        const result = await read;
+        const old = await books.ImportCommit(selected, commit.input);
+        assert.deepEqual(calls.slice(initial.length).map((c) => c.method), ["Capabilities", "ImportPreview", method]);
+        assert.deepEqual(result, { status: "stale" });
+        assert.deepEqual(old, { status: "stale" });
+        assert.deepEqual(books.active(), selected);
+    });
+}
+
+test("a remap retires picks immediately even if the host later reports cancellation", async () => {
+    const pending = Promise.withResolvers();
+    const replies = [reply(offer), reply(source), pending.promise];
+    const { books, calls } = await opened((method) => method === "ImportCommit" ? { status: "cancelled" } : replies.shift());
+    const selected = books.active();
+    await invoke(books, offer);
+    assert.deepEqual(await invoke(books, source), reply(source));
+    const next = books.ImportPreview(selected, remap);
+    assert.deepEqual(await books.ImportCommit(selected, commit.input), { status: "stale" });
+    pending.resolve({ status: "cancelled" });
+    assert.deepEqual(await next, { status: "cancelled" });
+    assert.deepEqual(await books.ImportCommit(selected, commit.input), { status: "stale" });
+    assert.deepEqual(calls.slice(initial.length).map((c) => c.method), ["Capabilities", "ImportPreview", "ImportPreview"]);
+});
+
+test("a late preview cannot replace a newer selection or its decisions", async () => {
+    const [available, named, save] = fixture.named;
+    const pending = Promise.withResolvers();
+    const { books, calls } = await opened((method, input) => method === "Capabilities" ? reply(available)
+        : method === "ImportCommit" ? reply(save) : input.source === "manual" ? pending.promise : reply(named));
+    await invoke(books, available);
+    const read = invoke(books, source);
+    assert.deepEqual(await invoke(books, named), reply(named));
+    pending.resolve(reply(source));
+    assert.deepEqual(await read, { status: "stale" });
+    assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    assert.deepEqual(await invoke(books, save), reply(save));
+    assert.deepEqual(calls.filter((c) => c.method === "ImportCommit").map((c) => c.input.picks), [save.input.picks]);
+});
+
+test("a stale business, scope or revision cannot retire the active preview", async () => {
+    const { books, calls } = await opened((method) => reply(method === "Capabilities" ? offer : method === "ImportPreview" ? source : commit));
+    const selected = books.active();
+    await invoke(books, offer);
+    await invoke(books, source);
+    const before = calls.length;
+    for (const change of [{ business: fixture.other }, { scope: fixture.other }, { revision: 2 }]) {
+        const stale = { ...selected, ...change };
+        assert.deepEqual(await books.Capabilities(stale), { status: "stale" });
+        assert.deepEqual(await books.ImportPreview(stale, duplicateHeader), { status: "stale" });
+    }
+    assert.equal(calls.length, before);
+    assert.deepEqual(await books.ImportCommit(selected, commit.input), reply(commit));
+    assert.equal(calls.length, before + 1);
+});
+
+test("remaps and refreshes preserve the result of an in-flight commit", async () => {
+    const pending = Promise.withResolvers();
+    const replies = [reply(offer), reply(source), pending.promise];
+    const { books, calls } = await opened(() => replies.shift() ?? { status: "incomplete" });
+    const selected = books.active();
+    await invoke(books, offer);
+    await invoke(books, source);
+    const write = books.ImportCommit(selected, commit.input);
+    assert.deepEqual(await books.ImportPreview(selected, duplicateHeader), { status: "denied" });
+    assert.deepEqual(await books.ImportPreview(selected, remap), { status: "incomplete" });
+    assert.deepEqual(await books.Capabilities(selected), { status: "incomplete" });
+    pending.resolve(reply(commit));
+    assert.deepEqual(await write, reply(commit));
+    assert.equal(books.active().revision, commit.reply.revision);
+    assert.deepEqual(await invoke(books, commit), { status: "stale" });
+    assert.deepEqual(calls.slice(initial.length).map((c) => c.method),
+        ["Capabilities", "ImportPreview", "ImportCommit", "ImportPreview", "Capabilities"]);
+});
+
 test("picks are single-use decisions on the exact native preview and committed revision", async () => {
     const [available, named, save] = fixture.named;
     const { books, calls } = await opened((method, input) =>

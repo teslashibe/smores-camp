@@ -61,16 +61,32 @@ jobs:
           mkdir "$RUNE_DIRS_ROOT"
           cargo test --locked --manifest-path scripts/camp/penny-native-tests/Cargo.toml 2>&1 | tee "$RUNNER_TEMP/native-tests.log"
           set -- scripts/camp/penny-native-tests/tests/*.rs
-          awk -v expected="$#" '
-            /Running tests[\\\/].*\.rs / { integration = 1 }
-            /^test result:/ {
-              if (!/; 0 ignored; 0 measured; 0 filtered out;/) exit 1
-              if (integration && !/^test result: ok\. [1-9][0-9]* passed;/) exit 1
-              count += integration
-              integration = 0
+          printf '%s\n' "${@##*/}" | awk '
+            { sub(/\r$/, "") }
+            NR == FNR { pending[$0] = 1; remaining++; next }
+            /^[[:space:]]*Running tests[\\\/]/ {
+              if (suite) exit 1
+              suite = $2
+              sub(/^tests[\\\/]/, "", suite)
+              if (!(suite in pending)) exit 1
+              next
             }
-            END { if (count != expected || integration) exit 1 }
-          ' "$RUNNER_TEMP/native-tests.log"
+            /^[[:space:]]*(Running unittests |Doc-tests )/ {
+              if (suite) exit 1
+              suite = "-"
+              next
+            }
+            /^test result:/ {
+              if (!suite || !/^test result: ok\. [0-9]+ passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in [0-9]+(\.[0-9]+)?s$/) exit 1
+              if (suite != "-") {
+                if (!$4) exit 1
+                delete pending[suite]
+                remaining--
+              }
+              suite = ""
+            }
+            END { if (remaining || suite) exit 1 }
+          ' - "$RUNNER_TEMP/native-tests.log"
   package:
     if: github.repository == 'teslashibe/smores-camp' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: windows-2025
