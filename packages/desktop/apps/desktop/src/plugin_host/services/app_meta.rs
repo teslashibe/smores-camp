@@ -1,10 +1,3 @@
-//! Host-level metadata and state for Contract 1.15 `App` & `Workspace` features:
-//! - Window visibility state machine (`App.VisibilityChanged`) stored in an `opencode_kernel::Slot`
-//! - Memoized per-plugin `PluginDataDir` (`<data>/plugin-data/<id>`) and random-suffixed `0700` `TempDir`
-//! - Cached `App:PluginOptions()` from `/api/config` + local `opencode.json` / `opencode.jsonc`
-//! - `App:SetBadge(count?)` keyed per `(half_token, vm)` feeding `windows::taskbar`
-//! - Process-wide `App.HostWindowClosed` and `Workspace.Removed` event rings
-
 #![forbid(unsafe_code)]
 
 use std::cell::RefCell;
@@ -21,7 +14,6 @@ use serde_json::{Map, Value};
 
 use crate::App;
 
-/// Explicit visibility state machine for one host window (`App.VisibilityChanged`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowVisibility {
     #[default]
@@ -66,10 +58,8 @@ impl WindowVisibility {
     }
 }
 
-/// Per-window visibility slot registered in `PluginHostFeature::register`.
 pub static WINDOW_VISIBILITY: Slot<WindowVisibility> = Slot::new();
 
-/// Updates window visibility and returns true when effective visibility toggled.
 pub fn step_visibility(app: &mut App, event: VisibilityEvent) -> bool {
     let cur = *app.kernel.slots.get(&WINDOW_VISIBILITY);
     let (next, changed) = cur.step(event);
@@ -79,12 +69,9 @@ pub fn step_visibility(app: &mut App, event: VisibilityEvent) -> bool {
     changed
 }
 
-/// Current effective visibility of `app`'s host window.
 pub fn window_visible(app: &App) -> bool {
     app.kernel.slots.get(&WINDOW_VISIBILITY).is_visible()
 }
-
-// ── Per-plugin data & scratch temp directories ───────────────────────────────────────────────────
 
 #[cfg(not(target_arch = "wasm32"))]
 static DATA_DIRS: OnceLock<Mutex<FxHashMap<String, PathBuf>>> = OnceLock::new();
@@ -127,7 +114,6 @@ fn process_temp_root() -> Option<&'static PathBuf> {
         .get_or_init(|| {
             let mut rnd = [0u8; 8];
             getrandom::fill(&mut rnd).ok()?;
-            // Nibble LUT into one 16-byte buffer (no per-byte `format!` String).
             const HEX: &[u8; 16] = b"0123456789abcdef";
             let mut suffix = String::with_capacity(rnd.len() * 2);
             for b in rnd {
@@ -136,12 +122,13 @@ fn process_temp_root() -> Option<&'static PathBuf> {
             }
             let dir = std::env::temp_dir().join(format!("opencode-plugin-{}-{suffix}", std::process::id()));
             create_dir_private(&dir).ok()?;
+            #[cfg(unix)]
+            let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
             Some(dir)
         })
         .as_ref()
 }
 
-/// Per-plugin persistent data directory: `<data>/plugin-data/<id>` (memoized after creation).
 pub fn plugin_data_dir(plugin_id: &str) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -164,7 +151,6 @@ pub fn plugin_data_dir(plugin_id: &str) -> Option<String> {
     }
 }
 
-/// Per-plugin scratch temporary directory, strictly scoped with `0700` permissions and cleaned on exit.
 pub fn plugin_temp_dir(plugin_id: &str) -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -174,8 +160,17 @@ pub fn plugin_temp_dir(plugin_id: &str) -> Option<String> {
         if let Some(existing) = guard.get(safe) {
             return Some(existing.to_string_lossy().into_owned());
         }
-        let dir = process_temp_root()?.join(safe);
+        let root = process_temp_root()?;
+        let dir = root.join(safe);
         create_dir_private(&dir).ok()?;
+        if dir.is_symlink() {
+            return None;
+        }
+        #[cfg(unix)]
+        let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        if dir.parent()? != root {
+            return None;
+        }
         let out = dir.to_string_lossy().into_owned();
         guard.insert(safe.to_owned(), dir);
         Some(out)
@@ -187,7 +182,6 @@ pub fn plugin_temp_dir(plugin_id: &str) -> Option<String> {
     }
 }
 
-/// Allowed local roots for `System:OpenPath` belonging to `plugin_id` (data dir + temp dir).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn plugin_owned_roots(plugin_id: &str) -> Vec<PathBuf> {
     let Some(safe) = sanitize_plugin_id(plugin_id) else {
@@ -208,15 +202,12 @@ pub fn plugin_owned_roots(plugin_id: &str) -> Vec<PathBuf> {
     roots
 }
 
-/// The memoized directory for `safe`, cloned under a standalone guard binding so the lock is
-/// released before the caller touches the filesystem (never held across an `if let` body).
 #[cfg(not(target_arch = "wasm32"))]
 fn cached_dir(cache: &OnceLock<Mutex<FxHashMap<String, PathBuf>>>, safe: &str) -> Option<PathBuf> {
     let guard = cache.get()?.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.get(safe).cloned()
 }
 
-/// Removes all per-plugin scratch temp directories created during this process run.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn cleanup_temp_dirs() {
     let is_real_dir = |p: &std::path::Path| {
@@ -241,20 +232,14 @@ pub fn cleanup_temp_dirs() {
     }
 }
 
-// ── Dock / Taskbar badge override ────────────────────────────────────────────────────────────────
-
 thread_local! {
-    /// Per-(half_token, vm) badge counts paired with owning plugin ID, set via `App:SetBadge(count?)`.
     static BADGES: RefCell<BTreeMap<(usize, u64), (Rc<str>, u32)>> = const { RefCell::new(BTreeMap::new()) };
-    /// Process-wide sequence + history of `App.HostWindowClosed` events: `(seq, remaining_count)`.
     static CLOSED_EVENTS: RefCell<(u64, Vec<(u64, usize)>)> = const { RefCell::new((0, Vec::new())) };
-    /// Process-wide sequence + history of `Workspace.Removed` events: `(seq, server, directory)`.
     static REMOVED_EVENTS: RefCell<(u64, Vec<(u64, String, String)>)> = const { RefCell::new((0, Vec::new())) };
 }
 
 const MAX_BROADCAST_HISTORY: usize = 64;
 
-/// Sets or clears a plugin half VM's dock/taskbar badge count and wakes open windows to apply it.
 pub fn set_plugin_badge(token: usize, vm: u64, plugin: Rc<str>, count: Option<i64>) {
     let next = count.filter(|&n| n > 0).map(|n| u32::try_from(n.min(9999)).unwrap_or(9999));
     let changed = BADGES.with_borrow_mut(|map| match next {
@@ -266,7 +251,6 @@ pub fn set_plugin_badge(token: usize, vm: u64, plugin: Rc<str>, count: Option<i6
     }
 }
 
-/// Reaps badge entries owned by `token` for VMs other than `keep_vm`.
 pub fn reap_plugin_badge(token: usize, keep_vm: Option<u64>) {
     let changed = BADGES.with_borrow_mut(|map| {
         let before = map.len();
@@ -278,8 +262,6 @@ pub fn reap_plugin_badge(token: usize, keep_vm: Option<u64>) {
     }
 }
 
-/// Combined plugin badge count across unique plugins (max across each plugin's halves so multi-window
-/// halves do not multiply the badge), added onto the host's own waiting/unread count in `taskbar.rs`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn plugin_badge_count() -> u32 {
     BADGES.with_borrow(|map| {
@@ -292,7 +274,6 @@ pub fn plugin_badge_count() -> u32 {
     })
 }
 
-/// Records a host window closing event with `remaining` open host windows.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn push_host_window_closed(remaining: usize) -> u64 {
     let seq = CLOSED_EVENTS.with_borrow_mut(|(seq, list)| {
@@ -308,12 +289,10 @@ pub fn push_host_window_closed(remaining: usize) -> u64 {
     seq
 }
 
-/// Current `HostWindowClosed` sequence watermark.
 pub fn host_window_closed_seq() -> u64 {
     CLOSED_EVENTS.with_borrow(|(seq, _)| *seq)
 }
 
-/// Returns `HostWindowClosed` remaining counts strictly newer than `after_seq`, plus new seq.
 pub fn host_window_closed_since(after_seq: u64) -> (u64, Vec<usize>) {
     CLOSED_EVENTS.with_borrow(|(seq, list)| {
         if *seq <= after_seq {
@@ -324,7 +303,6 @@ pub fn host_window_closed_since(after_seq: u64) -> (u64, Vec<usize>) {
     })
 }
 
-/// Records a workspace/project removal event for `Workspace.Removed`.
 pub fn push_workspace_removed(server: String, directory: String) -> u64 {
     let seq = REMOVED_EVENTS.with_borrow_mut(|(seq, list)| {
         *seq += 1;
@@ -339,12 +317,10 @@ pub fn push_workspace_removed(server: String, directory: String) -> u64 {
     seq
 }
 
-/// Current `Workspace.Removed` sequence watermark.
 pub fn workspace_removed_seq() -> u64 {
     REMOVED_EVENTS.with_borrow(|(seq, _)| *seq)
 }
 
-/// Returns `Workspace.Removed` events strictly newer than `after_seq`, plus new seq.
 pub fn workspace_removed_since(after_seq: u64) -> (u64, Vec<(String, String)>) {
     REMOVED_EVENTS.with_borrow(|(seq, list)| {
         if *seq <= after_seq {
@@ -358,8 +334,6 @@ pub fn workspace_removed_since(after_seq: u64) -> (u64, Vec<(String, String)>) {
         (*seq, items)
     })
 }
-
-// ── Plugin options from opencode.json / /api/config ──────────────────────────────────────────────
 
 #[derive(Default)]
 struct ServerOptions {
@@ -382,7 +356,6 @@ static LOCAL_OPTIONS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 #[cfg(not(target_arch = "wasm32"))]
 static LOCAL_OPTIONS: Mutex<Option<CachedLocalOptions>> = Mutex::new(None);
 
-/// Marks cached local `opencode.json` plugin options stale so the next read re-checks file mtimes.
 pub fn invalidate_local_options() {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -404,13 +377,10 @@ fn collect_config_options(config: &Value) -> BTreeMap<String, Value> {
     merged
 }
 
-/// Extracts per-plugin options from `/api/config` documents (called when config loads).
 pub fn update_from_config(config: &Value) {
     update_from_config_cached(0, config);
 }
 
-/// Extracts per-plugin options from `/api/config` documents and tags them with `content_id`
-/// so subsequent server switches can detect when process-global plugin options match.
 pub fn update_from_config_cached(content_id: u64, config: &Value) {
     let merged = collect_config_options(config);
     let store = SERVER_OPTIONS.get_or_init(|| Mutex::new(ServerOptions::default()));
@@ -419,7 +389,6 @@ pub fn update_from_config_cached(content_id: u64, config: &Value) {
     guard.values = merged;
 }
 
-/// Whether cached server plugin options already reflect `content_id`.
 pub fn has_config_content_id(content_id: u64) -> bool {
     if content_id == 0 {
         return false;
@@ -431,9 +400,6 @@ pub fn has_config_content_id(content_id: u64) -> bool {
     guard.content_id == content_id
 }
 
-/// Updates cached server plugin options directly from a compact `/api/config` JSON string,
-/// returning in O(1) with zero allocations when `content_id` matches the last applied config
-/// or when `raw` contains no plugin option keys.
 pub fn update_from_config_str(content_id: u64, raw: &str) {
     let store = SERVER_OPTIONS.get_or_init(|| Mutex::new(ServerOptions::default()));
     {
@@ -455,9 +421,6 @@ pub fn update_from_config_str(content_id: u64, raw: &str) {
     guard.content_id = content_id;
 }
 
-/// Returns the user-configured options object for `plugin_id` from cached `opencode.json` +
-/// `/api/config`, or an empty JSON object `{}` when none are configured (zero disk I/O after
-/// first read).
 pub fn plugin_options(plugin_id: &str) -> Value {
     let mut merged = Map::new();
     #[cfg(not(target_arch = "wasm32"))]
@@ -471,7 +434,6 @@ pub fn plugin_options(plugin_id: &str) -> Value {
             )
         };
         if need_check {
-            // Compute filesystem mtimes and parse JSON strictly off-lock.
             let stamp = local_options_stamp();
             let reloaded = if prev_stamp != Some(stamp) { Some(load_all_local_options()) } else { None };
             let cur_rev = LOCAL_OPTIONS_REV.load(std::sync::atomic::Ordering::Acquire);
@@ -492,7 +454,6 @@ pub fn plugin_options(plugin_id: &str) -> Value {
     if let Some(store) = SERVER_OPTIONS.get() {
         let guard = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(obj) = guard.values.get(plugin_id).and_then(Value::as_object) {
-            // Overrides keep a local key's slot (`IndexMap::insert`), new keys append.
             for (k, v) in obj {
                 merged.insert(k.clone(), v.clone());
             }
@@ -525,7 +486,6 @@ fn extract_plugin_options(doc: &Value, out: &mut BTreeMap<String, Value>) {
                     {
                         merge_into(out, id, &arr[1]);
                     } else if let Some(obj) = item.as_object()
-                        // v2 plugin entries identify the plugin by `"package"` (`packages/schema/src/config/plugin.ts:6-14`).
                         && let Some(id) = obj.get("package").or_else(|| obj.get("id")).or_else(|| obj.get("name")).and_then(Value::as_str)
                         && let Some(opts) = obj.get("options")
                     {
@@ -604,7 +564,6 @@ fn load_all_local_options() -> BTreeMap<String, Value> {
     merged
 }
 
-/// Strips `//` & `/* ... */` comments and trailing commas before `}` or `]` outside string literals.
 #[cfg(not(target_arch = "wasm32"))]
 fn strip_jsonc(input: &str) -> String {
     let mut no_comments = String::with_capacity(input.len());
@@ -647,7 +606,6 @@ fn strip_jsonc(input: &str) -> String {
             no_comments.push(c);
         }
     }
-    // Second pass: drop trailing commas immediately followed by whitespace and `}` or `]`.
     let bytes = no_comments.as_bytes();
     let mut out = String::with_capacity(no_comments.len());
     in_str = false;

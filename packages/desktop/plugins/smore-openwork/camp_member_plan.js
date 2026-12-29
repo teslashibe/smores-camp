@@ -273,6 +273,7 @@ async function turn(input, route, text, attempt, wait, current) {
         permissions: [{ action: "*", resource: "*", effect: "deny" }],
     })).data;
     const id = session?.id;
+    input.stage = "turn.bind";
     if (typeof id !== "string" || !/^ses_[\w-]{1,120}$/.test(id) || !bound(session, id, input)) throw new Error("context");
     if (!sameModel(session.model, route)) throw new Error("route");
     if (input.onSession && await wait(input.onSession(id, attempt)) === false) throw new Error("unavailable");
@@ -285,8 +286,10 @@ async function turn(input, route, text, attempt, wait, current) {
     const clear = () => Server.RequestAsync("DELETE", inbox, null, { ...options, timeout: 5 }).catch(() => {});
     const interrupt = () => Server.RequestAsync("POST", `${path}/interrupt`, null, { ...options, timeout: 5 }).catch(() => {});
     try {
+        input.stage = "turn.queue";
         const item = (await request("POST", `${path}/prompt`, sent, { onLate: clear })).data;
         if (!queued(item)) throw new Error("context");
+        input.stage = "turn.context";
         const [live, usage, pending] = await Promise.all([
             request("GET", path), request("GET", `${experimental}/context/usage`), request("GET", `${path}/inbox`),
         ]);
@@ -295,6 +298,7 @@ async function turn(input, route, text, attempt, wait, current) {
             pending.data.length !== 1 || !queued(pending.data[0])) throw new Error("context");
         if (!sameModel(live.data.model, route)) throw new Error("route");
         await recheck();
+        input.stage = "turn.run";
         await request("PATCH", inbox, { delivery: "steer" }, { onLate: interrupt });
         await request("POST", `${experimental}/wait`, null, { timeout: PLAN_TIMEOUT / 1000 });
     } catch (error) {
@@ -302,6 +306,7 @@ async function turn(input, route, text, attempt, wait, current) {
         interrupt();
         throw error;
     }
+    input.stage = "turn.answer";
     const page = await request("GET", `${path}/message?limit=4&order=asc`);
     const result = answer(page, sent, route, session.time.created);
     await recheck();
@@ -309,7 +314,7 @@ async function turn(input, route, text, attempt, wait, current) {
 }
 
 async function planAsync(options) {
-    const input = { ...options };
+    const input = { ...options, stage: "preflight" };
     const { signal, Server, scope, directory, isCurrent } = input;
     function stopped() {
         if (signal?.aborted) return "cancelled";
@@ -320,7 +325,10 @@ async function planAsync(options) {
     const status = stopped();
     if (status) return { ok: false, status };
     const request = description(input);
-    const manual = (reason) => ({ ok: false, status: "manual", reason, error: ERRORS[reason], draft: request && draft(request) });
+    function manual(reason) {
+        console.error(`Camp teammate planning failed at ${input.stage} (${reason}).`);
+        return { ok: false, status: "manual", reason, error: ERRORS[reason], draft: request && draft(request) };
+    }
     if (!request) return manual("input");
     if (input.offline || !input.route || !Server?.IsLive() || !Server.IsLocal() || !Server.CanWrite()) return manual("offline");
     const { providerID, modelID, variant, reason } = input.route;
@@ -354,8 +362,11 @@ async function planAsync(options) {
     }
     try {
         if (input.prepare) {
+            input.stage = "prepare";
             if (typeof input.verifyAnswer !== "function") return manual("unavailable");
-            const prepared = await input.prepare(wait);
+            const prepared = await input.prepare(wait, (step) => {
+                if (["write", "delete", "list", "route"].includes(step)) input.stage = "prepare." + step;
+            });
             current();
             if (!prepared?.directory || prepared.directory === directory) return manual("context");
             if (prepared.route?.providerID !== providerID || prepared.route.modelID !== modelID ||
@@ -364,14 +375,17 @@ async function planAsync(options) {
             route = prepared.route;
         }
         for (let attempt = 1; attempt <= 2; attempt++) {
+            input.stage = "turn.create";
             const result = await turn(input, route, prompt(request, capabilities, attempt), attempt, wait, current);
             current();
+            input.stage = "validate";
             const selection = result && validate(result.text, capabilities);
             if (selection) {
                 const plan = {
                     ok: true, status: "planned", route, attempts: attempt, sessionId: result.sessionId,
                     messageId: result.messageId, ...assemble(request, selection, capabilities),
                 };
+                input.stage = "verify";
                 if (input.verifyAnswer && !await wait(input.verifyAnswer(route, plan))) return manual("unavailable");
                 return plan;
             }
@@ -380,7 +394,8 @@ async function planAsync(options) {
     } catch (error) {
         const status = stopped();
         if (status) return { ok: false, status };
-        return manual(Object.keys(ERRORS).includes(error?.message) ? error.message : "unavailable");
+        const reason = error?.message;
+        return manual(Object.keys(ERRORS).includes(reason) ? reason : "unavailable");
     } finally {
         signal?.removeEventListener("abort", abort);
         clearTimeout(timer);
@@ -460,16 +475,21 @@ function reviewWizard(camp, installSelector, discover) {
         const App = camp.ctx.GetService("App");
         const temp = { temp: true };
         let folder;
-        async function prepare(wait) {
+        async function prepare(wait, stage) {
             const root = App.TempDir();
             const id = camp.ctx.GetService("System").RandomId();
             if (!root || !/^(?:\/|[a-z]:[\\/])/i.test(root) || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error("context");
             folder = "member-plan-" + id;
             const marker = folder + "/.init";
+            stage("write");
             const made = await wait(App.WriteDataFileAsync(marker, "", temp));
-            if (!made?.ok || !await wait(App.DeleteDataFileAsync(marker, temp))) throw new Error("context");
+            if (!made?.ok) throw new Error("context");
+            stage("delete");
+            if (!await wait(App.DeleteDataFileAsync(marker, temp))) throw new Error("context");
+            stage("list");
             const files = await wait(App.ListDataDirAsync(folder, temp));
             if (!Array.isArray(files) || files.length) throw new Error("context");
+            stage("route");
             entry.directory = root + (root.startsWith("/") ? "/" : "\\") + folder;
             const options = { ...entry.options, directory: entry.directory };
             for (const delay of [0, 0.2, 0.5]) {
@@ -491,6 +511,7 @@ function reviewWizard(camp, installSelector, discover) {
             if (result.ok) entry.plan = result.plan;
             else entry.error = result.error || "The model couldn’t finish the plan. Retry or continue manually.";
         } catch (_) {
+            console.error("Camp teammate planning failed at preview.");
             entry.error = "Planning failed. Retry or continue manually.";
         } finally {
             if (folder) App.DeleteDataFileAsync(folder, temp).catch(() => {});
@@ -513,7 +534,10 @@ function reviewWizard(camp, installSelector, discover) {
     camp.ctx.GetService("Composer")?.PickerChanged?.Connect(() => refresh(true));
     Server.Connected.Connect(() => refresh(true));
     Server.OnEvent("session.step.failed", { server: "local" }).Connect((event) => {
-        if (review?.sessionId && event.data?.sessionID === review.sessionId) review.controller?.abort();
+        if (review?.sessionId && event.data?.sessionID === review.sessionId && !review.controller?.signal.aborted) {
+            console.error("Camp teammate planning failed at turn.run.");
+            review.controller?.abort();
+        }
     });
     for (const event of ["credential.", "provider.updated", "model.updated", "integration.updated"]) {
         Server.OnEvent(event, { server: "local" }).Connect((notice) => {
