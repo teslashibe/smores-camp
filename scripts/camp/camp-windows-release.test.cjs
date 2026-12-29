@@ -152,7 +152,32 @@ test("signs each PE once and packs the signed payload before signing setup", () 
   )
 })
 
+test("prepares profile and redirected shell folders before silent setup", () => {
+  assert.equal(lines.filter(line => line.includes("Start-Process -FilePath $setup")).length, 1)
+  inOrder(
+    String.raw`$userShellFolders = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'`,
+    "$programs = (Get-ItemProperty -LiteralPath $userShellFolders -Name Programs -ErrorAction SilentlyContinue).Programs",
+    "$shellFolders = @(",
+    "if ($env:APPDATA) {",
+    String.raw`Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'`,
+    "if ($env:LOCALAPPDATA) {",
+    "Join-Path $env:LOCALAPPDATA 'Programs'",
+    "if ($env:USERPROFILE) {",
+    String.raw`Join-Path $env:USERPROFILE 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'`,
+    "Join-Path $env:USERPROFILE 'Desktop'",
+    "if ($programs) {",
+    "$redirected = [Environment]::ExpandEnvironmentVariables($programs)",
+    "if ([IO.Path]::IsPathRooted($redirected)) { $redirected }",
+    "[Environment]::GetFolderPath('Programs')",
+    "foreach ($folder in $shellFolders) {",
+    "if ($folder) {",
+    "New-Item -ItemType Directory -Force -Path $folder",
+    "Start-Process -FilePath $setup",
+  )
+})
+
 test("requires a clean silent install, matching signed files, versions and resources before export", () => {
+  assert.equal(lines.filter(line => line.includes("if ($process.ExitCode")).length, 1)
   inOrder(
     "Get-AuthenticodeSignature -LiteralPath $path",
     "$signature.SignerCertificate -ne $null -and $signature.Status -notin @('NotSigned', 'HashMismatch')",
@@ -160,12 +185,16 @@ test("requires a clean silent install, matching signed files, versions and resou
     "sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()",
     "[guid]::NewGuid()",
     "$installed = Join-Path $out 'installed'",
-    "Start-Process -FilePath $setup -ArgumentList '--silent', '--dir', \"`\"$installed`\"\" -Wait -PassThru",
-    "if ($process.ExitCode -ne 0) { throw",
+    "$setupLog = Join-Path $out 'setup.log'",
+    "$process = Start-Process -FilePath $setup -ArgumentList '--silent', '--dir', \"`\"$installed`\"\", '--log', \"`\"$setupLog`\"\" -Wait -PassThru",
+    "if (Test-Path -LiteralPath $setupLog -PathType Leaf) {",
+    "Get-Content -LiteralPath $setupLog -Encoding UTF8 | Write-Host",
+    "}",
+    'if ($process.ExitCode -ne 0) { throw "Setup exited with $($process.ExitCode)" }',
     "$signedFiles = @($setupInfo)",
     "foreach ($name in 'opencode-desktop.exe', 'opencode-desktop.dll', 'opencode-cli.exe')",
     String.raw`$file = Get-SignedFile "$installed\$name"`,
-    "$file.thumbprint -ne $setupInfo.thumbprint",
+    String.raw`$file.thumbprint -ne $setupInfo.thumbprint -or $file.sha256 -ne (Get-FileHash -LiteralPath "$stage\$name" -Algorithm SHA256).Hash`,
     "$signedFiles += $file",
     String.raw`"$installed\opencode-desktop.exe" --version`,
     '$desktopVersion -cne "opencode-rune $version (stable)"',
