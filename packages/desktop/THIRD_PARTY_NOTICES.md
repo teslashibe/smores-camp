@@ -1602,7 +1602,7 @@ SOFTWARE.
 
 ## smore-reddit
 
-[smore-reddit v0.1.0](https://github.com/teslashibe/smore-reddit/tree/6258057b470d7878d8308a0a2ec310ca2b6434f7)
+[smore-reddit v0.1.0](https://github.com/teslashibe/smore-reddit/tree/9b2f852eae83f242379c87af46203fafd6226ca8)
 
 MIT License
 
