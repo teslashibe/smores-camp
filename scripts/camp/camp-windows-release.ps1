@@ -1,6 +1,10 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+function Assert-NativeExit {
+    if ($LASTEXITCODE -ne 0) { throw "Native command exited with $LASTEXITCODE" }
+}
+
 $version = $env:RELEASE_VERSION
 if ($version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z') {
     throw 'Missing or invalid RELEASE_VERSION'
@@ -22,12 +26,14 @@ foreach ($tool in 'C:\camp\toolchains\rust-1.99.1\bin', 'C:\camp\toolchains\bun-
     if (Test-Path -LiteralPath $tool -PathType Container) { $env:PATH = "$tool;$env:PATH" }
 }
 if ((rustc --version) -notmatch '^rustc 1\.99\.1\b') { throw 'Expected Rust 1.99.1' }
+Assert-NativeExit
 bun --version
+Assert-NativeExit
 
 $env:OPENCODE_RUNE_VERSION = $version
 $env:OPENCODE_RUNE_BUILD_CHANNEL = 'stable'
 $env:OPENCODE_RUNE_BUNDLE_ID = 'com.makesmores.openwork'
-$env:OPENCODE_RUNE_WINDOW_TITLE = "S’more Camp"
+$env:OPENCODE_RUNE_WINDOW_TITLE = "S$([char]0x2019)more Camp"
 $env:OPENCODE_RUNE_URL_SCHEME = 'openwork'
 $env:OPENCODE_RUNE_BUNDLE_CLI = '0'
 $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
@@ -37,6 +43,7 @@ $env:OPENCODE_VERSION = "2.6.7-camp.$safeVer"
 
 function Get-CliVersion([string] $path) {
     $reported = (& $path --version | Out-String).Trim() -replace '^(?:opencode )?v', ''
+    Assert-NativeExit
     if ($reported -cne $env:OPENCODE_VERSION) { throw "Unexpected CLI version '$reported' in $path" }
     return $reported
 }
@@ -65,20 +72,24 @@ $setup = Join-Path $out $installer
 Push-Location $root
 try {
     bun install --frozen-lockfile
+    Assert-NativeExit
     bun run --cwd packages/cli script/build.ts --single --skip-web-ui
+    Assert-NativeExit
     $cli = Join-Path $root 'packages\cli\dist\cli-windows-x64\bin\opencode.exe'
     Get-CliVersion $cli | Out-Null
-    & node -e 'if (!require("node:fs").readFileSync(process.argv[1]).includes("campMemberPlan")) throw Error("Missing campMemberPlan")' $cli
+    & node -e "if (!require('node:fs').readFileSync(process.argv[1]).includes('campMemberPlan')) throw Error('Missing campMemberPlan')" $cli
+    Assert-NativeExit
 
     Set-Location "$root\packages\desktop"
     bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$version"
+    Assert-NativeExit
     & ./apps/installer/scripts/package.ps1 -Out $out -Arch x64 -Profile release-thin -NoPgo -StageOnly
     Copy-Item -LiteralPath $cli -Destination "$stage\opencode-cli.exe"
     $cliVersion = Get-CliVersion "$stage\opencode-cli.exe"
     [IO.File]::WriteAllText((Join-Path $stage 'opencode-cli.version'), "$cliVersion`n")
 
     $zip = Join-Path $out 'python.zip'
-    Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip' -OutFile $zip -MaximumRetryCount 3
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip' -OutFile $zip
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38') {
         throw 'Unexpected Python archive digest'
     }
@@ -92,14 +103,19 @@ try {
     }
 
     & node $signClient "$stage\opencode-desktop.exe"
+    Assert-NativeExit
     & node $signClient "$stage\opencode-desktop.dll"
+    Assert-NativeExit
     & node $signClient "$stage\opencode-cli.exe"
+    Assert-NativeExit
     $entries = @(Get-ChildItem -LiteralPath $stage -Force | Sort-Object Name | ForEach-Object Name)
     $archive = Join-Path $out 'openwork.tar.zst'
     & "$env:SystemRoot\System32\tar.exe" --format paxr --zstd --options 'zstd:compression-level=9,zstd:threads=0' -cf $archive -C $stage -- @entries
+    Assert-NativeExit
     & ./apps/installer/scripts/package.ps1 -Out $out -Arch x64 -Profile release-thin -Payload $archive
     Move-Item -LiteralPath "$out\OpenCode-Rune-$version-windows-x64-setup.exe" -Destination $setup
     & node $signClient $setup
+    Assert-NativeExit
 } finally {
     Pop-Location
 }
@@ -116,6 +132,7 @@ foreach ($name in 'opencode-desktop.exe', 'opencode-desktop.dll', 'opencode-cli.
     $signedFiles += $file
 }
 $desktopVersion = (& "$installed\opencode-desktop.exe" --version | Out-String).Trim()
+Assert-NativeExit
 if ($desktopVersion -cne "opencode-rune $version (stable)") { throw "Unexpected desktop version '$desktopVersion'" }
 $recorded = (Get-Content -LiteralPath "$installed\opencode-cli.version" -Raw).Trim()
 if ($recorded -cne $cliVersion -or (Get-CliVersion "$installed\opencode-cli.exe") -cne $recorded) {
@@ -138,4 +155,4 @@ $evidence = [ordered]@{
 New-Item -ItemType Directory -Path $publish | Out-Null
 Copy-Item -LiteralPath $setup -Destination "$publish\$installer"
 [IO.File]::WriteAllText((Join-Path $publish 'SHA256SUMS.txt'), "$($setupInfo.sha256)  $installer`n", [Text.Encoding]::ASCII)
-$evidence | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$publish\$stem.evidence.json" -Encoding utf8NoBOM
+[IO.File]::WriteAllText((Join-Path $publish "$stem.evidence.json"), ($evidence | ConvertTo-Json -Depth 4))

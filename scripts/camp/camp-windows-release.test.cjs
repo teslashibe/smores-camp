@@ -36,12 +36,23 @@ test("requires release inputs, pinned toolchains and a host signing client", () 
   assert.ok(source.includes(String.raw`C:\camp\toolchains\bun-1.5.0`))
 })
 
+test("checks native exits and uses Windows PowerShell compatible encoding and downloads", () => {
+  assert.ok(lines.includes('if ($LASTEXITCODE -ne 0) { throw "Native command exited with $LASTEXITCODE" }'))
+  for (const [index, line] of lines.entries()) {
+    if (/^(?:bun |bash |& node |& "\$env:SystemRoot|if \(\(rustc |\$(?:reported|desktopVersion) = )/.test(line)) {
+      assert.equal(lines[index + 1], "Assert-NativeExit", line)
+    }
+  }
+  assert.match(source, /Invoke-WebRequest -UseBasicParsing/)
+  assert.doesNotMatch(source, /[^\x00-\x7f]|-MaximumRetryCount|utf8NoBOM/)
+})
+
 test("builds the stable desktop with the local Windows CLI and records its reported version", () => {
   for (const [key, value] of Object.entries({
     VERSION: "$version",
     BUILD_CHANNEL: "'stable'",
     BUNDLE_ID: "'com.makesmores.openwork'",
-    WINDOW_TITLE: '"S’more Camp"',
+    WINDOW_TITLE: '"S$([char]0x2019)more Camp"',
     URL_SCHEME: "'openwork'",
     BUNDLE_CLI: "'0'",
   })) assert.ok(lines.includes(`$env:OPENCODE_RUNE_${key} = ${value}`), key)
@@ -57,7 +68,7 @@ test("builds the stable desktop with the local Windows CLI and records its repor
     "bun run --cwd packages/cli script/build.ts --single --skip-web-ui",
     String.raw`packages\cli\dist\cli-windows-x64\bin\opencode.exe`,
     "Get-CliVersion $cli",
-    '.includes("campMemberPlan")',
+    ".includes('campMemberPlan')",
     String.raw`Set-Location "$root\packages\desktop"`,
     'bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$version"',
     "package.ps1 -Out $out -Arch x64 -Profile release-thin -NoPgo -StageOnly",
@@ -144,6 +155,6 @@ test("exports exactly the setup, LF checksum and release evidence", () => {
   assert.deepEqual(lines.filter(line => line.includes("$publish")).slice(3), [
     String.raw`Copy-Item -LiteralPath $setup -Destination "$publish\$installer"`,
     "[IO.File]::WriteAllText((Join-Path $publish 'SHA256SUMS.txt'), \"$($setupInfo.sha256)  $installer`n\", [Text.Encoding]::ASCII)",
-    String.raw`$evidence | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$publish\$stem.evidence.json" -Encoding utf8NoBOM`,
+    '[IO.File]::WriteAllText((Join-Path $publish "$stem.evidence.json"), ($evidence | ConvertTo-Json -Depth 4))',
   ])
 })
