@@ -153,7 +153,36 @@ try {
 }
 
 $setupInfo = Get-SignedFile $setup
-$process = Start-Process -FilePath $setup -ArgumentList '--silent', '--dir', "`"$installed`"" -Wait -PassThru
+$userShellFolders = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+$programs = (Get-ItemProperty -LiteralPath $userShellFolders -Name Programs -ErrorAction SilentlyContinue).Programs
+$shellFolders = @(
+    if ($env:APPDATA) {
+        Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    }
+    if ($env:LOCALAPPDATA) {
+        Join-Path $env:LOCALAPPDATA 'Programs'
+    }
+    if ($env:USERPROFILE) {
+        Join-Path $env:USERPROFILE 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
+        Join-Path $env:USERPROFILE 'Desktop'
+    }
+    if ($programs) {
+        $redirected = [Environment]::ExpandEnvironmentVariables($programs)
+        if ([IO.Path]::IsPathRooted($redirected)) { $redirected }
+    }
+    [Environment]::GetFolderPath('Programs')
+)
+foreach ($folder in $shellFolders) {
+    if ($folder) {
+        New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    }
+}
+
+$setupLog = Join-Path $out 'setup.log'
+$process = Start-Process -FilePath $setup -ArgumentList '--silent', '--dir', "`"$installed`"", '--log', "`"$setupLog`"" -Wait -PassThru
+if (Test-Path -LiteralPath $setupLog -PathType Leaf) {
+    Get-Content -LiteralPath $setupLog -Encoding UTF8 | Write-Host
+}
 if ($process.ExitCode -ne 0) { throw "Setup exited with $($process.ExitCode)" }
 $signedFiles = @($setupInfo)
 foreach ($name in 'opencode-desktop.exe', 'opencode-desktop.dll', 'opencode-cli.exe') {
