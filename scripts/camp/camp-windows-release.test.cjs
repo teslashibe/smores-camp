@@ -43,8 +43,53 @@ test("checks native exits and uses Windows PowerShell compatible encoding and do
       assert.equal(lines[index + 1], "Assert-NativeExit", line)
     }
   }
-  assert.match(source, /Invoke-WebRequest -UseBasicParsing/)
-  assert.doesNotMatch(source, /[^\x00-\x7f]|-MaximumRetryCount|utf8NoBOM/)
+  assert.doesNotMatch(source, /[^\x00-\x7f]|-MaximumRetryCount|utf8NoBOM|\?\?|&&/)
+})
+
+test("retries downloads three times at most and verifies each archive before use", () => {
+  assert.equal(lines.filter(line => line.includes("Invoke-WebRequest")).length, 1)
+  inOrder(
+    "function Get-PinnedArchive([string] $uri, [string] $dest, [string] $sha256, [string] $label)",
+    "for ($attempt = 1; $attempt -le 3; $attempt++)",
+    "Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $dest",
+    "break",
+    "} catch {",
+    "if ($attempt -eq 3) { throw }",
+    "if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne $sha256)",
+    'throw "Unexpected $label archive digest"',
+    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
+    "Get-PinnedArchive 'https://tip.files.ghostty.org/",
+    "Get-PinnedArchive 'https://ziglang.org/",
+    "Get-PinnedArchive 'https://www.python.org/",
+  )
+})
+
+test("stages with verified Ghostty source and the terminal crate's Windows x64 Zig distribution", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../packages/desktop/crates/terminal/build_support.rs"), "utf8")
+  const ghosttyUrl = rust.match(/const GHOSTTY_TARBALL_URL: &str =\s*"([^"]+)";/)?.[1]
+  const ghosttySha = rust.match(/const GHOSTTY_TARBALL_SHA256: &str =\s*"([a-f0-9]{64})";/)?.[1]
+  const zig = rust.match(/"x86_64-pc-windows-msvc"[^=]*=>\s*\{?\s*Ok\(ZigDist \{\s*url: "([^"]+)",\s*sha256: "([a-f0-9]{64})",\s*folder: "([^"]+)"/)
+  assert.ok(ghosttyUrl && ghosttySha && zig, "Expected Ghostty and Windows x64 Zig pins in build_support.rs")
+  const [, zigUrl, zigSha, zigFolder] = zig
+  inOrder(
+    "$ghosttyArchive = Join-Path $out 'libghostty-vt-source.tar.gz'",
+    `Get-PinnedArchive '${ghosttyUrl}' $ghosttyArchive '${ghosttySha}' 'Ghostty VT'`,
+    "$ghosttyRoot = Join-Path $out 'ghostty-source'",
+    "New-Item -ItemType Directory -Path $ghosttyRoot",
+    String.raw`& "$env:SystemRoot\System32\tar.exe" -xzf $ghosttyArchive -C $ghosttyRoot`,
+    "Assert-NativeExit",
+    "$buildZig = @(Get-ChildItem -LiteralPath $ghosttyRoot -Recurse -File -Filter 'build.zig' -Depth 1)",
+    "if ($buildZig.Count -ne 1) { throw",
+    "$env:GHOSTTY_SOURCE_DIR = $buildZig[0].DirectoryName",
+    "$env:GHOSTTY_VT_CACHE_DIR = Join-Path $out 'ghostty-cache'",
+    "$zigArchive = Join-Path $out 'zig.zip'",
+    `Get-PinnedArchive '${zigUrl}' $zigArchive '${zigSha}' 'Zig'`,
+    "Expand-Archive -LiteralPath $zigArchive -DestinationPath $out",
+    `$zig = Join-Path $out '${zigFolder}\\zig.exe'`,
+    "if (!(Test-Path -LiteralPath $zig -PathType Leaf)) { throw",
+    "$env:ZIG = $zig",
+    "package.ps1 -Out $out -Arch x64 -Profile release-thin -NoPgo -StageOnly",
+  )
 })
 
 test("builds the stable desktop with the local Windows CLI and records its reported version", () => {
@@ -79,9 +124,8 @@ test("builds the stable desktop with the local Windows CLI and records its repor
 
 test("checks Python before extraction and rejects staging files before signing", () => {
   inOrder(
-    "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip",
-    "Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'",
-    "throw 'Unexpected Python archive digest'",
+    "$zip = Join-Path $out 'python.zip'",
+    "Get-PinnedArchive 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip' $zip '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38' 'Python'",
     String.raw`Expand-Archive -LiteralPath $zip -DestinationPath "$stage\python"`,
     String.raw`\.github\openwork\openwork_win.py" -Destination "$stage\python"`,
     String.raw`"$root\bundled" -Destination "$stage\openwork-bundled" -Recurse`,
