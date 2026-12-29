@@ -151,7 +151,7 @@ function allowed(catalog, name, args) {
 }
 
 const proxy = String.raw`
-import http.server, json, os, queue, secrets, stat, sys, tempfile, threading
+import fcntl, hashlib, http.server, json, os, queue, re, secrets, stat, sys, tempfile, threading
 from pathlib import Path
 
 os.umask(0o077)
@@ -166,7 +166,72 @@ pending = {}
 def local():
     return root.is_absolute() and root.resolve() == root and root.is_dir() and os.path.samestat(root.stat(), initial)
 
-def playbook(icp=None):
+def saved(folder, name):
+    try:
+        fd = os.open("smore-linkedin-" + name + ".json", os.O_NOFOLLOW | os.O_NONBLOCK | os.O_RDONLY, dir_fd=folder)
+    except FileNotFoundError:
+        return {}, ""
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError()
+        raw = stream.read()
+    data = json.loads(raw.decode("utf-8"))
+    if type(data["version"]) is not int or data["version"] != 1 or not isinstance(data["sessions"], dict):
+        raise ValueError()
+    return data, hashlib.sha256(raw).hexdigest()
+
+def committed(folder):
+    session = json.dumps([spec["workspaceId"], str(root), owner], ensure_ascii=False, separators=(",", ":"))
+    settings, _ = saved(folder, "settings")
+    data, digest = saved(folder, "icp")
+    preferences = settings.get("sessions", {}).get(session)
+    if "targeting" in settings:
+        pending = settings["targeting"]
+        if (not re.fullmatch(r'(?:[a-f0-9]{64})?', pending["before"]) or not re.fullmatch(r'[a-f0-9]{64}', pending["after"])
+                or pending["before"] == pending["after"] or not isinstance(pending["session"], str)):
+            raise ValueError()
+        if digest == pending["after"]:
+            if pending["value"]["channel"]["sender"] != data["sessions"][pending["session"]]["connection_id"]:
+                raise ValueError()
+            if pending["session"] == session:
+                preferences = pending["value"]
+        elif digest != pending["before"]:
+            raise ValueError()
+    icp = data.get("sessions", {}).get(session)
+    if icp is None:
+        return None
+    fields = {"connection_id", "icp", "signals", "sequence_preferences"}
+    threshold = icp.get("threshold", 100)
+    if (not preferences or type(preferences["learningEnabled"]) is not bool
+            or not isinstance(preferences["channel"]["sender"], str) or not preferences["channel"]["sender"].strip()
+            or not fields <= icp.keys() <= fields | {"threshold"}
+            or type(threshold) is not int or not 1 <= threshold <= 9007199254740991
+            or not isinstance(icp["signals"], list) or not icp["signals"]):
+        raise ValueError()
+    for text in [icp["connection_id"], icp["icp"], icp["sequence_preferences"], *icp["signals"]]:
+        if not isinstance(text, str) or not text.strip() or re.search(r'\bbearer\s+\S|(?:access_token|refresh_token|client_secret)\s*["\x27]?\s*[:=]', text, re.I):
+            raise ValueError()
+    return icp
+
+def reconcile(expected=None):
+    if not local():
+        raise ValueError()
+    directory = root / ".opencode"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    folder = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        icp = committed(folder)
+        if not os.path.samestat(directory.lstat(), os.fstat(folder)):
+            raise ValueError()
+        playbook(icp)
+        if expected is not None and icp != expected:
+            raise ValueError()
+    finally:
+        os.close(folder)
+
+def playbook(icp):
     if not local():
         raise ValueError()
     path = root / "playbook.md"
@@ -182,13 +247,9 @@ def playbook(icp=None):
     text = before.decode("utf-8")
     left, found, tail = text.partition(start)
     if found:
-        block, closed, right = tail.partition(end)
+        _, closed, right = tail.partition(end)
         if not closed or start in tail:
             raise ValueError()
-        if icp is None and target in block:
-            saved = json.loads(block.partition(target)[2])
-            if saved.get("session") == owner and saved.get("workspace") == spec["workspaceId"]:
-                icp = saved["icp"]
     else:
         left, right = "", ("\n" if text else "") + text
     content = left + start + spec["workflow"]
@@ -281,7 +342,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(200, dict(reply, error=dict(code=-32601, message="Method unavailable")))
         self.answer(200, dict(reply, result=dict(result, resultType="complete")))
 
-playbook()
+reconcile()
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     server.handle_error = lambda *args: None
     host = "127.0.0.1:" + str(server.server_port)
@@ -291,12 +352,12 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         reply = json.loads(line)
         with lock:
             answers = pending.get(reply["ticket"])
+        if reply.get("targeting"):
+            try:
+                reconcile(reply.get("icp"))
+            except Exception:
+                reply = dict(error="Check the latest targeting in the sidebar. Ollie could not confirm this playbook update.")
         if answers:
-            if "icp" in reply:
-                try:
-                    playbook(reply["icp"])
-                except Exception:
-                    reply = dict(error="Targeting was saved but playbook.md could not be updated.")
             answers.put(reply)
 `;
 
@@ -723,13 +784,15 @@ function install(camp) {
 
     async function dispatch(link, { ticket, name, args }) {
         let response = { error: "This action is unavailable in chat. Open /smore-linkedin for review and approval." };
+        let targeting = false;
         try {
             if (allowed(link.catalog, name, args)) {
                 if (!await verified(link)) return stop(link);
+                targeting = name === "ollie_save_icp";
                 const result = await relay(link, "tools/call", { name, arguments: args });
                 if (result.ok) {
                     response = { text: JSON.stringify(result.value) };
-                    if (name === "ollie_save_icp") {
+                    if (targeting) {
                         if (result.value?.saved !== true) throw new Error("Unconfirmed save");
                         response.icp = args;
                     }
@@ -738,7 +801,7 @@ function install(camp) {
         } catch {
             response = { error: "Ollie could not confirm the result. Check the sidebar before retrying." };
         }
-        if (current(link) && !link.child.Write(JSON.stringify({ ticket, ...response }) + "\n")) stop(link);
+        if (current(link) && !link.child.Write(JSON.stringify({ ticket, targeting, ...response }) + "\n")) stop(link);
     }
 
     async function mount(link) {

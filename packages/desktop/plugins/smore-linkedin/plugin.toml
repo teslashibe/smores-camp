@@ -1,0 +1,7 @@
+id = "smore-linkedin"
+name = "S’more LinkedIn"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Review Ollie’s LinkedIn leads, approve outreach and reply from S’more Camp."
+capabilities = ["network", "process", "secrets", "workspace-write", "microphone", "server-rpc"]
