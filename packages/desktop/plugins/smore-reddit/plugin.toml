@@ -1,0 +1,9 @@
+id = "smore-reddit"
+name = "S’more Reddit"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Explore Reddit trends, check drafts against live rules and reply to comments with Rufus."
+license = "MIT"
+os = ["macos", "windows", "linux"]
+capabilities = ["network", "process", "secrets", "workspace-write", "microphone", "server-rpc"]
