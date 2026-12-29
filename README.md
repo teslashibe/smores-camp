@@ -14,7 +14,7 @@ Camp is a free, open source desktop app built on [OpenCode](https://github.com/a
 
 Ask the camp leader to coordinate work, or open Scout or Hoot directly. Scout can summarize notes and draft replies from text you share. The built-in Gmail, Calendar and Drive connection is limited to [local Mac staging](OPENWORK.md#local-mac-staging) until Google approves data access.
 
-Open the side panel from a Camp chat header or type `/smore-x` to review drafts in the [bundled](packages/desktop/plugins/smore-x/) [S’more X Outbox](https://github.com/teslashibe/smore-x). Sending requires a S’more account with X connected and a pinned session authorized to send.
+Open the side panel from a Camp chat header or type `/smore-x` to use the [bundled](packages/desktop/plugins/smore-x/) [S’more X](https://github.com/teslashibe/smore-x) extension. Build a list from X searches and write your own replies. You can review local drafts while signed out. Sending requires a connected X account and your confirmation for each message.
 
 ## From a bug report to a fix
 

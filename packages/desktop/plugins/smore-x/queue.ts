@@ -1,16 +1,43 @@
-import type { Field, FilterTab, OutreachEditDiff, OutreachItem, OutreachMode, OutreachQueue, OutreachStatus } from "./types"
+import type { ConnectedSender, Context, Field, FilterTab, OutreachItem, OutreachMode, OutreachQueue, OutreachStatus, RelatedPost, SendRecord } from "./types"
 
 export const queuePath = ".opencode/outreach-queue.json"
 export const contextPath = ".opencode/outreach-context.json"
 export const limit = 280
 export const dmLimit = 4000
 
-export function text(item: OutreachItem, field: Field) {
-  return field === "reply" ? item.replyText : field === "dm" ? item.dmText : item.notes
+export function workspaceFiles(workspace: WorkspaceService, store: StoreService, system: SystemService) {
+  const lock = store.Memory("outbox-write", { id: "", until: 0 })
+  async function read(path: string) {
+    const file = await workspace.ReadFileAsync(path)
+    if (!file.error && file.text) return file.text
+    if (!(await workspace.StatAsync(path)).exists) return ""
+    throw new Error(`Couldn’t read ${path}. Check the file before reloading.`)
+  }
+  async function write(path: string, before: string, value: unknown, current: () => boolean, selected?: string) {
+    if (!current()) throw new Error("The folder changed.")
+    if (lock.Get().until > Date.now()) throw new Error("Another window is saving. Reload before continuing.")
+    const id = system.RandomId()
+    lock.Set({ id, until: Date.now() + 30000 })
+    try {
+      const disk = await read(path)
+      const serialize = () => JSON.stringify(value, null, 2) + "\n"
+      if (disk === serialize()) return disk
+      if (disk !== before && (!selected || !before || !disk || !mergeUpdates(value as OutreachQueue, selected, before, disk)))
+        throw new Error("The file changed on disk. Copy any unsaved edits before reloading.")
+      if (!current() || lock.Get().id !== id) throw new Error("The folder changed.")
+      const raw = serialize()
+      if (!(await workspace.WriteFileAsync(path, raw, { createDirs: true })).ok)
+        throw new Error(`Couldn’t save ${path}. Check folder permissions.`)
+      return raw
+    } finally {
+      if (lock.Get().id === id) lock.Set({ id: "", until: 0 })
+    }
+  }
+  return { read, write }
 }
 
-export function edited(item: OutreachItem) {
-  return item.replyText !== item.originalReply || item.dmText !== item.originalDm || !!item.notes.trim()
+export function text(item: OutreachItem, field: Field) {
+  return field === "reply" ? item.replyText : field === "dm" ? item.dmText : item.notes
 }
 
 export function status(item: OutreachItem, mode: OutreachMode = item.mode): OutreachStatus {
@@ -27,10 +54,12 @@ export function displayStatus(item: OutreachItem, mode: OutreachMode = item.mode
 }
 
 export function archiveHandoff(item: OutreachItem) {
-  if (!item.handoffId) return
+  const id = item.send?.key || item.handoffId
+  if (!id) return
   const history = item.previousHandoffs ??= []
-  history.push({ id: item.handoffId, mode: item.mode, text: text(item, item.mode), status: status(item),
+  history.push({ id, mode: item.mode, text: text(item, item.mode), status: status(item),
     ...(item.batchId ? { batchId: item.batchId } : {}) })
+  delete item.send
   delete item.handoffId
   delete item.batchId
 }
@@ -51,12 +80,26 @@ export function update(item: OutreachItem, field: Field, value: string) {
   return true
 }
 
-export function visibleItems(items: OutreachItem[], filter: FilterTab) {
-  return items.filter(i => filter === "all" || (filter === "history" ? locked(status(i)) : displayStatus(i) === filter))
+export function visibleItems(items: OutreachItem[], filter: FilterTab, oldest = false) {
+  const visible = items.filter(i => {
+    if (filter === "all") return true
+    if (filter === "sent") return i.status === "sent"
+    if (filter === "pending") return i.status !== "sent" && i.status !== "skipped"
+    return filter === "history" ? locked(status(i)) : displayStatus(i) === filter
+  })
+  return visible.sort((a, b) => {
+    const x = Date.parse(a.postDate), y = Date.parse(b.postDate)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return Number.isFinite(x) ? -1 : Number.isFinite(y) ? 1 : 0
+    return oldest ? x - y : y - x
+  })
 }
 
 export function postLink(url: string) {
   return /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:\w+|i\/web)\/status\/\d+(?:[?#].*)?$/i.test(url)
+}
+
+export function postID(url: string) {
+  return postLink(url) ? /\/status\/([1-9]\d{0,29})(?:[?#]|$)/.exec(url)?.[1] || "" : ""
 }
 
 export function replyLength(value: string) {
@@ -87,52 +130,60 @@ export function issue(item: OutreachItem, field: OutreachMode) {
 }
 
 function snapshot(queue: OutreachQueue, item: OutreachItem) {
-  if (queue.delivery === "manual") return undefined
+  if (!queue.sender) return undefined
   return JSON.stringify([queue.sender.handle, queue.sender.connectionId, queue.sender.accountId,
     item.id, item.postUrl, item.handle, item.mode, text(item, item.mode), item.mode === "dm" ? item.optedInAt : ""])
 }
 
-export function approve(queue: OutreachQueue, item: OutreachItem, mode: OutreachMode) {
-  if (queue.delivery === "manual" || mode !== item.mode || status(item) !== "pending" || issue(item, mode)) return false
-  setState(item, "approved")
-  item.approvedText = snapshot(queue, item)
-  return true
+function relatedPosts(thread: unknown): RelatedPost[] {
+  if (!Array.isArray(thread)) return []
+  return thread.filter(p => p && typeof p.text === "string" && typeof p.postUrl === "string" && postLink(p.postUrl) &&
+    typeof p.handle === "string" && /^@\w{1,15}$/.test(p.handle) && Array.isArray(p.links || []) &&
+    ["root", "parent", "quote", "followup", "reply"].includes(p.kind))
 }
 
-export function approved(queue: OutreachQueue) {
-  if (queue.delivery === "manual") return []
-  return queue.items.filter(i => status(i) === "approved" && i.approvedText === snapshot(queue, i) && !issue(i, i.mode))
+export function contextFor(item: OutreachItem, saved: Record<string, Context>): Context {
+  const post = saved[item.postUrl]
+  if (post?.handle === item.handle && post.postUrl === item.postUrl && typeof post.text === "string" && post.text)
+    return { ...post, links: Array.isArray(post.links) ? post.links : [], thread: relatedPosts(post.thread) }
+  return { name: item.name, handle: item.handle, postDate: item.postDate, postUrl: item.postUrl,
+    text: item.originalPost, thread: relatedPosts(item.thread) }
 }
 
 export function parseQueue(raw: string): OutreachQueue {
   const q = JSON.parse(raw) as OutreachQueue
   if (q?.channel !== "x" || !Array.isArray(q.items)) throw new Error("Invalid X outbox")
-  if (q.delivery === "manual") {
-    if (q.sender !== undefined) throw new Error("Remove sender details from a manual outbox")
+  if (q.delivery === "manual" || q.delivery === "direct") {
+    if (q.sender !== undefined) throw new Error("Unexpected sender details")
   } else if ((q.delivery !== undefined && q.delivery !== "smore") || !/^@\w{1,15}$/.test(q.sender?.handle) ||
       !q.sender.connectionId || !q.sender.accountId) throw new Error("Invalid X sender")
   const ids = new Set<string>()
   const posts = new Set<string>()
   for (const i of q.items) {
     if (!i || typeof i.postUrl !== "string" || typeof i.handle !== "string") throw new Error("Missing post or handle")
-    const post = /\/status\/(\d+)/.exec(i.postUrl)?.[1] || i.postUrl
-    if (!i.id || ids.has(i.id) || !i.handle || !i.postUrl || posts.has(post) ||
+    const post = postID(i.postUrl) || /\/status\/(\d+)/.exec(i.postUrl)?.[1] || i.postUrl
+    if (typeof i.id !== "string" || !i.id || ids.has(i.id) || !i.handle || !i.postUrl || posts.has(post) ||
         typeof i.replyText !== "string" || (typeof i.dmText !== "string" && !(q.delivery === "manual" && i.dmText === undefined))) throw new Error("Missing or duplicate draft")
     ids.add(i.id)
     posts.add(post)
-    if (q.delivery === "manual") {
-      i.status ??= "pending"
-      i.dmText ??= ""
-      i.name ??= i.handle
-      i.postDate ??= ""
-      i.topic ??= i.originalPost
-      if (typeof i.originalPost !== "string" || !i.originalPost.trim()) throw new Error("Missing post text")
-    }
+    if (q.delivery === "manual" && (typeof i.originalPost !== "string" || !i.originalPost.trim())) throw new Error("Missing post text")
+    i.status ??= "pending"
+    i.dmText ??= ""
+    i.name ??= i.handle
+    i.postDate ??= ""
+    i.originalPost ??= ""
+    i.topic ??= i.originalPost
     i.originalReply ??= i.replyText
     i.originalDm ??= i.dmText
     i.notes ??= ""
+    if ([i.name, i.postDate, i.originalPost, i.topic, i.originalReply, i.originalDm, i.notes, i.matchReason ?? ""].some(v => typeof v !== "string"))
+      throw new Error("Invalid post text")
+    if (i.thread) i.thread = relatedPosts(i.thread)
     i.mode = i.status === "sent" && i.optedInAt && i.mode === "dm" ? "dm" : "reply"
-    if (status(i) === "approved" && (q.delivery === "manual" || i.approvedText !== snapshot(q, i) || issue(i, i.mode))) setState(i, "pending")
+    if (i.send && (i.send.mode !== i.mode || !locked(status(i)) || !/^smore-x:[\w-]{8,100}$/.test(i.send.key) ||
+        !/^[1-9]\d{0,29}$/.test(i.send.userId) || !/^@\w{1,15}$/.test(i.send.handle) || !i.send.connectionId))
+      throw new Error("Invalid delivery record")
+    if (status(i) === "approved" && (!q.sender || i.approvedText !== snapshot(q, i) || issue(i, i.mode))) setState(i, "pending")
   }
   return q
 }
@@ -155,23 +206,75 @@ export function mergeUpdates(q: OutreachQueue, selected: string, before: string,
   return true
 }
 
-export function handoff(queue: OutreachQueue, item: OutreachItem) {
-  return approved(queue).filter(i => i === item).map(i => ({
-    id: i.id, handle: i.handle, postUrl: i.postUrl, mode: i.mode,
-    ...(i.mode === "reply" ? { replyText: i.replyText } : { dmText: i.dmText, optedInAt: i.optedInAt }),
-  }))
+export function matchesSender(q: OutreachQueue, sender: ConnectedSender) {
+  if (q.delivery === "manual") return false
+  if (q.delivery === "direct") return true
+  return !!q.sender && q.sender.connectionId === sender.connectionId && q.sender.handle.toLowerCase() === sender.handle.toLowerCase() &&
+    (q.sender.accountId === sender.accountId || q.sender.accountId === sender.userId)
 }
 
-export function feedback(items: OutreachItem[]) {
-  const diffs: OutreachEditDiff[] = []
-  const notes: { id: string; notes: string }[] = []
-  for (const item of items) {
-    if (item.notes.trim()) notes.push({ id: item.id, notes: item.notes })
-    for (const field of ["reply", "dm"] as const) {
-      const before = field === "reply" ? item.originalReply : item.originalDm
-      const after = text(item, field)
-      if (before !== after) diffs.push({ id: item.id, handle: item.handle, field, before, after, notes: item.notes })
-    }
+export function submission(item: OutreachItem, sender: ConnectedSender, key: string, context: Context, learning: boolean) {
+  const mode = item.mode
+  const id = postID(item.postUrl)
+  const message = text(item, mode)
+  if (issue(item, mode) || !id || !/^@\w{1,15}$/.test(item.handle) || /[\u0000\u202a-\u202e\u2066-\u2069]/.test(message + item.postUrl) ||
+      !["pending", "approved"].includes(status(item)) || item.send || (mode === "dm" && item.replySender && item.replySender !== sender.userId))
+    throw new Error("Check the draft, sender and post before sending.")
+  const send: SendRecord = { key, mode, userId: sender.userId, handle: sender.handle, connectionId: sender.connectionId }
+  const thread = context.thread.map(post => `${post.handle}: ${post.text}`).join("\n\n")
+  const voice = learning && mode === "reply" ? {
+    row_id: id, final_reply_text: message, sender_user_id: send.userId, confirmed: true, learn: true,
+    thread_context: Array.from(thread).slice(0, 8000).join(""), notes: item.notes,
+  } : undefined
+  if (voice && (Array.from(voice.notes).length > 2000 || (voice.notes + voice.thread_context).includes("\0")))
+    throw new Error("Keep notes under 2,001 characters and remove invalid characters before learning.")
+  const body = {
+    connection_id: send.connectionId, idempotency_key: key,
+    reviewed_sender: { x_user_id: send.userId, handle: send.handle.slice(1) },
+    rows: [{ row_id: id, action: mode, handle: item.handle.slice(1), message, ...(mode === "reply" ? { reply_url: item.postUrl } : {}) }],
+    ...(voice ? { voice_confirmation: voice } : {}),
   }
-  return { diffs, notes }
+  const detail = voice ? "After delivery, save this reply, the post, thread and notes for prose-1."
+    : mode === "dm" ? "Send a private message only if they asked for one." : "Learning is off."
+  return { send, body, modal: {
+    title: `Send ${mode === "reply" ? "public reply" : "DM"} to ${item.handle}?`,
+    message, sender: send.handle, url: item.postUrl, detail,
+    notes: voice?.notes, thread: voice?.thread_context, confirmLabel: voice ? "Send & learn" : "Send now",
+  } }
+}
+
+interface Receipt {
+  batch_id: string
+  sender: { x_user_id: string; submitted_connection_id: string; handle: string }
+  rows?: { row_id: string; action: string; handle: string; message: string; reply_url?: string; status: string;
+    receipt_url?: string; external_id?: string }[]
+}
+
+export function applyReceipt(item: OutreachItem, value: unknown) {
+  const batch = value as Receipt
+  const send = item.send
+  const sender = batch?.sender
+  if (!send || status(item) !== "checking" || send.mode !== item.mode || typeof batch?.batch_id !== "string" || !batch.batch_id ||
+      (item.batchId && item.batchId !== batch.batch_id) || sender?.x_user_id !== send.userId ||
+      sender.submitted_connection_id !== send.connectionId || sender.handle?.toLowerCase() !== send.handle.slice(1).toLowerCase() ||
+      !Array.isArray(batch.rows) || batch.rows.length !== 1) return "unknown"
+  const row = batch.rows[0]
+  if (row?.row_id !== postID(item.postUrl) || row.action !== item.mode || row.handle !== item.handle.slice(1) ||
+      row.message !== text(item, item.mode) || (item.mode === "reply" && row.reply_url !== item.postUrl)) return "unknown"
+  if (row.status === "failed" || row.status === "cancelled") {
+    item.batchId = batch.batch_id
+    archiveHandoff(item)
+    setState(item, "pending")
+    return "failed"
+  }
+  if (row.status !== "sent" || (item.mode === "reply" && (!row.external_id || !/^[1-9]\d{0,29}$/.test(row.external_id))))
+    return row.status === "queued" || row.status === "sending" ? "pending" : "unknown"
+  item.batchId = batch.batch_id
+  if (item.mode === "reply") {
+    item.replySender = send.userId
+    item.replyUrl = row.receipt_url && postID(row.receipt_url) === row.external_id
+      ? row.receipt_url : `https://x.com/i/web/status/${row.external_id}`
+  }
+  setState(item, "sent")
+  return "sent"
 }

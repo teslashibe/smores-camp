@@ -11,6 +11,7 @@ const campSetup = require("./camp_setup");
 const memories = require("./memories");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
+const smoreXAuth = require("./smore_x_auth");
 const browserAuth = require("./browser_auth");
 const authFlow = require("./auth_flow");
 const squad = require("./squad");
@@ -601,8 +602,13 @@ module.exports = plugin.defineWindow((hostCtx) => {
     });
     shared.session = session;
     shared.account = smoreAccount;
+    const verifyXAccount = smoreXAuth.install(ctx, {
+        account: smoreAccount, onboarding: onboardingStore, changed, openSignIn,
+        live: !forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN,
+    });
     if (!forcedScreen) {
         task.spawn(async () => {
+            const attempt = auth.attempt;
             const who = await session.account();
             if (disposed) return;
             const st = readOnboarding();
@@ -611,6 +617,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
                 if (disposed) return;
                 if (who.ok && smoreAccount.state().phase === "ready") {
                     updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
+                    if (auth.attempt === attempt) verifyXAccount(who.id);
                     if (readOnboarding().stage === "welcome") sendAuth({ type: "found" });
                 } else if (smoreAccount.state().phase === "choosing") {
                     identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
@@ -1249,7 +1256,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
         } else if (effect.type === "timer") {
             tickLater();
         } else if (effect.type === "save") {
-            if (identity) updateOnboarding(identity);
+            if (identity) {
+                updateOnboarding(identity);
+                verifyXAccount(identity.userId);
+            }
         } else if (effect.type === "end") {
             if (effect.from === "dialog") afterDialogSignIn();
         } else {
@@ -1292,7 +1302,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     async function finishAuth(effect) {
         const attempt = effect.attempt;
         const who = await session.account();
-        if (disposed) return;
+        if (disposed || auth.attempt !== attempt) return;
         if (!who.ok) {
             if (who.reason === "signed_out") {
                 await smoreAccount.signedOut();

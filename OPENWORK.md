@@ -58,9 +58,14 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 ### Bundled providers and extensions
 
-On macOS, open the side panel from a Camp chat header and select **Outbox**, type `/smore-x` in a local session, or press **Option+Shift+O**. Camp includes [S’more X v0.6.0](https://github.com/teslashibe/smore-x/tree/904983943101ee82f59f569736205a7b86e1af4a). No separate installation is needed. To send a reply or DM, connect X to your S’more account and pin a session authorized to send. You can also [review drafts locally](https://github.com/teslashibe/smore-x/blob/904983943101ee82f59f569736205a7b86e1af4a/README.md#try-the-outbox-locally).
+On macOS, open the side panel from a Camp chat header and select **S’more X**, type `/smore-x` in a local session, or press **Option+Shift+O**. Camp includes [S’more X v0.7.0](https://github.com/teslashibe/smore-x/tree/2b46854c683aabc0851e275ecc9b2783000fae96). You can [review and copy drafts locally](https://github.com/teslashibe/smore-x/blob/2b46854c683aabc0851e275ecc9b2783000fae96/README.md#try-the-outbox-locally) while signed out.
 
-The desktop build embeds [the `smore-x` plugin](packages/desktop/plugins/smore-x/). The shared plugin ID prevents a second copy from loading from a user installation. To update, copy the pinned release’s `gui/` scripts and icons, keep the local manifest schema path and macOS restriction, and update the revision and MIT notice in `packages/desktop/THIRD_PARTY_NOTICES.md`.
+1. Select **Sign in to S’more** in the panel. Sign in to Camp first if prompted, then return to the panel and approve both browser requests for the same account and workspace. S’more X uses Python 3 for the local callback and saves its own OAuth credentials in Keychain. Signing out of Camp or switching workspaces stops access with the previous account.
+2. In **Lists**, add up to five searches and choose **Tick now**. New posts appear first. Hourly updates are optional. Searches use workspace credits even when there are no new matches. Keep `.opencode/outreach-*.json` out of version control.
+3. Connect X to S’more before sending. Write or dictate your reply, then choose **Review & send** to check the message, post and sender. You can keep editing or confirm one message. Submission and delivery checks use credits.
+4. Open the gear to change the posts per tick, hourly default and learning settings. **Send & learn** saves a public reply only after delivery. **Draft with prose-1** becomes available at the configured number of confirmed replies (100 by default).
+
+The desktop build embeds [the `smore-x` plugin](packages/desktop/plugins/smore-x/). The shared plugin ID prevents a second copy from loading from a user installation. To update, sync the pinned `gui/` scripts, icons and manifest. Retain the local schema path, macOS restriction and `camp.ts` entry point. Camp’s `smore-openwork.x` contract supplies a salted account and workspace identifier and opens sign-in. Each plugin keeps its own credentials private. Update the revision here and in `packages/desktop/THIRD_PARTY_NOTICES.md`.
 
 `bundled/` (packaged into `S'more Camp.app/Contents/Resources/openwork-bundled`) and `packages/core/src/plugin/provider/smore.ts` include default definitions and extensions for:
 
