@@ -1,0 +1,136 @@
+export interface Teammate {
+  id: string
+  pluginId: string
+  name: string
+  role: string
+  faceSvg: string
+  line: string
+  says: string
+  panelId: string
+  slash: string
+  requiresSmoreAuth: boolean
+  jobs: { id: string; title: string; line: string; choices: string[]; prompt: string }[]
+}
+
+export interface Blueprint {
+  id: string
+  name: string
+  role: string
+  slash: string
+  shortcut: string
+  scopes: string[]
+  requiredTools: string[]
+  listHelp?: string
+  notices?: Record<string, string>
+  settings?: { key: string; label: string; initial: string }[]
+  teammate?: Teammate
+  developmentOrigin?: string
+}
+
+export interface Settings {
+  learningEnabled: boolean
+  learningThreshold: number
+  tickCadence: number
+  maxItemsPerTick: number
+  microphone: string
+  channel: Record<string, string>
+}
+
+export interface Source {
+  id: string
+  title: string
+  context: string
+  timestamp: number
+  fields: Record<string, string>
+}
+
+export interface Receipt {
+  state: "checking" | "queued" | "submitted" | "sent" | "blocked"
+  receiptId?: string
+  detail?: string
+}
+
+export interface Item extends Source {
+  state: "pending" | "skipped" | Receipt["state"]
+  body: string
+  edited?: boolean
+  suggestion?: { id: string; platform: string; type: string; after: number }
+  withdrawal?: string
+  approval?: { key: string; preview: string; body: string; options?: Record<string, string> }
+  receiptId?: string
+  detail?: string
+}
+
+export interface Sample {
+  key: string
+  body: string
+}
+
+export interface Lists {
+  settings: Settings
+  sources: string[]
+}
+
+export interface Tool {
+  name: string
+  inputSchema: { type: string; properties?: Record<string, unknown>; required?: string[] }
+}
+
+export interface Contract {
+  tools(): Promise<readonly Tool[]>
+  call<T>(name: string, args: Record<string, unknown>, key?: string): Promise<T>
+}
+
+export interface Adapter {
+  setup?(api: Contract, sources: string[], confirm: (notice: string) => Promise<boolean>): Promise<boolean>
+  idempotencyKey?(item: Item): string | undefined
+  discover(api: Contract, lists: Lists): Promise<Source[]>
+  validate(api: Contract, item: Item, settings: Settings): Promise<string | { notice: string; options?: Record<string, string> } | undefined>
+  preview(item: Item): string
+  dispatch(api: Contract, item: Item, key: string): Promise<Receipt>
+  receipt(api: Contract, item: Item): Promise<Receipt>
+  draft(api: Contract, item: Item, examples: readonly string[]): Promise<string | Writing>
+  withdraw?(api: Contract, item: Item, key: string): Promise<string>
+}
+
+export interface Writing {
+  draft_id: string
+  platform: string
+  type: string
+  state: string
+  poll_after_s: number | null
+  ai_policy?: { status: string }
+  options?: {
+    body: string
+    facts: { local_check: string }
+    claims?: { status: string }
+    checks?: { clean: boolean }
+    guard?: { ran: boolean; passed: boolean; failed: string[] }
+  }[]
+}
+
+export interface RpcRequest {
+  jsonrpc: "2.0"
+  id: number
+  method: "tools/list" | "tools/call"
+  params: Record<string, unknown>
+}
+
+export interface Result {
+  status: number
+  json?: unknown
+  headers?: Record<string, string>
+}
+
+export interface Session {
+  readonly revision: number
+  readonly scopes: readonly string[]
+  readonly workspace: string
+  post(request: RpcRequest, key?: string, current?: () => boolean): Promise<Result>
+}
+
+export type Failure = "missing_scope" | "account_forbidden" | "credits_exhausted" | "charge_pending" |
+  "rate_limited" | "signed_out" | "offline" | "invalid_response"
+export type Phase = "signed_out" | "waiting" | "workspace" | "ready" | "expired" | "error"
+export type Filter = "New" | "Replied" | "Skipped" | "All"
+export type Page = "queue" | "compose" | "settings"
