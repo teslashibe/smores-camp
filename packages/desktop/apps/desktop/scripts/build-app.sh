@@ -35,7 +35,7 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_EXE_NAME=opencode-desktop
     DEFAULT_BUNDLE_ID=com.makesmores.openwork.beta
     DEFAULT_URL_SCHEME=openwork-beta
-    ICON_DIR=$ROOT/apps/desktop/assets
+    ICON_DIR=$ROOT/apps/desktop/assets/icon-dev
     DEFAULT_SQUIRREL_BRIDGE=0
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
@@ -687,7 +687,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSMicrophoneUsageDescription</key><string>$ESC_PRODUCT uses the microphone when you dictate prompts or join voice sessions.</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-  <key>NSHumanReadableCopyright</key><string>Copyright © $(date +%Y) OpenCode</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © $(date +%Y) Zero Human Robot Corporation</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSDesktopFolderUsageDescription</key><string>$ESC_PRODUCT uses files on your Desktop for projects you open and commands you run there.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>$ESC_PRODUCT uses files in your Documents folder for projects you open and commands you run there.</string>

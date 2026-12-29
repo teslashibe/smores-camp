@@ -5,10 +5,10 @@ use opencode_kit::wire_error::{WireError, WireKind};
 /// What an error says when it proves nothing about the prompt (a read that didn't parse, say).
 pub const NO_RECEIPT: &str = "no delivery receipt";
 pub const SIGN_IN_PAGE: &str = "the network sent it to a sign-in page";
-pub const WEB_PAGE: &str = "the network answered with a web page, not OpenCode";
-pub const NOT_OPENCODE: &str = "the answer didn't come from OpenCode";
+pub const WEB_PAGE: &str = "the network answered with a web page, not Camp’s server";
+pub const NOT_OPENCODE: &str = "the answer didn’t come from Camp’s server";
 pub const SKILL_LOAD: &str = "couldn't load a skill";
-pub const SIGN_IN: &str = "sign in to OpenCode";
+pub const SIGN_IN: &str = "sign in to Camp";
 pub const PERMISSION_DENIED: &str = "permission denied";
 pub const SESSION_NOT_FOUND: &str = "session not found";
 pub const SERVER_TIMED_OUT: &str = "server timed out";
@@ -16,9 +16,9 @@ pub const SESSION_REJECTED: &str = "the session rejected this message";
 pub const TOO_LARGE: &str = "message is too large";
 pub const SERVER_BUSY: &str = "server is busy";
 pub const SERVER_ERROR: &str = "server error";
-pub const REJECTED: &str = "OpenCode rejected this message";
+pub const REJECTED: &str = "Camp’s server rejected this message";
 pub const NO_ANSWER_IN_TIME: &str = "server didn't answer in time";
-pub const UNREACHABLE: &str = "can't reach OpenCode";
+pub const UNREACHABLE: &str = "can’t reach Camp’s server";
 pub const CONNECTION_INTERRUPTED: &str = "connection interrupted";
 pub const WAITING_FOR_CONNECTION: &str = "waiting for connection";
 pub const ATTACHMENT_UNREADABLE: &str = "Couldn't read its attachment";
@@ -64,10 +64,10 @@ pub fn words(error: &WireError) -> &'static str {
 pub fn localize(why: &str) -> &str {
     match why {
         SIGN_IN_PAGE => opencode_i18n::t!("rune.sendFailed.reason.signInPage"),
-        WEB_PAGE => opencode_i18n::t!("rune.sendFailed.reason.webPage"),
-        NOT_OPENCODE => opencode_i18n::t!("rune.sendFailed.reason.notOpenCode"),
+        WEB_PAGE | "the network answered with a web page, not OpenCode" => opencode_i18n::t!("rune.sendFailed.reason.webPage"),
+        NOT_OPENCODE | "the answer didn't come from OpenCode" => opencode_i18n::t!("rune.sendFailed.reason.notOpenCode"),
         SKILL_LOAD => opencode_i18n::t!("rune.sendFailed.reason.skillLoad"),
-        SIGN_IN => opencode_i18n::t!("rune.sendFailed.reason.signIn"),
+        SIGN_IN | "sign in to OpenCode" => opencode_i18n::t!("rune.sendFailed.reason.signIn"),
         PERMISSION_DENIED => opencode_i18n::t!("rune.sendFailed.reason.permissionDenied"),
         SESSION_NOT_FOUND => opencode_i18n::t!("rune.sendFailed.reason.sessionNotFound"),
         SERVER_TIMED_OUT => opencode_i18n::t!("rune.sendFailed.reason.serverTimedOut"),
@@ -75,9 +75,9 @@ pub fn localize(why: &str) -> &str {
         TOO_LARGE => opencode_i18n::t!("rune.sendFailed.reason.tooLarge"),
         SERVER_BUSY => opencode_i18n::t!("rune.sendFailed.reason.serverBusy"),
         SERVER_ERROR => opencode_i18n::t!("rune.sendFailed.reason.serverError"),
-        REJECTED => opencode_i18n::t!("rune.sendFailed.reason.rejected"),
+        REJECTED | "OpenCode rejected this message" => opencode_i18n::t!("rune.sendFailed.reason.rejected"),
         NO_ANSWER_IN_TIME => opencode_i18n::t!("rune.sendFailed.reason.noAnswerInTime"),
-        UNREACHABLE => opencode_i18n::t!("rune.sendFailed.reason.unreachable"),
+        UNREACHABLE | "can't reach OpenCode" => opencode_i18n::t!("rune.sendFailed.reason.unreachable"),
         CONNECTION_INTERRUPTED => opencode_i18n::t!("rune.sendFailed.reason.connectionInterrupted"),
         NO_RECEIPT => opencode_i18n::t!("rune.sendFailed.reason.noReceipt"),
         WAITING_FOR_CONNECTION => opencode_i18n::t!("rune.sendFailed.reason.waitingConnection"),

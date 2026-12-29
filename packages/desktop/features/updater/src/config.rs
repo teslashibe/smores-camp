@@ -47,6 +47,14 @@ pub(crate) const LEGACY_ENV_PREFIX: &str = "OPENCODE_UPDATE";
 const HELPER_PREFIX: &str = "opencode-update-helper-";
 
 pub(crate) const GUI_EXE_NAMES: &[&str] = &[
+    "S'more Camp",
+    "S'more Camp Staging",
+    "S'more Camp Beta",
+    "S'more Camp Dev",
+    "S’more Camp",
+    "S’more Camp Staging",
+    "S’more Camp Beta",
+    "S’more Camp Dev",
     "OpenWork",
     "OpenWork Dev",
     "OpenCode",
