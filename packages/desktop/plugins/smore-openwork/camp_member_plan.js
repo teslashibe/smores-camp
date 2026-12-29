@@ -68,7 +68,7 @@ const DUTIES = {
     },
 };
 const LIMIT = 8192;
-const PLAN_TIMEOUT = 35000;
+const PLAN_TIMEOUT = 60000;
 const RULES = "Use only approved information. Return suggestions and drafts for review. Do not send, book, publish, spend, change records or run commands.";
 const ERRORS = {
     input: "Describe the outcome in plain language without links, commands or credentials.",
@@ -326,7 +326,9 @@ async function planAsync(options) {
     if (status) return { ok: false, status };
     const request = description(input);
     function manual(reason) {
-        console.error(`Camp teammate planning failed at ${input.stage} (${reason}).`);
+        const message = `Camp teammate planning failed at ${input.stage} (${reason}).`;
+        if (reason === "timeout") console.warn(message);
+        else console.error(message);
         return { ok: false, status: "manual", reason, error: ERRORS[reason], draft: request && draft(request) };
     }
     if (!request) return manual("input");
@@ -407,7 +409,11 @@ function reviewWizard(camp, installSelector, discover) {
     const roster = team.roster;
     const Server = camp.ctx.GetService("Server");
     const Servers = camp.ctx.GetService("Servers");
+    const App = camp.ctx.GetService("App");
+    const Composer = camp.ctx.GetService("Composer");
+    const Tabs = camp.ctx.GetService("Tabs");
     const changed = camp.ctx.CreateSignal();
+    let captured;
     let review;
     let disposed = false;
     const selector = installSelector({
@@ -418,11 +424,26 @@ function reviewWizard(camp, installSelector, discover) {
         },
     });
 
+    function capture() {
+        if (disposed) return;
+        const tabs = Tabs?.List?.() || [];
+        const tab = tabs.find(item => item.active)?.id;
+        if (Composer?.Active?.()) {
+            const model = Composer.Model();
+            captured = model && { model, tab, scope: roster.scope() };
+            return;
+        }
+        if (!captured) return;
+        const switched = tab && tab !== captured.tab;
+        const removed = captured.tab && !tabs.some(item => item.id === captured.tab);
+        if (switched || removed || team.state.phase === "closed" || captured.scope !== roster.scope()) captured = null;
+    }
+
     function inputs() {
         if (disposed || !["own", "jobs", "tools"].includes(team.state.phase)) return null;
-        const chosen = camp.models.usable();
-        const pin = chosen && { providerID: chosen.providerId, modelID: chosen.modelId, variant: chosen.variant || "default" };
         const scope = roster.scope();
+        const chosen = captured && captured.scope === scope ? captured.model : camp.models.usable();
+        const pin = chosen && { providerID: chosen.providerId, modelID: chosen.modelId, variant: chosen.variant || "default" };
         const directory = camp.readOnboarding().workspaceDir;
         const brief = team.editors.ownDoes.Text().trim();
         const name = team.ownName();
@@ -472,7 +493,6 @@ function reviewWizard(camp, installSelector, discover) {
         entry.error = "";
         entry.plan = null;
         changed.Fire();
-        const App = camp.ctx.GetService("App");
         const temp = { temp: true };
         let folder;
         async function prepare(wait, stage) {
@@ -527,11 +547,19 @@ function reviewWizard(camp, installSelector, discover) {
         }
     }
 
-    team.changed.Connect(() => refresh(false));
+    function syncComposer(force) {
+        capture();
+        refresh(force);
+    }
+
+    capture();
+    team.changed.Connect(() => syncComposer(false));
+    App?.RouteChanged?.Connect(() => syncComposer(false));
+    Tabs?.Changed?.Connect(() => syncComposer(false));
     for (const editor of [team.editors.ownName, team.editors.ownDoes]) editor.Changed.Connect(() => refresh(false));
-    roster.changed.Connect(() => refresh(false));
+    roster.changed.Connect(() => syncComposer(false));
     camp.ctx.GetService("Models").Changed.Connect(() => refresh(false));
-    camp.ctx.GetService("Composer")?.PickerChanged?.Connect(() => refresh(true));
+    Composer?.PickerChanged?.Connect(() => syncComposer(true));
     Server.Connected.Connect(() => refresh(true));
     Server.OnEvent("session.step.failed", { server: "local" }).Connect((event) => {
         if (review?.sessionId && event.data?.sessionID === review.sessionId && !review.controller?.signal.aborted) {

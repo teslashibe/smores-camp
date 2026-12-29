@@ -143,6 +143,58 @@ test("the wizard rechecks planning eligibility on model and effort changes alone
     assert.equal(review.read().route.variant, "high");
 });
 
+test("the wizard tracks composer picks and drops them across tabs, workspaces and closing", async () => {
+    const fallback = { providerId: "openrouter", modelId: "tencent/hy4.1-flash" };
+    let choice = { providerId: "openrouter", modelId: "nvidia/nemotron-3.5-super-vl:free", variant: "high" };
+    let active = true;
+    let tab = "draft";
+    let scope = "local";
+    const services = {
+        Server: { Connected: signal(), OnEvent: signal }, Models: { Changed: signal() },
+        Composer: { Active: () => active, Model: () => active ? choice : fallback, PickerChanged: signal() },
+        App: { RouteChanged: signal() }, Tabs: { List: () => [{ id: tab, active: true }], Changed: signal() },
+    };
+    const team = { state: { phase: "closed" }, editors: { ownName: editor(), ownDoes: editor() }, changed: signal(),
+        ownName: () => "", roster: { changed: signal(), scope: () => scope, isCurrent: key => key === scope } };
+    const camp = { team, ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() },
+        readOnboarding: () => ({ workspaceDir: "/camp/qa" }), models: { usable: () => fallback } };
+    const selector = { select: async input => input.pin };
+    const review = load("camp_member_plan").reviewWizard(camp, () => selector, async () => ({}));
+    async function expectRoute(model) {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(review.read().route, { providerID: model.providerId, modelID: model.modelId, variant: model.variant || "default" });
+    }
+    active = false;
+    team.state.phase = "own";
+    team.changed.Fire();
+    await expectRoute(choice);
+    active = true;
+    choice = { ...choice, modelId: "liquid/lfm-3-1.7b:free", variant: "low" };
+    services.Composer.PickerChanged.Fire();
+    active = false;
+    services.App.RouteChanged.Fire();
+    await expectRoute(choice);
+    tab = "session";
+    services.Tabs.Changed.Fire();
+    await expectRoute(fallback);
+    active = true;
+    services.Tabs.Changed.Fire();
+    active = false;
+    await expectRoute(choice);
+    scope = "other";
+    team.roster.changed.Fire();
+    await expectRoute(fallback);
+    active = true;
+    services.App.RouteChanged.Fire();
+    active = false;
+    await expectRoute(choice);
+    team.state.phase = "closed";
+    team.changed.Fire();
+    team.state.phase = "own";
+    team.changed.Fire();
+    await expectRoute(fallback);
+});
+
 function checkWelcome() {
     let command;
     let page;
@@ -176,11 +228,16 @@ test("reopening Welcome preserves completed onboarding", checkWelcome);
 
 test("isolated previews log only failure stages and safe reasons, then retry in a fresh folder", async t => {
     const diagnostics = [];
+    const warnings = [];
+    t.mock.method(console, "warn", (...args) => warnings.push(args));
     t.mock.method(console, "error", (...args) => diagnostics.push(args));
     const workspaceDir = "/project/with-instructions";
     const root = "/private/temp/plugin";
     const providerID = "openrouter";
     const id = "nvidia/nemotron-3.5-super-vl:free";
+    const fallback = { providerId: providerID, modelId: "tencent/hy4.1-flash" };
+    let active = true;
+    let choice = fallback;
     const model = { providerID, id, modelID: id, enabled: true, status: "active", variants: [],
         capabilities: { tools: true, input: ["text"], output: ["text"] },
         cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }] };
@@ -215,6 +272,7 @@ test("isolated previews log only failure stages and safe reasons, then retry in 
             assert.equal(directory, root + "/" + folders.at(-1));
             if (url === "/api/session") {
                 attempts.push(directory);
+                assert.deepEqual(body.model, { providerID, id });
                 assert.equal(body.location.directory, directory);
                 assert.deepEqual(body.permissions, [{ action: "*", resource: "*", effect: "deny" }]);
                 assert.equal(body.metadata.campScope, "local");
@@ -238,7 +296,8 @@ test("isolated previews log only failure stages and safe reasons, then retry in 
             if (method === "DELETE") return ok();
             if (url.endsWith("/interrupt")) { stopped.push(session.id); return ok(); }
             if (url.endsWith("/wait")) {
-                assert.ok(timeout < 60);
+                assert.equal(timeout, 60);
+                if (mode === "timeout") throw new Error("timeout");
                 failed.Fire({ data: { sessionID: "ses_unrelated" } });
                 if (mode === "error") {
                     failed.Fire({ data: { sessionID: session.id } });
@@ -261,11 +320,13 @@ test("isolated previews log only failure stages and safe reasons, then retry in 
         },
     };
     const services = {
-        Server, Servers: { Current: () => "local" }, Composer: { Model: () => null },
+        Server, Servers: { Current: () => "local" },
+        Composer: { Active: () => active, Model: () => active ? choice : fallback, PickerChanged: signal() },
+        Tabs: { List: () => [{ id: "draft", active }], Changed: signal() },
         Models: { Changed: signal(), List: () => [{ providerId: providerID, modelId: id, paid: false }] },
         System: { RandomId: () => require("node:crypto").randomUUID() },
         App: {
-            TempDir: () => root,
+            RouteChanged: signal(), TempDir: () => root,
             async WriteDataFileAsync(marker, content, options) {
                 assert.equal(options.temp, true);
                 assert.equal(content, "");
@@ -283,17 +344,32 @@ test("isolated previews log only failure stages and safe reasons, then retry in 
         },
     };
     const ownDoes = editor();
-    const team = { state: { phase: "own", tools: { mcp: [], plugins: [] } }, editors: { ownName: editor(), ownDoes }, changed: signal(), ownName: () => "",
+    const team = { state: { phase: "closed", tools: { mcp: [], plugins: [] } }, editors: { ownName: editor(), ownDoes }, changed: signal(), ownName: () => "",
         roster: { changed: signal(), scope: () => "local", isCurrent: scope => scope === "local",
             read: () => ({ available: true, scope: "local", members: [] }) } };
     const camp = { team, ctx: { GetService: name => services[name], CreateSignal: signal, Disposing: signal() },
-        readOnboarding: () => ({ workspaceDir }), models: { usable: () => ({ providerId: providerID, modelId: id }), cannotRun: () => false } };
-    const review = load("camp_member_plan").reviewWizard(camp, load("camp_member_model").install, async input => {
+        readOnboarding: () => ({ workspaceDir }), models: { usable: () => services.Composer.Model(), cannotRun: () => false } };
+    const pins = [];
+    const review = load("camp_member_plan").reviewWizard(camp, env => {
+        const selector = load("camp_member_model").install(env);
+        return { ...selector, select(input) { pins.push(input.pin); return selector.select(input); } };
+    }, async input => {
         assert.equal(input.directory, workspaceDir);
         return { ok: true, capabilities: [] };
     });
+    choice = { providerId: providerID, modelId: id };
+    team.state.phase = "team";
+    team.changed.Fire();
+    active = false;
+    services.App.RouteChanged.Fire();
+    services.Tabs.Changed.Fire();
+    team.state.phase = "own";
+    team.changed.Fire();
     ownDoes.SetText("Draft podcast notes");
     await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(services.Composer.Model(), fallback);
+    assert.deepEqual(pins, [{ providerID, modelID: id, variant: "default" }]);
+    assert.equal(review.read().route.modelID, id);
     const failures = {
         write: "prepare.write (context)",
         throw: "prepare.write (unavailable)",
@@ -302,6 +378,7 @@ test("isolated previews log only failure stages and safe reasons, then retry in 
         error: "turn.run",
         binding: "turn.bind (context)",
         credential: "verify (unavailable)",
+        timeout: "turn.run (timeout)",
     };
     for (mode of [...Object.keys(failures), "success"]) {
         const preview = review.preview();
@@ -310,16 +387,20 @@ test("isolated previews log only failure stages and safe reasons, then retry in 
         const state = review.read();
         assert.equal(state.planning, false);
         if (mode !== "success") {
-            assert.deepEqual(diagnostics.splice(0), [[`Camp teammate planning failed at ${failures[mode]}.`]]);
+            const log = mode === "timeout" ? warnings : diagnostics;
+            assert.deepEqual(log.splice(0), [[`Camp teammate planning failed at ${failures[mode]}.`]]);
             assert.ok(state.route && state.error && !state.plan);
             if (mode === "dirty") assert.equal(attempts.length, 0);
             if (mode === "instructions") assert.equal(steered, 0);
         } else assert.equal(state.plan.name, "Quill");
     }
     assert.deepEqual(diagnostics, []);
-    assert.equal(new Set(folders).size, 8);
-    assert.equal(attempts.length, 5);
-    assert.deepEqual(stopped, ["ses_1", "ses_2"]);
+    assert.deepEqual(warnings, []);
+    assert.equal(new Set(folders).size, 9);
+    assert.equal(attempts.length, 6);
+    assert.deepEqual(stopped, ["ses_1", "ses_2", "ses_5"]);
+    assert.ok(pins.length > 1);
+    for (const pin of pins) assert.deepEqual(pin, { providerID, modelID: id, variant: "default" });
     assert.equal(camp.readOnboarding().workspaceDir, workspaceDir);
 });
 
