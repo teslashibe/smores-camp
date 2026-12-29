@@ -1,9 +1,8 @@
-#:schema ../plugin.schema.json
 id = "smore-openwork"
 name = "S’more Camp"
-version = "0.0.4"
+version = "0.0.5"
 contract = "1.27"
-description = "The theme, the welcome screen, set-up, the camp team, the S’more account and the S’more cloud link"
+description = "S’more Camp theme, welcome and set-up, team, account, models and Camp Cloud tasks for the selected workspace"
 capabilities = [
   "network",
   "process",
@@ -106,8 +105,8 @@ scope = "global"
 id = "smore-account-workspace"
 page = "account"
 title = "Workspace"
-description = "Credits and S’more cloud follow the workspace"
-keywords = "smore account workspace switch team personal"
+description = "Switch workspaces for Camp Cloud tasks, repositories, models and credits"
+keywords = "smore account workspace switch team personal camp cloud tasks repositories"
 
 [[settings_search]]
 id = "smore-account-credits"
