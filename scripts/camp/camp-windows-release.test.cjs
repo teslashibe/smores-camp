@@ -1,0 +1,149 @@
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+const test = require("node:test")
+
+const filename = path.join(__dirname, "camp-windows-release.ps1")
+const source = fs.readFileSync(filename, "utf8").replaceAll("\r\n", "\n")
+const lines = source.split("\n").map(line => line.trim())
+
+function inOrder(...steps) {
+  let index = -1
+  for (const step of steps) {
+    index = lines.findIndex((line, i) => i > index && line.includes(step))
+    assert.notEqual(index, -1, `Missing or out of order: ${step}`)
+  }
+}
+
+test("requires release inputs, pinned toolchains and a host signing client", () => {
+  assert.ok(fs.lstatSync(filename).isFile())
+  assert.doesNotMatch(source, /pfx|password|secret|private.key|signtool/i)
+  inOrder(
+    "$ErrorActionPreference = 'Stop'",
+    "$PSNativeCommandUseErrorActionPreference = $true",
+    "$version = $env:RELEASE_VERSION",
+    "throw 'Missing or invalid RELEASE_VERSION'",
+    "IsNullOrWhiteSpace($env:ARTIFACTS)",
+    "$signClient = $env:CAMP_WIN_SIGN_CLIENT",
+    "$env:CAMP_WIN_LANE -eq '1'",
+    String.raw`C:\camp\guest\camp-sign-client.mjs`,
+    "throw 'Missing CAMP_WIN_SIGN_CLIENT'",
+    String.raw`C:\camp\toolchains\rust-1.99.1\bin`,
+    '$env:PATH = "$tool;$env:PATH"',
+    String.raw`(rustc --version) -notmatch '^rustc 1\.99\.1\b'`,
+    "bun --version",
+  )
+  assert.ok(source.includes(String.raw`C:\camp\toolchains\bun-1.5.0`))
+})
+
+test("builds the stable desktop with the local Windows CLI and records its reported version", () => {
+  for (const [key, value] of Object.entries({
+    VERSION: "$version",
+    BUILD_CHANNEL: "'stable'",
+    BUNDLE_ID: "'com.makesmores.openwork'",
+    WINDOW_TITLE: '"S’more Camp"',
+    URL_SCHEME: "'openwork'",
+    BUNDLE_CLI: "'0'",
+  })) assert.ok(lines.includes(`$env:OPENCODE_RUNE_${key} = ${value}`), key)
+  assert.doesNotMatch(source, /opencode-windows-x64.*zip|fetch-cli\.mjs|2\.6\.6/)
+  inOrder(
+    "$env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'",
+    "$version -replace '[^0-9A-Za-z]+', '.'",
+    "$env:OPENCODE_CHANNEL = 'latest'",
+    '$env:OPENCODE_VERSION = "2.6.7-camp.$safeVer"',
+    "(& $path --version | Out-String).Trim() -replace '^(?:opencode )?v', ''",
+    "$reported -cne $env:OPENCODE_VERSION",
+    "bun install --frozen-lockfile",
+    "bun run --cwd packages/cli script/build.ts --single --skip-web-ui",
+    String.raw`packages\cli\dist\cli-windows-x64\bin\opencode.exe`,
+    "Get-CliVersion $cli",
+    '.includes("campMemberPlan")',
+    String.raw`Set-Location "$root\packages\desktop"`,
+    'bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$version"',
+    "package.ps1 -Out $out -Arch x64 -Profile release-thin -NoPgo -StageOnly",
+    String.raw`Copy-Item -LiteralPath $cli -Destination "$stage\opencode-cli.exe"`,
+    String.raw`$cliVersion = Get-CliVersion "$stage\opencode-cli.exe"`,
+    "WriteAllText((Join-Path $stage 'opencode-cli.version'), \"$cliVersion`n\")",
+  )
+})
+
+test("checks Python before extraction and rejects staging files before signing", () => {
+  inOrder(
+    "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip",
+    "Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'",
+    "throw 'Unexpected Python archive digest'",
+    String.raw`Expand-Archive -LiteralPath $zip -DestinationPath "$stage\python"`,
+    String.raw`\.github\openwork\openwork_win.py" -Destination "$stage\python"`,
+    String.raw`"$root\bundled" -Destination "$stage\openwork-bundled" -Recurse`,
+    "Get-ChildItem -LiteralPath $stage -Recurse -Force",
+    "$item.Name -eq 'camp-google-desktop.json' -or $item.BaseName -in @('openwork-google', 'openwork-google-review')",
+    "throw \"Unexpected staging file",
+    "& node $signClient",
+  )
+})
+
+test("signs each PE once and packs the signed payload before signing setup", () => {
+  const calls = ["opencode-desktop.exe", "opencode-desktop.dll", "opencode-cli.exe"]
+    .map(name => `& node $signClient "$stage\\${name}"`)
+  calls.push("& node $signClient $setup")
+  assert.deepEqual(lines.filter(line => /\bnode\s+\$signClient/.test(line)), calls)
+  inOrder(
+    ...calls.slice(0, 3),
+    "Join-Path $out 'openwork.tar.zst'",
+    "tar.exe\" --format paxr --zstd --options 'zstd:compression-level=9,zstd:threads=0' -cf $archive -C $stage -- @entries",
+    "package.ps1 -Out $out -Arch x64 -Profile release-thin -Payload $archive",
+    'OpenCode-Rune-$version-windows-x64-setup.exe" -Destination $setup',
+    calls[3],
+    "$setupInfo = Get-SignedFile $setup",
+  )
+})
+
+test("requires a clean silent install, matching signed files, versions and resources before export", () => {
+  inOrder(
+    "Get-AuthenticodeSignature -LiteralPath $path",
+    "$signature.SignerCertificate -ne $null -and $signature.Status -notin @('NotSigned', 'HashMismatch')",
+    "throw \"Invalid signature",
+    "sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()",
+    "[guid]::NewGuid()",
+    "$installed = Join-Path $out 'installed'",
+    "Start-Process -FilePath $setup -ArgumentList '--silent', '--dir', \"`\"$installed`\"\" -Wait -PassThru",
+    "if ($process.ExitCode -ne 0) { throw",
+    "$signedFiles = @($setupInfo)",
+    "foreach ($name in 'opencode-desktop.exe', 'opencode-desktop.dll', 'opencode-cli.exe')",
+    String.raw`$file = Get-SignedFile "$installed\$name"`,
+    "$file.thumbprint -ne $setupInfo.thumbprint",
+    "$signedFiles += $file",
+    String.raw`"$installed\opencode-desktop.exe" --version`,
+    '$desktopVersion -cne "opencode-rune $version (stable)"',
+    String.raw`"$installed\opencode-cli.version"`,
+    String.raw`$recorded -cne $cliVersion -or (Get-CliVersion "$installed\opencode-cli.exe") -cne $recorded`,
+    String.raw`"$installed\openwork-bundled" -PathType Container`,
+    String.raw`"$installed\python\openwork_win.py" -PathType Leaf`,
+    "throw 'Incomplete installation'",
+    "$evidence = [ordered]@{",
+    "New-Item -ItemType Directory -Path $publish",
+  )
+})
+
+test("exports exactly the setup, LF checksum and release evidence", () => {
+  inOrder(
+    "$publish = Join-Path $env:ARTIFACTS 'signed-windows-amd64'",
+    'if (Test-Path -LiteralPath $publish) { throw',
+    '$stem = "Smore-Camp-$version-windows-x64"',
+    '$installer = "$stem-setup.exe"',
+    "$setup = Join-Path $out $installer",
+    "$evidence = [ordered]@{",
+    "version = $version",
+    "installer = $installer",
+    "installerSha256 = $setupInfo.sha256",
+    "cliVersion = $cliVersion",
+    "installedFromThisInstaller = $true",
+    "installedExecutableVerified = $true",
+    "signedFiles = $signedFiles",
+  )
+  assert.deepEqual(lines.filter(line => line.includes("$publish")).slice(3), [
+    String.raw`Copy-Item -LiteralPath $setup -Destination "$publish\$installer"`,
+    "[IO.File]::WriteAllText((Join-Path $publish 'SHA256SUMS.txt'), \"$($setupInfo.sha256)  $installer`n\", [Text.Encoding]::ASCII)",
+    String.raw`$evidence | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$publish\$stem.evidence.json" -Encoding utf8NoBOM`,
+  ])
+})
