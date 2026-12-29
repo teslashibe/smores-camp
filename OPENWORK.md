@@ -58,7 +58,7 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 ### Bundled providers and extensions
 
-[S’more LinkedIn v0.1.0](https://github.com/teslashibe/smore-linkedin/tree/f5dbb82ef40b758bea8123dd329a632d79f0e901) adds Ollie to Camp Team. Open `/smore-linkedin` from the chat header or press **Option+Shift+L** on Mac. Sign in to Camp and approve the same workspace in your browser. Choose a connected LinkedIn sender in **Settings**.
+[S’more LinkedIn v0.1.0](https://github.com/teslashibe/smore-linkedin/tree/0a90a9993201aad94c482e1ff471b3ca0fd4a27d) adds Ollie to Camp Team. Open `/smore-linkedin` from the chat header or press **Option+Shift+L** on Mac. Sign in to Camp and approve the same workspace in your browser. Choose a connected LinkedIn sender in **Settings**.
 
 Ask Ollie to find prospects and show the source for each lead. Discovery uses workspace credits. Review the exact invitations and sequences in **Outreach**. In **Inbox**, open a conversation to write or dictate a reply. Enrollment, activation and sending each require your confirmation. Use `/ollie-routines` to schedule or pause Signal hunt and Inbox check. Both start off.
 

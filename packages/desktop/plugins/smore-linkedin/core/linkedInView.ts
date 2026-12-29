@@ -33,6 +33,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
   }
   const locked = (action: Action) => {
     const required = tools[action]
+    if (state.waitingForOllie && (required || ["refresh", "learning", "threshold", "cadence", "microphone"].includes(action))) return true
     if (action === "learning" && !state.settings.learningEnabled && state.sender?.confirmed_linkedin_sends_count === undefined) return true
     return !!state.review || (state.recording ? action !== "dictate" : state.busy || (!!required && !state.tools.has(required)))
   }
@@ -179,7 +180,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
   }
 
   function activation(a: Activation, checking: boolean) {
-    return card(`sequence:${a.revision}`, [
+    return card(`sequence:${a.sender}:${a.revision}`, [
       row(title("Outreach sequence"), ui.badge({ text: sequenceStatus[a.state], variant: a.state === "new" ? "accent" : "subtle" })),
       caption(`${a.review.sender.display_name} · Revision ${a.revision}`), body(sequenceSummary(a)),
       a.detail ? note(a.detail) : null,
@@ -250,16 +251,22 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
 
   function composer() {
     const { pending, thread, recording } = state
+    if (state.waitingForOllie) return null
     if (pending) return card("pending", [
-      title(delivery[pending.receipt.state]), body(pending.args.body),
+      title(delivery[pending.receipt.state]),
+      pending.sender_urn || pending.args.connection_id === state.sender?.connection_id ? body(pending.args.body) :
+        note("A previous connection has a pending reply in this conversation."),
       note(pending.receipt.detail || "Waiting for delivery confirmation. Check the status before sending again."),
       button("check", "Check delivery", { icon: "refresh" }),
     ])
-    if (thread?.deliveryUncertain) return note("An earlier message has uncertain delivery. Refresh the thread before sending again.")
-    const mode = thread && replyMode(thread)
+    if (state.earlierReply) return note("An earlier reply may have been sent. Check delivery in S’more before continuing.")
+    if (!thread) return note("Refresh to read the latest message before replying.")
+    if (thread.deliveryUncertain) return note("An earlier message has uncertain delivery. Refresh the thread before sending again.")
+    const mode = replyMode(thread)
     const frozen = !mode || !state.sender?.can_send || !state.tools.has("smore_submit_linkedin_message")
     const text = state.reply.Text()
     return card("compose", [
+      state.blocked && state.blocked !== state.message ? notice(state.blocked) : null,
       field("reply", mode === "follow-up" ? "Follow-up" : "Reply", 1000, "Write or dictate a message…", frozen),
       !mode ? note("Refresh to check for a message you can answer.") : null,
       row(button("dictate", recording ? "Stop dictation" : "Dictate", {
@@ -392,6 +399,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
       row(heading(blueprint.name), live && state.limited ? ui.badge({ text: "Limited access", variant: "warning" }) : null,
         state.busy ? caption("Working…") : null),
       live && state.sender ? caption(`Sender: ${state.sender.display_name}${state.sender.can_send ? "" : " · View only"}`) : null,
+      live && state.waitingForOllie ? notice("Reconnect Ollie in Camp Team to check saved approvals and resume sending.") : null,
       live ? choices("tab", "LinkedIn views", tabs, state.tab, {
         Outreach: fresh, Inbox: inboxCounts(state.conversations)["Waiting on you"],
       }) : null,

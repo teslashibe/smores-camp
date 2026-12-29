@@ -17,6 +17,7 @@ export interface Panel {
   authMessage: string
   waiting: boolean
   campWorkspace?: string | null
+  waitingForOllie: boolean
   removalFailed: boolean
   limited: boolean
   workspace: string
@@ -39,6 +40,8 @@ export interface Panel {
   selected?: Conversation
   thread?: Thread
   pending?: Reply
+  earlierReply?: boolean
+  blocked?: string
   editing?: Card
   note: Editor
   after: Editor

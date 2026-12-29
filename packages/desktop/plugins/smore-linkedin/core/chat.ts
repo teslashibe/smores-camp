@@ -1,8 +1,8 @@
 import { chatTools, Evidence } from "./evidence"
 import { Refusal } from "./contract"
-import { record, steps, text, validICP, type ICP, type Input, type QueueStore } from "./queue"
-import { citedSignal, dedupe, profile, reviewSequence, type Lead, type Sender, type Sequence, type Step } from "../adapter"
-import type { Contract, Settings, Writing } from "./types"
+import { activationBlocked, activationFor, record, sameSender, steps, text, validICP, type Activation, type ICP, type Input, type QueueStore } from "./queue"
+import { citedSignal, dedupe, profile, reviewSequence, temporaryRefusal, type Lead, type Sender, type Sequence, type SequenceReview, type Step } from "../adapter"
+import type { BeforeSend, Contract, Dispatch, Settings, Writing } from "./types"
 
 interface Call {
   directory: string
@@ -17,8 +17,12 @@ interface Channel {
 }
 export interface Target {
   queue: ReturnType<typeof QueueStore>
-  saveICP(input: ICP): Promise<void>
-  sender(): (Sender & { confirmed_linkedin_sends_count?: number }) | undefined
+  saveICP(input: ICP, api: Contract, deadline: number): Promise<void>
+  watch(client: Contract): Contract
+  refreshCount(): Promise<number | undefined>
+  verifyLearning(): Promise<void>
+  eligibility(): number
+  sender(): (Sender & { revision: number; confirmed_linkedin_sends_count?: number }) | undefined
   drafts: Map<string, PendingDraft>
   settings: Settings
   current(): boolean
@@ -58,6 +62,17 @@ async function sequence(api: Contract, id: string, revision: unknown, person_id:
     after_accept_delay_seconds: saved.after_accept_delay_seconds, follow_up_delay_seconds: saved.follow_up_delay_seconds })
 }
 
+function correctedPreview(before: SequenceReview, after: SequenceReview) {
+  return before.after_accept_delay_seconds === after.after_accept_delay_seconds &&
+    before.follow_up_delay_seconds === after.follow_up_delay_seconds && before.steps.length === after.steps.length &&
+    before.steps.every((step, i) => step === after.steps[i] && before.templates[step] === after.templates[step]) &&
+    (before.person_id !== after.person_id || before.steps.some(step => before.previews[step] !== after.previews[step]))
+}
+
+function contactPreview(person = "") {
+  return { person, staged: new Set<string>() }
+}
+
 type PendingDraft = { id: string; type: string; state: string; after: number; threshold?: number; reading?: boolean }
 
 function verifyDraft(local: Target, pending: PendingDraft) {
@@ -78,7 +93,16 @@ async function suggestion(api: Contract, local: Target, pending: PendingDraft, u
     if (!writing) {
       if (pending.reading) throw new Refusal("activity_conflict")
       pending.reading = true
-      try { writing = await api.call<Writing>("smore_get_draft", { draft_id: id }) }
+      try {
+        const check = async () => {
+          await local.refreshCount()
+          await local.verifyLearning()
+          verifyDraft(local, pending)
+        }
+        writing = await api.call<Writing>("smore_get_draft", { draft_id: id }, undefined,
+          pending.threshold === undefined ? undefined : check, { start: () => verifyDraft(local, pending) })
+        if (pending.threshold !== undefined) await local.verifyLearning()
+      }
       finally { pending.reading = false }
       verifyDraft(local, pending)
     }
@@ -120,13 +144,39 @@ async function draft(api: Contract, args: Input, local: Target, resume: boolean)
   if (args.sender_urn !== undefined && (!local.settings.learningEnabled || !sender || args.sender_urn !== sender.member_urn)) {
     throw new Refusal("account_forbidden")
   }
-  if (local.settings.learningEnabled && sender && (sender.confirmed_linkedin_sends_count ?? 0) >= local.settings.learningThreshold) {
-    input.sender_urn = sender.member_urn
-    input.learning_threshold = local.settings.learningThreshold
-  }
   if (!text(input.idempotency_key) || (input.type !== "invite" && input.type !== "message")) throw new Refusal("invalid_request")
   const drafts = local.drafts
-  const initial = await api.call<Writing>("smore_draft_linkedin_message", input, input.idempotency_key)
+  const threshold = local.settings.learningThreshold
+  const eligibility = local.eligibility()
+  if (local.settings.learningEnabled && sender) {
+    const count = await local.refreshCount()
+    await local.verifyLearning()
+    if (drafts !== local.drafts || !local.settings.learningEnabled || threshold !== local.settings.learningThreshold) {
+      throw new Refusal("account_forbidden")
+    }
+    if (count !== undefined && count >= threshold && eligibility === local.eligibility()) {
+      input.sender_urn = sender.member_urn
+      input.learning_threshold = threshold
+    }
+  }
+  const start = () => {
+    if (drafts !== local.drafts) throw new Refusal("connection_required")
+    if (input.learning_threshold === undefined) return
+    if (!local.settings.learningEnabled || eligibility !== local.eligibility() || threshold !== local.settings.learningThreshold ||
+        input.sender_urn !== local.sender()?.member_urn) throw new Refusal("account_forbidden")
+  }
+  const check = async (retry: boolean) => {
+    start()
+    if (input.learning_threshold === undefined) return
+    if (retry) await local.refreshCount()
+    await local.verifyLearning()
+    start()
+  }
+  const initial = await api.call<Writing>("smore_draft_linkedin_message", input, input.idempotency_key, check, { start })
+  if (input.learning_threshold !== undefined) {
+    await local.verifyLearning()
+    if (eligibility !== local.eligibility()) throw new Refusal("account_forbidden")
+  }
   if (!text(initial?.draft_id) || drafts !== local.drafts) throw new Refusal("invalid_response")
   const pending = { id: initial.draft_id, type: input.type, state: initial.state, after: 0,
     threshold: typeof input.learning_threshold === "number" ? input.learning_threshold : undefined }
@@ -135,26 +185,28 @@ async function draft(api: Contract, args: Input, local: Target, resume: boolean)
 }
 
 export function Relay(ctx: WindowContext, workspaceId: string, client: Contract, current: () => boolean,
-    target: (directory: string, sessionId: string, valid: () => boolean) => Promise<Target | undefined>,
-    detached: () => void, campProfile?: string) {
+    target: (directory: string, sessionId: string, valid: () => boolean, discovery: boolean) => Promise<Target | undefined>,
+    detached: () => void, research: boolean, campProfile?: string) {
   const contracts = ctx.GetService("Contracts")
   const camp = contracts.Use<Channel>("camp.smore.mcp")
   const system = ctx.GetService("System")
   const sessions = ctx.GetService("Sessions")
   const pending = new Map<string, { generation: number; answer?: string; expiry: TaskHandle }>()
   let binding = ""
+  let epoch = 0
   let evidence = Evidence()
-  let previewPerson = ""
+  let latestPreview = contactPreview()
   let disposed = false
 
-  async function handle(request: Call, live: () => boolean) {
+  async function handle(request: Call, live: () => boolean, deadline: number) {
     const { directory, sessionId, method, params } = request
     if (request.workspaceId !== workspaceId || !live() || !text(directory) || !/^ses_camp_team_(?:[\w-]+_)?ollie$/.test(sessionId)) {
       throw new Refusal("signed_out")
     }
     const generation = camp.Generation()
+    const connection = epoch
     const member = () => {
-      if (!current() || disposed || camp.Generation() !== generation || camp.Get()?.session() !== sessionId) return false
+      if (disposed || connection !== epoch || !current() || camp.Generation() !== generation || camp.Get()?.session() !== sessionId) return false
       const active = sessions.Get(sessionId, "local")
       return !active || (active.directory === directory && !active.parentId && active.serverId === "local" &&
         active.agent === "camp-team-" + sessionId.slice("ses_camp_team_".length).replace(/_ollie$/, "-ollie"))
@@ -166,29 +218,49 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
       if (method !== "tools/list") throw new Refusal("signed_out")
       binding = key
       evidence = Evidence()
-      previewPerson = ""
     }
-    const local = await target(directory, sessionId, member)
+    const name = method === "tools/call" ? params?.name : undefined
+    const previewing = name === "smore_preview_linkedin_template"
+    if (fresh || previewing) latestPreview = contactPreview()
+    const preview = latestPreview
+    const local = await target(directory, sessionId, member, method === "tools/list")
     const check = () => {
       if (!live() || !member() || (local && !local.current()) || binding !== key) throw new Refusal("signed_out")
+      if (Date.now() >= deadline) throw new Refusal("offline")
+      if (name === "ollie_stage_sequence" && preview !== latestPreview) throw new Refusal("revision_conflict")
     }
     check()
     if (fresh && local) local.drafts = new Map()
     if (method === "tools/list") {
-      const tools = await client.tools()
+      let tools = await client.tools(fresh)
       check()
+      if (fresh && research) {
+        const latestStart = deadline - 30000
+        for (const delay of [1, 2, 4, 8]) {
+          if (tools.some(tool => evidence.lookup(tool.name)) || Date.now() + delay * 1000 >= latestStart) break
+          await task.wait(delay)
+          check()
+          if (Date.now() >= latestStart) break
+          tools = await client.tools(true)
+          check()
+        }
+      }
       return tools.filter(tool => chatTools.has(tool.name))
     }
-    const api: Contract = {
+    const checked: Contract = {
       async tools() { check(); const value = await client.tools(); check(); return value },
-      async call<T>(tool: string, data: Input, stable?: string) {
+      async call<T>(tool: string, data: Input, stable?: string, beforeSend?: BeforeSend, dispatch?: Dispatch) {
         check()
-        const value = await client.call<T>(tool, data, stable)
+        const value = await client.call<T>(tool, data, stable, async retry => {
+          check()
+          if (beforeSend) await beforeSend(retry)
+          check()
+        }, { start() { check(); dispatch?.start() } })
         check()
         return value
       },
     }
-    const name = params?.name
+    const api = local ? local.watch(checked) : checked
     const args = params?.arguments ?? {}
     if (method !== "tools/call" || !text(name) || !record(args)) throw new Refusal("invalid_request")
     if (name === "smore_draft_linkedin_message" || name === "ollie_check_draft") {
@@ -205,13 +277,11 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
       if (name === "smore_list_linkedin_people" && !(await api.tools()).find(t => t.name === name)?.inputSchema.properties?.skip_active) {
         delete input.skip_active
       }
-      const preview = name === "smore_preview_linkedin_template"
-      if (preview) previewPerson = ""
       const result = await api.call(name, input)
-      if (preview && args.text === undefined && text(args.person_id) && record(result) &&
+      if (previewing && preview === latestPreview && args.text === undefined && text(args.person_id) && record(result) &&
           result.person_id === args.person_id && result.name === args.name && typeof result.revision === "number" &&
           Number.isSafeInteger(result.revision) && result.revision > 0 && text(result.text) && result.over_limit === false &&
-          Array.isArray(result.missing) && !result.missing.length) previewPerson = args.person_id
+          Array.isArray(result.missing) && !result.missing.length) latestPreview = contactPreview(args.person_id)
       if (evidence.lookup(name)) return evidence.observe(name, result)
       return result
     }
@@ -219,10 +289,16 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     const id = args.connection_id
     if (name === "ollie_save_icp" && validICP(args)) {
       const { connection_id, icp, signals, sequence_preferences, threshold } = args
-      await local.saveICP({ connection_id, icp, signals, sequence_preferences, threshold })
+      await local.saveICP({ connection_id, icp, signals, sequence_preferences, threshold }, api, deadline)
       return { saved: true }
     }
-    if (local.sender()?.connection_id !== id) throw new Refusal("connection_required")
+    const selected = local.sender()
+    if (selected?.connection_id !== id) throw new Refusal("connection_required")
+    const verify = () => {
+      check()
+      const sender = local.sender()
+      if (sender?.revision !== selected.revision || !sameSender(selected, sender)) throw new Refusal("connection_required")
+    }
     if (name === "ollie_stage_leads") {
       if (!Array.isArray(args.leads) || !args.leads.length) throw new Refusal("invalid_row")
       const leads = args.leads.map((lead: unknown): Lead => {
@@ -237,9 +313,15 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
       const { rows } = await dedupe(api, leads)
       let staged = 0
       await local.queue.update(q => {
-        check()
-        if (local.sender()?.connection_id !== id) throw new Refusal("connection_required")
-        const known = new Set(q.cards.map(c => profile(c.profile_url)))
+        const enrollments = new Map(q.enrollments.map(e => [e.key, e]))
+        const known = new Set<string>()
+        for (const card of q.cards) {
+          const prior = card.key && enrollments.get(card.key)
+          if (prior && text(prior.sender_urn) && prior.sender_urn === selected.member_urn &&
+              text(card.connection_id) && prior.request.connection_id === card.connection_id &&
+              temporaryRefusal(card.connection_id === id ? card : { state: card.state, detail: card.detail })) continue
+          known.add(profile(card.profile_url))
+        }
         for (const row of rows) {
           const key = profile(row.profile_url)
           if (known.has(key)) continue
@@ -247,19 +329,31 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
           q.cards.push({ ...row, connection_id: id, row_id: system.RandomId(), state: "new", detail: "" })
           staged++
         }
-      })
+      }, verify)
       return { staged, skipped: leads.length - staged }
     }
     if (name === "ollie_stage_sequence") {
-      const review = await sequence(api, id, args.defaults_revision, previewPerson)
+      const before = local.queue.value.activations.find(a => a.sender === id && a.revision === args.defaults_revision)
+      const review = await sequence(api, id, args.defaults_revision, preview.person)
       const revision = review.defaults_revision
+      const card: Activation = { sender: id, revision, review, state: "new", detail: "" }
       await local.queue.update(q => {
-        check()
-        if (local.sender()?.connection_id !== id) throw new Refusal("connection_required")
-        if (q.activations.some(a => a.sender === id && a.revision === revision)) throw new Refusal("revision_conflict")
-        q.activations = q.activations.filter(a => a.sender !== id || a.state !== "new")
-        q.activations.unshift({ sender: id, revision, review, state: "new", detail: "" })
-      })
+        if (!sameSender(review.sender, selected)) throw new Refusal("connection_required")
+        if (local.queue.locks?.sequence(selected.member_urn, revision) || activationBlocked(q, card, temporaryRefusal)) {
+          throw new Refusal("revision_conflict")
+        }
+        const prior = q.activations.find(a => a.sender === id && a.revision === revision)
+        if (JSON.stringify(prior) !== JSON.stringify(before)) throw new Refusal("revision_conflict")
+        if (prior) {
+          const replaced = prior.state === "new" && (!sameSender(prior.review.sender, review.sender) ||
+            (!preview.staged.has(id) && correctedPreview(prior.review, review)))
+          const refused = temporaryRefusal(prior) && prior.review.sender.member_urn === review.sender.member_urn
+          if (!replaced && !refused) throw new Refusal("revision_conflict")
+        }
+        q.activations = q.activations.filter(a => a !== prior && (a.state !== "new" || !activationFor(a, selected)))
+        q.activations.unshift(card)
+      }, verify)
+      preview.staged.add(id)
       return { staged: true, defaults_revision: revision }
     }
     throw new Refusal("missing_scope")
@@ -270,9 +364,10 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     pending.delete(id)
   }
   function disconnect() {
+    epoch++
     for (const id of pending.keys()) remove(id)
     binding = ""
-    previewPerson = ""
+    latestPreview = contactPreview()
     evidence = Evidence()
     if (!disposed && current()) task.defer(() => { if (!disposed && !binding && current()) detached() })
   }
@@ -284,7 +379,8 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     request(id: string) {
       if (disposed || !current() || !text(id) || pending.has(id)) return false
       const generation = camp.Generation()
-      pending.set(id, { generation, expiry: task.delay(180, () => remove(id)) })
+      const deadline = Date.now() + 120000
+      pending.set(id, { generation, expiry: task.delay(120, () => remove(id)) })
       task.defer(async () => {
         const item = pending.get(id)
         const live = () => !disposed && current() && generation === camp.Generation() && !!item && pending.get(id) === item
@@ -292,7 +388,7 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
         try {
           const request = camp.Get()?.take(id)
           if (!request) throw new Refusal("signed_out")
-          const value = await handle(request, live)
+          const value = await handle(request, live, deadline)
           if (live()) item.answer = JSON.stringify({ ok: true, value })
         } catch (e) {
           if (live()) item.answer = JSON.stringify({ ok: false, error: e instanceof Refusal ? e.code : "invalid_request" })

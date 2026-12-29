@@ -57,7 +57,7 @@ export function Ledger(disk: Disk, plugin: string, session: string, current: () 
 }
 
 export function Folder<F extends object>(disk: Disk, plugin: string, session: string, current: () => boolean,
-    validate: (value: F[keyof F], kind: keyof F) => boolean) {
+    validate: (value: F[keyof F], kind: keyof F) => boolean, lock?: (file: string) => StoreValue<boolean>) {
   if (!/^smore-[a-z0-9-]+$/.test(plugin) || !session) throw new Error("Missing session")
   const path = (kind: keyof F) => {
     if (typeof kind !== "string" || !/^[a-z0-9-]+$/.test(kind)) throw new Error("Invalid file")
@@ -86,29 +86,43 @@ export function Folder<F extends object>(disk: Disk, plugin: string, session: st
     return { sessions, version: Object.hasOwn(sessions, session) ? JSON.stringify(sessions[session]) : "" }
   }
 
-  async function read<K extends keyof F>(kind: K, fallback: F[K]): Promise<F[K]> {
+  async function read<K extends keyof F>(kind: K, fallback: F[K], remember = true): Promise<F[K]> {
     await writes.get(disk)
     const { sessions, version } = await snapshot(kind)
-    versions.set(kind, version)
+    if (remember) versions.set(kind, version)
     if (!version) return fallback
     const value = sessions[session] as F[K]
     if (!validate(value, kind)) throw new Error("Invalid saved data")
     return value
   }
 
-  function write<K extends keyof F>(kind: K, value: F[K]) {
+  function write<K extends keyof F>(kind: K, value: F[K], verify?: () => void, merge?: (latest: F[K]) => F[K]) {
     const version = JSON.stringify(value)
-    const result = (writes.get(disk) ?? Promise.resolve()).then(async () => {
-      const data = JSON.parse(version)
-      if (!validate(data, kind)) throw new Error("Invalid saved data")
+    async function commit() {
       const file = await snapshot(kind)
       if (file.version !== versions.get(kind)) throw new Error("Saved drafts changed. Reload before continuing.")
+      const data = merge ? merge(JSON.parse(file.version || version)) : JSON.parse(version)
+      if (!validate(data, kind)) throw new Error("Invalid saved data")
       file.sessions[session] = data
       check()
-      const saved = await disk.WriteFileAsync(path(kind), JSON.stringify({ version: 1, sessions: file.sessions }), { createDirs: true })
-      if (!saved.ok) throw new Error("Couldn’t save changes")
-      versions.set(kind, version)
+      verify?.()
+      const expected = merge ? JSON.stringify(data) : version
+      try {
+        const saved = await disk.WriteFileAsync(path(kind), JSON.stringify({ version: 1, sessions: file.sessions }), { createDirs: true })
+        if (!saved.ok) throw new Error("Couldn’t save changes")
+      } catch (error) {
+        if (kind !== "settings" || (await snapshot(kind)).version !== expected) throw error
+      }
+      versions.set(kind, expected)
       check()
+    }
+    const result = (writes.get(disk) ?? Promise.resolve()).then(async () => {
+      check()
+      const busy = lock?.(path(kind))
+      if (busy?.Get()) throw new Error("Another window is saving. Reload before continuing.")
+      busy?.Set(true)
+      try { await commit() }
+      finally { busy?.Set(false) }
     })
     writes.set(disk, result.catch(() => {}))
     return result

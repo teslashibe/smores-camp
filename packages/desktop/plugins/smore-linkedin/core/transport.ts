@@ -1,19 +1,20 @@
-import type { Receipt, RpcRequest, Session } from "./types"
+import type { BeforeSend, Dispatch, Receipt, RpcRequest, Session } from "./types"
 
 export function Transport(grant: Session, current = () => true) {
   let next = 0
 
-  async function rpc(method: RpcRequest["method"], params: RpcRequest["params"], key?: string) {
+  async function rpc(method: RpcRequest["method"], params: RpcRequest["params"], key?: string, beforeSend?: BeforeSend, dispatch?: Dispatch) {
     if (!current() || !grant.workspace) throw { status: 401 }
     if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(key))) throw { code: "invalid_key" }
     const revision = grant.revision
     const workspace = grant.workspace
     const active = () => current() && revision === grant.revision && workspace === grant.workspace
     const id = ++next
-    const answer = await grant.post({ jsonrpc: "2.0", method, id, params }, key, active).catch(() => {
+    const answer = await grant.post({ jsonrpc: "2.0", method, id, params }, key, active, beforeSend, dispatch).catch(() => {
       throw { status: active() ? 0 : 401 }
     })
-    if (!active()) throw { status: 401 }
+    if (!dispatch?.receipt && !active()) throw { status: 401 }
+    if ("withheld" in answer) throw answer.withheld
     if (answer.status < 200 || answer.status >= 300) {
       const challenge = answer.headers?.["www-authenticate"] ?? answer.headers?.["WWW-Authenticate"] ?? ""
       const denied = /\berror\s*=\s*"?insufficient_scope\b/i.test(challenge)
