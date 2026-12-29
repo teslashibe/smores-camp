@@ -5,6 +5,22 @@ function Assert-NativeExit {
     if ($LASTEXITCODE -ne 0) { throw "Native command exited with $LASTEXITCODE" }
 }
 
+function Get-PinnedArchive([string] $uri, [string] $dest, [string] $sha256, [string] $label) {
+    $ProgressPreference = 'SilentlyContinue'
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $dest
+            break
+        } catch {
+            if ($attempt -eq 3) { throw }
+            Start-Sleep -Seconds $attempt
+        }
+    }
+    if ((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne $sha256) {
+        throw "Unexpected $label archive digest"
+    }
+}
+
 $version = $env:RELEASE_VERSION
 if ($version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\z') {
     throw 'Missing or invalid RELEASE_VERSION'
@@ -82,16 +98,33 @@ try {
     Set-Location "$root\packages\desktop"
     bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$version"
     Assert-NativeExit
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ghosttyArchive = Join-Path $out 'libghostty-vt-source.tar.gz'
+    Get-PinnedArchive 'https://tip.files.ghostty.org/83fb95624b0439ee660c2679b43b38c8b63769cd/libghostty-vt-source.tar.gz' $ghosttyArchive 'ed57ae9b95581c88f2614e976c1d3f146c02d443a3c26139200eb9de6e645eb4' 'Ghostty VT'
+    $ghosttyRoot = Join-Path $out 'ghostty-source'
+    New-Item -ItemType Directory -Path $ghosttyRoot | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xzf $ghosttyArchive -C $ghosttyRoot
+    Assert-NativeExit
+    $buildZig = @(Get-ChildItem -LiteralPath $ghosttyRoot -Recurse -File -Filter 'build.zig' -Depth 1)
+    if ($buildZig.Count -ne 1) { throw 'Expected exactly one top-level Ghostty build.zig' }
+    $env:GHOSTTY_SOURCE_DIR = $buildZig[0].DirectoryName
+    $env:GHOSTTY_VT_CACHE_DIR = Join-Path $out 'ghostty-cache'
+
+    $zigArchive = Join-Path $out 'zig.zip'
+    Get-PinnedArchive 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' $zigArchive 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428' 'Zig'
+    Expand-Archive -LiteralPath $zigArchive -DestinationPath $out
+    $zig = Join-Path $out 'zig-x86_64-windows-0.17.0\zig.exe'
+    if (!(Test-Path -LiteralPath $zig -PathType Leaf)) { throw "Missing Zig executable at $zig" }
+    $env:ZIG = $zig
+
     & ./apps/installer/scripts/package.ps1 -Out $out -Arch x64 -Profile release-thin -NoPgo -StageOnly
     Copy-Item -LiteralPath $cli -Destination "$stage\opencode-cli.exe"
     $cliVersion = Get-CliVersion "$stage\opencode-cli.exe"
     [IO.File]::WriteAllText((Join-Path $stage 'opencode-cli.version'), "$cliVersion`n")
 
     $zip = Join-Path $out 'python.zip'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip' -OutFile $zip
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38') {
-        throw 'Unexpected Python archive digest'
-    }
+    Get-PinnedArchive 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip' $zip '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38' 'Python'
     Expand-Archive -LiteralPath $zip -DestinationPath "$stage\python"
     Copy-Item -LiteralPath "$root\.github\openwork\openwork_win.py" -Destination "$stage\python"
     Copy-Item -LiteralPath "$root\bundled" -Destination "$stage\openwork-bundled" -Recurse -Force
