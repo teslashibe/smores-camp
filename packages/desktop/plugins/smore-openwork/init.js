@@ -48,6 +48,7 @@ const MODULES = {
     camp_tour: require("./camp_tour"),
     camp_files: require("./camp_files"),
     camp_plugin_teammates: require("./camp_plugin_teammates"),
+    camp_ollie_mcp: require("./camp_ollie_mcp"),
     camp_sidebar: require("./camp_sidebar"),
     titlebar_link: require("./titlebar_link"),
     theme_page: require("./theme_page"),
@@ -343,6 +344,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         review,
         session: undefined,
         account: undefined,
+        ollieUser: "",
         team: undefined,
         notBuilt: (_view, name) => plainPage(`Not built yet: ${name}`),
         plainPage: (_view, text) => plainPage(text),
@@ -415,6 +417,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             next.connected = Object.assign({}, cur.connected || {}, patch.connected);
         }
         if (next.stage !== "setup") delete next.resumePlatforms;
+        if (next.account !== "in" || next.userId !== shared.ollieUser) shared.ollieUser = "";
         onboardingStore.Set(next);
         changed.Fire();
         return next;
@@ -606,6 +609,13 @@ module.exports = plugin.defineWindow((hostCtx) => {
         account: smoreAccount, onboarding: onboardingStore, changed, openSignIn,
         live: !forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN,
     }) : () => {};
+    function verifiedAccount(id) {
+        verifyXAccount(id);
+        if (!forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN && id && readOnboarding().userId === id) {
+            shared.ollieUser = id;
+            bump();
+        }
+    }
     if (!forcedScreen) {
         task.spawn(async () => {
             const attempt = auth.attempt;
@@ -617,7 +627,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
                 if (disposed) return;
                 if (who.ok && smoreAccount.state().phase === "ready") {
                     updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
-                    if (auth.attempt === attempt) verifyXAccount(who.id);
+                    if (auth.attempt === attempt) verifiedAccount(who.id);
                     if (readOnboarding().stage === "welcome") sendAuth({ type: "found" });
                 } else if (smoreAccount.state().phase === "choosing") {
                     identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
@@ -1258,7 +1268,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         } else if (effect.type === "save") {
             if (identity) {
                 updateOnboarding(identity);
-                verifyXAccount(identity.userId);
+                verifiedAccount(identity.userId);
             }
         } else if (effect.type === "end") {
             if (effect.from === "dialog") afterDialogSignIn();
