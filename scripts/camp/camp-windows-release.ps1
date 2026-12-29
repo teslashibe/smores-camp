@@ -37,9 +37,8 @@ $env:OPENCODE_RUNE_WINDOW_TITLE = "S$([char]0x2019)more Camp"
 $env:OPENCODE_RUNE_URL_SCHEME = 'openwork'
 $env:OPENCODE_RUNE_BUNDLE_CLI = '0'
 $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
-$safeVer = ($version -replace '[^0-9A-Za-z]+', '.').Trim('.') -replace '\b0+(?=[0-9]+\b)', ''
 $env:OPENCODE_CHANNEL = 'latest'
-$env:OPENCODE_VERSION = "2.6.7-camp.$safeVer"
+$env:OPENCODE_VERSION = '2.6.7'
 
 function Get-CliVersion([string] $path) {
     $reported = (& $path --version | Out-String).Trim() -replace '^(?:opencode )?v', ''

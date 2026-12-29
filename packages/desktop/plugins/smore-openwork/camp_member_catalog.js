@@ -1,6 +1,6 @@
 function builtin(name, label, actions) {
     const sourceID = "opencode.tool." + name;
-    return { id: name, kind: "plugin", origin: "builtin", sourceID, name: sourceID, tool: name, version: "2.6.6", label, actions };
+    return { id: name, kind: "plugin", origin: "builtin", sourceID, name: sourceID, tool: name, version: "2.6.7", label, actions };
 }
 
 function google(access, tool, label) {
