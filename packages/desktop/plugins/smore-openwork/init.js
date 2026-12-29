@@ -11,7 +11,6 @@ const campSetup = require("./camp_setup");
 const memories = require("./memories");
 const providers = require("./providers");
 const smoreAuth = require("./auth");
-const smoreXAuth = require("./smore_x_auth");
 const browserAuth = require("./browser_auth");
 const authFlow = require("./auth_flow");
 const squad = require("./squad");
@@ -602,10 +601,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
     });
     shared.session = session;
     shared.account = smoreAccount;
-    const verifyXAccount = smoreXAuth.install(ctx, {
+    const verifyXAccount = App.Platform === "macos" ? require("./smore_x_auth").install(ctx, {
         account: smoreAccount, onboarding: onboardingStore, changed, openSignIn,
         live: !forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN,
-    });
+    }) : () => {};
     if (!forcedScreen) {
         task.spawn(async () => {
             const attempt = auth.attempt;
