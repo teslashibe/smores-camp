@@ -58,7 +58,7 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 ### Bundled providers and extensions
 
-Mac builds from `main` include [S’more X v0.7.0](https://github.com/teslashibe/smore-x/tree/fb7f16a23d387cfd8eb730e35ffba079113fad68). The 0.0.5-rc.6 preview predates this extension. To open it on a build that includes it, select **S’more X** in the side panel from a Camp chat header, type `/smore-x` in a local session, or press **Option+Shift+O**. You can [review and copy drafts locally](https://github.com/teslashibe/smore-x/blob/fb7f16a23d387cfd8eb730e35ffba079113fad68/README.md#try-the-outbox-locally) while signed out.
+The Mac preview includes [S’more X v0.7.0](https://github.com/teslashibe/smore-x/tree/fb7f16a23d387cfd8eb730e35ffba079113fad68). Open the side panel from a Camp chat header and select **S’more X**, type `/smore-x` in a local session, or press **Option+Shift+O**. You can [review and copy drafts locally](https://github.com/teslashibe/smore-x/blob/fb7f16a23d387cfd8eb730e35ffba079113fad68/README.md#try-the-outbox-locally) while signed out.
 
 1. Select **Sign in to S’more** in the panel. Sign in to Camp first if prompted, then return to the panel and approve both browser requests for the same account and workspace. S’more X uses Python 3 for the local callback and saves its own OAuth credentials in Keychain. Signing out of Camp or switching workspaces stops access with the previous account.
 2. In **Lists**, add up to five searches and choose **Tick now**. New posts appear first. Hourly updates are optional. Searches use workspace credits even when there are no new matches. Keep `.opencode/outreach-*.json` out of version control.
@@ -74,11 +74,13 @@ The desktop build embeds [the `smore-x` plugin](packages/desktop/plugins/smore-x
 
 ## Building the Windows preview
 
+The [Camp release script](scripts/camp/camp-windows-release.ps1) builds the x64 installer with the fork’s CLI. It checks a silent installation and writes the installer hash, installed versions and signing details to an evidence file. The 0.0.5-rc.7 Windows preview uses a self-signed certificate. Windows may warn that it can’t verify the publisher. The Camp download page currently offers only the Mac preview.
+
 Use the fork’s [Windows workflow](.github/workflows/openwork-windows.yml) on a clean Windows x64 runner. It stamps the desktop version, builds the Rust launcher and library with `release-thin` and PGO off, then packages the OpenCode CLI, embedded Python and `bundled/` into a per-user installer. The build script checks both downloaded archives against pinned SHA-256 values. Run desktop scripts from `packages/desktop`.
 
 Review `openwork-windows-x64` and `windows-install-record` together. Compare the installer checksum with `SHA256SUMS.txt` and check the installed files, setup screens, OpenCode registration, memory permissions, reinstall and removal before publishing. The workflow has read-only repository access. Publishing is a separate step.
 
-The preview uses `com.makesmores.openwork` and `openwork://`. It installs by default in `%LOCALAPPDATA%\Programs\com.makesmores.openwork`. Keep work files elsewhere because setup replaces that directory. To update, quit Camp and run the new installer from the [download page](https://makesmores.com/camp/). To uninstall, open **Settings → Apps → Installed apps** and select **S’more Camp**. Sign out first if you used a S’more account.
+The preview uses `com.makesmores.openwork` and `openwork://`. It installs by default in `%LOCALAPPDATA%\Programs\com.makesmores.openwork`. Keep work files elsewhere because setup replaces that directory. To update, quit Camp and run the verified installer for the new version. To uninstall, open **Settings → Apps → Installed apps** and select **S’more Camp**. Sign out first if you used a S’more account.
 
 ## Building the Linux preview
 
@@ -101,7 +103,7 @@ The `dev` channel builds **S’more Camp Staging** with a separate bundle ID and
 ```bash
 cd packages/desktop
 OPENCODE_CLI_VERSION=2.6.6 \
-OPENCODE_RUNE_VERSION=0.0.5-rc.6 \
+OPENCODE_RUNE_VERSION=0.0.5-rc.7 \
 OPENCODE_RUNE_BUILD_CHANNEL=dev \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
@@ -128,10 +130,11 @@ On a production Mac, choose **OpenCode connections** on Scout’s card or type `
 
 The `stable` channel omits the Google helper, the connection guide and the `/google` command. Scout can still summarize notes and draft replies from material you provide. The production packager rejects a development bundle, the Google helper or a bundled Google client before signing. Use the same candidate version for building and packaging.
 
-For the Apple silicon preview, start from `v0.0.5-rc.6` with the locked dependencies installed. Build the fork’s CLI first so Camp can isolate teammate planning and enforce each teammate’s tool permissions. The published CLI uses Bun 1.5.0. The repository pins Bun 1.4.4 for dependency installation and checks.
+For the Apple silicon preview, start from `v0.0.5-rc.7` with the locked dependencies installed. Build the fork’s CLI first so Camp can isolate teammate planning and enforce each teammate’s tool permissions. The published CLI uses Bun 1.5.0. The repository pins Bun 1.4.4 for dependency installation and checks.
 
 ```bash
-OPENCODE_VERSION=2.6.7-camp.rc6 OPENCODE_CHANNEL=latest \
+OPENCODE_CLI_VERSION=2.6.7
+OPENCODE_VERSION="$OPENCODE_CLI_VERSION" OPENCODE_CHANNEL=latest \
 bun run --cwd packages/cli build --single --skip-install --skip-web-ui
 
 cd packages/desktop
@@ -139,8 +142,8 @@ bash scripts/guardrails.sh
 bun check --no-script -p plugins/tsconfig.json
 
 OPENCODE_RUNE_CLI_BIN="$PWD/../cli/dist/cli-darwin-arm64/bin/opencode" \
-OPENCODE_RUNE_CLI_VERSION=2.6.7-camp.rc6 \
-OPENCODE_RUNE_VERSION=0.0.5-rc.6 \
+OPENCODE_RUNE_CLI_VERSION="$OPENCODE_CLI_VERSION" \
+OPENCODE_RUNE_VERSION=0.0.5-rc.7 \
 OPENCODE_RUNE_BUILD_CHANNEL=stable \
 OPENCODE_RUNE_PROFILE=release-thin \
 OPENCODE_NO_PGO=1 \
@@ -155,7 +158,7 @@ bash apps/desktop/scripts/build-app.sh ../../dist/camp-mac
 cd packages/desktop
 OPENWORK_CODESIGN_IDENTITY="<name or SHA-1 from: security find-identity -v -p codesigning>" \
 OPENWORK_CODESIGN_TEAM_ID="<team id>" \
-bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.6
+bash apps/desktop/scripts/openwork-package.sh ../../dist/camp-mac 0.0.5-rc.7
 ```
 
 The script refuses ad-hoc signing and checks the team ID when supplied. A `Developer ID Application` identity enables the hardened runtime and the entitlements in `.github/release/entitlements`. Notarization is a separate step. An Apple Development signature is suitable for local verification. Gatekeeper can block that build on other Macs. Keep signing keys in the Keychain or CI secrets.

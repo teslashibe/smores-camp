@@ -14,7 +14,7 @@ Camp is a free, open source desktop app built on [OpenCode](https://github.com/a
 
 Ask the camp leader to coordinate work, or open Scout or Hoot directly. Scout can summarize notes and draft replies from text you share. The built-in Gmail, Calendar and Drive connection is limited to [local Mac staging](OPENWORK.md#local-mac-staging) until Google approves data access.
 
-Mac builds from `main` include the [S’more X](https://github.com/teslashibe/smore-x) [extension](packages/desktop/plugins/smore-x/). It’s absent from the 0.0.5-rc.6 preview. Open the side panel from a Camp chat header or type `/smore-x` to build a list from X searches and write your own replies. You can review local drafts while signed out. Sending requires a connected X account and your confirmation for each message.
+The Mac preview includes the [S’more X](https://github.com/teslashibe/smore-x) [extension](packages/desktop/plugins/smore-x/). Open the side panel from a Camp chat header or type `/smore-x` to build a list from X searches and write your own replies. You can review local drafts while signed out. Sending requires a connected X account and your confirmation for each message.
 
 ## From a bug report to a fix
 
@@ -40,9 +40,9 @@ You can [pause, edit or remove memories](OPENWORK.md#memories) at any time. Arch
 
 ## Install on Mac
 
-[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.6-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
+[Download the Mac preview](https://makesmores.com/downloads/openwork/Smore-Camp-0.0.5-rc.7-macos-arm64.dmg) for Apple silicon Macs running macOS 13 or later. This build has an Apple Development signature and lacks notarization. Gatekeeper may block it.
 
-Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.6/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
+Check the [SHA-256 checksum](https://github.com/teslashibe/smores-camp/releases/download/v0.0.5-rc.7/SHA256SUMS.txt) before installing. To update, quit Camp and drag S’more Camp into Applications. If you have the older S’more OpenWork app, remove it after the new one is in place. Memory and setup tools require Python 3.
 
 Each time you choose **Search my Mac**, Camp selects every source it finds, including **Memories** and **Past sessions**. The default range covers chats updated in the last 30 days. Uncheck anything you want to leave out before choosing **Bring it over**, or choose **Start fresh** to skip the import.
 
