@@ -17,6 +17,10 @@ const WORDS = {
     "member.noChat": "{{name}} has no chat yet",
     "member.noOpen": "Couldn’t open {{name}}’s chat",
     "member.settings": "{{name}} settings",
+    "member.panel": "Open side panel",
+    "member.chat": "Open teammate chat",
+    "member.pending": "{{n}} waiting for review",
+    "member.signIn": "Sign in or review locally in the side panel.",
     "member.model": "Model and effort",
     "member.folder": "Show workspace folder",
     "member.google": "Google access",
@@ -215,7 +219,8 @@ function liveState(camp) {
     const page = camp.pages.currentPage();
     const sessionId = route.kind === "session" ? route.sessionId || "" : "";
     const leaderSession = camp.readOnboarding().leaderSessionId || "";
-    const members = readTeam();
+    const saved = readTeam();
+    const members = camp.teammates ? camp.teammates.members(saved) : saved;
     const shown = page === "member" ? route.pageParam || camp.pages.pageData() || "" : "";
     const open = members.find((m) => (m.sessionId && m.sessionId === sessionId) || m.id === shown);
     const on = page === "leader" || (leaderSession && leaderSession === sessionId) ? "leader" : page === "home" ? "home" : open ? open.id : "";
@@ -255,8 +260,57 @@ function activity(view, state) {
     return ui.frame(box, [kit.flame(12, 16)]);
 }
 
+function openPlugin(member) {
+    if (campTeam.pluginFor(member) !== member.plugin) return env.Toast.Info(word("member.changed"));
+    env.Layout.OpenPanel(member.plugin.panelId);
+}
+
+async function pluginMenu(member) {
+    const preset = member.plugin;
+    const scope = env.roster.scope();
+    const options = [{ value: "panel", label: word("member.panel") }];
+    if (member.sessionId) options.push({ value: "chat", label: word("member.chat") });
+    const choice = await env.Dialog.SelectAsync({
+        title: word("member.settings", { name: member.name }),
+        body: [preset.role, preset.line, preset.slash, preset.requiresSmoreAuth ? word("member.signIn") : ""].filter(Boolean).join("\n"),
+        options,
+    });
+    if (!choice) return;
+    if (!env.roster.isCurrent(scope) || campTeam.pluginFor(member) !== preset) return env.Toast.Info(word("member.changed"));
+    if (choice === "panel") return openPlugin(member);
+    if (choice !== "chat" || !member.sessionId) return;
+    const saved = readTeam().find((m) => m.id === member.id);
+    if (!saved || saved.sessionId !== member.sessionId || campTeam.pluginFor(saved) !== preset) return env.Toast.Info(word("member.changed"));
+    return openMember(saved);
+}
+
+function pluginRow(view, member) {
+    const preset = member.plugin;
+    const count = preset.badge;
+    const status = count > 0 ? word("member.pending", { n: count }) : "";
+    const menu = view.Handler(() => task.spawn(() => pluginMenu(member)));
+    return ui.row({ key: `side-member-${member.id}`, w: "full", align: "center", gap: 2 }, [
+        ui.col({ grow: 1, minW: 0 }, [
+            kit.navRow({
+                key: `side-panel-${member.id}`,
+                text: member.name,
+                label: [member.name, member.role, status].filter(Boolean).join(", "),
+                lead: kit.face({ name: member.face, label: member.name, size: 20 }),
+                help: [member.role, preset.line, whenOf(member), status].filter(Boolean).join(" · "),
+                on: env.Layout.PanelState(preset.panelId) === "visible",
+                trail: count > 0 ? kit.badge(count > 999 ? "999+" : String(count), "wait") : null,
+                onPress: view.Handler(() => openPlugin(member)),
+                onContextMenu: menu,
+            }),
+        ]),
+        kit.iconButton({ key: `side-menu-${member.id}`, icon: "dots", size: 24,
+            label: word("member.settings", { name: member.name }), onPress: menu }),
+    ]);
+}
+
 function memberRow(view, camp, entry, on, forced) {
     const member = entry.member;
+    if (!forced && camp.teammates && member.plugin) return pluginRow(view, member);
     const status = entry.state === "working" || entry.state === "needs" ? word(entry.state) : "";
     return kit.navRow({
         key: `side-member-${member.id}`,
@@ -331,6 +385,7 @@ function install(camp) {
         pluginId: ctx.id,
         App: ctx.GetService("App"),
         Dialog: ctx.GetService("Dialog"),
+        Layout: ctx.GetService("Layout"),
         System: ctx.GetService("System"),
         roster: camp.team.roster,
         I18n: ctx.GetService("I18n"),

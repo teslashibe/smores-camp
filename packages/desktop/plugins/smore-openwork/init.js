@@ -47,6 +47,7 @@ const MODULES = {
     penny_confirm: require("./penny_confirm"),
     camp_tour: require("./camp_tour"),
     camp_files: require("./camp_files"),
+    camp_plugin_teammates: require("./camp_plugin_teammates"),
     camp_sidebar: require("./camp_sidebar"),
     titlebar_link: require("./titlebar_link"),
     theme_page: require("./theme_page"),
