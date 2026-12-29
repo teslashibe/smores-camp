@@ -1,6 +1,3 @@
-// The camp team's faces, from the design board (`DesktopApp.dc.html`, `.oc-face`). Each is a 24 x 24 SVG
-// tile with its own ground colour. Generated: do not edit by hand.
-
 exports.SVG = {
     fox: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' fill='#FFE3D3'/><path d='M4.6 4.4 10 7.6 6 11.4Z' fill='#E8551B'/><path d='M19.4 4.4 14 7.6l4 3.8Z' fill='#E8551B'/><path d='M12 21c-4.4-1.5-7.4-4.6-7.4-8.3 0-3.2 3.3-5.5 7.4-5.5s7.4 2.3 7.4 5.5c0 3.7-3 6.8-7.4 8.300Z' fill='#FF6A2B'/><path d='M12 21c-3-1-5.4-2.900-6.600-5.200 2.600-.5 4.900.4 6.600 2.400 1.700-2 4-2.900 6.600-2.400-1.200 2.300-3.600 4.200-6.600 5.200Z' fill='#FFF8F1'/><circle cx='9.2' cy='12.8' r='1.05' fill='#1E2A22'/><circle cx='14.8' cy='12.8' r='1.05' fill='#1E2A22'/><ellipse cx='12' cy='18.3' rx='1.3' ry='1' fill='#1E2A22'/></svg>",
     raccoon: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='12' fill='#DCEAEE'/><path fill='#394950' d='M4.5 10Q2.8 6 4.2 4.3Q5.8 3.8 9.3 6.6L8 10ZM19.5 10Q21.2 6 19.8 4.3Q18.2 3.8 14.7 6.6L16 10Z'/><path fill='#ECA88A' d='M5.3 8.7Q4.6 7 5.1 5.6L8.2 7.8ZM18.7 8.7Q19.4 7 18.9 5.6L15.8 7.8Z'/><path fill='#8298A0' d='M12 5.6C7.6 5.6 5.8 8.2 4.4 11.2L2.6 13.5L4.2 13.6L3.1 15.4Q7.5 19.6 12 19.9Q16.5 19.6 20.9 15.4L19.8 13.6L21.4 13.5L19.6 11.2C18.2 8.2 16.4 5.6 12 5.6Z'/><path fill='#FFF9EF' d='M3.9 15.2Q5.5 8.3 9 9.1Q10.5 9.3 12 11.6Q13.5 9.3 15 9.1Q18.5 8.3 20.1 15.2Q16.2 19.2 12 19.9Q7.8 19.2 3.9 15.2Z'/><path fill='#314149' d='M4.3 13.5Q7.8 7.6 11 12.2L12 13.3L13 12.2Q16.2 7.6 19.7 13.5Q19 16.2 15.6 15.9Q13.4 15.8 12 16.9Q10.6 15.8 8.4 15.9Q5 16.2 4.3 13.5Z'/><circle cx='8.8' cy='12.85' r='1.57' fill='#FFF9EF'/><circle cx='15.2' cy='12.85' r='1.57' fill='#FFF9EF'/><circle cx='9.04' cy='12.9' r='.94' fill='#1E2A22'/><circle cx='14.96' cy='12.9' r='.94' fill='#1E2A22'/><ellipse cx='12' cy='17' rx='3.1' ry='2.3' fill='#FFF9EF'/><path fill='#1E2A22' d='M10.5 16.05Q10.4 15.4 12 15.4T13.5 16.05Q13.2 17.15 12 17.25Q10.8 17.15 10.5 16.05Z'/></svg>",
@@ -11,3 +8,77 @@ exports.SVG = {
 };
 
 exports.ORDER = ["fox", "raccoon", "beaver", "owl", "deer", "bird"];
+
+const geometry = {
+    svg: ["xmlns", "viewBox", "width", "height"],
+    rect: ["x", "y", "width", "height", "rx", "ry"],
+    path: ["d"],
+    circle: ["cx", "cy", "r"],
+    ellipse: ["cx", "cy", "rx", "ry"],
+    polygon: ["points"],
+    g: [],
+};
+const paint = ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-rule", "opacity"];
+const scalar = /^-?(?:\d{1,4}(?:\.\d{1,6})?|\.\d{1,6})$/;
+
+function validAttribute(tag, key, value) {
+    if (!paint.includes(key) && !geometry[tag].includes(key)) return false;
+    if (key === "xmlns") return value === "http://www.w3.org/2000/svg";
+    if (key === "viewBox" || key === "points") {
+        const parts = value.trim().split(/[,\s]+/);
+        if (!parts.every((part) => scalar.test(part))) return false;
+        if (key === "points") return parts.length >= 6 && parts.length % 2 === 0;
+        return parts.length === 4 && Number(parts[2]) > 0 && Number(parts[3]) > 0;
+    }
+    if (key === "d") return /^[Mm][MmLlHhVvCcSsQqTtAaZz0-9.,+\s-]+$/.test(value) && !/\d{8}/.test(value);
+    if (key === "fill" || key === "stroke") return /^(?:none|#[a-fA-F0-9]{3}(?:[a-fA-F0-9]{3})?)$/.test(value);
+    if (key === "stroke-linecap") return ["butt", "round", "square"].includes(value);
+    if (key === "stroke-linejoin") return ["miter", "round", "bevel"].includes(value);
+    if (key === "fill-rule") return ["evenodd", "nonzero"].includes(value);
+    return scalar.test(value);
+}
+
+function validFace(svg) {
+    if (typeof svg !== "string" || svg.length > 16384 || /[&\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(svg)) return false;
+    let rest = svg.trim();
+    const stack = [];
+    let shapes = 0;
+    let tags = 0;
+    while (rest) {
+        const token = /^<(\/?)([a-z]+)([^<>]*?)>/.exec(rest);
+        if (!token || ++tags > 256 || stack.length > 12) return false;
+        const [, close, tag, tail] = token;
+        if (!Object.hasOwn(geometry, tag)) return false;
+        rest = rest.slice(token[0].length).trimStart();
+        if (close) {
+            if (tail.trim() || stack.pop() !== tag || (!stack.length && rest)) return false;
+            continue;
+        }
+        if (stack.length === 0 ? tag !== "svg" : tag === "svg" || !["svg", "g"].includes(stack[stack.length - 1])) return false;
+        const single = tail.endsWith("/");
+        let attrs = single ? tail.slice(0, -1) : tail;
+        const seen = new Set();
+        while (attrs.trim()) {
+            const attr = /^\s+([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
+            if (!attr || seen.has(attr[1]) || !validAttribute(tag, attr[1], attr[2] ?? attr[3])) return false;
+            seen.add(attr[1]);
+            attrs = attrs.slice(attr[0].length);
+        }
+        if (tag === "svg" && (single || !seen.has("viewBox"))) return false;
+        if (tag !== "svg" && tag !== "g") shapes++;
+        if (!single) stack.push(tag);
+    }
+    return stack.length === 0 && shapes > 0;
+}
+
+let revision = 0;
+exports.add = function (id, svg) {
+    if (!validFace(svg)) throw new Error("Expected a static geometric SVG face");
+    const name = `plugin-${id}-${++revision}`;
+    exports.SVG[name] = svg;
+    return name;
+};
+
+exports.remove = function (name) {
+    if (name.startsWith("plugin-")) delete exports.SVG[name];
+};
