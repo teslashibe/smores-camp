@@ -33,7 +33,7 @@ const MODULES = {
     camp_leader: require("./camp_leader"),
     camp_rivet_local: require("./camp_rivet_local"),
     camp_home: require("./camp_home"),
-    rivet_cloud: require("./rivet_cloud"),
+    camp_cloud: require("./camp_cloud"),
     camp_google: require("./camp_google"),
     camp_routines: require("./camp_routines"),
     scout_routines: require("./scout_routines"),
