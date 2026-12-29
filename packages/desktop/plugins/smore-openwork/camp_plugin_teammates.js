@@ -1,5 +1,6 @@
 const team = require("./camp_team");
 const faces = require("./camp_faces");
+const owners = require("./camp_owners");
 
 const fields = ["id", "pluginId", "name", "role", "faceSvg", "line", "says", "panelId", "slash", "requiresSmoreAuth", "jobs"];
 const jobFields = ["id", "title", "line", "choices", "prompt"];
@@ -48,6 +49,16 @@ function install(camp) {
     const entries = new Map();
     let disposed = false;
 
+    function refresh(preset) {
+        if (disposed) return;
+        try {
+            owners.refreshPlugin(preset);
+        } catch {
+            console.warn("Camp could not refresh the teammate’s session label");
+        }
+        changed.Fire();
+    }
+
     function register(input) {
         if (disposed || entries.size >= 64) throw new Error("Teammate registration unavailable");
         const data = descriptor(input);
@@ -58,7 +69,7 @@ function install(camp) {
         const face = faces.add(data.id, data.faceSvg);
         const preset = team.addPlugin(data, face);
         entries.set(handle, { data, preset });
-        changed.Fire();
+        refresh(preset);
         return handle;
     }
 
@@ -68,7 +79,7 @@ function install(camp) {
         entries.delete(handle);
         team.removePlugin(entry.preset);
         faces.remove(entry.preset.face);
-        if (!disposed) changed.Fire();
+        refresh(entry.preset);
         return true;
     }
 
@@ -88,6 +99,7 @@ function install(camp) {
 
     const contribution = Contracts.Provide("camp.teammates", { register, unregister, list, setBadge });
     ctx.Disposing.Connect(() => {
+        if (disposed) return;
         disposed = true;
         for (const handle of entries.keys()) unregister(handle);
         contribution.Withdraw();

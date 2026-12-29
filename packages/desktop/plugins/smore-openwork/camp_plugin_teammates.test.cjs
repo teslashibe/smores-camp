@@ -21,9 +21,29 @@ function descriptor(id = "lake") {
 }
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
-function fixture() {
+function signal() {
+    let version = 0;
+    const listeners = [];
+    return {
+        Version: () => version,
+        Connect: (fn) => listeners.push(fn),
+        Fire(...args) { version++; for (const fn of listeners) fn(...args); },
+    };
+}
+
+function fixture(disk = new Map()) {
     const events = [];
     const cache = new Map();
+    const timers = new Set();
+    const task = {
+        spawn: (fn) => fn(),
+        delay(_seconds, fn) {
+            const fire = () => { timers.delete(fire); fn(); };
+            timers.add(fire);
+            return fire;
+        },
+        cancel: (fn) => timers.delete(fn),
+    };
     const node = (props, children) => ({ ...props, children });
     const kit = {
         init() {}, begin() {}, navRow: node, sideHeading: node, iconButton: node,
@@ -40,15 +60,35 @@ function fixture() {
         cache.set(id, mod);
         const file = join(__dirname, `${id}.js`);
         vm.runInNewContext(readFileSync(file, "utf8"), {
-            module: mod, exports: mod.exports, require: load, task: { spawn: (fn) => fn() },
+            module: mod, exports: mod.exports, require: load, task,
         }, { filename: file });
         return mod.exports;
     }
     let api;
-    let dispose;
-    const signal = { Version() {}, Connect() {}, Fire() { events.push("redraw"); } };
+    const values = new Map();
+    function Value(key, initial) {
+        if (!disk.has(key)) disk.set(key, clone(initial));
+        if (!values.has(key)) {
+            let version = 0;
+            const Changed = signal();
+            values.set(key, {
+                Get: () => clone(disk.get(key)),
+                Set(value, defer = false) {
+                    if (JSON.stringify(value) === JSON.stringify(disk.get(key))) return;
+                    disk.set(key, clone(value));
+                    version++;
+                    if (!defer) Changed.Fire();
+                },
+                Version: () => version, Changed,
+            });
+        }
+        return values.get(key);
+    }
     const team = load("./camp_team");
-    const saved = team.PRESETS.map((preset) => ({ ...team.memberFromPreset(preset), sessionId: `local-${preset.id}` }));
+    const members = team.PRESETS.map((preset) => ({ ...team.memberFromPreset(preset), sessionId: `local-${preset.id}` }));
+    const store = Value("camp", { stage: "done", members });
+    const account = Value("account", {});
+    const onboarding = Value("onboarding", { stage: "ready", workspaceDir: "/one" });
     const services = {
         Contracts: { Provide(name, contract) {
             assert.equal(name, "camp.teammates");
@@ -57,12 +97,14 @@ function fixture() {
         } },
         System: { RandomId: randomUUID },
         Layout: { OpenPanel: (panel) => events.push(["panel", panel]), PanelState: () => "hidden" },
-        Sessions: { Changed: signal, Get: () => ({}), SetOwner: (id, value) => events.push(["owner", id, value]) },
-        Store: { Value: (key) => ({ Get: () => key === "camp" ? { members: saved } : {}, Changed: signal, Version() {} }) },
+        Sessions: { Changed: signal(), Get: () => ({}), SetOwner: (id, value) => events.push(["owner", id, value]) },
+        Store: { Value },
         I18n: { Locale() {}, Has: () => false },
         Tabs: { Open: ({ sessionId }) => { events.push(["session", sessionId]); return true; } },
         Toast: { Info: (text) => events.push(["toast", text]) },
-        App: { Route: () => ({}) }, Server: {}, Commands: {},
+        App: { Route: () => ({}) }, Commands: {},
+        Server: { IsLive: () => false, Connected: signal(), OnEvent: signal, EncodeUri: encodeURIComponent },
+        Servers: { Current: () => "local", Changed: signal() },
         Dialog: { async SelectAsync(spec) { events.push(["menu", spec]); return "panel"; } },
     };
     const ctx = {
@@ -70,13 +112,19 @@ function fixture() {
             if (!Object.hasOwn(services, name)) throw new Error(`Unexpected service ${name}`);
             return services[name];
         },
-        CreateSignal: () => signal, AddCommand() {}, Disposing: { Connect: (fn) => { dispose = fn; } },
+        CreateSignal: signal, AddCommand() {}, Disposing: signal(),
     };
+    const roster = load("./camp_roster").install(ctx, store);
+    const owners = load("./camp_owners");
+    owners.install(ctx);
+    owners.mark(roster.team());
+    store.Changed.Connect(() => owners.mark(roster.team()));
+    const startup = events.splice(0);
     const camp = {
-        ctx, changed: signal, pages: { changed: signal, currentPage: () => "" },
-        team: { roster: { scope: () => "local", isCurrent: (scope) => scope === "local" } },
-        readOnboarding: () => ({ stage: "ready" }),
+        ctx, changed: signal(), pages: { changed: signal(), currentPage: () => "" },
+        team: { roster }, readOnboarding: onboarding.Get,
     };
+    camp.changed.Connect(() => events.push("redraw"));
     const bridge = load("./camp_plugin_teammates");
     bridge.install({ forced: true });
     assert.equal(api, undefined);
@@ -92,7 +140,18 @@ function fixture() {
             if (result) return result;
         }
     }
-    return { api, events, dispose, saved, team, ctx, services, find, owners: load("./camp_owners"), faces: load("./camp_faces") };
+    function addSession() {
+        const member = team.memberFromPreset(team.presetById("lake"));
+        member.sessionId = "local-lake";
+        member.scope = roster.scope();
+        member.dir = "/one/Lake";
+        assert.equal(roster.save({ ...roster.team(), members: [...roster.team().members, member] }), true);
+        return member;
+    }
+    return {
+        api, events, startup, dispose: ctx.Disposing.Fire, team, ctx, services, find, owners, faces: load("./camp_faces"),
+        roster, account, onboarding, store, timers, addSession, get saved() { return roster.team().members; },
+    };
 }
 
 test("registration adds a preset with optional reminders, isolated copies and a private disposer", () => {
@@ -196,21 +255,19 @@ test("signed-out users can open every built-in chat and review each plugin insid
     assert.equal(f.team.PRESETS.length, 4);
     assert.equal(f.api.list().length, 0);
     assert.throws(() => f.api.register(descriptor()));
+    const closed = f.events.length;
     row.onPress();
-    assert.equal(f.events.at(-1)[0], "toast");
+    assert.equal(f.events.length, closed);
 });
 
 test("opt-in team sessions retain their own identity, and a menu cannot route a stale selection", async () => {
     const f = fixture();
     const handle = f.api.register(descriptor());
-    const member = f.team.memberFromPreset(f.team.presetById("lake"));
-    member.sessionId = "local-lake";
-    f.saved.push(member);
+    const member = f.addSession();
     const original = clone(f.saved);
     const rows = f.team.sidebarMembers(f.saved);
     assert.equal(rows.length, 5);
-    f.owners.install(f.ctx);
-    f.owners.mark({ members: rows });
+    f.owners.mark({ ...f.roster.team(), members: rows });
     const [action, session, owner] = f.events.at(-1);
     assert.equal(action, "owner");
     assert.equal(session, member.sessionId);
@@ -226,4 +283,192 @@ test("opt-in team sessions retain their own identity, and a menu cannot route a 
     assert.equal(f.find("side-panel-lake"), undefined);
     await f.find("side-member-lake").onPress();
     assert.deepEqual(f.events.at(-1), ["session", member.sessionId]);
+});
+
+test("a workspace switch invalidates open menus and previously drawn rows even after returning", async () => {
+    for (const defer of [false, true]) {
+        const f = fixture();
+        f.api.register(descriptor());
+        f.addSession();
+        const before = f.roster.read();
+        const panel = f.find("side-panel-lake");
+        const scout = f.find("side-member-scout");
+        const choice = Promise.withResolvers();
+        f.services.Dialog.SelectAsync = () => choice.promise;
+        const menu = f.find("side-menu-lake").onPress();
+        f.account.Set({ workspaceId: "two" }, defer);
+        if (!defer) {
+            assert.equal(f.roster.read().members.length, 0);
+            assert.ok(f.find("side-panel-lake"));
+            assert.equal(f.find("side-member-scout"), undefined);
+        }
+        f.account.Set({}, defer);
+        const start = f.events.length;
+        choice.resolve("chat");
+        await menu;
+        panel.onPress();
+        await scout.onPress();
+        assert.deepEqual(f.events.slice(start).map(([event]) => event), ["toast", "toast", "toast"]);
+        assert.deepEqual(clone(f.roster.read()), clone(before));
+        f.find("side-panel-lake").onPress();
+        assert.deepEqual(f.events.at(-1), ["panel", "smore-lake:main"]);
+        await f.find("side-member-scout").onPress();
+        assert.deepEqual(f.events.at(-1), ["session", "local-scout"]);
+    }
+});
+
+test("late session probes cannot open tabs after a switch, replacement, unregistration or disposal", async () => {
+    for (const id of ["lake", "scout", "penny"]) {
+        for (const interruption of ["switch", "replace", "dispose", ...(id === "lake" ? ["unregister"] : [])]) {
+            const f = fixture();
+            const handle = f.api.register(descriptor());
+            f.addSession();
+            const probe = Promise.withResolvers();
+            const started = Promise.withResolvers();
+            f.services.Dialog.SelectAsync = async () => "chat";
+            f.services.Sessions.Get = () => null;
+            f.services.Server.IsLive = () => true;
+            f.services.Server.RequestAsync = (method, path) => {
+                assert.equal(method, "GET");
+                assert.equal(path, `/api/session/local-${id}`);
+                f.services.Server.IsLive = () => false;
+                started.resolve();
+                return probe.promise;
+            };
+            const pending = f.find(id === "lake" ? "side-menu-lake" : `side-member-${id}`).onPress();
+            await started.promise;
+            if (interruption === "switch") {
+                f.account.Set({ workspaceId: "two" });
+                f.account.Set({});
+            } else if (interruption === "replace") {
+                const next = f.roster.team();
+                next.members.find((m) => m.id === id).sessionId = "new-session";
+                assert.equal(f.roster.save(next), true);
+            } else if (interruption === "unregister") {
+                f.api.unregister(handle);
+                f.api.register(descriptor());
+            } else f.dispose();
+            const start = f.events.length;
+            probe.resolve({ ok: true });
+            await pending;
+            assert.deepEqual(f.events.slice(start).map(([event]) => event), interruption === "dispose" ? [] : ["toast"], `${id}: ${interruption}`);
+        }
+    }
+});
+
+test("stale owner notifications and reminder timers never assign an old session to a new folder", () => {
+    const f = fixture();
+    f.api.register(descriptor());
+    f.addSession();
+    const first = f.roster.team();
+    first.members.at(-1).jobs[0].on = true;
+    assert.equal(f.roster.save(first), true);
+    assert.equal(f.timers.size, 1);
+    const [remark] = f.timers;
+    const start = f.events.length;
+    f.onboarding.Set({ stage: "ready", workspaceDir: "/two" }, true);
+    remark();
+    f.onboarding.Changed.Fire();
+    f.owners.mark(first);
+    assert.equal(f.roster.save(first), false);
+    assert.deepEqual(f.events.slice(start), []);
+    f.onboarding.Set({ stage: "ready", workspaceDir: "/one" });
+    assert.equal(f.timers.size, 1);
+    const [late] = f.timers;
+    f.dispose();
+    assert.equal(f.timers.size, 0);
+    const closed = f.events.length;
+    late();
+    f.owners.mark(first);
+    assert.equal(f.events.length, closed);
+});
+
+test("a cold restart recovers one signed-out preset session without storing a badge or repeating setup", async () => {
+    const disk = new Map();
+    const original = fixture(disk);
+    const old = original.api.register(descriptor());
+    const member = original.addSession();
+    const initial = clone(original.roster.read());
+    const saved = clone([...disk]);
+    original.api.setBadge(old, 3);
+    original.dispose();
+    assert.equal(original.api.setBadge(old, 8), false);
+    assert.equal(original.api.unregister(old), false);
+    const reopened = fixture(disk);
+    assert.equal(reopened.startup.at(-1)[2].icon, "face:bird");
+    assert.equal(reopened.find("side-panel-lake"), undefined);
+    await reopened.find("side-member-lake").onPress();
+    assert.deepEqual(reopened.events.at(-1), ["session", member.sessionId]);
+    const fresh = reopened.api.register(descriptor());
+    assert.notEqual(fresh, old);
+    assert.equal(reopened.api.setBadge(old, 9), false);
+    const panel = reopened.find("side-panel-lake");
+    assert.equal(panel.trail, null);
+    const owners = reopened.events.filter(([event]) => event === "owner");
+    assert.equal(owners.length, 1);
+    assert.equal(owners[0][1], member.sessionId);
+    assert.equal(owners[0][2].icon, `face:${panel.lead.name}`);
+    assert.equal(owners[0][2].note, "/smore-lake");
+    assert.equal(reopened.team.sidebarMembers(reopened.saved).length, initial.members.length);
+    assert.equal(reopened.api.unregister(fresh), true);
+    const fallback = reopened.events.filter(([event]) => event === "owner").at(-1);
+    assert.equal(fallback[2].icon, "face:bird");
+    assert.equal(fallback[2].note, undefined);
+    assert.deepEqual(clone(reopened.roster.read()), initial);
+    assert.deepEqual(clone([...disk]), saved);
+});
+
+test("a missing session owner cannot strand a registration or its face during restart", () => {
+    const disk = new Map();
+    const first = fixture(disk);
+    first.api.register(descriptor());
+    first.addSession();
+    first.dispose();
+    const restored = fixture(disk);
+    restored.services.Sessions.SetOwner = () => { throw new Error("Session not loaded"); };
+    const handle = restored.api.register(descriptor());
+    const face = restored.find("side-panel-lake").lead.name;
+    assert.equal(restored.faces.SVG[face], svg);
+    assert.equal(restored.api.unregister(handle), true);
+    assert.equal(restored.faces.SVG[face], undefined);
+    assert.equal(restored.api.list().length, 0);
+    assert.equal(restored.team.presetById("lake"), null);
+});
+
+test("registration and pending readiness checks leave the restored roster and pending cleanup intact", async () => {
+    for (const action of ["switch", "return", "dispose"]) {
+        const f = fixture();
+        const handle = f.api.register(descriptor());
+        const member = f.addSession();
+        const pending = f.services.Store.Value("camp-team-pending", { scope: member.scope, members: [member] });
+        const reply = Promise.withResolvers();
+        const asked = Promise.withResolvers();
+        f.services.Server.IsLive = () => true;
+        f.services.Server.RequestAsync = async (method, path) => {
+            assert.equal(method, "GET");
+            if (path === `/api/session/${member.sessionId}`) {
+                f.services.Server.IsLive = () => false;
+                asked.resolve();
+                return reply.promise;
+            }
+            return { ok: true };
+        };
+        const check = f.roster.refresh();
+        await asked.promise;
+        if (action === "dispose") f.dispose();
+        else {
+            f.account.Set({ workspaceId: "two" });
+            f.api.unregister(handle);
+            f.api.register(descriptor());
+            if (action === "return") f.account.Set({});
+        }
+        const version = f.store.Version();
+        const start = f.events.length;
+        reply.resolve({ ok: true, json: { data: { agent: f.team.agentId(member) } } });
+        await check;
+        assert.equal(f.store.Version(), version);
+        assert.equal(f.events.length, start);
+        assert.equal(pending.Version(), 0);
+        assert.deepEqual(clone(pending.Get()), clone({ scope: member.scope, members: [member] }));
+    }
 });

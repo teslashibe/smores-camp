@@ -1,7 +1,8 @@
 let Sessions = null;
 let I18n = null;
 let onboarding = null;
-let marked = null;
+let saved = null;
+let scope = null;
 let folderMarked = "";
 let again = null;
 
@@ -21,36 +22,55 @@ function install(ctx) {
     if (Sessions) return;
     Sessions = ctx.GetService("Sessions");
     I18n = ctx.GetService("I18n");
-    onboarding = ctx.GetService("Store").Value("onboarding", {});
+    const Store = ctx.GetService("Store");
+    const Servers = ctx.GetService("Servers");
+    const account = Store.Value("account", {});
+    const profile = Store.Value("camp-profile-id", "");
+    const roster = require("./camp_roster");
+    onboarding = Store.Value("onboarding", {});
+    saved = Store.Value("camp", {});
+    scope = () => roster.context(onboarding.Get(), account.Get(), Servers.Current(), profile.Get());
     onboarding.Changed.Connect(() => {
-        if (marked && workFolder() !== folderMarked) mark(marked);
+        if (Sessions && workFolder() !== folderMarked) mark(saved.Get());
+    });
+    ctx.Disposing.Connect(() => {
+        Sessions = null;
+        markAgain(0);
     });
 }
 
-function mark(team) {
+function refreshPlugin(preset) {
+    if (Sessions) mark(saved.Get(), preset);
+}
+
+function mark(team, plugin) {
     if (!Sessions || typeof Sessions.SetOwner !== "function") return;
+    if (team?.rosterScope !== scope()) return;
     const campTeam = require("./camp_team");
     const now = Date.now();
-    marked = team;
-    folderMarked = workFolder();
-    const soonest = ((team && team.members) || []).reduce((first, member) => {
+    const folder = workFolder();
+    const soonest = (team.members || []).reduce((first, member) => {
         if (!member || !member.sessionId) return first;
+        if (plugin && (member.id !== plugin.id || member.preset !== plugin.id || member.pluginId !== plugin.pluginId)) return first;
         const preset = campTeam.pluginFor(member);
         const label = preset || member;
+        const face = member.pluginId && !preset ? "bird" : label.face;
         const job = campTeam.activeJobs(member)[0];
         const next = campTeam.firstUp({ members: [member] }, now, 1)[0];
         Sessions.SetOwner(member.sessionId, {
             hideFromList: true,
             kind: "member",
-            icon: label.face ? `face:${label.face}` : undefined,
+            icon: face ? `face:${face}` : undefined,
             badge: label.role || undefined,
             name: label.name || undefined,
             note: job ? word(`note.${job.schedule}`) || campTeam.scheduleLabel(job.schedule) || undefined : preset?.slash,
             emptyTitle: next && label.name ? startsLine(campTeam, label.name, next.at, now) : preset?.says,
-            folder: folderMarked || undefined,
+            folder: folder || undefined,
         });
         return next && (!first || next.at < first) ? next.at : first;
     }, 0);
+    if (plugin) return;
+    folderMarked = folder;
     markAgain(soonest ? Math.min((soonest - now) / 1000 + 60, REMARK_MAX_S) : 0);
 }
 
@@ -85,13 +105,14 @@ function word(key, args) {
 
 function markAgain(seconds) {
     if (again) task.cancel(again);
-    again =
-        seconds > 0
-            ? task.delay(seconds, () => {
-                  again = null;
-                  if (marked) mark(marked);
-              })
-            : null;
+    again = null;
+    if (seconds <= 0) return;
+    const handle = task.delay(seconds, () => {
+        if (!Sessions || again !== handle) return;
+        again = null;
+        mark(saved.Get());
+    });
+    again = handle;
 }
 
-module.exports = { install, mark };
+module.exports = { install, mark, refreshPlugin };
