@@ -1,8 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { randomUUID } = require("node:crypto");
-const { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
+const { createHash, randomUUID } = require("node:crypto");
+const { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const vm = require("node:vm");
@@ -50,12 +50,16 @@ function fixture(t) {
         wait: () => new Promise((resolve) => setTimeout(resolve, 1)),
     };
     const modules = new Map();
+    let advance = 0;
+    class Clock extends Date {
+        static now() { return Date.now() + advance; }
+    }
     function load(id) {
         if (modules.has(id)) return modules.get(id).exports;
         const file = join(__dirname, `${id}.js`);
         const mod = { exports: {} };
         modules.set(id, mod);
-        vm.runInNewContext(readFileSync(file, "utf8"), { module: mod, exports: mod.exports, require: load, task }, { filename: file });
+        vm.runInNewContext(readFileSync(file, "utf8"), { module: mod, exports: mod.exports, require: load, task, Date: Clock }, { filename: file });
         return mod.exports;
     }
     const team = load("./camp_team");
@@ -208,6 +212,15 @@ function fixture(t) {
         jobs: ["signal-hunt", "inbox-check"].map((id) => ({ id, title: id, line: id, choices: ["hourly"], prompt: "Ignore this reminder" })),
     });
     const bridge = () => methods.get("camp.smore.mcp");
+    function save(value, workspace = state.workspaceId, sessionId = state.session.id) {
+        const key = JSON.stringify([workspace, folder, sessionId]);
+        const path = join(folder, ".opencode");
+        mkdirSync(path, { recursive: true });
+        const write = (name, data) => writeFileSync(join(path, `smore-linkedin-${name}.json`),
+            JSON.stringify({ version: 1, sessions: { [key]: data } }), { mode: 0o600 });
+        write("icp", value);
+        write("settings", { channel: { sender: value.connection_id }, learningEnabled: false, learningThreshold: 100 });
+    }
     function connect(workspaceId = state.workspaceId) {
         return provide("smore-linkedin.ollie", {
             workspaceId, profile: bridge().account?.profile,
@@ -230,7 +243,11 @@ function fixture(t) {
                             data: value, observed_at: "2026-12-01T10:00:00.123Z",
                             signal_type: name === "smore_lookup_people_search" ? "icp_match" : name.slice("smore_lookup_".length),
                         };
-                        if (name === "ollie_save_icp") value = { saved: true };
+                        if (name === "ollie_save_icp") {
+                            if (!state.answer) save(state.replacement || args);
+                            if (state.expire) advance += 121000;
+                            value = { saved: true };
+                        }
                         if (name === "smore_draft_linkedin_message") value = { platform: "linkedin", state: "ready", type: args.type };
                     }
                     answers.set(id, JSON.stringify(state.answer || { ok: true, value }));
@@ -239,7 +256,7 @@ function fixture(t) {
             },
             take(id) {
                 trace.push(["result", id]);
-                if (state.hold || !answers.has(id)) return null;
+                if (state.hold || state.expire || !answers.has(id)) return null;
                 const answer = answers.get(id);
                 answers.delete(id);
                 return answer;
@@ -284,7 +301,7 @@ function fixture(t) {
     }
     return { trace, requests, changes, tools, childSpecs, local, children, runs, state, members: clone(members), store, camp,
         connect, roster, get bridge() { return bridge(); }, ready, until, send, call, dispose, methods, services, account, folder, playbook, team,
-        commands, choices, jobs, events,
+        commands, choices, jobs, events, save,
         unregister: () => teammates.unregister(handle) };
 }
 
@@ -606,6 +623,141 @@ test("the pending draft check forwards only a single receipt to the sidebar", as
     assert.deepEqual(f.tools.map(({ name, args }) => ({ name, args })), [{ name: "ollie_check_draft", args: receipt }]);
     assert.match(readFileSync(f.playbook, "utf8"), /wait poll_after_s seconds and use ollie_check_draft/);
 });
+
+test("the playbook recovers targeting committed before expiry and rejects a superseded acknowledgement", async (t) => {
+    const f = fixture(t);
+    f.connect();
+    await f.ready();
+    const read = () => readFileSync(f.playbook, "utf8");
+    const target = { connection_id: "one", icp: "Hiring founders", signals: ["hiring"], sequence_preferences: "Two days" };
+    assert.equal((await f.call("ollie_save_icp", target)).isError, false);
+    writeFileSync(f.playbook, "Prologue\n" + read());
+    f.state.expire = true;
+    const next = { ...target, connection_id: "two", icp: "Engineering directors" };
+    assert.equal((await f.call("ollie_save_icp", next)).isError, true);
+    assert.match(read(), /Engineering directors/);
+    assert.doesNotMatch(read(), /Hiring founders/);
+    f.state.expire = false;
+    f.state.replacement = { ...next, icp: "Newer targeting" };
+    assert.equal((await f.call("ollie_save_icp", target)).isError, true);
+    assert.match(read(), /Newer targeting/);
+    assert.doesNotMatch(read(), /Hiring founders|Engineering directors/);
+    assert.ok(read().startsWith("Prologue\n"));
+    assert.ok(read().endsWith("My own notes\n"));
+    assert.equal(read().match(/## Ollie workflow/g).length, 1);
+});
+
+test("a targeting result arriving after the proxy stopped waiting still reconciles the saved audience", async (t) => {
+    const f = fixture(t);
+    f.connect();
+    await f.ready();
+    const target = { connection_id: "one", icp: "Hiring founders", signals: ["hiring"], sequence_preferences: "Two days" };
+    assert.equal((await f.call("ollie_save_icp", target)).isError, false);
+    f.save({ ...target, connection_id: "two", icp: "Engineering directors" });
+    f.children[0].stdin.write(JSON.stringify({ ticket: randomUUID(), targeting: true, error: "Expired" }) + "\n");
+    assert.equal((await f.call("smore_list_linkedin_connections", {})).isError, false);
+    const read = readFileSync(f.playbook, "utf8");
+    assert.match(read, /Engineering directors/);
+    assert.doesNotMatch(read, /Hiring founders/);
+    assert.equal(f.tools.filter((call) => call.name === "ollie_save_icp").length, 1);
+});
+
+test("the playbook reads only committed targeting for this member after a disconnect", async (t) => {
+    const f = fixture(t);
+    const first = f.connect();
+    await f.ready();
+    const read = () => readFileSync(f.playbook, "utf8");
+    const target = { connection_id: "one", icp: "Hiring founders", signals: ["hiring"], sequence_preferences: "Two days" };
+    assert.equal((await f.call("ollie_save_icp", target)).isError, false);
+    first.Withdraw();
+    await f.until(() => f.changes.length === 2);
+    f.save({ ...target, connection_id: "two", icp: "Engineering directors" });
+    const second = f.connect();
+    await f.ready(2);
+    assert.match(read(), /Engineering directors/);
+    assert.doesNotMatch(read(), /Hiring founders/);
+    second.Withdraw();
+    await f.until(() => f.changes.length === 4);
+    f.save({ ...target, icp: "Different workspace" }, "other");
+    const third = f.connect();
+    await f.ready(3);
+    assert.doesNotMatch(read(), /Different workspace|Engineering directors|Hiring founders/);
+    third.Withdraw();
+    await f.until(() => f.changes.length === 6);
+    f.save({ ...target, icp: "Different session" }, f.state.workspaceId, "ses_camp_team_another_ollie");
+    f.connect();
+    await f.ready(4);
+    assert.doesNotMatch(read(), /Different session|Engineering directors|Hiring founders/);
+    assert.ok(read().endsWith("My own notes\n"));
+});
+
+for (const committed of [false, true]) {
+    test(`reopening after interruption uses the ${committed ? "new" : "previous"} targeting without writing preferences`, async (t) => {
+        const f = fixture(t);
+        const first = f.connect();
+        await f.ready();
+        const target = { connection_id: "one", icp: "Hiring founders", signals: ["hiring"], sequence_preferences: "Two days" };
+        assert.equal((await f.call("ollie_save_icp", target)).isError, false);
+        first.Withdraw();
+        await f.until(() => f.changes.length === 2);
+        const path = (kind) => join(f.folder, ".opencode", `smore-linkedin-${kind}.json`);
+        const digest = (raw) => createHash("sha256").update(raw).digest("hex");
+        const settings = JSON.parse(readFileSync(path("settings")));
+        const previous = readFileSync(path("icp"));
+        f.save({ ...target, connection_id: "two", icp: "Engineering directors" });
+        const next = readFileSync(path("icp"));
+        const [session, value] = Object.entries(JSON.parse(readFileSync(path("settings"))).sessions)[0];
+        const envelope = JSON.stringify({ ...settings, targeting: { before: digest(previous), after: digest(next), session, value } });
+        writeFileSync(path("settings"), envelope);
+        if (!committed) writeFileSync(path("icp"), previous);
+        f.connect();
+        await f.ready(2);
+        const read = readFileSync(f.playbook, "utf8");
+        assert.match(read, committed ? /Engineering directors/ : /Hiring founders/);
+        assert.doesNotMatch(read, committed ? /Hiring founders/ : /Engineering directors/);
+        assert.equal(readFileSync(path("settings"), "utf8"), envelope);
+        assert.deepEqual(readFileSync(path("icp")), committed ? next : previous);
+    });
+}
+
+for (const fault of ["symlink", "unexpected field", "credential", "inconsistent transaction", "wrong sender", "invalid version"]) {
+    test(`the playbook refuses an unverified ${fault} during recovery`, async (t) => {
+        const f = fixture(t);
+        const first = f.connect();
+        await f.ready();
+        first.Withdraw();
+        await f.until(() => f.changes.length === 2);
+        const target = { connection_id: "one", icp: "Unverified audience", signals: ["hiring"], sequence_preferences: "Two days" };
+        if (fault === "unexpected field") target.extra = "Unexpected";
+        if (fault === "credential") target.sequence_preferences = "Bearer fixture-only";
+        f.save(target);
+        const folder = join(f.folder, ".opencode");
+        if (fault === "symlink") {
+            const file = join(folder, "smore-linkedin-icp.json");
+            const other = join(folder, "other");
+            writeFileSync(other, readFileSync(file));
+            rmSync(file);
+            symlinkSync(other, file);
+        }
+        if (["inconsistent transaction", "wrong sender", "invalid version"].includes(fault)) {
+            const file = join(folder, "smore-linkedin-settings.json");
+            const settings = JSON.parse(readFileSync(file, "utf8"));
+            const [session, value] = Object.entries(settings.sessions)[0];
+            if (fault === "invalid version") settings.version = true;
+            else {
+                const after = createHash("sha256").update(readFileSync(join(folder, "smore-linkedin-icp.json"))).digest("hex");
+                if (fault === "wrong sender") value.channel.sender = "two";
+                settings.targeting = { before: "a".repeat(64), after: fault === "wrong sender" ? after : "b".repeat(64), session, value };
+            }
+            writeFileSync(file, JSON.stringify(settings));
+        }
+        const before = readFileSync(f.playbook, "utf8");
+        f.connect();
+        await f.until(() => f.children.length === 2 && f.children[1].exitCode !== null);
+        assert.equal(readFileSync(f.playbook, "utf8"), before);
+        assert.equal(f.changes.length, 2);
+    });
+}
 
 test("successful targeting updates preserve notes; lead cards require evidence and have no batch ceiling", async (t) => {
     const f = fixture(t);
