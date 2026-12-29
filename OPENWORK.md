@@ -58,6 +58,12 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 ### Bundled providers and extensions
 
+[S’more LinkedIn v0.1.0](https://github.com/teslashibe/smore-linkedin/tree/f5dbb82ef40b758bea8123dd329a632d79f0e901) adds Ollie to Camp Team. Open `/smore-linkedin` from the chat header or press **Option+Shift+L** on Mac. Sign in to Camp and approve the same workspace in your browser. Choose a connected LinkedIn sender in **Settings**.
+
+Ask Ollie to find prospects and show the source for each lead. Discovery uses workspace credits. Review the exact invitations and sequences in **Outreach**. In **Inbox**, open a conversation to write or dictate a reply. Enrollment, activation and sending each require your confirmation. Use `/ollie-routines` to schedule or pause Signal hunt and Inbox check. Both start off.
+
+The plugin stores its grant in the OS keychain. Keep Ollie’s playbook and `.opencode/smore-linkedin-*.json` private. Update the source revision here and in `packages/desktop/THIRD_PARTY_NOTICES.md` when syncing `gui/`.
+
 The Mac preview includes [S’more X v0.7.0](https://github.com/teslashibe/smore-x/tree/fb7f16a23d387cfd8eb730e35ffba079113fad68). Open the side panel from a Camp chat header and select **S’more X**, type `/smore-x` in a local session, or press **Option+Shift+O**. You can [review and copy drafts locally](https://github.com/teslashibe/smore-x/blob/fb7f16a23d387cfd8eb730e35ffba079113fad68/README.md#try-the-outbox-locally) while signed out.
 
 1. Select **Sign in to S’more** in the panel. Sign in to Camp first if prompted, then return to the panel and approve both browser requests for the same account and workspace. S’more X uses Python 3 for the local callback and saves its own OAuth credentials in Keychain. Signing out of Camp or switching workspaces stops access with the previous account.
