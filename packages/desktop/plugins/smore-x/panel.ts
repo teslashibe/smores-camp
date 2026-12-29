@@ -546,6 +546,7 @@ export function renderPanel(view: View, env: OutreachEnv, props: PanelProps) {
         ui.text(receipt.text, { role: receipt.kind === "warning" ? "alert" : "status", size: 12, wrap: true,
           minW: 0, shrink: true, grow: 1, color: "text-base" }),
         receipt.kind !== "working" && icon("dismiss-receipt", "close", "Dismiss status", env.dismissReceipt),
+        receipt.cancelReview && ui.button({ key: "cancel-review", text: "Cancel", size: "small", variant: "ghost", onPress: receipt.cancelReview }),
       ]),
       state.error ? ui.row({ w: "full", align: "center", gap: 8, pad: 10, fill: "status-warning-bg" }, [
         ui.text(state.error, { role: "alert", shrink: true, minW: 0, wrap: true, size: 12 }),

@@ -226,7 +226,7 @@ export function submission(item: OutreachItem, sender: ConnectedSender, key: str
     row_id: id, final_reply_text: message, sender_user_id: send.userId, confirmed: true, learn: true,
     thread_context: Array.from(thread).slice(0, 8000).join(""), notes: item.notes,
   } : undefined
-  if (voice && (Array.from(voice.notes).length > 2000 || (voice.notes + voice.thread_context).includes("\0")))
+  if (voice && (Array.from(voice.notes).length > 2000 || /[\u0000\r\u202a-\u202e\u2066-\u2069]/.test(voice.notes + voice.thread_context + message)))
     throw new Error("Keep notes under 2,001 characters and remove invalid characters before learning.")
   const body = {
     connection_id: send.connectionId, idempotency_key: key,
@@ -234,7 +234,7 @@ export function submission(item: OutreachItem, sender: ConnectedSender, key: str
     rows: [{ row_id: id, action: mode, handle: item.handle.slice(1), message, ...(mode === "reply" ? { reply_url: item.postUrl } : {}) }],
     ...(voice ? { voice_confirmation: voice } : {}),
   }
-  const detail = voice ? "After delivery, save this reply, the post, thread and notes for prose-1."
+  const detail = voice ? "Next, approve in your browser. After delivery, save this reply, the post, thread and notes for prose-1."
     : mode === "dm" ? "Send a private message only if they asked for one." : "Learning is off."
   return { send, body, modal: {
     title: `Send ${mode === "reply" ? "public reply" : "DM"} to ${item.handle}?`,

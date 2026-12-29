@@ -18,7 +18,7 @@ export interface State extends OutreachViewState {
   dirty: boolean
   busy: boolean
   error: string
-  receipt?: { kind: "working" | "success" | "warning"; text: string }
+  receipt?: { kind: "working" | "success" | "warning"; text: string; cancelReview?: () => void }
   local: boolean
   signedIn: boolean
   signingIn: boolean
@@ -467,13 +467,33 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       const same = () => valid(route) && active() && sender === state.sender && item === current() &&
         state.field === item.mode && editors[item.mode].Text() === text(item, item.mode) && prefs.read().learning === learning
       if (!same() || !await confirmation.ask(modal) || !valid(route)) return
-      const disk = await files.read(queuePath)
-      if (!valid(route)) return
-      if (!same() || JSON.stringify(item) !== exact || (disk !== lastRaw && !mergeUpdates(queue, item.id, lastRaw, disk))) {
-        state.error = "The draft or sender changed. Reload and review again."
-        return
+      const unchanged = async () => {
+        const disk = await files.read(queuePath)
+        if (!valid(route)) return false
+        if (!same() || JSON.stringify(item) !== exact || (disk !== lastRaw && !mergeUpdates(queue, item.id, lastRaw, disk))) {
+          state.error = "The draft or sender changed. Reload and review again."
+          return false
+        }
+        lastRaw = disk
+        return true
       }
-      lastRaw = disk
+      if (!await unchanged()) return
+      let payload: object = body
+      if (body.voice_confirmation) {
+        let cancelled = false
+        state.receipt = { kind: "working", text: "Approve this reply and learning in your browser.",
+          cancelReview() { cancelled = true; notice("warning", "Review cancelled. Nothing was sent.") } }
+        redraw()
+        try {
+          const approval_id = await api.reviewReply(user, body, () => !cancelled && same())
+          if (!approval_id || !valid(route) || !await unchanged() || cancelled) return
+          payload = { ...body, voice_confirmation: { ...body.voice_confirmation, approval_id } }
+        } catch {
+          if (valid(route)) notice("warning", "Browser approval didn’t finish. Nothing was sent. Review again when ready.")
+          return
+        }
+        clearProgress()
+      }
       archiveHandoff(item)
       item.send = send
       setState(item, "checking")
@@ -488,7 +508,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       }
       notice("working", "Submitting the reviewed message…")
       try {
-        const response = await api.submit(user, body, async () =>
+        const response = await api.submit(user, payload, async () =>
           same() && await files.read(queuePath) === reserved && same()) as { batch_id?: string }
         if (!valid(route)) return
         if (typeof response?.batch_id === "string" && response.batch_id) {
@@ -828,7 +848,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     icon: "speech-bubble", order: 26, width: 500,
     mobile: { title: "S’more X", kind: "drawer", icon: "speech-bubble", order: 26 },
     render: (view, props) => renderPanel(view, env, props),
-    onClose: () => { confirmation.cancel(); if (recording()) voice.cancel(); flush(); void save() },
+    onClose: () => { confirmation.cancel(); state.receipt?.cancelReview?.(); if (recording()) voice.cancel(); flush(); void save() },
     onFocus: () => {
       confirmation.check()
       if (!state.busy && !state.signingIn) { void load(); if (currentRoute()) void accounts(epoch) }
