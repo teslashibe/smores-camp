@@ -56,12 +56,11 @@ test("builds the stable desktop with the local Windows CLI and records its repor
     URL_SCHEME: "'openwork'",
     BUNDLE_CLI: "'0'",
   })) assert.ok(lines.includes(`$env:OPENCODE_RUNE_${key} = ${value}`), key)
-  assert.doesNotMatch(source, /opencode-windows-x64.*zip|fetch-cli\.mjs|2\.6\.6/)
+  assert.doesNotMatch(source, /opencode-windows-x64.*zip|fetch-cli\.mjs|2\.6\.6|\$safeVer/i)
   inOrder(
     "$env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'",
-    "$version -replace '[^0-9A-Za-z]+', '.'",
     "$env:OPENCODE_CHANNEL = 'latest'",
-    '$env:OPENCODE_VERSION = "2.6.7-camp.$safeVer"',
+    "$env:OPENCODE_VERSION = '2.6.7'",
     "(& $path --version | Out-String).Trim() -replace '^(?:opencode )?v', ''",
     "$reported -cne $env:OPENCODE_VERSION",
     "bun install --frozen-lockfile",

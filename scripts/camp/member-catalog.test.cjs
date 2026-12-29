@@ -37,7 +37,7 @@ function fixture(directory = folder) {
     const options = {
         directory, scope: "synthetic", isCurrent: (scope) => scope === "synthetic",
         Server: {
-            IsLocal: () => true, IsLive: () => true, Version: () => "2.6.6",
+            IsLocal: () => true, IsLive: () => true, Version: () => "2.6.7",
             async RequestAsync(method, path, body, options) {
                 requests.push(plain({ method, path, body, options }));
                 return local(directory, rows[path]);
@@ -202,7 +202,7 @@ test("cancellation and a changed scope, member or server stop a pending registry
         if (change === "member") member.sessionId = "other";
         if (change === "directory") member.dir = "/other";
         if (change === "server") f.options.Servers.Current = () => "remote";
-        if (change === "version") f.options.Server.Version = () => "2.6.7";
+        if (change === "version") f.options.Server.Version = () => "2.6.8";
         if (change === "offline") f.options.Server.IsLive = () => false;
         if (change !== "cancel") await f.tick();
         const result = await pending;
@@ -257,13 +257,31 @@ test("a hung registry retry shares the discovery deadline and ignores late repli
     }
 });
 
+test("the Windows CLI version makes all four built-ins available offline without conflicts", async () => {
+    const script = fs.readFileSync(path.join(__dirname, "camp-windows-release.ps1"), "utf8");
+    const version = script.match(/^\$env:OPENCODE_VERSION = '([^']+)'$/m)?.[1];
+    assert.equal(version, "2.6.7");
+    const f = fixture();
+    const tools = ["glob", "read", "webfetch", "websearch"];
+    f.options.Server.Version = () => version;
+    f.rows["/api/plugin"] = tools.map(builtin);
+    const result = await f.discover({ offline: true, actions: ["files", "read", "links", "search"] });
+    assert.equal(result.status, "ok");
+    assert.equal(result.metadata, "offline");
+    assert.deepEqual(f.external, []);
+    assert.deepEqual(result.gaps, []);
+    assert.deepEqual(result.candidates.map(({ id, version, state }) => [id, version, state]),
+        tools.map((id) => [id, version, "existing"]));
+    assert.deepEqual(result.capabilities.map((item) => item.id), tools);
+});
+
 test("a brief without product names finds an active integration and both missing native components in the member folder", async () => {
     const f = fixture();
     f.rows["/api/plugin"].push(builtin("websearch"), builtin("read"));
     const result = await f.discover({ description: "Research podcast guests, find public sources, schedule interviews and draft show notes." });
     assert.equal(result.status, "ok");
     assert.deepEqual(result.candidates.map((item) => [item.id, item.kind, item.sourceID, item.version, item.state]), [
-        ["websearch", "plugin", "opencode.tool.websearch", "2.6.6", "existing"],
+        ["websearch", "plugin", "opencode.tool.websearch", "2.6.7", "existing"],
         ["camp-outline", "plugin", "camp-outline", "1.0.0", "install"],
         ["camp-research", "skill", "camp-research", "1.0.0", "install"],
     ]);
@@ -316,13 +334,17 @@ test("bundled MCP and skill pin the actual shipped files and runtime identities"
     }
 });
 
-test("existing plugin and connector pins match the packaged tool declarations", () => {
+test("existing plugin and connector pins match the stable CLI and packaged tool declarations", () => {
+    const instructions = fs.readFileSync(path.join(root, "OPENWORK.md"), "utf8");
+    const stable = instructions.split("```").find((block) => block.includes("OPENCODE_RUNE_BUILD_CHANNEL=stable"));
+    const cliVersion = stable?.match(/^OPENCODE_CLI_VERSION=(\S+)/m)?.[1];
+    assert.equal(cliVersion, "2.6.7");
     for (const id of ["glob", "read", "webfetch", "websearch"]) {
         const entry = catalog.lookup(id);
         const code = fs.readFileSync(path.join(root, "packages/core/src/tool/plugin", id + ".ts"), "utf8");
         assert.ok(code.includes(`id: "${entry.sourceID}"`));
         assert.ok(code.includes(`export const name = "${entry.tool}"`));
-        assert.equal(entry.version, require("../../packages/core/package.json").version);
+        assert.equal(entry.version, cliVersion);
     }
     const source = fs.readFileSync(path.join(root, "packages/desktop/apps/desktop/google-camp/serve.go"), "utf8");
     for (const id of ["google-calendar", "google-inbox"]) {
@@ -598,7 +620,7 @@ test("out-of-order responses, context changes and cancellation discard old resul
     member.id = "second";
     assert.equal((await switched).status, "stale");
     const changed = f.discover({ description: "Draft topics" });
-    f.options.Server.Version = () => "2.6.7";
+    f.options.Server.Version = () => "2.6.8";
     assert.equal((await changed).status, "stale");
     const controller = new AbortController();
     const blocked = Promise.withResolvers();
