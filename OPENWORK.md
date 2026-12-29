@@ -58,7 +58,7 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 ### Bundled providers and extensions
 
-On macOS, open the side panel from a Camp chat header and select **Outbox**, type `/smore-x` in a local session, or press **Option+Shift+O**. Camp includes [S’more X v0.6.0](https://github.com/teslashibe/smore-x/tree/b490a5a9c0892e83b286d5fe2cbd91b61a7f31ef). No separate installation is needed. To send a reply or DM, connect X to your S’more account and pin a session authorized to send. You can also [review drafts locally](https://github.com/teslashibe/smore-x/blob/b490a5a9c0892e83b286d5fe2cbd91b61a7f31ef/README.md#try-the-outbox-locally).
+On macOS, open the side panel from a Camp chat header and select **Outbox**, type `/smore-x` in a local session, or press **Option+Shift+O**. Camp includes [S’more X v0.6.0](https://github.com/teslashibe/smore-x/tree/904983943101ee82f59f569736205a7b86e1af4a). No separate installation is needed. To send a reply or DM, connect X to your S’more account and pin a session authorized to send. You can also [review drafts locally](https://github.com/teslashibe/smore-x/blob/904983943101ee82f59f569736205a7b86e1af4a/README.md#try-the-outbox-locally).
 
 The desktop build embeds [the `smore-x` plugin](packages/desktop/plugins/smore-x/). The shared plugin ID prevents a second copy from loading from a user installation. To update, copy the pinned release’s `gui/` scripts and icons, keep the local manifest schema path and macOS restriction, and update the revision and MIT notice in `packages/desktop/THIRD_PARTY_NOTICES.md`.
 
