@@ -1,5 +1,3 @@
-//! Desktop host adapter for `opencode-feature-panels` (`features/panels`).
-
 mod dispatch;
 mod fast_keys;
 mod focus;
@@ -18,19 +16,15 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use opencode_kernel::{CommandEntry, Feature, KernelBuilder, Slot};
+use opencode_ui::focus::FocusExt;
 use opencode_ui::keymap::{Bind, Chord};
-use rune::{Drag, El, Ime, KeyEvent, Tx};
+use rune::{Drag, El, Ime, KeyEvent, Tx, el, icon};
 use session_view::palette::Pal;
 
 use crate::{App, Route};
 
 pub(crate) static SIDE: Slot<SideState> = Slot::new();
 
-
-
-/// Untracked O(1) verification that `App::poll_plugins`'s cached `watched_stamp` still equals
-/// `expected` (covering projects, review state, server links, sessions, permissions, theme, etc.)
-/// without recomputing the full watched hash.
 pub(crate) fn plugin_watched_stamp_matches(app: &App, expected: u64) -> bool {
     if crate::plugin_host::runtime::lifecycle::running_vm_count(app) == 0 {
         return expected == 0;
@@ -45,8 +39,6 @@ pub(crate) fn plugin_watched_stamp_matches(app: &App, expected: u64) -> bool {
         && fast_keys::capture_watched_fast_key(app, prev.signal_mask) == prev.fast_key
 }
 
-/// Non-resize structural version of `SIDE`: advances on every non-resize `get_mut(&SIDE)`
-/// call and stays constant across pure width/height `step_resize_drag` frames.
 #[inline]
 pub(crate) fn structural_version(app: &App) -> (u64, u64) {
     let slots = &app.kernel.slots;
@@ -67,6 +59,17 @@ enum PollSurfaces {
 thread_local! {
     static POLL_SURFACES: std::cell::Cell<PollSurfaces> = const { std::cell::Cell::new(PollSurfaces::Off) };
 }
+
+const fn strip_has_toggle(pane: SessionPane, in_strip: bool) -> bool {
+    matches!(pane, SessionPane::Side) && in_strip
+}
+
+const _: () = {
+    assert!(strip_has_toggle(SessionPane::Side, true));
+    assert!(!strip_has_toggle(SessionPane::Side, false));
+    assert!(!strip_has_toggle(SessionPane::Split, true));
+    assert!(!strip_has_toggle(SessionPane::Bottom, true));
+};
 
 impl PanelsHost for App {
     crate::kernel::impl_app_slot_methods!(SIDE => get: side, untracked: side_untracked, mut: side_mut -> SideState);
@@ -130,10 +133,8 @@ impl PanelsHost for App {
             })
     }
 
-    // pagekind: the session header ends in its own terminal button, so the floating side toggle
-    // and its slot in the side strip are never drawn. The side pane still opens from its shortcut.
-    fn session_has_header(&self, _sid: &str) -> bool {
-        false
+    fn session_has_header(&self, sid: &str) -> bool {
+        crate::session_state::view(self, sid) == crate::session_state::View::Session
     }
 
     fn sidebar_resizing(&self) -> bool {
@@ -257,8 +258,30 @@ impl PanelsHost for App {
     }
 
     fn panel_tabs_stamp(&self) -> u64 { tabs_stamp::panel_tabs_stamp(self) }
-    fn panel_end_slots_version(&self) -> u64 { crate::plugin_host::panel_end_slots_version(self) }
-    fn panel_end_slots(&self, p: &Pal, sid: &str, pane: SessionPane) -> Vec<El> { crate::plugin_host::panel_end_slots(self, p, sid, pane) }
+
+    fn panel_end_slots_version(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        (crate::plugin_host::panel_end_slots_version(self), view::toggle_in_strip(self)).hash(&mut h);
+        h.finish()
+    }
+
+    fn panel_end_slots(&self, p: &Pal, sid: &str, pane: SessionPane) -> Vec<El> {
+        let mut slots = crate::plugin_host::panel_end_slots(self, p, sid, pane);
+        if strip_has_toggle(pane, view::toggle_in_strip(self)) {
+            let label = opencode_i18n::t!("command.review.toggle");
+            let glyph = crate::plugin_host::icons::resolve("", "layout-right-full");
+            slots.push(
+                el().key("side-toggle-slot").role("button").label_static(label).expanded(true)
+                    .size(28.0, 28.0).mr(4.0).radius(6.0).center().no_window_drag().focus_inset(p)
+                    .help(label).help_keys(Bind::SideToggle.keycaps())
+                    .hover(p.hover).press(p.pressed)
+                    .on_press(|s: &mut App, tx: &mut Tx| state::press_side_toggle(s, tx))
+                    .child(icon(glyph, 16.0).color(p.icon_muted).mirror_in_rtl()),
+            );
+        }
+        slots
+    }
+
     fn panel_new_slots(&self, p: &Pal, sid: &str, pane: SessionPane, w: f32) -> Vec<El> { crate::plugin_host::panel_new_slots(self, p, sid, pane, w) }
     fn panel_new_list_slots(&self, p: &Pal, sid: &str, pane: SessionPane, w: f32) -> Vec<El> { crate::plugin_host::panel_new_list_slots(self, p, sid, pane, w) }
 
@@ -399,21 +422,14 @@ impl App {
         }
     }
 
-    /// The session whose side panel strip the routed session shows: its root's when a tab holds
-    /// that root, so a subagent's page shows its parent's tabs and a tab picked there is the
-    /// parent's too (official `session-layout.ts` `panelKey`, opencode#65957).
     pub fn panel_session_id(&self) -> Option<&str> {
         self.active_session_id().map(|id| self.panel_root(id))
     }
 
-    /// [`Self::panel_session_id`] for session `sid` of the server the window works against
-    /// (official `host-apis.tsx` `panelSessionID`: the root of the tab that holds it). A session
-    /// whose parents aren't loaded, or whose root has no tab, keeps its own.
     pub fn panel_root<'a>(&'a self, sid: &'a str) -> &'a str {
         root_cache::resolve(self, sid)
     }
 
-    /// Whether session `sid`'s side panel is the one on the page (`AppEnv::panel_shows`).
     pub fn panel_shows(&self, sid: &str) -> bool {
         opencode_kernel::AppEnv::panel_shows(self, sid)
     }
@@ -428,8 +444,6 @@ impl App {
         keeping_keyboard(self, open)
     }
 
-    /// A New tab page is drawn in place of the side region's active tab: the tab is still the
-    /// strip's active one, but nothing of it shows, so its own keys have nothing to act on.
     pub fn new_tab_covers_active(&self) -> bool {
         self.resolve_side_region().is_some_and(|reg| {
             self.shown_new_tab(&reg.session_id, reg.active_pane, reg.active.as_deref())
@@ -725,7 +739,6 @@ impl App {
     }
 }
 
-/// Kernel feature registration for the session side, split, and bottom panels engine.
 pub struct PanelsFeature;
 
 impl Feature<App> for PanelsFeature {
@@ -759,7 +772,6 @@ impl Feature<App> for PanelsFeature {
                 })
                 .above("overlay.panel_menus"),
         );
-        // After Copy project ID and before the message keys, as Desktop registers it (`use-session-commands.tsx:610`).
         builder.add_command(
             CommandEntry::<App>::from_key(
                 "side",

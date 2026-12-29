@@ -58,9 +58,9 @@ Camp keeps OpenCode’s native Rust and Rune controls, spacing, and fonts (`Inte
 
 ### Bundled providers and extensions
 
-On macOS, type `/smore-x` in a local session or press **Option+Shift+O** to open the S’more X Outbox. Camp includes [S’more X v0.6.0](https://github.com/teslashibe/opencode-smore-x/tree/7d36ebdadc1e189ba7a60ad883f5f3e6d9ec75f5). No separate installation is needed. To send a reply or DM, connect X to your S’more account and pin a session authorized to send. You can also [review drafts locally](https://github.com/teslashibe/opencode-smore-x/blob/v0.6.0/README.md#try-the-outbox-locally).
+On macOS, open the side panel from a Camp chat header and select **Outbox**, type `/smore-x` in a local session, or press **Option+Shift+O**. Camp includes [S’more X v0.6.0](https://github.com/teslashibe/smore-x/tree/904983943101ee82f59f569736205a7b86e1af4a). No separate installation is needed. To send a reply or DM, connect X to your S’more account and pin a session authorized to send. You can also [review drafts locally](https://github.com/teslashibe/smore-x/blob/904983943101ee82f59f569736205a7b86e1af4a/README.md#try-the-outbox-locally).
 
-The desktop build embeds `packages/desktop/plugins/smore-outreach`. The shared plugin ID prevents a second copy from loading from a user installation. To update, copy the pinned release’s `gui/` scripts and icons, keep the local manifest schema path and macOS restriction, and update the revision and MIT notice in `packages/desktop/THIRD_PARTY_NOTICES.md`.
+The desktop build embeds [the `smore-x` plugin](packages/desktop/plugins/smore-x/). The shared plugin ID prevents a second copy from loading from a user installation. To update, copy the pinned release’s `gui/` scripts and icons, keep the local manifest schema path and macOS restriction, and update the revision and MIT notice in `packages/desktop/THIRD_PARTY_NOTICES.md`.
 
 `bundled/` (packaged into `S'more Camp.app/Contents/Resources/openwork-bundled`) and `packages/core/src/plugin/provider/smore.ts` include default definitions and extensions for:
 
