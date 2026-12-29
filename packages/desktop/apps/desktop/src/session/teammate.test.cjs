@@ -174,7 +174,9 @@ test("Step 3 disabled tools stay off after rediscovery and are denied by the run
 test("the wizard discards obsolete eligibility and shows unverified tools without granting access", checkReview);
 test("reopening Welcome preserves completed onboarding", checkWelcome);
 
-test("isolated previews verify the clean folder, route and answer, then retry model failures in a fresh folder", async () => {
+test("isolated previews log only failure stages and safe reasons, then retry in a fresh folder", async t => {
+    const diagnostics = [];
+    t.mock.method(console, "error", (...args) => diagnostics.push(args));
     const workspaceDir = "/project/with-instructions";
     const root = "/private/temp/plugin";
     const providerID = "openrouter";
@@ -217,6 +219,7 @@ test("isolated previews verify the clean folder, route and answer, then retry mo
                 assert.deepEqual(body.permissions, [{ action: "*", resource: "*", effect: "deny" }]);
                 assert.equal(body.metadata.campScope, "local");
                 session = { ...body, id: "ses_" + attempts.length, time: { created: Date.now() } };
+                if (mode === "binding") session.location.directory = workspaceDir;
                 return ok(session);
             }
             if (url.endsWith("/prompt")) {
@@ -267,6 +270,8 @@ test("isolated previews verify the clean folder, route and answer, then retry mo
                 assert.equal(options.temp, true);
                 assert.equal(content, "");
                 folders.push(marker.split("/")[0]);
+                if (mode === "write") return { ok: false, error: "Private folder " + marker };
+                if (mode === "throw") throw new Error("Draft podcast notes with cred_test in " + root);
                 return { ok: true };
             },
             async DeleteDataFileAsync(file, options) { return options.temp && file.startsWith(folders.at(-1)); },
@@ -289,20 +294,31 @@ test("isolated previews verify the clean folder, route and answer, then retry mo
     });
     ownDoes.SetText("Draft podcast notes");
     await new Promise(resolve => setImmediate(resolve));
-    for (mode of ["dirty", "instructions", "error", "credential", "success"]) {
+    const failures = {
+        write: "prepare.write (context)",
+        throw: "prepare.write (unavailable)",
+        dirty: "prepare.list (context)",
+        instructions: "turn.context (context)",
+        error: "turn.run",
+        binding: "turn.bind (context)",
+        credential: "verify (unavailable)",
+    };
+    for (mode of [...Object.keys(failures), "success"]) {
         const preview = review.preview();
         assert.match(review.read().planning, /isolated session/);
         await preview;
         const state = review.read();
         assert.equal(state.planning, false);
         if (mode !== "success") {
+            assert.deepEqual(diagnostics.splice(0), [[`Camp teammate planning failed at ${failures[mode]}.`]]);
             assert.ok(state.route && state.error && !state.plan);
             if (mode === "dirty") assert.equal(attempts.length, 0);
             if (mode === "instructions") assert.equal(steered, 0);
         } else assert.equal(state.plan.name, "Quill");
     }
-    assert.equal(new Set(folders).size, 5);
-    assert.equal(attempts.length, 4);
+    assert.deepEqual(diagnostics, []);
+    assert.equal(new Set(folders).size, 8);
+    assert.equal(attempts.length, 5);
     assert.deepEqual(stopped, ["ses_1", "ses_2"]);
     assert.equal(camp.readOnboarding().workspaceDir, workspaceDir);
 });

@@ -1,8 +1,3 @@
-//! Confined per-plugin file I/O under `PluginDataDir` or `TempDir` (`App.*Data*Async`).
-//! Desktop-only, requires zero extra capability because every path is strictly confined to
-//! the calling plugin's own directory with symlink/reparse-point checks and a serialized
-//! combined 64 MiB per-plugin quota across persistent and temporary roots.
-
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -13,6 +8,8 @@ use std::path::{Component, Path};
 use std::sync::{Mutex, OnceLock};
 
 use opencode_plugin_runtime::bindings::{Bytes, TypedCompleter};
+#[cfg(not(target_arch = "wasm32"))]
+use opencode_plugin_runtime::watcher::{confine_parent, confine_path};
 use opencode_plugin_spec as spec;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,7 +24,6 @@ const MAX_PLUGIN_DATA_BYTES: u64 = 64 << 20;
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_WALK_ENTRIES: usize = 16_384;
 
-/// Process-global per-plugin write serialization & byte reservation across workers and windows.
 #[cfg(not(target_arch = "wasm32"))]
 static QUOTA_LOCKS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>>> = OnceLock::new();
 
@@ -48,8 +44,6 @@ fn validate_rel_path(rel_path: &str, allow_empty: bool) -> Result<(), String> {
     if rel_path.is_empty() {
         return if allow_empty { Ok(()) } else { Err("path is empty".to_owned()) };
     }
-    // Reject Windows drive-relative (`C:foo`), drive-absolute (`C:\foo`), UNC/extended (`\\?\`),
-    // and POSIX root paths before calling the confinement helper.
     if rel_path.starts_with('/') || rel_path.starts_with('\\') {
         return Err("path must be relative to the plugin data directory".to_owned());
     }
@@ -200,7 +194,15 @@ pub(super) fn write_file(
             let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let res = (|| -> Result<(), String> {
                 std::fs::create_dir_all(&root).map_err(|e| format!("cannot prepare plugin directory: {e}"))?;
-                let (canon_root, target) = opencode_plugin_runtime::watcher::confine_parent(&root, &rel_path, create_dirs)?;
+                let (canon_root, target) = if create_dirs {
+                    confine_parent(&root, &rel_path, true)
+                        .or_else(|_| confine_path(&root, &rel_path, true))?
+                } else {
+                    confine_parent(&root, &rel_path, false)?
+                };
+                if target != canon_root.join(rel_path.trim()) || target.is_symlink() {
+                    return Err("plugin data writes cannot follow symlinks".to_owned());
+                }
                 let skip = std::fs::canonicalize(&target).ok();
                 let mut used = dir_usage_bytes(&canon_root, skip.as_deref())?;
                 if let Some(other) = other_root.as_deref() {
