@@ -1,7 +1,7 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import type { BeforeSend, Blueprint, Contract as API, Dispatch, Teammate } from "./types"
-import { Grant, loopback, origin, type CampAccount } from "./grant"
+import { Grant, loopback, origin, workspaceTitle, type CampAccount } from "./grant"
 import { Transport } from "./transport"
 import { Contract, Refusal } from "./contract"
 import { Folder } from "./ledger"
@@ -25,8 +25,7 @@ interface Team {
   setBadge(handle: string, count: number): void
 }
 
-function teammate(ctx: WindowContext, descriptor: Teammate) {
-  const live = ctx.GetService("Contracts").Use<Team>("camp.teammates")
+function teammate(live: Live<Team>, descriptor: Teammate) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
   let disposed = false
@@ -42,14 +41,20 @@ function teammate(ctx: WindowContext, descriptor: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
-    } catch { unbind() }
+    } catch (error) {
+      console.warn("smore-linkedin: camp.teammates registration failed:", error)
+      unbind()
+    }
   }
   bind()
   const listener = live.Changed.Connect(bind)
   return { dispose() { disposed = true; listener.Disconnect(); unbind() }, badge(next: number) {
     if (count === next) return
     count = next
-    try { if (bound) bound.team.setBadge(bound.handle, count) } catch { unbind() }
+    try { if (bound) bound.team.setBadge(bound.handle, count) } catch (error) {
+      console.warn("smore-linkedin: camp.teammates setBadge failed:", error)
+      unbind()
+    }
   } }
 }
 
@@ -478,6 +483,15 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     }
     if (!ready()) return
     if (action === "signOut") return auth.signOut()
+    if (action === "reconnect") {
+      if (auth.limited) {
+        await auth.signOut()
+        if (auth.phase === "signed_out") await auth.start("full")
+        return
+      }
+      if (auth.camp) return auth.openAccount()
+      return reload()
+    }
     if (action === "workspace") {
       if (auth.camp) return auth.openAccount()
       if (!await dialog.ConfirmAsync({ title: "Switch workspace?", body: "Sign out here, then approve another workspace in your browser." }) || !ready()) return
@@ -663,7 +677,8 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     dictate: () => act("dictate"),
     view(view: View) {
       Object.assign(state, { phase: auth.phase, authMessage: auth.message, limited: auth.limited, waiting: auth.waiting,
-        removalFailed: auth.removalFailed, campWorkspace: auth.camp === null ? null : auth.camp?.workspaceId })
+        removalFailed: auth.removalFailed, campWorkspace: auth.camp === null ? null : auth.camp?.workspaceId,
+        campWorkspaceName: workspaceTitle(auth.camp?.workspaceName ?? auth.camp?.name), workspaceName: auth.workspaceName })
       return LinkedInView(ui, Tokens(view.dark), state, act)
     },
     dispose() { disposed = true; tick.dispose(); close() },
@@ -676,10 +691,15 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     const server = ctx.GetService("Server")
     const sessions = ctx.GetService("Sessions")
     const signal = ctx.CreateSignal<[]>()
-    const team = teammate(ctx, blueprint.teammate)
     const contracts = ctx.GetService("Contracts")
-    const camp = contracts.Use<{ account: CampAccount | null; openAccount(): void }>("camp.smore.mcp")
-    const roster = contracts.Use("camp.teammates")
+    const camp = contracts.Use<{
+      account: (CampAccount & { label?: string; workspace?: { name?: string } }) | null
+      workspaceName?: string
+      workspace?: { name?: string }
+      openAccount(): void
+    }>("camp.smore.mcp")
+    const roster = contracts.Use<Team>("camp.teammates")
+    const team = teammate(roster, blueprint.teammate)
     let integrated = !!roster.Get()
     function account() {
       try {
@@ -690,7 +710,10 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
         }
         integrated = true
         const info = channel.account
-        return info && text(info.profile) && text(info.workspaceId) ? info : null
+        if (!info || !text(info.profile) || !text(info.workspaceId)) return null
+        const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
+          channel.workspaceName ?? channel.workspace?.name)
+        return label ? { ...info, workspaceName: label } : info
       } catch { return null }
     }
     let active: ReturnType<typeof session> | undefined
@@ -766,22 +789,32 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     function render(view: View, part: "panel" | "sidebar") {
       signal.Version()
       if (active?.current()) return active.view(view)[part]()
-      return ui.text("Open a local session to review LinkedIn outreach.", { color: Tokens(view.dark).secondary })
+      if (part === "sidebar") return null
+      const t = Tokens(view.dark)
+      return ui.col({ w: "full", grow: 1, minH: 0, fill: t.surface, pad: t.space.l, gap: t.space.s }, [
+        ui.text("Ollie · LinkedIn", { ...t.type.heading, role: "heading", color: t.text, wrap: true }),
+        ui.text("Open a local session to review LinkedIn outreach.", { ...t.type.body, color: t.secondary, wrap: true }),
+      ])
     }
-    ctx.AddPanel({ id: "main", title: blueprint.name, description: blueprint.role, icon: "speech-bubble",
-      width: tokens.panel.width, render: view => render(view, "panel"), onClose: () => active?.close() })
-    ctx.AddSlot({ id: "sidebar", at: "sidebar.section", render: view => render(view, "sidebar") })
+    ctx.AddPanel({ id: "main", title: "Ollie · LinkedIn", description: blueprint.role, icon: "share", order: 26,
+      width: tokens.panel.width, mobile: { title: "Ollie · LinkedIn", kind: "drawer", icon: "share", order: 26 },
+      render: view => render(view, "panel"), onClose: () => active?.close() })
+    ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 26, render: view => {
+      roster.Generation()
+      if (roster.Get()) return null
+      return render(view, "sidebar")
+    } })
     ctx.AddSlot({ id: "header", at: "session.header", render(view, props) {
       signal.Version()
       const current = () => {
         const routed = sessions.Routed()
         return !disposed && server.IsLocal() && routed?.serverId === "local" && routed.id === props.sessionId &&
           (!props.directory || routed.directory === props.directory) &&
-          (!routed.agent?.startsWith("camp-team-") || routed.agent.endsWith("-ollie"))
+          Boolean(routed.agent?.endsWith("-ollie"))
       }
       if (props.active === false || (props.server && props.server !== "local") || !current()) return null
       return ui.button({
-        key: "linkedin", text: props.compact ? undefined : blueprint.slash, icon: "speech-bubble", size: "small",
+        key: "linkedin", text: props.compact ? undefined : "Ollie · LinkedIn", icon: "share", size: "small",
         variant: "ghost", label: `Toggle ${blueprint.name}`, help: `${blueprint.slash} · Alt+Shift+L`,
         pressed: layout.PanelState("main") === "visible", onPress: view.Handler(() => { if (current()) layout.TogglePanel("main") }),
       })
@@ -792,7 +825,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
       requiresSession: true, bind: "mod+alt+m", editable: true, enabled: () => !!active?.editable(), run: () => active?.dictate() })
     sessions.RoutedChanged.Connect(() => { active?.close(); route(false) })
     camp.Changed.Connect(() => { if (!disposed) auth.rebind() })
-    roster.Changed.Connect(() => { if (!disposed) auth.rebind() })
+    roster.Changed.Connect(() => { if (!disposed) { auth.rebind(); redraw() } })
     ctx.Disposing.Connect(() => { disposed = true; relay?.dispose(); active?.dispose(); team.dispose(); auth.dispose() })
     route(true)
     void auth.restore()

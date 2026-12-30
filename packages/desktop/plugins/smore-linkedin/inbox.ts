@@ -71,8 +71,10 @@ export function conversationKey(row: Conversation) {
   return JSON.stringify([row.sender_urn, row.urn, row.urn ? "" : row.recipient_urn])
 }
 
+const readableUrn = (value?: string) => value && !value.trim().startsWith("urn:li:") ? value.trim() : ""
+
 export function conversationName(row: Conversation) {
-  return row.person?.name?.trim() || row.person?.first_name?.trim() || row.recipient_urn || "LinkedIn member"
+  return row.person?.name?.trim() || row.person?.first_name?.trim() || readableUrn(row.recipient_urn) || "LinkedIn member"
 }
 
 function sameObservation(a?: Message, b?: Message) {
@@ -222,7 +224,7 @@ export function replyMode(thread: Thread): "reply" | "follow-up" | undefined {
 
 function checkBody(body: string) {
   if (!nonblank(body)) throw new Error("Write a message first.")
-  if (body.length > 1000) throw new Error("Shorten your LinkedIn message to 1,000 characters or fewer.")
+  if ([...body].length > 1000) throw new Error("Shorten your LinkedIn message to 1,000 characters or fewer.")
 }
 
 export function reviewReply(sender: InboxSender, thread: Thread, body: string, voiceConfirmation = false): ReplyArgs {

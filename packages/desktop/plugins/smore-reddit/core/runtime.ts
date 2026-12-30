@@ -36,7 +36,10 @@ function teammate(ctx: WindowContext, descriptor?: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
-    } catch { unbind() }
+    } catch (error) {
+      console.warn("smore-reddit: camp.teammates registration failed:", error)
+      unbind()
+    }
   }
   bind()
   live.Changed.Connect(bind)
@@ -404,9 +407,13 @@ export function mountPlugin(blueprint: Blueprint, adapter: Adapter) {
       if (active?.current()) return active.surface(view)[part]()
       return ui.text("Open a local session to review drafts.", { color: Tokens(view.dark).secondary })
     }
-    ctx.AddPanel({ id: "main", title: blueprint.name, description: blueprint.role, icon: "speech-bubble",
-      width: tokens.panel.width, render: view => render(view, "panel"), onClose: () => active?.close() })
-    ctx.AddSlot({ id: "sidebar", at: "sidebar.section", render: view => render(view, "sidebar") })
+    ctx.AddPanel({ id: "main", title: "Rufus · Reddit", description: blueprint.role, icon: "globe", order: 27,
+      width: tokens.panel.width, mobile: { title: "Rufus · Reddit", kind: "drawer", icon: "globe", order: 27 },
+      render: view => render(view, "panel"), onClose: () => active?.close() })
+    ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 27, render: view => {
+      if (ctx.GetService("Contracts").Use("camp.teammates").Get() || !active?.current()) return null
+      return render(view, "sidebar")
+    } })
     ctx.AddCommand({ id: "open", title: blueprint.name, group: blueprint.name, section: "session", requiresSession: true,
       bind: blueprint.shortcut, slash: { name: blueprint.slash.slice(1) }, run: () => layout.TogglePanel("main") })
     ctx.AddCommand({ id: "dictate", title: `Dictate in ${blueprint.name}`, group: blueprint.name, section: "session",

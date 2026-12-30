@@ -6,7 +6,7 @@ import type { Settings, Phase } from "./types"
 export type SenderChoice = Sender & { can_send: boolean; status: string; confirmed_linkedin_sends_count?: number }
 export type Tab = "Outreach" | "Inbox" | "Settings"
 export type Filter = "New" | "Enrolled" | "Skipped" | "All"
-export type Action = "open" | "signIn" | "limited" | "paste" | "reopen" | "cancel" | "choose" | "reload" |
+export type Action = "open" | "signIn" | "limited" | "paste" | "reopen" | "cancel" | "choose" | "reload" | "reconnect" |
   "tab" | "filter" | "inboxFilter" | "tick" | "source" | "profile" | "edit" | "save" | "back" | "skip" |
   "enroll" | "batch" | "sequence" | "thread" | "refresh" | "reply" | "dictate" | "mark" | "check" |
   "settings" | "connect" | "sender" | "workspace" | "signOut" | "learning" | "threshold" | "cadence" | "microphone"
@@ -17,10 +17,12 @@ export interface Panel {
   authMessage: string
   waiting: boolean
   campWorkspace?: string | null
+  campWorkspaceName?: string
   waitingForOllie: boolean
   removalFailed: boolean
   limited: boolean
   workspace: string
+  workspaceName?: string
   settings: Settings
   senders: SenderChoice[]
   sender?: SenderChoice
