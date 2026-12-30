@@ -37,7 +37,15 @@ interface Credential {
   generation?: number
 }
 
-export interface CampAccount { profile: string; workspaceId: string; workspaceName?: string; name?: string }
+export interface CampAccount {
+  profile: string
+  workspaceId: string
+  workspaceName?: string
+  name?: string
+  generation?: number | string
+  request?(rpcJSON: string, idempotencyKey?: string): string
+  result?(id: string): string | null
+}
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -167,7 +175,8 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   const version = () => session?.Get().generation ?? 0
   const full = [...new Set(blueprint.scopes)]
   const required = full.filter(scope => !blueprint.optionalScopes?.includes(scope))
-  let phase: Phase = "signed_out"
+  let camp = readAccount()
+  let phase: Phase = camp ? "ready" : "signed_out"
   let pending: Pending | undefined
   let listener: Listener | undefined
   let credential: Credential | undefined
@@ -177,7 +186,12 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   let writes = Promise.resolve()
   let message = ""
   let removePending = false
-  let camp = account()
+  let disposed = false
+
+  function readAccount() {
+    const info = account()
+    return info ? { ...info } : info
+  }
 
   function publish(signedOut: boolean) {
     if (session) session.Set({ generation: ++generation, signedOut })
@@ -189,34 +203,37 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     generation = next
     removePending = false
     reset()
-    show("signed_out")
+    show(camp ? "ready" : "signed_out")
+  }
+
+  function matches(now: CampAccount | null | undefined) {
+    if (!now || !camp) return now === camp
+    return now.workspaceId === camp.workspaceId && now.profile === camp.profile && now.generation === camp.generation &&
+      typeof now.request === typeof camp.request && typeof now.result === typeof camp.result
   }
 
   function aligned() {
     sync()
-    const now = account()
-    return now && camp ? now.workspaceId === camp.workspaceId && now.profile === camp.profile : now === camp
+    return !disposed && matches(account())
   }
 
   function current(attempt: number) {
     return aligned() && attempt === revision
   }
 
-  function binding() {
-    return camp ? JSON.stringify([camp.profile, camp.workspaceId]) : undefined
-  }
-
   function rebind() {
-    if (aligned()) {
-      const latest = account()
-      if (latest && camp && workspaceTitle(latest.workspaceName ?? latest.name) !== workspaceTitle(camp.workspaceName ?? camp.name)) {
-        camp = latest
-        changed()
-      }
+    if (disposed) return
+    sync()
+    const latest = readAccount()
+    if (matches(latest)) {
+      const renamed = latest && camp && workspaceTitle(latest.workspaceName ?? latest.name) !== workspaceTitle(camp.workspaceName ?? camp.name)
+      camp = latest
+      if (renamed) changed()
       return
     }
     reset()
-    camp = account()
+    camp = latest
+    if (camp) return show("ready")
     show(removePending ? "error" : "signed_out", removePending ? "Unlock your keychain to remove the saved sign-in." : "")
     if (camp !== null) void restore()
   }
@@ -266,7 +283,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   async function restore() {
-    if (camp === null || !aligned() || session?.Get().signedOut || removePending || credential || phase === "waiting") return
+    if (camp !== undefined || !aligned() || session?.Get().signedOut || removePending || credential || phase === "waiting") return
     const attempt = revision
     try {
       if (!secrets.Available()) throw new Error()
@@ -276,7 +293,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
       if (!current(attempt) || !raw) return
       const data: Credential = JSON.parse(raw)
       if (generation && data.generation !== generation) return
-      if (data.camp !== binding() || (camp && data.workspace && data.workspace !== camp.workspaceId)) return
+      if (data.camp !== undefined) return
       if (data.resource !== resource || !validToken(data.client) || !validToken(data.access) || !validToken(data.refresh) ||
           !Array.isArray(data.scopes) || !data.scopes.every(s => typeof s === "string") ||
           (data.workspaceName !== undefined && typeof data.workspaceName !== "string") ||
@@ -295,8 +312,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   async function token(client: string, params: Record<string, string>, workspace = "") {
-    if (camp === null || !aligned()) throw new Error("Sign in again")
-    const marker = binding()
+    if (camp !== undefined || !aligned()) throw new Error("Sign in again")
     const response = await http.FetchAsync({
       method: "POST", url: base + "/oauth/token", timeout: 20,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -308,7 +324,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     const label = workspaceTitle(data.workspace_name ?? data.workspaceName ?? data.workspace?.name)
     return { resource, client, access: data.access_token as string, refresh: data.refresh_token as string,
       scopes: [...new Set((data.scope as string).trim().split(/\s+/))], workspace,
-      ...(label ? { workspaceName: label } : {}), camp: marker }
+      ...(label ? { workspaceName: label } : {}) }
   }
 
   async function accept(url: string) {
@@ -352,7 +368,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function start(mode: "full" | "limited" = "full") {
     if (!aligned()) return rebind()
-    if (credential || removePending) return
+    if (camp || credential || removePending) return
     if (camp === null) return openAccount()
     const attempt = reset()
     const scopes = mode === "full" ? full : mode === "limited" ? required : []
@@ -402,7 +418,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function choose(workspace: string, verify: () => Promise<unknown>) {
     if (!aligned() || !credential || credential.workspace || phase !== "workspace") return
-    if (!validWorkspace(workspace) || (camp && workspace !== camp.workspaceId)) {
+    if (!validWorkspace(workspace)) {
       return show("workspace", "Choose the same workspace you approved in your browser.")
     }
     const attempt = ++revision
@@ -449,16 +465,50 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     }
   }
 
+  async function postShared(shared: CampAccount, request: RpcRequest, idempotency: string | undefined,
+                            valid: () => boolean, dispatch?: Dispatch): Promise<Result> {
+    if (typeof shared.request !== "function" || typeof shared.result !== "function" || !valid()) return { status: 401 }
+    const body = JSON.stringify(request)
+    try { dispatch?.start() } catch (withheld) { return { status: 0, withheld } }
+    try {
+      if (!valid()) {
+        dispatch?.unauthorized?.()
+        return { status: 401 }
+      }
+      const id = idempotency === undefined ? shared.request(body) : shared.request(body, idempotency)
+      if (!id) {
+        dispatch?.unauthorized?.()
+        return { status: 401 }
+      }
+      if (typeof id !== "string") return { status: 0 }
+      for (let poll = 0; poll <= 600; poll++) {
+        if (poll) await task.wait(0.1)
+        if (!valid()) return { status: 401 }
+        const raw = shared.result(id)
+        if (raw === null) continue
+        if (!valid()) return { status: 401 }
+        const answer = JSON.parse(raw)
+        if (!Number.isInteger(answer?.status)) return { status: 0 }
+        if (answer.status === 401) dispatch?.unauthorized?.()
+        return { status: answer.status, json: answer.json }
+      }
+    } catch {}
+    return { status: 0 }
+  }
+
   async function post(request: RpcRequest, idempotency?: string, active = () => true, beforeSend?: BeforeSend, dispatch?: Dispatch): Promise<Result> {
-    if (!active() || !aligned() || !credential?.workspace || (phase !== "ready" && request.method !== "tools/list")) return { status: 401 }
+    if (!active() || !aligned() || (!camp && !credential?.workspace) || (phase !== "ready" && request.method !== "tools/list")) return { status: 401 }
     const attempt = revision
+    const shared = camp
+    const valid = () => active() && current(attempt)
     let used = credential
     async function send(retry: boolean): Promise<Result> {
       if (beforeSend) {
         try { await beforeSend(retry) }
         catch (withheld) { return { status: 0, withheld } }
       }
-      if (!active() || !current(attempt) || !credential) return { status: 401 }
+      if (shared) return postShared(shared, request, idempotency, valid, dispatch)
+      if (!valid() || !credential) return { status: 401 }
       used = credential
       try { dispatch?.start() } catch (withheld) { return { status: 0, withheld } }
       const answer = await http.FetchAsync({
@@ -470,21 +520,23 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
       return answer
     }
     let result = await send(false)
-    if (!active() || !current(attempt)) return dispatch?.receipt ? result : { status: 401 }
+    if (!valid()) return !shared && dispatch?.receipt ? result : { status: 401 }
+    if (shared) return result
     if (result.status === 401 && phase === "ready") {
       if (used === credential) {
         refresh ??= renew(used).finally(() => { if (attempt === revision) refresh = undefined })
         await refresh
       }
-      if (!active() || !current(attempt) || !credential) return { status: 401 }
+      if (!valid() || !credential) return { status: 401 }
       result = await send(true)
-      if (result.status === 401 && active() && current(attempt)) await expire()
+      if (result.status === 401 && valid()) await expire()
     }
-    return dispatch?.receipt || (active() && current(attempt)) ? result : { status: 401 }
+    return dispatch?.receipt || valid() ? result : { status: 401 }
   }
 
   async function signOut() {
-    sync()
+    if (!aligned()) return rebind()
+    if (camp) return openAccount()
     const previous = credential
     const attempt = reset()
     if (previous || removePending) await forget(attempt, "signed_out")
@@ -506,14 +558,14 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   const subscription = session?.Changed?.Connect(sync)
   return { start, accept, reopen, restore, choose, signOut, post, rebind, aligned, openAccount,
-    dispose() { subscription?.Disconnect(); return reset() },
+    dispose() { disposed = true; subscription?.Disconnect(); return reset() },
     get camp() { return camp },
     cancel() { sync(); if (phase === "waiting") return signOut() },
     get removalFailed() { sync(); return removePending && phase === "error" },
     get phase() { sync(); return phase }, get revision() { sync(); return revision }, get message() { sync(); return message },
-    get waiting() { sync(); return !!pending }, get workspace() { sync(); return credential?.workspace ?? "" },
+    get waiting() { sync(); return !!pending }, get workspace() { sync(); return camp?.workspaceId ?? credential?.workspace ?? "" },
     get workspaceName() { sync(); return workspaceTitle(camp?.workspaceName ?? camp?.name) || workspaceTitle(credential?.workspaceName) },
-    get scopes() { sync(); return credential?.scopes.slice() ?? [] },
+    get scopes() { sync(); return camp ? full.filter(scope => scope.endsWith(":read")) : credential?.scopes.slice() ?? [] },
     get limited() {
       sync()
       const granted = credential?.scopes

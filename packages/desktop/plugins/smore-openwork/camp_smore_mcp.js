@@ -1,0 +1,307 @@
+const endpoint = "local:/api/experimental/mcp/smore";
+const allowed = /^(?:smore_(?:list|get|lookup|search|find|draft|preview|stage)_[a-z0-9_]+|smore_(?:research_files|research_results|discover_research_sources|propose_research_plan|save_research_plan|check_reddit_mention_recall|choose_draft|cancel_draft_batch|create_reddit_draft|update_reddit_draft|generate_reddit_posts|pick_reddit_campaign_option|plan_reddit_campaign|rewrite_text))$/;
+const refused = { status: 403, json: null };
+const expired = { status: 401, json: null };
+
+const proxy = String.raw`
+import http.server, json, queue, secrets, sys, threading
+
+key = secrets.token_urlsafe(32)
+pending = {}
+lock = threading.Lock()
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    timeout = 15
+    def log_message(self, *args):
+        pass
+    def answer(self, status, value=None):
+        body = b"" if value is None else json.dumps(value, allow_nan=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        self.answer(405)
+    def do_POST(self):
+        h = self.headers
+        keys = h.get_all("X-Camp-Smore", [])
+        if (self.path != "/mcp" or h.get_all("Host") != [host] or "Origin" in h or "Cookie" in h or
+                len(keys) != 1 or not secrets.compare_digest(key.encode(), keys[0].encode())):
+            return self.answer(403)
+        lengths = h.get_all("Content-Length", [])
+        if "Transfer-Encoding" in h or h.get_content_type() != "application/json" or len(lengths) != 1:
+            return self.answer(400)
+        try:
+            length = int(lengths[0])
+            if not 0 < length <= 1048576:
+                return self.answer(413)
+            msg = json.loads(self.rfile.read(length))
+            if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("params", {}), dict):
+                return self.answer(400)
+            method = msg.get("method")
+            if "id" not in msg and method in ("notifications/initialized", "notifications/cancelled"):
+                return self.answer(202)
+            if type(msg.get("id")) not in (str, int):
+                return self.answer(400)
+            reply = dict(jsonrpc="2.0", id=msg["id"])
+            if method == "initialize":
+                reply["result"] = dict(protocolVersion="2025-11-25", capabilities=dict(tools={}),
+                    serverInfo=dict(name="smore", version="1.0.0"))
+            elif method == "ping":
+                reply["result"] = {}
+            elif method in ("tools/list", "tools/call"):
+                ticket = secrets.token_hex(16)
+                inbox = queue.Queue(1)
+                with lock:
+                    if len(pending) >= 32:
+                        return self.answer(429)
+                    pending[ticket] = inbox
+                try:
+                    print(json.dumps(dict(ticket=ticket, rpc=msg), allow_nan=False), flush=True)
+                    reply = inbox.get(timeout=110)
+                except queue.Empty:
+                    return self.answer(504)
+                finally:
+                    with lock:
+                        pending.pop(ticket, None)
+            else:
+                reply["error"] = dict(code=-32601, message="Method unavailable")
+            self.answer(200, reply)
+        except (ValueError, OverflowError, RecursionError):
+            self.answer(400)
+
+with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    server.handle_error = lambda *args: None
+    host = "127.0.0.1:" + str(server.server_port)
+    print(json.dumps(dict(port=server.server_port, key=key)), flush=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for line in sys.stdin.buffer:
+        message = json.loads(line)
+        with lock:
+            inbox = pending.get(message["ticket"])
+        if inbox:
+            inbox.put_nowait(message["reply"])
+`;
+
+function install(camp) {
+    if (camp.forced) return;
+    const { ctx, session } = camp;
+    const Server = ctx.GetService("Server");
+    const Servers = ctx.GetService("Servers");
+    const Sessions = ctx.GetService("Sessions");
+    const System = ctx.GetService("System");
+    const Process = ctx.GetService("Process");
+    let active;
+    let disposed = false;
+    let updates = Promise.resolve();
+
+    function current(link) {
+        return !disposed && active === link && (!link.verify || link.verify());
+    }
+
+    async function forward(link, rpc, key) {
+        if (!current(link)) return expired;
+        if (rpc?.jsonrpc !== "2.0" || (typeof rpc.id !== "string" && !Number.isSafeInteger(rpc.id))) return refused;
+        const request = { jsonrpc: "2.0", id: rpc.id, method: rpc.method };
+        if (rpc.method === "tools/call") {
+            const name = rpc.params?.name;
+            const args = rpc.params?.arguments ?? {};
+            if (typeof name !== "string" || !allowed.test(name) || typeof args !== "object" || Array.isArray(args)) return refused;
+            request.params = { name, arguments: args };
+        } else if (rpc.method === "tools/list") {
+            request.params = typeof rpc.params?.cursor === "string" ? { cursor: rpc.params.cursor } : {};
+        } else return refused;
+        const answer = await session.mcpRequest(link.workspaceId, request, key);
+        if (!current(link)) return expired;
+        if (answer.status !== 200) return { status: answer.status, json: null };
+        const json = answer.json;
+        if (json?.jsonrpc !== "2.0" || json.id !== request.id) return { status: 502, json: null };
+        if (request.method === "tools/list" && !json.error) {
+            if (!Array.isArray(json.result?.tools)) return { status: 502, json: null };
+            const tools = json.result.tools.filter(tool => typeof tool?.name === "string" && allowed.test(tool.name));
+            return { status: 200, json: { ...json, result: { ...json.result, tools } } };
+        }
+        return { status: 200, json };
+    }
+
+    function account(info, link) {
+        return {
+            ...info,
+            request(text, key) {
+                if (!current(link) || typeof text !== "string" || text.length > 1048576 || link.jobs.size >= 32 ||
+                    (key && (typeof key !== "string" || !/^[\x21-\x7e]{1,256}$/.test(key)))) return "";
+                let rpc;
+                try { rpc = JSON.parse(text); } catch { return ""; }
+                const id = System.RandomId();
+                if (!id || link.jobs.has(id)) return "";
+                link.jobs.set(id, null);
+                task.defer(async () => {
+                    let result;
+                    try { result = await forward(link, rpc, key); } catch { result = { status: 0, json: null }; }
+                    if (current(link) && link.jobs.has(id)) link.jobs.set(id, JSON.stringify(result));
+                });
+                task.delay(120, () => link.jobs.delete(id));
+                return id;
+            },
+            result(id) {
+                if (!current(link) || !link.jobs.has(id)) return null;
+                const value = link.jobs.get(id);
+                if (value !== null) link.jobs.delete(id);
+                return value;
+            },
+        };
+    }
+
+    function local() {
+        return Servers.Current() === "local" && Server.IsLocal() && Server.IsLive() && Server.CanWrite();
+    }
+
+    function update(run) {
+        updates = updates.then(run).catch(() => {});
+    }
+
+    async function status(directory) {
+        const res = await Server.RequestAsync("GET", "local:/api/mcp", null, { directory, timeout: 10 });
+        if (!res?.ok || res.json?.location?.directory !== directory || res.json.location.workspaceID ||
+            !Array.isArray(res.json.data)) return "unavailable";
+        const row = res.json.data.find(entry => entry.name === "smore");
+        return row ? row.status?.status : "absent";
+    }
+
+    function attach(link, directory) {
+        if (!directory || !link.config || link.dirs.has(directory)) return;
+        link.dirs.set(directory, false);
+        update(async () => {
+            try {
+                if (!current(link) || !local() || await status(directory) !== "absent" || !current(link) || !local()) return;
+                link.dirs.set(directory, true);
+                const res = await Server.RequestAsync("PUT", endpoint, { config: link.config }, { directory, timeout: 20 });
+                if (!current(link)) return;
+                for (let attempt = 0; res?.ok && current(link) && attempt < 20; attempt++) {
+                    if (await status(directory) === "connected") return;
+                    await task.wait(0.25);
+                }
+                if (!current(link)) return;
+                await Server.RequestAsync("DELETE", endpoint, null, { directory, timeout: 10 });
+                link.dirs.delete(directory);
+            } finally {
+                if (link.dirs.get(directory) === false) link.dirs.delete(directory);
+            }
+        });
+    }
+
+    function refresh() {
+        const link = active;
+        if (!link || !current(link) || !local()) return;
+        if (!link.child) {
+            start(link);
+            return;
+        }
+        if (!link.config) return;
+        attach(link, camp.readOnboarding().workspaceDir);
+        for (const item of [Sessions.Routed(), ...Sessions.Open(), ...Sessions.List({ server: "local" })]) {
+            if (item?.serverId === "local") attach(link, item.directory);
+        }
+        for (const member of camp.team.roster.team().members) {
+            if (member.ready) attach(link, member.dir);
+        }
+    }
+
+    function stop(link) {
+        const child = link.child;
+        link.child = null;
+        link.config = null;
+        if (child?.Running()) child.Kill();
+        for (const [directory, owned] of link.dirs) {
+            if (owned) update(() => Server.RequestAsync("DELETE", endpoint, null, { directory, timeout: 10 }));
+        }
+        link.dirs.clear();
+    }
+
+    async function dispatch(link, child, { ticket, rpc }) {
+        if (!/^[0-9a-f]{32}$/.test(ticket) || !current(link) || link.child !== child) return;
+        const sid = rpc?.params?._meta?.["ai.opencode/sessionID"];
+        const member = sid && camp.team.roster.team().members.find(item => item.sessionId === sid);
+        const blocked = typeof sid === "string" && sid.startsWith("ses_camp_team_") && !member ||
+            member && Array.isArray(member.tools) && !member.tools.some(t => t.kind === "mcp" && t.name === "smore");
+        if (rpc.method === "tools/call" && typeof rpc.params?.name === "string") {
+            rpc.params.name = "smore_" + rpc.params.name;
+        }
+        const answer = blocked || (rpc.method === "tools/call" && !sid) ? refused : await forward(link, rpc);
+        if (!current(link) || link.child !== child) return;
+        const reply = answer.json || { jsonrpc: "2.0", id: rpc.id, error: {
+            code: -32000, message: answer.status === 403 ? "Review this action in the channel sidebar." : "S’more is unavailable.",
+        } };
+        if (rpc.method === "tools/list" && reply.result) {
+            reply.result.tools = reply.result.tools.map(tool => ({ ...tool, name: tool.name.slice(6) }));
+        }
+        if (!child.Write(JSON.stringify({ ticket, reply }) + "\n")) stop(link);
+    }
+
+    function start(link) {
+        const child = Process.Spawn({
+            program: "openwork-python", args: ["-I", "-S", "-B", "-u", "-c", proxy], keepStdin: true,
+        });
+        link.child = child;
+        child.Exited.Connect(() => { if (link.child === child) stop(link); });
+        let buffer = "";
+        child.Output.Connect((stream, text) => {
+            if (stream !== "stdout" || !current(link) || link.child !== child) return;
+            const lines = (buffer + text).split("\n");
+            buffer = lines.pop();
+            for (const line of lines) {
+                let data;
+                try { data = JSON.parse(line); } catch { return stop(link); }
+                if (link.config) {
+                    task.spawn(() => dispatch(link, child, data).catch(() => stop(link)));
+                    continue;
+                }
+                if (!Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
+                    typeof data.key !== "string" || !/^[\w-]{43}$/.test(data.key)) return stop(link);
+                link.config = {
+                    type: "remote", protocol: "legacy", pool: false, oauth: false, codemode: false,
+                    url: `http://127.0.0.1:${data.port}/mcp`, headers: { "X-Camp-Smore": data.key }, timeout: { execution: 120000 },
+                };
+                task.defer(refresh);
+            }
+        });
+    }
+
+    function bind(info, userId, verify) {
+        if (disposed) return null;
+        const previous = active;
+        active = null;
+        if (previous) {
+            previous.jobs.clear();
+            stop(previous);
+        }
+        session.setMcpWorkspace(info?.workspaceId || "", userId || "");
+        if (!info || !userId) return null;
+        active = { workspaceId: info.workspaceId, verify, jobs: new Map(), dirs: new Map() };
+        task.defer(refresh);
+        return account(info, active);
+    }
+
+    function dispose() {
+        bind(null);
+        disposed = true;
+    }
+
+    for (const signal of [Sessions.RoutedChanged, Servers.Changed, camp.team.roster.changed]) {
+        signal?.Connect(refresh);
+    }
+    Sessions.Changed.Connect(item => {
+        if (item?.serverId === "local" && active && current(active) && local()) attach(active, item.directory);
+    });
+    Server.Connected.Connect(() => {
+        if (active && local()) stop(active);
+        refresh();
+    });
+    ctx.Disposing.Connect(dispose);
+    camp.smoreMcp = { bind, dispose };
+    return camp.smoreMcp;
+}
+
+module.exports = { install };

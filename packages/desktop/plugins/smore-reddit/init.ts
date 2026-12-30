@@ -759,6 +759,7 @@ export default plugin.defineWindow(ctx => {
   const roster = contracts.Use<Team>("camp.teammates")
   const camp = contracts.Use<{
     account: (CampAccount & { label?: string; workspace?: { name?: string } }) | null
+    standalone?: boolean
     workspaceName?: string
     workspace?: { name?: string }
     openAccount(): void
@@ -773,6 +774,7 @@ export default plugin.defineWindow(ctx => {
       }
       integrated = true
       const info = channel.account
+      if (info === null && channel.standalone) return undefined
       if (!info || !info.profile?.trim() || !info.workspaceId?.trim()) return null
       const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
         channel.workspaceName ?? channel.workspace?.name)
@@ -817,7 +819,12 @@ export default plugin.defineWindow(ctx => {
     message = ""
     if (next) {
       const current = () => generation === id && ready()
-      api = Contract(blueprint, Transport(auth, current))
+      const contract = auth.camp ? {
+        ...blueprint, scopes: auth.scopes,
+        requiredTools: blueprint.requiredTools.filter(name =>
+          !["smore_set_watching", "smore_submit_reddit_outreach", "predict_viral_score"].includes(name)),
+      } : blueprint
+      api = Contract(contract, Transport(auth, current))
       if (auth.phase === "ready") {
         const pref = Ledger(ctx.GetService("Workspace"), blueprint.id, next, current)
         selection = pref
