@@ -214,12 +214,7 @@ function installChannels(camp, disposed) {
     roster.changed.Connect(sync);
     Server.Connected.Connect(sync);
     Store.Value("onboarding", {}).Changed.Connect(sync);
-    camp.team.changed?.Connect(() => {
-        if (disposed()) return;
-        const own = camp.team.state?.own;
-        if (own && Servers.Current() === "local" && !own.picked["mcp:smore"]) own.tools["mcp:smore"] = true;
-        sync();
-    });
+    camp.team.changed?.Connect(sync);
     return { ensure, sync };
 }
 

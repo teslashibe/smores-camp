@@ -351,7 +351,7 @@ function agentId(member) {
 }
 
 function usesSmore(member) {
-    return !Array.isArray(member.tools) || member.tools.some((t) => t.kind === "mcp" && t.name === "smore");
+    return require("./camp_member_catalog").smoreChat(member);
 }
 
 function systemPrompt(member) {

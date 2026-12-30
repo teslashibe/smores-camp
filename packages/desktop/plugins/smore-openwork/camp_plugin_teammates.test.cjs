@@ -453,6 +453,17 @@ test("a pending channel probe cannot take over a new session or another workspac
     }
 });
 
+test("custom teammate prompts honor the saved S’more MCP choice and distinguish a plugin with the same title", () => {
+    const { team } = fixture();
+    const make = (tools) => team.customMember({ members: [] }, { name: "Analyst", does: "Review campaigns", tools });
+    const selected = make([{ kind: "mcp", name: "S’more MCP" }]);
+    assert.deepEqual(clone(selected.tools), [{ kind: "mcp", name: "smore" }]);
+    assert.match(team.systemPrompt(selected), /Never send outreach from chat/);
+    assert.match(team.systemPrompt(make()), /Use S’more MCP/);
+    assert.doesNotMatch(team.systemPrompt(make([])), /Use S’more MCP/);
+    assert.doesNotMatch(team.systemPrompt(make([{ kind: "plugin", name: "S’more MCP" }])), /Use S’more MCP/);
+});
+
 test("registration adds a preset with optional reminders, isolated copies and a private disposer", () => {
     const f = fixture();
     assert.deepEqual(Object.keys(f.api).sort(), ["list", "register", "setBadge", "unregister"]);
