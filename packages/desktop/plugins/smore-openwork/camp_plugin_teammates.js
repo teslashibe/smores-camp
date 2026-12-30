@@ -56,6 +56,7 @@ function descriptor(input) {
         !text(input.name, 40) || !/^[A-Za-z][A-Za-z ’'-]*$/.test(input.name) || !text(input.role, 80) ||
         !text(input.line, 160) || !text(input.says, 160) || typeof input.requiresSmoreAuth !== "boolean" ||
         !jobs || jobs.length > 12) throw new Error("Invalid teammate descriptor");
+    if (team.reservedChannel(input) && !team.channelFor(input)) throw new Error("Invalid channel teammate");
     const seen = Object.create(null);
     const normalizedJobs = [];
     for (let i = 0; i < jobs.length; i++) {
@@ -99,6 +100,129 @@ function descriptor(input) {
     });
 }
 
+function channelServer(Server, member, current, ollie) {
+    const root = `/api/session/${Server.EncodeUri(member.sessionId)}`;
+    const permissions = ollie ? ollie.permissions : [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "question", resource: "*", effect: "allow" },
+        { action: "smore_*", resource: "*", effect: "allow" },
+    ];
+    function matches(info) {
+        const rules = info?.permissions;
+        const limited = ollie ? ollie.limited(rules) : Array.isArray(rules) && rules.length === permissions.length &&
+            permissions.every((rule, i) => rule.action === rules[i].action && rule.resource === rules[i].resource && rule.effect === rules[i].effect);
+        return info?.id === member.sessionId && !info.parentID && !info.fork && !info.time?.archived &&
+            info.agent === team.agentId(member) && info.metadata?.campTeam === member.id &&
+            info.metadata.campMemberAccess === undefined && (!info.metadata.campMemberId || info.metadata.campMemberId === member.id) &&
+            info.location?.directory === member.dir && !info.location.workspaceID && limited;
+    }
+    return {
+        IsLive: current,
+        EncodeUri: (s) => Server.EncodeUri(s),
+        Invalidate: (s) => Server.Invalidate(s),
+        async RequestAsync(method, path, body, options) {
+            if (!current()) return null;
+            const create = method === "POST" && path === "/api/session";
+            const result = await Server.RequestAsync(method, `local:${path}`, create ? { ...body, permissions } : body,
+                { ...options, directory: member.dir });
+            if (!current()) return null;
+            if ((create || method === "GET" && path === root) && result?.ok && !matches(result.json?.data)) return null;
+            return result;
+        },
+    };
+}
+
+function installChannels(camp, disposed) {
+    const { ctx } = camp;
+    const { roster } = camp.team;
+    const Store = ctx.GetService("Store");
+    const Server = ctx.GetService("Server");
+    const Servers = ctx.GetService("Servers");
+    const pending = new Map();
+
+    function available() {
+        return !disposed() && camp.readOnboarding().stage === "done" && camp.team.state?.phase === "closed" &&
+            Servers.Current() === "local" && Server.IsLive() && Server.IsLocal() && Server.CanWrite();
+    }
+
+    async function provision(preset, scope) {
+        const valid = () => available() && roster.isCurrent(scope) && team.presetById(preset.id) === preset;
+        if (!valid()) return null;
+        const before = roster.team();
+        if (before.stage !== "done" || before.rosterScope !== scope) return null;
+        const old = before.members.find((m) => m.id === preset.id);
+        if (old && !team.channelMember(before.members, preset, scope)) return null;
+        if (old?.ready) return old;
+        const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
+        if (ollie && (old || !ollie.configured || !ollie.permissions || !ollie.limited ||
+            Store.Value("camp-rosters", { contexts: {} }).Get().contexts[scope]?.removed?.some((m) => m.id === preset.id))) return null;
+        const unchanged = () => valid() && JSON.stringify(roster.team().members.find((m) => m.id === preset.id)) === JSON.stringify(old);
+        const member = ollie ? ollie.configured(preset, scope) : { ...team.memberFromPreset(preset), scope, jobs: [] };
+        const Process = ctx.GetService("Process");
+        if (old) member.dir = old.dir;
+        else {
+            const folders = await team.foldersAsync(Process, [{ id: preset.id, name: `${preset.name} ${team.scopeId(scope)}` }]);
+            if (!folders.ok || !unchanged()) return null;
+            member.dir = folders.dirs[preset.id];
+        }
+        member.sessionId = team.fixedSessionId(member);
+        const merge = (list, next) => old ? list.map((m) => m.id === preset.id ? next : m) : list.concat(next);
+        if (!team.channelMember(merge(before.members, member), preset, scope) ||
+            ollie && before.members.some((m) => m.name.toLowerCase() === preset.name.toLowerCase())) return null;
+        const model = camp.models.usable();
+        const result = await team.applyAsync({
+            Server: channelServer(Server, member, unchanged, ollie), Process, scope, cannotRun: camp.models.cannotRun,
+            model: model ? { id: model.modelId, providerID: model.providerId, ...(model.variant ? { variant: model.variant } : {}) } : null,
+        }, { stage: "done", members: [member] });
+        if (!result.ok || !unchanged()) return null;
+        const latest = roster.team();
+        const members = merge(latest.members, result.team.members[0]);
+        const saved = team.channelMember(members, preset, scope);
+        if (!saved?.ready || !roster.save({ ...latest, members })) return null;
+        return saved;
+    }
+
+    async function prepare(preset, scope) {
+        if (roster.team().stage === "new") await team.addReadyTeam(camp);
+        if (!available() || !roster.isCurrent(scope)) return null;
+        return team.withTurn(Store, () => provision(preset, scope));
+    }
+
+    function ensure(preset) {
+        if (!team.channelFor(preset) || !available()) return Promise.resolve(null);
+        const scope = roster.scope();
+        const active = pending.get(preset);
+        if (active?.scope === scope) return active.work;
+        const work = prepare(preset, scope).catch(() => {
+            console.warn(`Camp could not prepare ${preset.name}’s chat`);
+            return null;
+        }).finally(() => {
+            if (pending.get(preset)?.work === work) pending.delete(preset);
+        });
+        pending.set(preset, { scope, work });
+        return work;
+    }
+
+    function sync() {
+        if (!available()) return;
+        const saved = roster.team();
+        if (saved.stage !== "done") return;
+        for (const preset of team.PRESETS) {
+            if (team.channelFor(preset) && !team.channelMember(saved.members, preset, saved.rosterScope)?.ready) ensure(preset);
+        }
+    }
+    roster.changed.Connect(sync);
+    Server.Connected.Connect(sync);
+    Store.Value("onboarding", {}).Changed.Connect(sync);
+    camp.team.changed?.Connect(() => {
+        if (disposed()) return;
+        const own = camp.team.state?.own;
+        if (own && Servers.Current() === "local" && !own.picked["mcp:smore"]) own.tools["mcp:smore"] = true;
+        sync();
+    });
+    return { ensure, sync };
+}
+
 function install(camp) {
     if (camp.forced) return;
     const { ctx, changed } = camp;
@@ -106,6 +230,7 @@ function install(camp) {
     const System = ctx.GetService("System");
     const entries = new Map();
     let disposed = false;
+    const channels = installChannels(camp, () => disposed);
 
     function refresh(preset) {
         if (disposed) return;
@@ -127,8 +252,10 @@ function install(camp) {
             if (!handle || entries.has(handle)) throw new Error("Teammate registration unavailable");
             const face = faces.add(data.id, data.faceSvg);
             const preset = team.addPlugin(data, face);
+            if (team.channelFor(preset)) preset.openPanel = () => camp.teammates.open?.(preset);
             entries.set(handle, { data, preset });
             refresh(preset);
+            if (team.channelFor(preset)) channels.sync();
             return handle;
         } catch (err) {
             warnRegistration(input, err);
@@ -199,7 +326,7 @@ function install(camp) {
         for (const handle of entries.keys()) unregister(handle);
         contribution.Withdraw();
     });
-    camp.teammates = { members: team.sidebarMembers };
+    camp.teammates = { members: team.sidebarMembers, ensure: channels.ensure };
 }
 
 module.exports = { install, descriptor };

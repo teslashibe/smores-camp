@@ -715,7 +715,8 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
         if (!info || !text(info.profile) || !text(info.workspaceId)) return null
         const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
           channel.workspaceName ?? channel.workspace?.name)
-        return label ? { ...info, workspaceName: label } : info
+        if (!label || label === info.workspaceName) return info
+        return { ...info, workspaceName: label }
       } catch { return null }
     }
     let active: ReturnType<typeof session> | undefined
@@ -800,7 +801,8 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     }
     ctx.AddPanel({ id: "main", title: "Ollie · LinkedIn", description: blueprint.role, icon: "share", order: 26,
       width: tokens.panel.width, mobile: { title: "Ollie · LinkedIn", kind: "drawer", icon: "share", order: 26 },
-      render: view => render(view, "panel"), onClose: () => active?.close() })
+      render: view => render(view, "panel"),
+      onClose: ({ sessionId }) => { if (sessionId === sessions.Routed()?.id) active?.close() } })
     ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 26, render: view => {
       roster.Generation()
       if (roster.Get()) return null
@@ -818,7 +820,8 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
       return ui.button({
         key: "linkedin", text: props.compact ? undefined : "Ollie · LinkedIn", icon: "share", size: "small",
         variant: "ghost", label: `Toggle ${blueprint.name}`, help: `${blueprint.slash} · Alt+Shift+L`,
-        pressed: layout.PanelState("main") === "visible", onPress: view.Handler(() => { if (current()) layout.TogglePanel("main") }),
+        pressed: layout.PanelState("main", props.sessionId) === "visible",
+        onPress: view.Handler(() => { if (current()) layout.TogglePanel("main", { sessionId: props.sessionId }) }),
       })
     } })
     ctx.AddCommand({ id: "open", title: blueprint.name, group: blueprint.name, section: "session", requiresSession: true,

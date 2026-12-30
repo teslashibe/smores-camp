@@ -143,9 +143,9 @@ function guardRows() {
     const team = env.store.Version();
     const account = env.account.Version();
     const onboarding = env.onboarding.Version();
-    return (member) => {
+    return (member, provisioned = false) => {
         if (env !== installed || env.disposed) return false;
-        if (env.roster.isCurrent(scope) && team === env.store.Version() && account === env.account.Version() &&
+        if (env.roster.isCurrent(scope) && (provisioned || team === env.store.Version()) && account === env.account.Version() &&
             onboarding === env.onboarding.Version() && (!member.plugin || campTeam.pluginFor(member) === member.plugin)) return true;
         env.Toast.Info(word("member.changed"));
         return false;
@@ -157,23 +157,55 @@ function jobsOn(member) {
 }
 
 function openLeader(camp) {
+    env.navigation++;
     if (typeof campLeader.openLeader === "function") campLeader.openLeader(camp);
     else camp.pages.openPage("leader");
 }
 
 function openHome(camp) {
+    env.navigation++;
     camp.pages.openPage("home");
 }
 
 async function openMember(member, current) {
     if (!current()) return false;
+    const navigation = ++env.navigation;
+    const preset = campTeam.channelFor(member.plugin) ? member.plugin : null;
+    if (preset) {
+        const scope = env.roster.scope();
+        let saved = campTeam.channelMember(readTeam(), preset, scope);
+        if (!saved?.ready) {
+            const prepared = await env.teammates.ensure(preset);
+            if (!current(true) || navigation !== env.navigation) return false;
+            saved = campTeam.channelMember(readTeam(), preset, scope);
+            if (!prepared || !saved || prepared.sessionId !== saved.sessionId || prepared.dir !== saved.dir) saved = null;
+            const guard = guardRows();
+            current = () => guard(member);
+        }
+        if (!saved?.ready || saved.sessionId === env.onboarding.Get().leaderSessionId) {
+            env.Toast.Info(word("member.noChat", { name: member.name }));
+            return false;
+        }
+        member = { ...saved, plugin: preset };
+    }
     if (!member.sessionId) {
         env.Toast.Info(word("member.noChat", { name: member.name }));
         return false;
     }
     const lost = !env.Sessions.Get(member.sessionId) && (await gone(member.sessionId));
-    if (!current()) return false;
-    if (!lost && env.Tabs.Open({ sessionId: member.sessionId })) return true;
+    if (!current() || navigation !== env.navigation) return false;
+    const sessionId = member.sessionId;
+    if (!lost) {
+        env.opening = sessionId;
+        try {
+            if (env.Tabs.Open({ sessionId })) {
+                if (preset && current()) env.Layout.OpenPanel(preset.panelId, { sessionId });
+                return true;
+            }
+        } finally {
+            env.opening = "";
+        }
+    }
     env.Toast.Info(word("member.noOpen", { name: member.name }));
     return false;
 }
@@ -241,7 +273,12 @@ function liveState(camp) {
     const saved = readTeam();
     const members = camp.teammates ? camp.teammates.members(saved) : saved;
     const shown = page === "member" ? route.pageParam || camp.pages.pageData() || "" : "";
-    const open = members.find((m) => (m.sessionId && m.sessionId === sessionId) || m.id === shown);
+    const open = members.find((m) => {
+        if (campTeam.channelFor(m.plugin)) {
+            return m.sessionId && m.sessionId === sessionId && campTeam.channelMember(saved, m.plugin, env.roster.scope());
+        }
+        return (m.sessionId && m.sessionId === sessionId) || m.id === shown;
+    });
     const on = page === "leader" || (leaderSession && leaderSession === sessionId) ? "leader" : page === "home" ? "home" : open ? open.id : "";
     return {
         on,
@@ -290,6 +327,7 @@ async function pluginMenu(member, current) {
         options,
     });
     if (!choice || !current()) return;
+    if (campTeam.channelFor(preset)) return openMember(member, current);
     if (choice === "panel") return campTeam.openPluginPanel(preset, env);
     if (choice !== "chat" || !member.sessionId || campTeam.isPanelOnlyPlugin(preset)) return;
     const saved = readTeam().find((m) => m.id === member.id);
@@ -297,8 +335,9 @@ async function pluginMenu(member, current) {
     return openMember(saved, current);
 }
 
-function pluginRow(view, member, current) {
+function pluginRow(view, member, current, on) {
     const preset = member.plugin;
+    const channel = campTeam.channelFor(preset);
     const pending = campTeam.pendingPluginBadge(preset);
     const status = pending ? (typeof preset.badge === "number" ? word("member.pending", { n: preset.badge }) : pending.status) : "";
     const menu = view.Handler(() => task.spawn(() => pluginMenu(member, current)));
@@ -310,9 +349,12 @@ function pluginRow(view, member, current) {
                 label: [member.name, member.role, status].filter(Boolean).join(", "),
                 lead: kit.face({ name: member.face, label: member.name, size: 20 }),
                 help: [member.role, preset.line, whenOf(member), status].filter(Boolean).join(" · "),
-                on: Boolean(preset.panelId && env.Layout.PanelState(preset.panelId) === "visible"),
+                on: channel ? on === member.id : Boolean(preset.panelId && env.Layout.PanelState(preset.panelId) === "visible"),
                 trail: pending ? kit.badge(pending.badge, "wait") : null,
-                onPress: view.Handler(() => { if (current()) campTeam.openPluginPanel(preset, env); }),
+                onPress: view.Handler(() => {
+                    if (channel) return task.spawn(() => openMember(member, current));
+                    if (current()) campTeam.openPluginPanel(preset, env);
+                }),
                 onContextMenu: menu,
             }),
         ]),
@@ -323,8 +365,8 @@ function pluginRow(view, member, current) {
 
 function memberRow(view, camp, entry, on, forced, guard) {
     const member = entry.member;
-    const current = () => guard(member);
-    if (!forced && camp.teammates && member.plugin) return pluginRow(view, member, current);
+    const current = (provisioned) => guard(member, provisioned);
+    if (!forced && camp.teammates && member.plugin) return pluginRow(view, member, current, on);
     const status = entry.state === "working" || entry.state === "needs" ? word(entry.state) : "";
     return kit.navRow({
         key: `side-member-${member.id}`,
@@ -337,6 +379,17 @@ function memberRow(view, camp, entry, on, forced, guard) {
         onPress: view.Handler(() => task.spawn(() => openMember(member, current))),
         onContextMenu: forced ? undefined : view.Handler(() => task.spawn(() => memberSettings(camp, member, current))),
     });
+}
+
+function memberList(view, camp, state, forced, guard) {
+    const pinned = state.members.filter((entry) => campTeam.channelFor(entry.member.plugin));
+    const others = state.members.filter((entry) => !campTeam.channelFor(entry.member.plugin));
+    const row = (entry) => memberRow(view, camp, entry, state.on, forced, guard);
+    const rows = pinned.map(row);
+    if (state.members.length > MEMBERS_SHOWN) {
+        rows.push(ui.col({ key: "side-members-scroll", w: "full", gap: 1, maxH: MEMBERS_HEIGHT, scrollY: true }, others.map(row)));
+    } else rows.push(...others.map(row));
+    return ui.col({ key: "side-members", w: "full", gap: 1 }, rows);
 }
 
 function navigation(view, forced) {
@@ -383,10 +436,7 @@ function draw(view, screen, camp) {
             action: kit.iconButton({ key: "side-team-add", icon: "plus", size: 24, label: word("add"), onPress: add }),
         }),
         state.members.length
-            ? ui.col(
-                  Object.assign({ key: "side-members", w: "full", gap: 1 }, state.members.length > MEMBERS_SHOWN ? { maxH: MEMBERS_HEIGHT, scrollY: true } : {}),
-                  state.members.map((entry) => memberRow(view, camp, entry, state.on, screen.forced, guard)),
-              )
+            ? memberList(view, camp, state, screen.forced, guard)
             : kit.navRow({ key: "side-team-empty", text: word("add"), lead: kit.blankFace({ size: 20 }), onPress: add }),
     ]);
 }
@@ -403,6 +453,9 @@ function install(camp) {
         Layout: ctx.GetService("Layout"),
         System: ctx.GetService("System"),
         roster: camp.team.roster,
+        teammates: camp.teammates,
+        navigation: 0,
+        opening: "",
         I18n: ctx.GetService("I18n"),
         Tabs: ctx.GetService("Tabs"),
         Sessions,
@@ -416,6 +469,42 @@ function install(camp) {
     };
     const installed = env;
     ctx.Disposing?.Connect(() => { installed.disposed = true; });
+    if (camp.teammates) {
+        camp.teammates.open = (preset) => {
+            if (env !== installed || installed.disposed || campTeam.presetById(preset.id) !== preset) return;
+            const member = camp.teammates.members(readTeam()).find((m) => m.plugin === preset);
+            if (!member) return;
+            const guard = guardRows();
+            return task.spawn(() => openMember(member, (provisioned) => guard(member, provisioned)));
+        };
+        let bound = null;
+        function restore() {
+            if (env !== installed || installed.disposed) return;
+            const route = env.App.Route();
+            const sessionId = route?.kind === "session" ? route.sessionId : "";
+            const members = sessionId && sessionId !== camp.readOnboarding().leaderSessionId ? readTeam() : [];
+            const member = members.find((m) => m.sessionId === sessionId);
+            const preset = member?.ready && campTeam.pluginFor(member);
+            if (!preset || !campTeam.channelMember(members, preset, env.roster.scope())) {
+                bound = null;
+                return;
+            }
+            if (bound?.preset === preset && bound.sessionId === sessionId) return;
+            bound = { preset, sessionId };
+            if (env.opening !== sessionId && env.Layout.PanelState(preset.panelId, sessionId) !== "visible") {
+                env.Layout.OpenPanel(preset.panelId, { sessionId });
+            }
+        }
+        env.App.RouteChanged?.Connect(() => {
+            if (env !== installed || installed.disposed) return;
+            env.navigation++;
+            restore();
+            env.changed.Fire();
+        });
+        env.store.Changed.Connect(restore);
+        camp.changed.Connect(restore);
+        restore();
+    }
     let watched = [];
     const watch = () => {
         watched = readTeam().map((m) => m.sessionId).filter(Boolean);
