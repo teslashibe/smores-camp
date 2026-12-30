@@ -184,7 +184,16 @@ function installChannels(camp, disposed) {
         if (before.stage !== "done" || before.rosterScope !== scope) return null;
         const old = before.members.find((m) => m.id === preset.id);
         if (old && !team.channelMember(before.members, preset, scope)) return null;
-        if (old?.ready) return old;
+        if (old?.ready) {
+            const key = `${scope}\0${preset.id}\0${old.sessionId}`;
+            if (!healed.has(key)) {
+                const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
+                const srv = channelServer(Server, old, valid, ollie);
+                const checked = await srv.RequestAsync("GET", `/api/session/${Server.EncodeUri(old.sessionId)}`, null, { timeout: 10 });
+                if (checked?.ok) healed.add(key);
+            }
+            return old;
+        }
         const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
         if (ollie && (!ollie.configured || !ollie.permissions || !ollie.limited)) return null;
         const unchanged = () => valid() && JSON.stringify(roster.team().members.find((m) => m.id === preset.id)) === JSON.stringify(old);
@@ -234,19 +243,6 @@ function installChannels(camp, disposed) {
         return work;
     }
 
-    function healMember(preset, member, scope) {
-        const key = `${scope}\0${preset.id}\0${member.sessionId}`;
-        if (healed.has(key)) return;
-        healed.add(key);
-        const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
-        const current = () => available() && roster.isCurrent(scope) &&
-            team.channelMember(roster.team().members, preset, scope)?.sessionId === member.sessionId;
-        const srv = channelServer(Server, member, current, ollie);
-        srv.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`, null, { timeout: 10 }).catch(() => {
-            healed.delete(key);
-        });
-    }
-
     function sync() {
         if (!available()) return;
         const saved = roster.team();
@@ -254,8 +250,8 @@ function installChannels(camp, disposed) {
         for (const preset of team.PRESETS) {
             if (!team.channelFor(preset)) continue;
             const existing = team.channelMember(saved.members, preset, saved.rosterScope);
-            if (!existing?.ready) ensure(preset);
-            else healMember(preset, existing, saved.rosterScope);
+            const key = existing?.ready ? `${saved.rosterScope}\0${preset.id}\0${existing.sessionId}` : "";
+            if (!key || !healed.has(key)) task.spawn(() => ensure(preset));
         }
     }
     roster.changed.Connect(sync);
