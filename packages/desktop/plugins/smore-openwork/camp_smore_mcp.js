@@ -14,7 +14,8 @@ const research = [
     "smore_research_files", "smore_list_research_templates", "smore_discover_research_sources",
 ];
 const reddit = [
-    ...research, "smore_list_reddit_connections", "smore_search_subreddits", "smore_get_reddit_analytics",
+    ...research, "smore_list_workspace_campaigns", "smore_get_workspace_campaign",
+    "smore_list_reddit_connections", "smore_search_subreddits", "smore_get_reddit_analytics",
     "smore_get_reddit_campaign", "smore_get_reddit_outreach", "smore_get_reddit_draft", "smore_get_reddit_posts",
     "smore_get_reddit_posts_state", "smore_get_reddit_post_comments", "smore_get_reddit_post_insights",
     "smore_get_reddit_post_metrics", "smore_get_reddit_posting_context", "smore_get_reddit_mentions",
@@ -23,7 +24,8 @@ const reddit = [
     "smore_draft_reddit_reply", "smore_draft_reddit_post", "smore_create_reddit_draft", "smore_update_reddit_draft",
 ];
 const x = [
-    ...research, "smore_list_x_connections", "smore_list_x_activity_accounts", "smore_get_x_activity_account",
+    ...research, "smore_list_workspace_campaigns", "smore_get_workspace_campaign",
+    "smore_list_x_connections", "smore_list_x_stored_connections", "smore_list_x_activity_accounts", "smore_get_x_activity_account",
     "smore_get_x_activity_policy", "smore_get_x_account_identity", "smore_list_x_campaigns", "smore_get_x_campaign",
     "smore_list_x_campaign_recipients", "smore_get_x_outreach", "smore_get_x_outbound_stats",
     "smore_list_x_conversations", "smore_get_x_conversation", "smore_get_x_reply", "smore_find_x_posts",

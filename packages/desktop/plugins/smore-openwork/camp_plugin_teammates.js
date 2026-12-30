@@ -129,8 +129,16 @@ function channelServer(Server, member, current, ollie) {
         const limited = ollie ? ollie.limited(rules) : samePermissions(rules, permissions);
         return baseMatches(info) && limited;
     }
+    function knownChannelRule(rule) {
+        if (!rule || typeof rule !== "object" || rule.resource !== "*") return false;
+        if (rule.effect === "deny" && rule.action === "*") return true;
+        if (rule.effect === "ask" && (rule.action === "edit" || rule.action === "shell")) return true;
+        return rule.effect === "allow" && (rule.action === "question" || rule.action === "smore_*" ||
+            permissions.some((p) => p.effect === "allow" && p.action === rule.action));
+    }
     function upgradeable(rules) {
-        return samePermissions(rules, legacyChannelWildcard) || Boolean(ollie?.upgradeable?.(rules));
+        if (samePermissions(rules, legacyChannelWildcard) || Boolean(ollie?.upgradeable?.(rules))) return true;
+        return !ollie && Array.isArray(rules) && rules.length > 0 && rules.every(knownChannelRule);
     }
     return {
         IsLive: current,
@@ -162,6 +170,7 @@ function installChannels(camp, disposed) {
     const Server = ctx.GetService("Server");
     const Servers = ctx.GetService("Servers");
     const pending = new Map();
+    const healed = new Set();
 
     function available() {
         return !disposed() && camp.readOnboarding().stage === "done" && camp.team.state?.phase === "closed" &&
@@ -225,16 +234,32 @@ function installChannels(camp, disposed) {
         return work;
     }
 
+    function healMember(preset, member, scope) {
+        const key = `${scope}\0${preset.id}\0${member.sessionId}`;
+        if (healed.has(key)) return;
+        healed.add(key);
+        const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
+        const current = () => available() && roster.isCurrent(scope) &&
+            team.channelMember(roster.team().members, preset, scope)?.sessionId === member.sessionId;
+        const srv = channelServer(Server, member, current, ollie);
+        srv.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`, null, { timeout: 10 }).catch(() => {
+            healed.delete(key);
+        });
+    }
+
     function sync() {
         if (!available()) return;
         const saved = roster.team();
         if (saved?.stage !== "done") return;
         for (const preset of team.PRESETS) {
-            if (team.channelFor(preset) && !team.channelMember(saved.members, preset, saved.rosterScope)?.ready) ensure(preset);
+            if (!team.channelFor(preset)) continue;
+            const existing = team.channelMember(saved.members, preset, saved.rosterScope);
+            if (!existing?.ready) ensure(preset);
+            else healMember(preset, existing, saved.rosterScope);
         }
     }
     roster.changed.Connect(sync);
-    Server.Connected.Connect(sync);
+    Server.Connected.Connect(() => { healed.clear(); sync(); });
     Store.Value("onboarding", {}).Changed.Connect(sync);
     camp.team.changed?.Connect(sync);
     return { ensure, sync };

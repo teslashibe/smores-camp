@@ -408,7 +408,8 @@ fn generic_trigger(name: &str, sum: &opencode_kit::model::ToolSummary) -> Trigge
         .custom()
         .map(|ci| ci.generic_args.iter().map(ToString::to_string).collect())
         .unwrap_or_default();
-    Trigger { title: opencode_i18n::t!("ui.basicTool.called", tool = name).into(), subtitle, args, ..Default::default() }
+    let used = opencode_i18n::t!("ui.timeline.activity.used");
+    Trigger { title: format!("{used} {name}").into(), subtitle, args, ..Default::default() }
 }
 
 /// Any other tool, an MCP server's: "Called `tool`", the first of its description, query, URL,

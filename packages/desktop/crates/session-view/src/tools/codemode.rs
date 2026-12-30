@@ -266,7 +266,7 @@ fn mcp_trigger_button_face(p: &Pal, c: &Call, d: Display, expandable: bool, titl
     let arg_count = ci.map_or(0, |x| x.arg_count);
     let repeat = sum.repeat_count();
     let id = format!("tool-{}", c.id);
-    let called = opencode_i18n::t!("ui.timeline.codemode.called");
+    let called = opencode_i18n::t!("ui.timeline.activity.used");
     let mut words = row()
         .key("words")
         .gap(6.0)

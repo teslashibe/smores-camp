@@ -38,6 +38,10 @@ const reviewed = [
         name: "open-ultracode", tool: "skill", label: "Check work against requirements", actions: ["verify"],
         path: "skills/open-ultracode/SKILL.md", sha256: "7f87af2f44874b46b1e7478f40477456e858f2fd96931646769606de606af25d",
     },
+    {
+        id: "smore", kind: "mcp", origin: "smore", sourceID: "smore", version: "1.0.0",
+        name: "smore", tool: "smore_list_workspace_campaigns", label: "Read S’more workspace campaigns, leads and analytics", actions: ["campaigns"],
+    },
     google("calendar", "google_calendar_free_busy", "Check calendar availability for guest scheduling"),
     google("inbox", "google_gmail_search", "Search the connected inbox"),
     builtin("websearch", "Find public sources on the web", ["search", "web"]),
@@ -79,19 +83,21 @@ const rules = [
     ["shared-notes", /\b(?:shared (?:notes|memories)|camp memories|recall notes)\b/],
     ["files", /\b(?:(?:list|find|locate|catalog|organize|manage) (?:my |local )?(?:files|videos?|clips?|footage)|video library)\b/],
     ["read", /\b(?:read|review|summarize) (?:my |local )?(?:documents?|files?|transcripts?|briefs?)\b/],
+    ["campaigns", /\b(?:s ?more|campaigns?|outreach|leads?|senders?|linkedin|reddit)(?:\s+(?:metrics?|analytics?|performance|stats?|status|reports?|reporting|activity|summaries|summary))?\b/],
     ["verify", /\b(?:verify|verification|quality assurance|spec audit|check requirements|audit (?:the )?work)\b/],
     ["book", /\b(?:book(?:ing)?|create events?)\b/],
     ["send", /\b(?:send|email guests?|invite guests?)\b/],
     ["publish", /\b(?:publish|upload|post online)\b/],
 ];
 
-function match(input) {
-    const text = input.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    return rules.filter(([id, pattern]) => id === text || pattern.test(text)).map(([id]) => id);
+function match(input, keepNegated = false) {
+    const raw = input.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const text = keepNegated ? raw : raw.replace(/\b(?:never|do not|don t|cannot|can t|must not|without|no)\s+(?:[a-z]+\s+(?:or|and)\s+)?[a-z]+(?:\s+(?:outreach|emails?|messages?|posts?|replies|anything|guests?|events?))?/g, " ");
+    return rules.filter(([id, pattern]) => id === raw || pattern.test(text)).map(([id]) => id);
 }
 
 function requested(description, actions) {
-    const explicit = actions.map(match);
+    const explicit = actions.map((action) => match(action, true));
     const required = new Set(explicit.flat());
     const inferred = match(description);
     const wanted = rules.map(([id]) => id).filter((id) => required.has(id) || inferred.includes(id));
@@ -195,6 +201,11 @@ function connector(options, entry) {
 }
 
 function availability(options, entry, rows, version) {
+    if (entry.origin === "smore") {
+        if (options.member && !smoreChat(options.member)) return "unavailable";
+        return Array.isArray(rows) && rows.some((row) => row?.name === "smore" && row.status?.status === "connected")
+            ? "existing" : "unavailable";
+    }
     if (entry.id === "camp-timing" && options.member &&
         (options.member.preset || !/^own-\d+$/.test(options.member.id))) return "unavailable";
     if (!rows) return entry.origin === "embedded" || entry.origin === "bundled" ? "unknown" : "unavailable";

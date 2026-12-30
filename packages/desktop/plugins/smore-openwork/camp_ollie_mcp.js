@@ -417,10 +417,20 @@ function limited(rules, permissions) {
         rule.action === permissions[i].action && rule.resource === permissions[i].resource && rule.effect === permissions[i].effect);
 }
 
+function healableOllieRules(rules) {
+    if (!Array.isArray(rules) || !rules.length) return false;
+    return rules.every((rule) => {
+        if (!rule || typeof rule !== "object") return false;
+        if (rule.effect === "deny" && rule.action === "*" && rule.resource === "*") return true;
+        if (rule.effect === "ask" && rule.resource === "*" && (rule.action === "edit" || rule.action === "shell")) return true;
+        return sharedPermissions.some((p) => p.effect === rule.effect && p.action === rule.action && p.resource === rule.resource);
+    });
+}
+
 function install(camp) {
     if (camp.forced) return;
     const permissions = camp.smoreMcp ? sharedPermissions : originalPermissions;
-    const upgradeable = rules => camp.smoreMcp && limited(rules, originalPermissions);
+    const upgradeable = rules => (camp.smoreMcp && limited(rules, originalPermissions)) || healableOllieRules(rules);
     const { ctx } = camp;
     const roster = camp.team.roster;
     const Contracts = ctx.GetService("Contracts");
@@ -950,5 +960,5 @@ module.exports = {
     configured: (preset, scope, saved) => configured(preset, scope, saved, true),
     permissions: sharedPermissions,
     limited: rules => limited(rules, sharedPermissions),
-    upgradeable: rules => limited(rules, originalPermissions),
+    upgradeable: rules => limited(rules, originalPermissions) || healableOllieRules(rules),
 };

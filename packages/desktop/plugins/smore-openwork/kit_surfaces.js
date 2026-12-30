@@ -50,7 +50,8 @@ exports.card = function (o, kids) {
  */
 exports.teamCard = function (o) {
     // What a card holds besides `about`: its edge 2, padding 28, the face row 40, two gaps 20, the button 32.
-    const lines = typeof o.h === "number" ? Math.max(1, Math.floor((o.h - 122) / 20)) : undefined;
+    const baseH = o.wrapRole ? 142 : 122;
+    const lines = typeof o.h === "number" ? Math.max(1, Math.floor((o.h - baseH) / 20)) : undefined;
     return exports.card({ key: o.key, kind: "team", on: o.on, w: o.w, h: o.h, grow: o.grow }, [
         ui.row({ gap: 10, align: "center" }, [
             marks.face({ name: o.face, size: 40, label: "" }),
