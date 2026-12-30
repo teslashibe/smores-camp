@@ -474,7 +474,7 @@ function addTip(camp, name, main) {
                 title: word(`${name}.title`),
                 body: word(`${name}.body`),
                 actions: [
-                    kit.button({ key: `${id}-quiet`, text: word(`${name}.quiet`), variant: "ghost", size: "sm", onDark: true, shrink: true, onPress: view.Handler(() => dispatch({ type: "quiet" })) }),
+                    kit.button({ key: `${id}-quiet`, text: word(`${name}.quiet`), variant: "ghost", size: "sm", onInk: true, shrink: true, onPress: view.Handler(() => dispatch({ type: "quiet" })) }),
                     kit.button({ key: `${id}-main`, text: word(`${name}.main`), variant: "primary", size: "sm", shrink: true, onPress: view.Handler(main) }),
                 ],
             });

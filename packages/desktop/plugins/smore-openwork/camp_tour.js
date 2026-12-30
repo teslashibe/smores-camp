@@ -441,7 +441,7 @@ function tipInside(view, n) {
         n === STEPS.length
             ? [kit.button({ key: "tour-done", variant: "primary", size: "sm", text: word("done"), onPress: pressed("done") })]
             : [
-                  kit.button({ key: `tour-skip-${n}`, variant: "ghost", size: "sm", onDark: true, text: word("skip"), onPress: pressed("skip") }),
+                  kit.button({ key: `tour-skip-${n}`, variant: "ghost", size: "sm", onInk: true, text: word("skip"), onPress: pressed("skip") }),
                   kit.button({ key: `tour-next-${n}`, variant: "primary", size: "sm", text: word("next"), onPress: pressed("next") }),
               ];
     return kit.tip({ frame: false, key: `tour-tip-${n}`, title: word(s.title), body: bodyOf(s), step: word("count", { n, total: STEPS.length }), actions });

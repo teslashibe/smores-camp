@@ -252,7 +252,7 @@ function tipSpec(step, g, m) {
     const tip = TIPS[step];
     const narrow = g.cw < NARROW_PAGE;
     const tipH = TIP_H[narrow ? "narrow" : "wide"][step];
-    const top = STEPS_TOP + (step === "own" || step === "jobs" ? sceneH(g, step) : 0);
+    const top = STEPS_TOP + (step === "own" || step === "jobs" ? sceneH(g, step, m.forced) : 0);
     const meBottom = top + ME_H + 8;
     const footTop = g.height - FOOT_H - (m.error || m.notice ? 28 : 0) - 8;
     const spec = (o) => Object.assign({ id: narrow ? `${tip.id}-narrow` : tip.id, anchorKey: tip.anchor, side: tip.side, align: tip.align, gap: narrow ? 7.5 : tip.gap, offset: tip.offset, surface: "tip" }, o);
@@ -288,8 +288,11 @@ function sameSpec(a, b) {
     return Boolean(a && b) && Object.keys(a).every((k) => a[k] === b[k]) && Object.keys(b).every((k) => a[k] === b[k]);
 }
 
-function sceneH(g, step) {
-    if (step === "team") return g.tall ? sceneTeam.heightFor(g.cw, false) + 16 : g.cw >= 860 ? sceneTeam.heightFor(g.cw, true) + 16 : 0;
+function sceneH(g, step, forced) {
+    if (step === "team") {
+        if (!forced) return g.tall || g.cw >= 860 ? sceneTeam.heightFor(g.cw, true) + 16 : 0;
+        return g.tall ? sceneTeam.heightFor(g.cw, false) + 16 : g.cw >= 860 ? sceneTeam.heightFor(g.cw, true) + 16 : 0;
+    }
     return g.tall ? sceneTeam.heightFor(g.cw, true) + 16 : 0;
 }
 
@@ -301,12 +304,19 @@ function jobsH(m, rw) {
     }, 0);
 }
 
+function visibleGroups(m) {
+    if (m.forced) return GROUPS;
+    return GROUPS.filter((gr) => gr.id !== "opencode" || m.tools.some((t) => t.group === "opencode"));
+}
+
 function toolCards(m, rw) {
     const cols = rw >= 480 ? 2 : 1;
     const cards = [];
+    const groups = visibleGroups(m);
+    const activeFilter = groups.some((gr) => gr.id === m.filter) ? m.filter : "all";
     let y = STEPS_TOP + (rw >= 560 ? 32 : 72) + 12 - (env.scrollY || 0);
-    for (const gr of GROUPS) {
-        if (m.filter !== "all" && m.filter !== gr.id) continue;
+    for (const gr of groups) {
+        if (activeFilter !== "all" && activeFilter !== gr.id) continue;
         const shown = visibleTools(m).filter((t) => t.group === gr.id);
         shown.forEach((tool, i) => cards.push({ tool, top: y + 40 + Math.floor(i / cols) * 70, col: i % cols }));
         const rows = Math.ceil(shown.length / cols);
@@ -411,8 +421,15 @@ function reviewCard(view, m) {
     const { pin } = review.options;
     const route = review.route || review.used;
     const modelName = (choice) => [choice.providerID, choice.modelID, choice.variant].filter(Boolean).join(" · ");
-    const status = review.checking ? "Checking eligibility…" : route ? "Eligible for isolated planning · " + modelName(route) :
-        "No eligible planning model. Manual setup is available.";
+    const status = review.checking
+        ? "Checking eligibility…"
+        : route
+            ? "Eligible for isolated planning · " + modelName(route)
+            : review.cooldown
+                ? review.cooldown
+                : review.timedOut
+                    ? "Eligibility check timed out. Try Check again or continue with manual setup."
+                    : "No eligible planning model. Manual setup is available.";
     const rows = [
         kit.text(pin ? "Session model · " + modelName(pin) : "No session model selected", "bodyMedium", "text-strong", { wrap: true }),
         plainLine(status),
@@ -527,7 +544,10 @@ function teamStep(view, m, g) {
     const cols = g.cw >= 860 ? 5 : 3;
     const w = (g.cw - 10 * (cols - 1)) / cols;
     const cards = model.PRESETS.map((preset) => {
-        const on = m.on.indexOf(preset.id) >= 0;
+        const panelOnly = model.isPanelOnlyPlugin(preset);
+        const panelVisible = Boolean(!m.forced && panelOnly && preset.panelId && env.Layout && typeof env.Layout.PanelState === "function" && env.Layout.PanelState(preset.panelId) === "visible");
+        const on = panelOnly ? panelVisible : m.on.indexOf(preset.id) >= 0;
+        const actionText = panelOnly ? "Open panel" : on ? say("added") : say("add");
         return kit.teamCard({
             key: `add-card-${preset.id}`,
             face: preset.face,
@@ -539,11 +559,18 @@ function teamStep(view, m, g) {
             h: 182,
             action: {
                 key: `add-card-${preset.id}-button`,
-                text: on ? say("added") : say("add"),
-                icon: on ? "check" : undefined,
-                label: `${on ? say("added") : say("add")}, ${preset.name}`,
+                text: actionText,
+                icon: !panelOnly && on ? "check" : undefined,
+                label: `${actionText}, ${preset.name}`,
                 disabled: m.busy,
-                onPress: m.forced ? undefined : view.Handler(() => T.togglePreset(preset)),
+                onPress: m.forced ? undefined : view.Handler(() => {
+                    if (panelOnly) {
+                        T.close();
+                        model.openPluginPanel(preset, { Layout: env.Layout });
+                        return;
+                    }
+                    T.togglePreset(preset);
+                }),
             },
         });
     });
@@ -555,7 +582,7 @@ function teamStep(view, m, g) {
     const rows = [];
     for (let i = 0; i < cards.length; i += cols) rows.push(ui.row({ w: "full", gap: 10 }, cards.slice(i, i + cols)));
     return [
-        g.tall || cols === 5 ? sceneNode(view, m, g, !g.tall) : null,
+        g.tall || cols === 5 ? sceneNode(view, m, g, m.forced ? !g.tall : true) : null,
         ui.col({ key: "add-cards", w: "full", gap: 10 }, rows),
     ];
 }
@@ -681,13 +708,15 @@ const GROUPS = [
 
 function toolsStep(view, m, g) {
     const T = env.T;
+    const groups = visibleGroups(m);
+    const activeFilter = m.filter === "all" || groups.some((gr) => gr.id === m.filter) ? m.filter : "all";
     return [ownColumns(view, m, g, (rw) => {
         const tabs = kit.tabs({
             key: "add-tabs",
             label: say("search"),
             pill: true,
-            value: m.filter,
-            items: [{ id: "all", text: say("all") }].concat(GROUPS.map((gr) => ({ id: gr.id, text: say(gr.tab) }))),
+            value: activeFilter,
+            items: [{ id: "all", text: say("all") }].concat(groups.map((gr) => ({ id: gr.id, text: say(gr.tab) }))),
             onPress: m.forced ? undefined : (id) => view.Handler(() => T.setFilter(id)),
         });
         const search = parts.searchField({ key: "add-search", label: say("search"), editor: m.forced ? undefined : T.editors.tool, placeholder: say("search") });
@@ -697,7 +726,7 @@ function toolsStep(view, m, g) {
         if (m.toolsState !== "ready") {
             return [find, kit.text(say(m.toolsState === "loading" ? "toolsLoading" : "toolsError"), "body", "text-muted", { key: "add-tools-line", wrap: true, role: "status" })];
         }
-        const sections = GROUPS.filter((gr) => m.filter === "all" || m.filter === gr.id).map((gr) => toolSection(view, m, gr, rw));
+        const sections = groups.filter((gr) => activeFilter === "all" || activeFilter === gr.id).map((gr) => toolSection(view, m, gr, rw));
         return [find].concat(sections);
     })];
 }

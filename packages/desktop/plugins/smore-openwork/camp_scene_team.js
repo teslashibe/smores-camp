@@ -88,8 +88,22 @@ exports.create = function create(ctx) {
         const still = { key: `${key}-art`, image: art, w, h: rect.h, fit: "fill" };
         if (opts.label) still.label = opts.label;
         const kids = [];
-        if (art !== null) kids.push(animate(view, key, rect, withBird, still) || ui.image({ ...still, ...rect }));
-        return ui.frame({ key, direction: "box", w, h, radius: 16, fill: CREAM, clip: true, shrink: false }, kids.concat(opts.kids || []));
+        if (art !== null) {
+            const visual = animate(view, key, rect, withBird, still) || ui.image({ ...still, ...rect });
+            kids.push(view.dark ? ui.frame({ direction: "box", w: "full", h: "full", opacity: 0.86 }, [visual]) : visual);
+        }
+        return ui.frame({
+            key,
+            direction: "box",
+            w,
+            h,
+            radius: 16,
+            fill: view.dark ? "#1e2420" : CREAM,
+            border: view.dark ? "border-base" : undefined,
+            borderWidth: view.dark ? 1 : undefined,
+            clip: true,
+            shrink: false,
+        }, kids.concat(opts.kids || []));
     }
 
     teamScene.heightFor = heightFor;

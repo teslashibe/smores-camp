@@ -116,7 +116,7 @@ function note(view, env, n) {
         ]),
         kit.text(WORDS.how(n), "body", "text-strong", { wrap: true }),
         kit.text(WORDS.howSmall, "caption", "text-muted", { wrap: true }),
-        ui.frame({ mt: 4, mb: -4, ml: -8 }, [kit.button({ key: "squad-how-settings", variant: "ghost", text: WORDS.howSettings, onPress: view.Handler(() => env.Layout.OpenSettings("squad")) })]),
+        ui.frame({ mt: 4, mb: -4, ml: -8 }, [kit.button({ key: "squad-how-settings", variant: "ghost", text: WORDS.howSettings, onPress: view.Handler(() => env.Layout.OpenSettings("smore-openwork.models")) })]),
     ]);
 }
 

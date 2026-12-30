@@ -14,6 +14,7 @@ const smoreAuth = require("./auth");
 const browserAuth = require("./browser_auth");
 const authFlow = require("./auth_flow");
 const squad = require("./squad");
+const modelVariants = require("./model_variants");
 const accountUi = require("./account_ui");
 const screens = require("./screens");
 const samples = require("./samples");
@@ -80,7 +81,7 @@ const DEFAULT_SQUAD = {
     count: "4",
     crew: "",
     defaultModel: "",
-    effort: "high",
+    effort: "",
 };
 
 function basenameOf(p) {
@@ -445,22 +446,34 @@ module.exports = plugin.defineWindow((hostCtx) => {
     let discovery = null;
     const localModels = {};
     let providerAccess = null;
+    let serverModelSpecs = null;
     let campTeam = null;
     async function refreshModels() {
         const request = {};
         discovery = request;
-        const linked = await providers.readConnectedIntegrationsAsync(Server);
+        const [linked, modelRes] = await Promise.all([
+            providers.readConnectedIntegrationsAsync(Server),
+            Server && typeof Server.RequestAsync === "function" && Server.IsLive()
+                ? Server.RequestAsync("GET", "/api/model", null, { timeout: 5 }).catch(() => null)
+                : Promise.resolve(null),
+        ]);
         const access = linked && await providers.readProviderAccessAsync(Server, linked);
         if (disposed || discovery !== request) return;
+        if (modelRes && modelRes.ok && modelRes.json && Array.isArray(modelRes.json.data)) {
+            serverModelSpecs = modelRes.json.data;
+        }
         providerAccess = access;
         const catalog = Models.List();
         const connected = {};
         const discovered = {};
         for (const a of providers.ALL_ACCOUNTS) {
             const local = a.key === "lm" || a.key === "ollama";
-            const ids = catalog.filter((m) => m.providerId === a.serverId && m.modelId &&
-                (!local || (localModels[a.key] || []).includes(m.modelId))).map((m) => m.modelId);
-            connected[a.key] = Boolean(ids.length && (local || (linked || []).includes(a.serverId)));
+            const matched = catalog.filter((m) => providers.accountMatchesProvider(a, m.providerId) && m.modelId &&
+                (!local || (localModels[a.key] || []).includes(m.modelId)));
+            const ids = matched.map((m) => (m.providerId === a.serverId ? m.modelId : `${m.providerId}/${m.modelId}`));
+            const agyAcpPresent = a.key === "anti" && matched.some((m) => m.providerId === "google-agy-acp");
+            const linkedMatch = (linked || []).some((id) => providers.accountMatchesProvider(a, id));
+            connected[a.key] = Boolean(ids.length && (local || linkedMatch || agyAcpPresent));
             discovered[a.key] = connected[a.key] ? ids : [];
         }
         const prev = readOnboarding();
@@ -477,14 +490,18 @@ module.exports = plugin.defineWindow((hostCtx) => {
         const entry = Models.List().find((m) => m.providerId === providerId && m.modelId === modelId);
         if (!entry || entry.free) return false;
         const connected = readOnboarding().connected || {};
-        return !providers.ALL_ACCOUNTS.some((a) => a.serverId === providerId && connected[a.key]);
+        return !providers.ALL_ACCOUNTS.some((a) => providers.accountMatchesProvider(a, providerId) && connected[a.key]);
     }
 
     function usableModel() {
         const chosen = Composer.Model();
-        if (chosen && !cannotRun(chosen.providerId, chosen.modelId)) return chosen;
-        const free = Models.List().find((m) => m.free);
-        return free ? { providerId: free.providerId, modelId: free.modelId } : chosen;
+        if (chosen && !modelVariants.isOpenRouterProvider(chosen.providerId) && !cannotRun(chosen.providerId, chosen.modelId)) {
+            return modelVariants.sanitizeModelChoice(chosen, serverModelSpecs);
+        }
+        const agy = Models.List().find((m) => m && m.providerId === "google-agy-acp");
+        if (agy) return { providerId: agy.providerId, modelId: agy.modelId };
+        const free = Models.List().find((m) => m && m.free && !modelVariants.isOpenRouterProvider(m.providerId));
+        return free ? { providerId: free.providerId, modelId: free.modelId } : modelVariants.sanitizeModelChoice(chosen, serverModelSpecs);
     }
 
     let modelCheckQueued = false;
@@ -498,8 +515,8 @@ module.exports = plugin.defineWindow((hostCtx) => {
             if (Sessions.Routed() || Tabs.List().some((t) => t.active && t.kind === "session")) return;
             if (!Composer.Model()) return;
             const usable = usableModel();
-            if (cannotRun(usable.providerId, usable.modelId)) return;
-            Composer.SetModel(usable.providerId, usable.modelId, usable.variant || null);
+            if (!usable || cannotRun(usable.providerId, usable.modelId)) return;
+            modelVariants.applyComposerModel(Composer, usable.providerId, usable.modelId, usable.variant || "");
             updateOnboarding({ modelChecked: true });
         });
     }
@@ -586,7 +603,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         task.spawn(refreshLocal);
         task.spawn(async () => {
             const result = await providers.seedOpenWorkDefaultsAsync(Process);
-            if (!disposed && !result.ok) Toast.Error("Couldn’t prepare Camp", result.error || "Check your OpenCode settings");
+            if (!disposed && !result.ok) Toast.Error("Couldn’t prepare Camp", result.error || "Check your Camp settings");
         });
     }
 
@@ -1114,7 +1131,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     }
 
     async function saveSquadStep(resolved) {
-        const saved = await squad.syncSquadToServerAsync(Process, Composer, resolved);
+        const saved = await squad.syncSquadToServerAsync(Process, Composer, resolved, serverModelSpecs);
         if (!saved.ok) return Toast.Error("Couldn’t save Squad", saved.error);
         updateSquad(resolved);
         goStep("folder");
@@ -1446,6 +1463,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     }
     const setupToday = {
         render(view) {
+            require("./kit_core").begin(view);
             bringFlow.ensureLook();
             const st = readOnboarding();
             const sq = readSquad();
@@ -1598,6 +1616,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     secure: true,
                                     placeholder: "••••••••••••",
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                     onSubmit: submitVenice,
                                 }),
                             }),
@@ -1724,6 +1746,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     secure: true,
                                     placeholder: "••••••••••••",
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                 }),
                             }),
                         );
@@ -1783,6 +1809,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     key: "connect-local-addr-input",
                                     editor: localAddrEditor,
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                     onSubmit: view.Handler(() => probeLocal(pv.key)),
                                 }),
                             }),
@@ -1800,6 +1830,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     editor: ownNameEditor,
                                     placeholder: "My provider",
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                 }),
                             }),
                             parts.listRow({
@@ -1811,6 +1845,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     editor: ownUrlEditor,
                                     placeholder: "https://api.example.com/v1",
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                 }),
                             }),
                             parts.listRow({
@@ -1822,6 +1860,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     editor: ownModelEditor,
                                     placeholder: "Model ID",
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                 }),
                             }),
                             parts.listRow({
@@ -1834,6 +1876,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     secure: true,
                                     placeholder: "••••••••••••",
                                     w: 330,
+                                    minW: 160,
+                                    maxW: 330,
+                                    grow: 1,
+                                    shrink: true,
                                 }),
                             }),
                         );
@@ -2002,6 +2048,10 @@ module.exports = plugin.defineWindow((hostCtx) => {
                                     editor: repoUrlEditor,
                                     placeholder: "https://github.com/larkfield/booking",
                                     w: 280,
+                                    minW: 160,
+                                    maxW: 280,
+                                    grow: 1,
+                                    shrink: true,
                                 }),
                             }),
                         ]);

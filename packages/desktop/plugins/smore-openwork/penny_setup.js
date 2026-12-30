@@ -132,10 +132,16 @@ function register(ctx, kit, changed, penny, open) {
     ctx.AddCommand({ id: "penny-books", title: "Set up Penny’s books", section: "general", slash: { name: "penny-books", description: "Open local books on this computer" }, run() { return task.spawn(open); } });
     ctx.AddSlot({ id: "penny-books", at: "session.header", render(view, props) {
         const member = penny();
-        if (!member || member.sessionId !== props.sessionId || member.dir !== props.directory) return null;
+        if (!member || !props || member.sessionId !== props.sessionId || member.dir !== props.directory) return null;
         changed.Version();
         kit.begin(view);
-        return kit.button({ key: "penny-books-setup", variant: "outline", text: "Books setup", onPress: view.Handler(() => task.spawn(open)) });
+        const onPress = view.Handler(() => task.spawn(open));
+        if (props.compact) {
+            return kit.iconButton
+                ? kit.iconButton({ key: "penny-books-setup", icon: "folder", size: 28, label: "Books setup", help: "Books setup", onPress })
+                : kit.button({ key: "penny-books-setup", variant: "outline", size: "sm", icon: "folder", label: "Books setup", help: "Books setup", onPress });
+        }
+        return kit.button({ key: "penny-books-setup", variant: "outline", size: "sm", text: "Books setup", label: "Books setup", help: "Books setup", onPress });
     } });
 }
 

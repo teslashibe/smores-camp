@@ -242,7 +242,7 @@ function group(view, camp, o) {
         props.borderSides = [1, 0, 0, 0];
     }
     return ui.frame(props, [
-        ui.frame({ direction: "row", align: "center", w: "full", gap: 12 }, [ui.frame({ direction: "col", grow: 1, minW: 0 }, [opener]), o.right]),
+        ui.frame({ direction: "row", align: "center", w: "full", gap: 12, wrap: true }, [ui.frame({ direction: "col", grow: 1, shrink: true, minW: 140 }, [opener]), o.right]),
         o.open ? o.body : null,
     ]);
 }

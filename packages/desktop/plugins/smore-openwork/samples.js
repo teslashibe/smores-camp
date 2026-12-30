@@ -11,7 +11,7 @@
 //   authError   the sign-in refusal to show, as auth.js's messageFor takes it
 //   local       what a local model server answered, by kind (ollama, lm)
 //   bring       "bringing" or "brought": the copy part of the way through, or finished
-//   account     the S’mores account behind the screen (see ACCOUNT below)
+//   account     the S’more account behind the screen (see ACCOUNT below)
 //   open        what to open once the window is up: { settings: pageId }, { draft: folder } or
 //               { page: pageId }
 //   add         the step of the add-a-team-member screens: team, own, jobs, tools or ready

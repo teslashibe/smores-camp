@@ -53,7 +53,7 @@ exports.teamCard = function (o) {
     const lines = typeof o.h === "number" ? Math.max(1, Math.floor((o.h - 122) / 20)) : undefined;
     return exports.card({ key: o.key, kind: "team", on: o.on, w: o.w, h: o.h, grow: o.grow }, [
         ui.row({ gap: 10, align: "center" }, [
-            marks.face({ name: o.face, size: 40 }),
+            marks.face({ name: o.face, size: 40, label: "" }),
             rowMain(o.name, o.role, { truncate: true }),
         ]),
         text(o.about || "", "body", "text-muted", { grow: lines ? 1 : undefined, wrap: true, maxLines: lines }),
@@ -96,7 +96,7 @@ exports.list = function (o, rows) {
  * `first`. `fact: true` is the 44 high `.oc-fact` row. With `onPress` the row is a button.
  */
 exports.row = function (o, kids) {
-    const props = { key: o.key, direction: "row", align: "center", mx: o.mx === undefined ? 16 : o.mx, minH: o.fact ? 44 : 56, py: o.fact ? 10 : 12, gap: 12 };
+    const props = { key: o.key, direction: "row", align: "center", wrap: o.wrap ? true : undefined, mx: o.mx === undefined ? 16 : o.mx, minH: o.fact ? 44 : 56, py: o.fact ? 10 : 12, gap: 12 };
     if (!o.first) {
         props.border = "border-weak";
         props.borderSides = [1, 0, 0, 0];
@@ -286,8 +286,16 @@ const ARROWS = {
     right: (at) => ({ right: -5, top: at === undefined ? 18 : at }),
 };
 
+const ARROW_EDGES = {
+    top: [1, 0, 0, 1],
+    bottom: [0, 1, 1, 0],
+    "bottom-end": [0, 1, 1, 0],
+    left: [0, 0, 1, 1],
+    right: [1, 1, 0, 0],
+};
+
 /**
- * `.oc-tip`: the tour tip, 264 wide, ink, radius 10, with its 12 point pointer. `arrow`: top |
+ * `.oc-tip`: the tour tip, 264 wide, radius 10, with its 12 point pointer. `arrow`: top |
  * bottom | bottom-end | left | right, `at` moves the pointer along that side. `title` and `body`
  * wrap, `step` ("1 of 3") keeps to one line, and `actions` are 28 high buttons (`kit.button` with
  * `size: "sm"`; the ghost one takes `onDark`). The design has no hover tooltip: a part's `help`
@@ -295,15 +303,17 @@ const ARROWS = {
  */
 exports.tip = function (o) {
     if (o.arrow && !ARROWS[o.arrow]) warn(`no tip arrow named "${o.arrow}", drawn at the top`);
-    const place = ARROWS[o.arrow] || ARROWS.top;
+    const dir = o.arrow && ARROWS[o.arrow] ? o.arrow : "top";
+    const place = ARROWS[dir];
+    const lift = core.isDark() ? core.SHADOWS.tip.darkLayers : core.SHADOWS.tip.layers;
     return ui.frame(strip({ key: o.key, direction: "box", w: o.w || 264, shrink: false, role: "group", label: o.title }), [
-        ui.frame({ direction: "col", w: "full", pad: 12, gap: 4, radius: 10, fill: color("ink"), shadow: elevation("tip") }, [
-            text(o.title, "bodyMedium", "onInk", { wrap: true }),
-            o.body ? text(o.body, "body", "onInkSoft", { wrap: true }) : null,
-            ui.row({ w: "full", gap: 4, mt: 8, align: "center" }, [text(o.step || "", "meta", "onInkFaint", { grow: 1, minW: 0, truncate: true })].concat(o.actions || [])),
+        ui.frame({ direction: "col", w: "full", pad: 12, gap: 4, radius: 10, fill: color("tipSurface"), border: color("tipBorder"), borderWidth: 1, shadow: lift }, [
+            text(o.title, "bodyMedium", "tipInk", { wrap: true }),
+            o.body ? text(o.body, "body", "tipInkSoft", { wrap: true }) : null,
+            ui.row({ w: "full", gap: 4, mt: 8, align: "center" }, [text(o.step || "", "meta", "tipInkFaint", { grow: 1, minW: 0, truncate: true })].concat(o.actions || [])),
         ]),
         // After the body, so the body's shadow does not fall on the pointer.
-        ui.frame({ pin: place(o.at), w: 12, h: 12, radius: 2, rotate: 45, fill: color("ink") }, []),
+        ui.frame({ pin: place(o.at), w: 12, h: 12, radius: 2, rotate: 45, fill: color("tipSurface"), border: color("tipBorder"), borderSides: ARROW_EDGES[dir] }, []),
     ]);
 };
 

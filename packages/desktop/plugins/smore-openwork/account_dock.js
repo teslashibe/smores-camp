@@ -1,4 +1,4 @@
-// Out of credits: the dock that takes the composer's place once S’mores turned a session's model
+// Out of credits: the dock that takes the composer's place once S’more turned a session's model
 // call down for want of credits (DesktopNoCredits, DesktopNoCreditsMember).
 //
 // The slot `composer.replace` is drawn on session and New session pages. While its render returns
@@ -7,10 +7,10 @@
 // so a forced screen draws its board and a live window its own state.
 //
 // Live, the dock shows only for a refusal the account service confirms (`liveState`): no turn is
-// running, the session's last call to S’mores was turned down with 402, the composer is still on
-// S’mores, and the account's figures say the workspace has no credits or the person's own limit is
-// spent. Credits and limits hold for every S’mores model, so the dock stays while any of them is
-// chosen. A 403 (this model needs a plan) draws no dock: credits would not help, another S’mores
+// running, the session's last call to S’more was turned down with 402, the composer is still on
+// S’more, and the account's figures say the workspace has no credits or the person's own limit is
+// spent. Credits and limits hold for every S’more model, so the dock stays while any of them is
+// chosen. A 403 (this model needs a plan) draws no dock: credits would not help, another S’more
 // model may run, and the session's own error line says what happened.
 //
 // The render only reads. When to ask the account service for its figures again is the watch
@@ -239,23 +239,25 @@ function watchSend(event) {
 function dock(view, shown, sessionId) {
     const title = say("dock.title");
     const line = shown.canBuy ? say("dock.line.admin", { workspace: shown.workspace }) : say("dock.line.member");
-    return kit.card({ key: "smore-no-credits", w: "full", pad: 16, gap: 10, border: "border-base", role: "region", label: title }, [
-        ui.row({ w: "full", gap: 8, align: "center" }, [
-            kit.icon("alert-circle", 16, "text-strong"),
-            kit.text(title, "bodyMedium", "text-strong", { noWrap: true }),
-            shown.workspace ? kit.badge(cut(shown.workspace), "neutral") : null,
+    return kit.card({ key: "smore-no-credits", w: "full", minW: 0, pad: 16, gap: 10, border: "border-base", role: "region", label: title }, [
+        ui.row({ w: "full", minW: 0, gap: 8, align: "center", wrap: true }, [
+            ui.row({ gap: 8, align: "center", shrink: true, minW: 0 }, [
+                kit.icon("alert-circle", 16, "text-strong", { shrink: false }),
+                kit.text(title, "bodyMedium", "text-strong", { truncate: true, shrink: true, minW: 0 }),
+            ]),
+            shown.workspace ? kit.badge(cut(shown.workspace), "neutral", { shrink: true, maxW: "full" }) : null,
         ]),
         kit.text(line, "body", "text-strong", { wrap: true }),
-        ui.row({ w: "full", gap: 8, mt: 4, align: "center" }, [
+        ui.row({ w: "full", minW: 0, gap: 8, mt: 4, align: "center", wrap: true, justify: "between" }, [
             kit.button({
                 key: "smore-no-credits-other",
                 text: say("dock.other"),
                 variant: "ghost",
+                shrink: true,
                 onPress: view.Handler(() => send({ type: "press", sessionId })),
             }),
-            ui.spacer({ grow: 1 }),
             shown.canBuy
-                ? kit.button({ key: "smore-no-credits-buy", text: say("dock.buy"), variant: "primary", onPress: view.Handler(buy) })
+                ? kit.button({ key: "smore-no-credits-buy", text: say("dock.buy"), variant: "primary", shrink: true, onPress: view.Handler(buy) })
                 : null,
         ]),
     ]);
