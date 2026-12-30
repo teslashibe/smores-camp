@@ -266,13 +266,291 @@ async function bindRosterAsync(camp, id, actual, current) {
     return false;
 }
 
+const UNSAFE_SUMMARY_CHARS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+function cleanLabel(value, maxLen = 80) {
+    if (typeof value !== "string") return "";
+    return value.replace(/[\r\n\t]+/g, " ").replace(UNSAFE_SUMMARY_CHARS, "").replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+function activeSmoreWorkspaceId(camp, Store) {
+    if (camp.account && typeof camp.account.state === "function") {
+        const state = camp.account.state();
+        return state && state.phase === "ready" && state.workspace && typeof state.workspace.id === "string"
+            ? state.workspace.id.trim()
+            : "";
+    }
+    const onboarding = typeof camp.readOnboarding === "function" ? camp.readOnboarding() || {} : {};
+    if (onboarding.account === "none" || onboarding.account === "out") return "";
+    const saved = Store && typeof Store.Value === "function" ? Store.Value("account", {}).Get() : null;
+    return saved && typeof saved.workspaceId === "string" ? saved.workspaceId.trim() : "";
+}
+
+function smoreWorkspaceReady(camp, Store) {
+    return Boolean(activeSmoreWorkspaceId(camp, Store));
+}
+
+const HOST_CHANNEL_SUMMARIES = Object.freeze({
+    ollie: Object.freeze({
+        ready: "LinkedIn sender connected.",
+        needs_setup: "Connect a LinkedIn sender in Ollie · LinkedIn (/smore-linkedin).",
+        checking: "Checking connected LinkedIn sender.",
+        unverified: "Open /smore-linkedin to verify channel account setup.",
+    }),
+    rufus: Object.freeze({
+        ready: "Reddit account connected.",
+        needs_setup: "Connect or select a Reddit account in Rufus · Reddit (/smore-reddit).",
+        checking: "Checking connected Reddit account.",
+        unverified: "Open /smore-reddit to verify channel account setup.",
+    }),
+    tweety: Object.freeze({
+        ready: "X account connected.",
+        needs_setup: "Connect an X account in Tweety · X (/smore-x).",
+        checking: "Checking connected X account.",
+        unverified: "Open /smore-x to verify channel account setup.",
+    }),
+});
+
+const SIGNED_OUT_SUMMARY = "Sign in to S’more and choose a workspace in Settings → S’more account.";
+
+function hostPluginSetupSummary(channelId, plugin, projected, raw, state, code, verified) {
+    if (code === "signed_out") return SIGNED_OUT_SUMMARY;
+    const known = HOST_CHANNEL_SUMMARIES[channelId];
+    if (known) return verified ? (known[state] || known.checking) : known.unverified;
+    const slash = plugin && typeof plugin.slash === "string" && /^\/[a-z][a-z0-9-]{0,63}$/.test(plugin.slash) ? plugin.slash : "";
+    const name = cleanLabel((plugin && plugin.name) || projected.name || (raw && raw.name) || projected.id, 40) || "plugin";
+    const target = slash || name;
+    if (!verified) return `Open ${target} to verify channel account setup.`;
+    if (state === "ready") return `${name} connected.`;
+    if (state === "needs_setup") return `Open ${target} to finish account setup.`;
+    return `Checking ${name} account setup.`;
+}
+
+function pennySetupStatus(camp, rawMember, scope, Store) {
+    let books = camp.pennyBooks && typeof camp.pennyBooks.read === "function" ? camp.pennyBooks.read() : null;
+    if (books && books.scope && books.scope !== scope) books = null;
+    if (!books && Store && typeof Store.Value === "function") {
+        const pennySources = require("./penny_sources");
+        if (pennySources && typeof pennySources.normalize === "function") {
+            const saved = Store.Value("penny-books", { contexts: {} }).Get();
+            const state = pennySources.normalize((saved && saved.contexts || {})[scope]);
+            const business = state.businesses.find((b) => b.id === state.active) || null;
+            const google = camp.googleAccess && typeof camp.googleAccess.state === "function" ? camp.googleAccess.state(rawMember) : null;
+            books = {
+                active: state.active,
+                business,
+                sources: business ? pennySources.PROVIDERS.map((p) => Object.assign({}, p, pennySources.source(p, business, google), { choice: business.sources[p.id].choice })) : [],
+            };
+        }
+    }
+    const business = books && books.business || null;
+    const hasFolder = Boolean(business && typeof business.folder === "string" && business.folder.trim());
+    const hasSource = Boolean(books && Array.isArray(books.sources) && books.sources.some((s) =>
+        s && (
+            s.ready === true ||
+            s.connected === true ||
+            ((s.choice === "selected" || s.choice === "connect") &&
+                typeof s.status === "string" &&
+                s.status !== "" &&
+                s.status !== "Connect" &&
+                s.status !== "Reconnect" &&
+                s.status !== "Unavailable")
+        )
+    ));
+    const hasOpenLocalBooks = Boolean(business && books && !Array.isArray(books.sources) && books.active === business.id);
+    if (business && (hasFolder || hasSource || hasOpenLocalBooks)) {
+        const detail = hasSource ? "Receipt source connected" : hasFolder ? "Local receipt folder configured" : "Local books open";
+        const safeBusinessName = cleanLabel(business.name, 80);
+        return {
+            setupStatus: "ready",
+            setupSummary: safeBusinessName ? `${detail} for ${safeBusinessName}.` : `${detail}.`,
+        };
+    }
+    return {
+        setupStatus: "needs_setup",
+        setupSummary: "Open Penny settings → Books and receipt sources to choose a business and receipt folder or inbox.",
+    };
+}
+
+function rivetSetupStatus(camp, scope, Store) {
+    const readStore = (key, initial) => Store && typeof Store.Value === "function" ? Store.Value(key, initial).Get() : initial;
+    const approvals = readStore("rivet-local-approvals", {});
+    const hasApproval = Boolean(approvals && typeof approvals === "object" && Object.values(approvals).some((entry) =>
+        entry && entry.scope === scope && entry.spec && typeof entry.spec.repo === "string" && entry.spec.repo.trim()
+    ));
+    const tasksByScope = readStore("rivet-engineering-tasks", {});
+    const scopedTasks = tasksByScope && typeof tasksByScope === "object" ? tasksByScope[scope] : null;
+    const hasTask = Boolean(scopedTasks && typeof scopedTasks === "object" && Object.values(scopedTasks).some((item) =>
+        item && typeof item.approvalId === "string" && item.approvalId.trim()
+    ));
+    const hasLocal = Boolean(camp.rivetLocal && typeof camp.rivetLocal.configured === "function" && camp.rivetLocal.configured(scope)) || hasApproval || hasTask;
+    const targets = readStore("rivet-cloud-targets", []);
+    const selectedCloud = readStore("rivet-cloud-selected", "");
+    const hasCloudTarget = Array.isArray(targets) && targets.some((entry) =>
+        entry && entry.profile === scope && typeof entry.base === "string" && entry.base.trim() && (!selectedCloud || entry.id === selectedCloud)
+    );
+    const hasCloud = Boolean((camp.cloud && typeof camp.cloud.active === "function" && camp.cloud.active()) || (camp.cloud && camp.cloud.ready) || hasCloudTarget);
+    if (hasLocal && hasCloud) return { setupStatus: "ready", setupSummary: "Camp Cloud and local engineering repository configured." };
+    if (hasCloud) return { setupStatus: "ready", setupSummary: "Camp Cloud connected." };
+    if (hasLocal) return { setupStatus: "ready", setupSummary: "Local engineering repository configured." };
+    return {
+        setupStatus: "needs_setup",
+        setupSummary: "Open Rivet settings → Engineering location to connect Camp Cloud or choose a local repository.",
+    };
+}
+
+function memberSetupStatus(camp, raw, projected, scope, Store) {
+    const plugin = (raw && raw.plugin) ||
+        (raw && typeof campTeam.pluginFor === "function" ? campTeam.pluginFor(raw) : null) ||
+        (raw && raw.pluginId && typeof campTeam.presetById === "function" ? campTeam.presetById(raw.preset || raw.id) : null);
+    if (Boolean((plugin && plugin.pluginId) || (raw && raw.pluginId))) {
+        const requiresAuth = plugin ? Boolean(plugin.requiresSmoreAuth) : true;
+        const currentWorkspaceId = activeSmoreWorkspaceId(camp, Store);
+        if (requiresAuth && !currentWorkspaceId) {
+            return { setupStatus: "needs_setup", setupSummary: SIGNED_OUT_SUMMARY };
+        }
+        const channelId = (plugin && plugin.id) || projected.id || (raw && raw.id) || "";
+        const reported = plugin && plugin.setup;
+        const matchingScope = Boolean(
+            reported &&
+            (reported.state === "ready" || reported.state === "needs_setup" || reported.state === "checking") &&
+            (reported.scope === undefined || reported.scope === scope) &&
+            (reported.workspaceId === undefined || reported.workspaceId === currentWorkspaceId)
+        );
+        if (matchingScope) {
+            return {
+                setupStatus: reported.state,
+                setupSummary: hostPluginSetupSummary(channelId, plugin, projected, raw, reported.state, reported.code, true),
+            };
+        }
+        return {
+            setupStatus: "checking",
+            setupSummary: hostPluginSetupSummary(channelId, plugin, projected, raw, "checking", "checking", false),
+        };
+    }
+    const presetId = projected.preset || (raw && raw.preset) || projected.id;
+    if (presetId === "scout") {
+        const access = camp.googleAccess && typeof camp.googleAccess.state === "function" ? camp.googleAccess.state(raw || projected) : null;
+        const googleState = camp.state && camp.state.google;
+        const authorized = access != null && typeof access.authorized === "boolean"
+            ? access.authorized
+            : googleState === "ready";
+        if (authorized) {
+            return { setupStatus: "ready", setupSummary: "Google connected." };
+        }
+        if (googleState === "waiting") {
+            return { setupStatus: "checking", setupSummary: "Waiting for Google sign-in in browser." };
+        }
+        return {
+            setupStatus: "needs_setup",
+            setupSummary: "Needs Google connected (click Connect Google on Camp leader or open Scout settings → Google access).",
+        };
+    }
+    if (presetId === "hoot") {
+        return { setupStatus: "ready", setupSummary: "Ready — no account connection needed." };
+    }
+    if (presetId === "penny") {
+        return pennySetupStatus(camp, raw || projected, scope, Store);
+    }
+    if (presetId === "rivet") {
+        return rivetSetupStatus(camp, scope, Store);
+    }
+    if (!projected.ready) {
+        return { setupStatus: "checking", setupSummary: "Setting up local teammate session." };
+    }
+    return { setupStatus: "ready", setupSummary: "Ready." };
+}
+
+function availableSetupSummary(preset) {
+    if (preset.id === "penny") {
+        return "Not on team yet — add from Camp team (+) and configure Books and receipt sources.";
+    }
+    if (preset.id === "rivet") {
+        return "Not on team yet — add from Camp team (+) and configure Engineering location (Camp Cloud or a local repository).";
+    }
+    if (preset.id === "scout") {
+        return "Not on team yet — add from Camp team (+) and connect Google access.";
+    }
+    if (preset.id === "hoot") {
+        return "Not on team yet — add from Camp team (+); no external account connection needed.";
+    }
+    return `Not on team yet — add from Camp team (+) and configure ${preset.name} settings if needed.`;
+}
+
+function leaderRoster(camp) {
+    const rosterApi = camp && camp.team && camp.team.roster;
+    const base = rosterApi && typeof rosterApi.read === "function" ? rosterApi.read() : null;
+    const scope = (base && base.scope) || (rosterApi && typeof rosterApi.scope === "function" ? rosterApi.scope() : "");
+    if (!base) return { scope, available: false, revision: 0, members: [], availableTeammates: [] };
+    const Store = (() => {
+        try { return camp.ctx && typeof camp.ctx.GetService === "function" ? camp.ctx.GetService("Store") : null; }
+        catch (_) { return null; }
+    })();
+    const savedTeam = rosterApi && typeof rosterApi.team === "function" ? rosterApi.team() : null;
+    const savedMembers = Array.isArray(savedTeam && savedTeam.members) ? savedTeam.members : [];
+    const sidebar = typeof campTeam.sidebarMembers === "function" ? campTeam.sidebarMembers(savedMembers) : savedMembers;
+    const byId = new Map((Array.isArray(base.members) ? base.members : []).map((m) => [m.id, m]));
+    const seen = new Set();
+    const combined = [];
+
+    for (const raw of sidebar) {
+        if (!raw || !raw.id || seen.has(raw.id)) continue;
+        seen.add(raw.id);
+        const existing = byId.get(raw.id);
+        const projected = existing ? Object.assign({}, existing, {
+            name: raw.name || existing.name,
+            role: raw.role || existing.role,
+            description: existing.description || raw.line || raw.does || "",
+        }) : {
+            id: raw.id,
+            preset: raw.preset || "",
+            name: String(raw.name || ""),
+            role: String(raw.role || ""),
+            description: String(raw.line || raw.does || ""),
+            sessionId: String(raw.sessionId || ""),
+            directory: String(raw.dir || ""),
+            capabilities: Array.isArray(raw.capabilities) ? raw.capabilities.slice() : [],
+            ready: Boolean(base.available && raw.ready && raw.dir && raw.sessionId),
+            ambiguous: false,
+        };
+        combined.push({ raw, projected });
+    }
+
+    for (const existing of Array.isArray(base.members) ? base.members : []) {
+        if (!existing || !existing.id || seen.has(existing.id)) continue;
+        seen.add(existing.id);
+        combined.push({ raw: existing, projected: Object.assign({}, existing) });
+    }
+
+    const members = combined.map(({ raw, projected }) => {
+        const setup = memberSetupStatus(camp, raw, projected, scope, Store);
+        return Object.assign({}, projected, setup);
+    });
+    for (const member of members) {
+        member.ambiguous = members.some((other) => other.id !== member.id && other.name.toLowerCase() === member.name.toLowerCase());
+    }
+
+    const presets = Array.isArray(campTeam.PRESETS) ? campTeam.PRESETS : [];
+    const availableTeammates = presets
+        .filter((preset) => preset && !preset.pluginId && !members.some((m) => m.id === preset.id || m.preset === preset.id))
+        .map((preset) => ({
+            id: String(preset.id),
+            name: String(preset.name),
+            role: String(preset.role),
+            description: String(preset.line || preset.does || ""),
+            setupSummary: availableSetupSummary(preset),
+        }));
+
+    return Object.assign({}, base, { members, availableTeammates });
+}
+
 async function publishRosterAsync(camp, value) {
     if (typeof env.Server.RpcAsync !== "function") return;
     const scope = camp.team.roster.scope();
     const directory = value && camp.leaderDirectory(value.scope, value.rootSessionID);
     if (!directory) return;
     await env.Server.RpcAsync("camp-leader", "publish", {
-        scope, rootSessionID: value.rootSessionID, requestID: value.requestID, roster: camp.team.roster.read(),
+        scope, rootSessionID: value.rootSessionID, requestID: value.requestID, roster: leaderRoster(camp),
     }, Object.assign({}, LOCAL, { directory }));
 }
 
@@ -802,17 +1080,17 @@ function install(camp) {
         env.epoch += 1;
         if (up && camp.readOnboarding().stage === "done") openLeader(camp, true, true);
     });
-    env.priorPresets = campTeam.starterPresetIds(env.roster.team().members);
+    env.priorPresets = typeof campTeam.starterPresetIds === "function" ? campTeam.starterPresetIds(env.roster.team().members) : [];
     const ensureStarterTeam = (seed) => {
-        if (camp.readOnboarding().stage !== "done") return;
+        if (camp.readOnboarding().stage !== "done" || typeof campTeam.normalize !== "function" || typeof campTeam.addReadyTeam !== "function") return;
         const currentTeam = campTeam.normalize(env.roster.team());
         if (currentTeam.stage === "new" && currentTeam.members.length === 0) {
             campTeam.addReadyTeam(camp, seed);
         }
     };
     env.roster.changed.Connect(() => {
-        const currentTeam = campTeam.normalize(env.roster.team());
-        if (currentTeam.members.length > 0) {
+        const currentTeam = typeof campTeam.normalize === "function" ? campTeam.normalize(env.roster.team()) : env.roster.team();
+        if (currentTeam && Array.isArray(currentTeam.members) && currentTeam.members.length > 0 && typeof campTeam.starterPresetIds === "function") {
             env.priorPresets = campTeam.starterPresetIds(currentTeam.members);
         }
         const scope = env.roster.scope();
@@ -839,4 +1117,4 @@ function install(camp) {
     else task.defer(() => openLeader(camp, true));
 }
 
-module.exports = { draw, install, openLeader };
+module.exports = { draw, install, openLeader, leaderRoster };

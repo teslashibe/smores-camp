@@ -19,15 +19,24 @@ import { citedSignal, rank, temporaryRefusal, validateLead, type Policy } from "
 import { classifyRefusal, conversationKey, conversationName, inboxCounts, listConversations, markConversation, readThread,
   refreshInbox, replyMode, sameAnchor, sameMessage, type Conversation, type InboxFilter, type Message } from "../inbox"
 
+type SetupCode = "signed_out" | "checking" | "no_sender" | "connected"
+type SetupStatus = { state: "ready" | "needs_setup" | "checking"; code: SetupCode; summary: string; workspaceId?: string }
+
 interface Team {
   register(teammate: Teammate): string
   unregister(handle: string): void
   setBadge(handle: string, count: number): void
+  setSetup?(handle: string, status: SetupStatus): boolean
+}
+
+function hasConnectedLinkedInSender(rows: unknown) {
+  return Array.isArray(rows) && rows.some(row => row?.status === "connected" && text(row.connection_id) && text(row.member_urn))
 }
 
 function teammate(live: Live<Team>, descriptor: Teammate) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
+  let setup: SetupStatus | undefined
   let disposed = false
   function unbind() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
@@ -41,6 +50,7 @@ function teammate(live: Live<Team>, descriptor: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
+      if (setup) team.setSetup?.(bound.handle, setup)
     } catch (error) {
       console.warn("smore-linkedin: camp.teammates registration failed:", error)
       unbind()
@@ -48,14 +58,25 @@ function teammate(live: Live<Team>, descriptor: Teammate) {
   }
   bind()
   const listener = live.Changed.Connect(bind)
-  return { dispose() { disposed = true; listener.Disconnect(); unbind() }, badge(next: number) {
-    if (count === next) return
-    count = next
-    try { if (bound) bound.team.setBadge(bound.handle, count) } catch (error) {
-      console.warn("smore-linkedin: camp.teammates setBadge failed:", error)
-      unbind()
-    }
-  } }
+  return {
+    dispose() { disposed = true; listener.Disconnect(); unbind() },
+    badge(next: number) {
+      if (count === next) return
+      count = next
+      try { if (bound) bound.team.setBadge(bound.handle, count) } catch (error) {
+        console.warn("smore-linkedin: camp.teammates setBadge failed:", error)
+        unbind()
+      }
+    },
+    setup(next: SetupStatus) {
+      if (disposed || (setup && setup.state === next.state && setup.code === next.code && setup.summary === next.summary && setup.workspaceId === next.workspaceId)) return
+      setup = { state: next.state, code: next.code, summary: next.summary, ...(next.workspaceId ? { workspaceId: next.workspaceId } : {}) }
+      try { if (bound) bound.team.setSetup?.(bound.handle, setup) } catch (error) {
+        console.warn("smore-linkedin: camp.teammates setSetup failed:", error)
+        unbind()
+      }
+    },
+  }
 }
 
 type Auth = ReturnType<typeof Grant>
@@ -64,7 +85,7 @@ type Location = { directory: string; id: string; member?: () => boolean }
 const localOptOut = new Set<string>()
 
 function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location: Location, localQueues: ReturnType<typeof LocalQueues>, current: () => boolean,
-                 refresh: () => void, reload: () => void) {
+                 refresh: () => void, reload: () => void, reportSenders?: (connected: boolean) => void) {
   const layout = ctx.GetService("Layout")
   const dialog = ctx.GetService("Dialog")
   const system = ctx.GetService("System")
@@ -197,6 +218,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
         latestListing = value
         const latest = new Map<string, Connection | undefined>()
         const rows = (value as Accounts)?.connections
+        reportSenders?.(hasConnectedLinkedInSender(rows))
         if (Array.isArray(rows)) for (const row of rows) {
           if (!text(row?.connection_id)) continue
           const id = row.connection_id
@@ -725,16 +747,54 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     let owner: Location | undefined
     let relay: ReturnType<typeof Relay> | undefined
     let signed = -1
+    let checkedRevision = -1
+    let senderState: "checking" | "ready" | "needs_setup" = "checking"
+    let restoring = true
+    let workspaceClient: API | undefined
+    let workspaceValid: (() => boolean) | undefined
     let generation = 0
     let disposed = false
     let scope = ""
+    const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),
+      url => ctx.GetService("System").OpenExternal(url), () => route(false), account, () => camp.Get()?.openAccount(), ctx.GetService("Store"))
+    function currentSetup(): SetupStatus {
+      const workspaceId = auth.phase === "ready" ? auth.workspace : undefined
+      if (auth.phase === "waiting" || (restoring && auth.phase !== "ready" && auth.camp === undefined)) {
+        return { state: "checking", code: "checking", summary: "Checking connected LinkedIn sender.", workspaceId }
+      }
+      if (auth.phase !== "ready" || !server.IsLocal()) {
+        return { state: "needs_setup", code: "signed_out", summary: "Sign in to S’more and choose a workspace in Settings → S’more account." }
+      }
+      if (senderState === "checking") {
+        return { state: "checking", code: "checking", summary: "Checking connected LinkedIn sender.", workspaceId }
+      }
+      if (senderState === "ready") {
+        return { state: "ready", code: "connected", summary: "LinkedIn sender connected.", workspaceId }
+      }
+      return { state: "needs_setup", code: "no_sender", summary: "Connect a LinkedIn sender in Ollie · LinkedIn (/smore-linkedin).", workspaceId }
+    }
+    function probeWorkspaceSenders(revision: number) {
+      if (revision === -1 || checkedRevision === revision || senderState !== "checking" || !workspaceClient || !workspaceValid) return
+      checkedRevision = revision
+      const check = workspaceValid
+      void workspaceClient.call<Accounts>("smore_list_linkedin_connections", {}).then(res => {
+        if (check() && senderState === "checking") {
+          senderState = hasConnectedLinkedInSender(res?.connections) ? "ready" : "needs_setup"
+          redraw()
+        }
+      }).catch(() => {
+        if (check() && senderState === "checking") {
+          senderState = "needs_setup"
+          redraw()
+        }
+      })
+    }
     function redraw() {
       if (disposed) return
       team.badge(active?.state.badge ?? 0)
+      team.setup(currentSetup())
       signal.Fire()
     }
-    const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),
-      url => ctx.GetService("System").OpenExternal(url), () => route(false), account, () => camp.Get()?.openAccount(), ctx.GetService("Store"))
     async function bind(directory: string, id: string, member: () => boolean, discovery: boolean) {
       if (!member()) return
       if (!owner || owner.directory !== directory || owner.id !== id || !owner.member?.()) {
@@ -756,12 +816,18 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
       const revision = auth.phase === "ready" && server.IsLocal() ? auth.revision : -1
       if (revision !== signed) {
         signed = revision
+        checkedRevision = -1
+        senderState = "checking"
+        workspaceClient = undefined
+        workspaceValid = undefined
         owner = undefined
         relay?.dispose()
         relay = undefined
         if (revision !== -1) {
           const valid = () => !disposed && auth.phase === "ready" && auth.revision === revision && server.IsLocal() && auth.aligned()
           const client = Contract(blueprint, Transport(auth, valid))
+          workspaceClient = client
+          workspaceValid = valid
           relay = Relay(ctx, auth.workspace, client, valid, bind, detach, auth.scopes.includes("research:read"), auth.camp?.profile)
         }
       }
@@ -770,7 +836,10 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
       const local: Location | undefined = server.IsLocal() && (!routed || routed.serverId === "local") ?
         owner ?? (routed?.directory ? routed : gate) : undefined
       const next = local ? JSON.stringify([local.directory, local.id, revision, auth.workspace, !!local.member]) : ""
-      if (!force && next === scope) return redraw()
+      if (!force && next === scope) {
+        if (!local) probeWorkspaceSenders(revision)
+        return redraw()
+      }
       scope = next
       const id = ++generation
       active?.dispose()
@@ -784,8 +853,21 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
           if (local === gate) return !now && auth.phase !== "ready"
           return !!now && now.id === local.id && now.directory === local.directory && now.serverId === "local"
         }
-        active = session(ctx, blueprint, auth, local, localQueues, current, redraw, () => route(true))
-        loading = active.load()
+        active = session(ctx, blueprint, auth, local, localQueues, current, redraw, () => route(true), connected => {
+          if (!disposed && auth.revision === revision && auth.aligned() && server.IsLocal()) {
+            checkedRevision = revision
+            senderState = connected ? "ready" : "needs_setup"
+            redraw()
+          }
+        })
+        loading = active.load().finally(() => {
+          if (!disposed && generation === id && auth.phase === "ready" && auth.revision === revision && auth.aligned() && server.IsLocal() && senderState === "checking") {
+            senderState = "needs_setup"
+            redraw()
+          }
+        })
+      } else {
+        probeWorkspaceSenders(revision)
       }
       redraw()
     }
@@ -833,6 +915,6 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     roster.Changed.Connect(() => { if (!disposed) { auth.rebind(); redraw() } })
     ctx.Disposing.Connect(() => { disposed = true; relay?.dispose(); active?.dispose(); team.dispose(); auth.dispose() })
     route(true)
-    void auth.restore()
+    void auth.restore().finally(() => { restoring = false; redraw() })
   })
 }

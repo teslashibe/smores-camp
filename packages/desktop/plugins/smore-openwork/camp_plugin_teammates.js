@@ -240,14 +240,68 @@ function installChannels(camp, disposed) {
     return { ensure, sync };
 }
 
+const setupCodes = Object.freeze({
+    ready: ["connected"],
+    checking: ["checking"],
+    needs_setup: ["signed_out", "no_sender"],
+});
+
+function inferSetupCode(state, summary) {
+    if (state === "ready") return "connected";
+    if (state === "checking") return "checking";
+    return /sign in to s[’']more/i.test(summary) ? "signed_out" : "no_sender";
+}
+
+function defaultSetupSummary(code) {
+    if (code === "connected") return "Connected.";
+    if (code === "checking") return "Checking account.";
+    if (code === "signed_out") return "Sign in to S’more and choose a workspace in Settings → S’more account.";
+    return "Connect account.";
+}
+
 function install(camp) {
     if (camp.forced) return;
     const { ctx, changed } = camp;
     const Contracts = ctx.GetService("Contracts");
+    const Store = ctx.GetService("Store");
     const System = ctx.GetService("System");
+    const accountStore = Store.Value("account", {});
+    const onboardingStore = Store.Value("onboarding", {});
     const entries = new Map();
     let disposed = false;
     const channels = installChannels(camp, () => disposed);
+    const currentScope = () => (camp.team?.roster && typeof camp.team.roster.scope === "function" ? camp.team.roster.scope() || "" : "");
+    const currentWorkspaceId = () => {
+        if (camp.account && typeof camp.account.state === "function") {
+            const st = camp.account.state();
+            if (st?.phase === "ready" && typeof st.workspace?.id === "string") return st.workspace.id.trim();
+        }
+        const raw = accountStore.Get()?.workspaceId;
+        return typeof raw === "string" ? raw.trim() : "";
+    };
+    let activeScope = currentScope();
+    let activeWorkspaceId = currentWorkspaceId();
+
+    function syncSetupScope() {
+        if (disposed) return;
+        const nextScope = currentScope();
+        const nextWorkspaceId = currentWorkspaceId();
+        if (nextScope === activeScope && nextWorkspaceId === activeWorkspaceId) return;
+        activeScope = nextScope;
+        activeWorkspaceId = nextWorkspaceId;
+        let cleared = false;
+        for (const { preset } of entries.values()) {
+            if (preset.setup !== null) {
+                preset.setup = null;
+                cleared = true;
+            }
+        }
+        if (cleared) changed.Fire();
+    }
+    camp.team?.roster?.changed?.Connect(syncSetupScope);
+    accountStore.Changed?.Connect(syncSetupScope);
+    onboardingStore.Changed?.Connect(syncSetupScope);
+    camp.changed?.Connect(syncSetupScope);
 
     function refresh(preset) {
         if (disposed) return;
@@ -291,7 +345,14 @@ function install(camp) {
     }
 
     function list() {
-        return Array.from(entries.values(), ({ data, preset }) => ({ ...team.clone(data), badge: preset.badge }));
+        syncSetupScope();
+        return Array.from(entries.values(), ({ data, preset }) => ({
+            ...team.clone(data),
+            badge: preset.badge,
+            setup: preset.setup && preset.setup.scope === activeScope && preset.setup.workspaceId === activeWorkspaceId
+                ? { state: preset.setup.state, summary: preset.setup.summary }
+                : null,
+        }));
     }
 
     function setBadge(handle, count) {
@@ -304,7 +365,44 @@ function install(camp) {
         return true;
     }
 
-    const contribution = Contracts.Provide("camp.teammates", { register, unregister, list, setBadge });
+    function setSetup(handle, input) {
+        if (disposed) return false;
+        syncSetupScope();
+        const entry = entries.get(handle);
+        if (!entry || !input || typeof input !== "object" || Array.isArray(input)) return false;
+        const allowedKeys = new Set(["state", "summary", "code", "workspaceId"]);
+        const ownKeys = Object.keys(input);
+        if (!ownKeys.length || ownKeys.some((k) => !allowedKeys.has(k) || !hasOwnKey(input, k))) return false;
+        if (!hasOwnKey(input, "state") || (!hasOwnKey(input, "summary") && !hasOwnKey(input, "code"))) return false;
+        const allowedCodes = setupCodes[input.state];
+        if (!allowedCodes) return false;
+        if (hasOwnKey(input, "summary") && !text(input.summary, 200)) return false;
+        if (hasOwnKey(input, "code") && !allowedCodes.includes(input.code)) return false;
+        if (hasOwnKey(input, "workspaceId")) {
+            if (typeof input.workspaceId !== "string" || input.workspaceId.length > 128 ||
+                /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(input.workspaceId)) return false;
+            const reportedWorkspace = input.workspaceId.trim();
+            if (reportedWorkspace && reportedWorkspace !== activeWorkspaceId) return false;
+        }
+        const summary = hasOwnKey(input, "summary") ? input.summary.trim() : defaultSetupSummary(input.code);
+        const code = hasOwnKey(input, "code") ? input.code : inferSetupCode(input.state, summary);
+        const next = {
+            state: input.state,
+            code,
+            summary,
+            scope: activeScope,
+            workspaceId: activeWorkspaceId,
+        };
+        const prev = entry.preset.setup;
+        if (!prev || prev.state !== next.state || prev.code !== next.code || prev.summary !== next.summary ||
+            prev.scope !== next.scope || prev.workspaceId !== next.workspaceId) {
+            entry.preset.setup = next;
+            changed.Fire();
+        }
+        return true;
+    }
+
+    const contribution = Contracts.Provide("camp.teammates", { register, unregister, list, setBadge, setSetup });
     ctx.AddSlot?.({
         id: "camp-plugin-teammate-panel",
         at: "session.header",

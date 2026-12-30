@@ -12,17 +12,22 @@ import { Settings, allowed, titles, settingsView, type Setting } from "./setting
 import { Surface, type ViewState, type Action } from "./surface"
 import { Tokens, tokens } from "./tokens"
 
+type SetupCode = "signed_out" | "checking" | "no_sender" | "connected"
+type SetupStatus = { state: "ready" | "needs_setup" | "checking"; code: SetupCode; summary: string; workspaceId?: string }
+
 interface Team {
   register(teammate: Teammate): string
   unregister(handle: string): void
   setBadge(handle: string, count: number): void
+  setSetup?(handle: string, status: SetupStatus): boolean
 }
 
 function teammate(ctx: WindowContext, descriptor?: Teammate) {
-  if (!descriptor) return { badge(_count: number) {}, dispose() {} }
+  if (!descriptor) return { badge(_count: number) {}, setup(_next: SetupStatus) {}, dispose() {} }
   const live = ctx.GetService("Contracts").Use<Team>("camp.teammates")
   let bound: { team: Team; handle: string } | undefined
   let count = 0
+  let setup: SetupStatus | undefined
   let disposed = false
   function unbind() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
@@ -36,18 +41,27 @@ function teammate(ctx: WindowContext, descriptor?: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
+      if (setup) team.setSetup?.(bound.handle, setup)
     } catch (error) {
       console.warn("smore-reddit: camp.teammates registration failed:", error)
       unbind()
     }
   }
   bind()
-  live.Changed.Connect(bind)
-  return { dispose() { disposed = true; unbind() }, badge(next: number) {
-    if (disposed || count === next) return
-    count = next
-    try { if (bound) bound.team.setBadge(bound.handle, count) } catch { unbind() }
-  } }
+  const listener = live.Changed.Connect(bind)
+  return {
+    dispose() { disposed = true; listener.Disconnect(); unbind() },
+    badge(next: number) {
+      if (disposed || count === next) return
+      count = next
+      try { if (bound) bound.team.setBadge(bound.handle, count) } catch { unbind() }
+    },
+    setup(next: SetupStatus) {
+      if (disposed || (setup && setup.state === next.state && setup.code === next.code && setup.summary === next.summary && setup.workspaceId === next.workspaceId)) return
+      setup = { state: next.state, code: next.code, summary: next.summary, ...(next.workspaceId ? { workspaceId: next.workspaceId } : {}) }
+      try { if (bound) bound.team.setSetup?.(bound.handle, setup) } catch { unbind() }
+    },
+  }
 }
 
 function session(ctx: WindowContext, blueprint: Blueprint, adapter: Adapter, auth: ReturnType<typeof Grant>,
@@ -367,20 +381,62 @@ export function mountPlugin(blueprint: Blueprint, adapter: Adapter) {
     const signal = ctx.CreateSignal<[]>()
     const team = teammate(ctx, blueprint.teammate)
     let active: ReturnType<typeof session> | undefined
+    let accountState: "checking" | "ready" | "needs_setup" = "checking"
+    let checkedRevision = -1
+    let restoring = true
     let generation = 0
     let scope = ""
     let disposed = false
 
-    function redraw() {
-      if (disposed) return
-      team.badge(active?.state.items.filter(row => row.state === "pending").length ?? 0)
-      signal.Fire()
-    }
     const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),
       url => ctx.GetService("System").OpenExternal(url), () => route(false))
 
+    function currentSetup(): SetupStatus {
+      if (auth.phase === "waiting" || (restoring && auth.phase !== "ready")) {
+        return { state: "checking", code: "checking", summary: "Checking connected Reddit account." }
+      }
+      if (auth.phase !== "ready" || !server.IsLocal()) {
+        return { state: "needs_setup", code: "signed_out", summary: "Sign in to S’more and choose a workspace in Settings → S’more account." }
+      }
+      if (accountState === "checking") {
+        return { state: "checking", code: "checking", summary: "Checking connected Reddit account.", workspaceId: auth.workspace }
+      }
+      if (accountState === "ready") {
+        return { state: "ready", code: "connected", summary: "Reddit account connected.", workspaceId: auth.workspace }
+      }
+      return { state: "needs_setup", code: "no_sender", summary: "Connect or select a Reddit account in Rufus · Reddit (/smore-reddit).", workspaceId: auth.workspace }
+    }
+
+    function redraw() {
+      if (disposed) return
+      team.badge(active?.state.items.filter(row => row.state === "pending").length ?? 0)
+      team.setup(currentSetup())
+      signal.Fire()
+    }
+
     function route(force: boolean) {
       if (disposed) return
+      if (auth.phase !== "ready" || !server.IsLocal()) {
+        checkedRevision = -1
+        accountState = "checking"
+      } else if (auth.revision !== checkedRevision) {
+        const rev = auth.revision
+        checkedRevision = rev
+        accountState = "checking"
+        const valid = () => !disposed && auth.phase === "ready" && auth.revision === rev && server.IsLocal()
+        const checkApi = Contract({ ...blueprint, requiredTools: ["smore_list_reddit_connections"] }, Transport(auth, valid))
+        void checkApi.call<{ connections?: { connection_id?: string; username?: string; status?: string; can_send?: boolean }[] }>("smore_list_reddit_connections", {}).then(res => {
+          if (!valid()) return
+          const ok = Array.isArray(res?.connections) && res.connections.some(row =>
+            Boolean(row?.connection_id && row.can_send === true && row.status === "connected" && row.username?.replace(/^\/?u\//i, "")))
+          accountState = ok ? "ready" : "needs_setup"
+          redraw()
+        }).catch(() => {
+          if (!valid()) return
+          accountState = "needs_setup"
+          redraw()
+        })
+      }
       const routed = sessions.Routed()
       const local = routed && routed.serverId === "local" && server.IsLocal() && routed.directory
       const next = local ? JSON.stringify([routed.serverId, routed.directory, routed.id, auth.phase === "ready" ? auth.workspace : ""]) : ""
@@ -421,6 +477,6 @@ export function mountPlugin(blueprint: Blueprint, adapter: Adapter) {
     sessions.RoutedChanged.Connect(() => route(false))
     ctx.Disposing.Connect(() => { disposed = true; active?.dispose(); team.dispose(); auth.dispose() })
     route(true)
-    void auth.restore()
+    void auth.restore().finally(() => { restoring = false; redraw() })
   })
 }
