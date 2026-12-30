@@ -18,19 +18,36 @@ import {
   setWatching, startPostDraft, subredditName, type RankedDraft, type Trend,
 } from "./flows"
 
+type SetupCode = "signed_out" | "checking" | "no_sender" | "connected"
+type SetupStatus = { state: "ready" | "needs_setup" | "checking"; code: SetupCode; summary: string; workspaceId?: string }
+
 interface Team {
   register(teammate: Teammate): string
   unregister(handle: string): void
   setBadge(handle: string, count: number): void
+  setSetup?(handle: string, status: SetupStatus): boolean
 }
 
 function register(provider: Live<Team>) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
+  let latest: SetupStatus | undefined
+  let applied: SetupStatus | undefined
   let disposed = false
   function release() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
     bound = undefined
+    applied = undefined
+  }
+  function pushSetup() {
+    if (!bound || !latest) return
+    try {
+      const ok = bound.team.setSetup ? bound.team.setSetup(bound.handle, latest) !== false : true
+      applied = ok ? latest : undefined
+    } catch (error) {
+      console.warn("smore-reddit: camp.teammates setSetup failed:", error)
+      release()
+    }
   }
   function bind() {
     if (disposed) return
@@ -40,6 +57,7 @@ function register(provider: Live<Team>) {
     try {
       bound = { team, handle: team.register(blueprint.teammate) }
       team.setBadge(bound.handle, count)
+      pushSetup()
     } catch (error) {
       console.warn("smore-reddit: camp.teammates registration failed:", error)
       release()
@@ -55,6 +73,13 @@ function register(provider: Live<Team>) {
         console.warn("smore-reddit: camp.teammates setBadge failed:", error)
         release()
       }
+    },
+    setup(value: SetupStatus) {
+      if (disposed) return
+      const normalized: SetupStatus = { state: value.state, code: value.code, summary: value.summary, ...(value.workspaceId ? { workspaceId: value.workspaceId } : {}) }
+      latest = normalized
+      if (applied && applied.state === normalized.state && applied.code === normalized.code && applied.summary === normalized.summary && applied.workspaceId === normalized.workspaceId) return
+      pushSetup()
     },
     dispose() { disposed = true; listener.Disconnect(); release() },
   }
@@ -787,6 +812,9 @@ export default plugin.defineWindow(ctx => {
   let selection: ReturnType<typeof Ledger> | undefined
   let api: API
   let account: Account | undefined
+  let accountState: "checking" | "ready" | "needs_setup" = "checking"
+  let checkedRevision = -1
+  let restoring = true
   let generation = 0
   let scope = ""
   let disposed = false
@@ -795,10 +823,54 @@ export default plugin.defineWindow(ctx => {
   const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),
     url => ctx.GetService("System").OpenExternal(url), () => route(), campAccount, () => camp.Get()?.openAccount())
 
+  function currentSetup(): SetupStatus {
+    if (auth.phase === "waiting" || (restoring && auth.phase !== "ready" && auth.camp === undefined)) {
+      return { state: "checking", code: "checking", summary: "Checking connected Reddit account." }
+    }
+    if (auth.phase !== "ready" || !server.IsLocal()) {
+      return { state: "needs_setup", code: "signed_out", summary: "Sign in to S’more and choose a workspace in Settings → S’more account." }
+    }
+    if (accountState === "checking") {
+      return { state: "checking", code: "checking", summary: "Checking connected Reddit account.", workspaceId: auth.workspace }
+    }
+    if (accountState === "ready") {
+      return { state: "ready", code: "connected", summary: "Reddit account connected.", workspaceId: auth.workspace }
+    }
+    return { state: "needs_setup", code: "no_sender", summary: "Connect or select a Reddit account in Rufus · Reddit (/smore-reddit).", workspaceId: auth.workspace }
+  }
+
   function redraw() {
     if (disposed) return
     team.badge(session?.unread() ?? 0)
+    team.setup(currentSetup())
     signal.Fire()
+  }
+
+  function syncAccounts() {
+    if (auth.phase !== "ready" || !server.IsLocal()) {
+      checkedRevision = -1
+      accountState = "checking"
+      return
+    }
+    if (auth.revision === checkedRevision) return
+    const rev = auth.revision
+    checkedRevision = rev
+    accountState = "checking"
+    const valid = () => !disposed && auth.phase === "ready" && auth.revision === rev && server.IsLocal() && auth.aligned()
+    const checkApi = Contract({
+      ...blueprint,
+      scopes: auth.camp ? auth.scopes : blueprint.scopes,
+      requiredTools: ["smore_list_reddit_connections"],
+    }, Transport(auth, valid))
+    void accounts(checkApi).then(choices => {
+      if (!valid()) return
+      accountState = choices.length > 0 ? "ready" : "needs_setup"
+      redraw()
+    }).catch(() => {
+      if (!valid()) return
+      accountState = account ? "ready" : "needs_setup"
+      redraw()
+    })
   }
   function local() {
     const now = sessions.Routed()
@@ -808,6 +880,7 @@ export default plugin.defineWindow(ctx => {
   function ready() { return !disposed && !!scope && scope === local() }
   function route(force = false) {
     if (disposed) return
+    syncAccounts()
     const next = local()
     if (!force && next === scope) return redraw()
     scope = next
@@ -859,8 +932,10 @@ export default plugin.defineWindow(ctx => {
     if (!pref) return
     const choices = await accounts(api)
     if (pref !== selection || !ready()) return
+    accountState = choices.length > 0 ? "ready" : "needs_setup"
     if (!choices.length) {
       message = "Connect a Reddit account in S’more Settings → Connections, then try again."
+      redraw()
       return
     }
     const value = await dialog.SelectAsync({ title: "Reddit account", value: account?.connectionId,
@@ -961,5 +1036,5 @@ export default plugin.defineWindow(ctx => {
   roster.Changed.Connect(() => { if (!disposed) { auth.rebind(); redraw() } })
   ctx.Disposing.Connect(() => { disposed = true; session?.dispose(); team.dispose(); auth.dispose() })
   route(true)
-  void auth.restore()
+  void auth.restore().finally(() => { restoring = false; redraw() })
 })

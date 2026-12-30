@@ -181,3 +181,11 @@ scope = "global"
 [[stores]]
 name = "penny-result-reports"
 scope = "global"
+
+[[stores]]
+name = "ollie-account"
+scope = "global"
+
+[[stores]]
+name = "camp-smore-chats"
+scope = "global"

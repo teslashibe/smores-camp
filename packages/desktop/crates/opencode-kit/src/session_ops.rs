@@ -82,13 +82,41 @@ impl Server {
             Some(Value::Array(rules)) => rules.clone(),
             _ => return Err(WireError::new("GET", "/api/session", WireKind::Shape("invalid session permission list".into()))),
         };
+        if rules.iter().any(|rule| rule["action"] == "camp.member.v1") {
+            return Ok(());
+        }
+        let already_denied = |list: &[Value], action: &str, resource: &str| -> bool {
+            list.iter()
+                .rev()
+                .find(|r| {
+                    (r["action"] == "*" || r["action"].as_str() == Some(action))
+                        && (r["resource"] == "*" || r["resource"].as_str() == Some(resource))
+                })
+                .is_some_and(|r| r["effect"] == "deny")
+        };
         let original = rules.clone();
-        let denies: Vec<Value> = rules.iter().filter(|rule| rule["effect"] == "deny").cloned().collect();
+        let trailing_denies: Vec<Value> = rules
+            .iter()
+            .enumerate()
+            .filter(|(idx, rule)| {
+                rule["effect"] == "deny"
+                    && !(rule["action"] == "*"
+                        && rule["resource"] == "*"
+                        && rules[*idx + 1..].iter().any(|later| later["effect"] != "deny"))
+            })
+            .map(|(_, rule)| rule.clone())
+            .collect();
         for rule in add.as_array().into_iter().flatten() {
+            if rule["effect"] == "ask"
+                && let (Some(action), Some(resource)) = (rule["action"].as_str(), rule["resource"].as_str())
+                && already_denied(&rules, action, resource)
+            {
+                continue;
+            }
             rules.retain(|saved| saved != rule);
             rules.push(rule.clone());
         }
-        for deny in denies {
+        for deny in trailing_denies {
             rules.retain(|rule| rule != &deny);
             rules.push(deny);
         }

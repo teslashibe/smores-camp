@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto"
 import type { WorkStorage } from "./work.js"
 
+export type SetupStatus = "ready" | "needs_setup" | "checking"
+
 export interface Member {
   id: string
   preset: string
@@ -12,12 +14,22 @@ export interface Member {
   capabilities: string[]
   ready: boolean
   ambiguous: boolean
+  setupStatus?: SetupStatus
+  setupSummary?: string
+}
+export interface AvailableTeammate {
+  id: string
+  name: string
+  role: string
+  description: string
+  setupSummary: string
 }
 export interface Roster {
   scope: string
   available: boolean
   revision: number
   members: Member[]
+  availableTeammates?: AvailableTeammate[]
 }
 export interface Binding {
   scope: string
@@ -98,18 +110,56 @@ export function validRoster(value: unknown, scope: string): value is Roster {
   )
     return false
   const ids = new Set<string>()
-  return roster.members.every((member) => {
+  const membersValid = roster.members.every((member) => {
     if (!member || typeof member.id !== "string" || !member.id || ids.has(member.id)) return false
     ids.add(member.id)
+    const validSetupStatus =
+      member.setupStatus === undefined ||
+      member.setupStatus === "ready" ||
+      member.setupStatus === "needs_setup" ||
+      member.setupStatus === "checking"
+    const cleanRosterField = (text: unknown, limit = 512) =>
+      typeof text === "string" &&
+      text.length <= limit &&
+      !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text)
+    const validSetupSummary = member.setupSummary === undefined || cleanRosterField(member.setupSummary, 512)
     return (
       [member.name, member.role, member.description, member.sessionId, member.directory].every(
         (text) => typeof text === "string" && text.length <= 8192,
       ) &&
       typeof member.ready === "boolean" &&
       Array.isArray(member.capabilities) &&
-      member.capabilities.every((capability) => typeof capability === "string")
+      member.capabilities.every((capability) => typeof capability === "string") &&
+      validSetupStatus &&
+      validSetupSummary
     )
   })
+  if (!membersValid) return false
+  if (roster.availableTeammates !== undefined) {
+    if (!Array.isArray(roster.availableTeammates) || roster.availableTeammates.length > 100) return false
+    const availableIds = new Set<string>()
+    const availableValid = roster.availableTeammates.every((item) => {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        typeof item.id !== "string" ||
+        !item.id ||
+        item.id.length > 512 ||
+        /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(item.id) ||
+        availableIds.has(item.id)
+      )
+        return false
+      availableIds.add(item.id)
+      return [item.name, item.role, item.description, item.setupSummary].every(
+        (text) =>
+          typeof text === "string" &&
+          text.length <= 512 &&
+          !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(text),
+      )
+    })
+    if (!availableValid) return false
+  }
+  return true
 }
 export async function createRosterBridge(ctx: Context) {
   let disposed = false

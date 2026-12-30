@@ -310,6 +310,10 @@ function install(camp) {
         else publish(bound, result.tasks);
     }
 
+    camp.cloud = {
+        active: () => Boolean(board && selection()?.key === board.bound.key),
+        label: () => (board && selection()?.key === board.bound.key ? board.bound.label : ""),
+    };
     camp.work = {
         changed: work.changed,
         read() {

@@ -553,6 +553,7 @@ fn is_hidden_camp_contract(id: &str) -> bool {
     id == "camp.smore.mcp"
         || id.starts_with("camp.smore.mcp.")
         || id == "camp.ollie.mcp"
+        || id == "camp.teammates"
         || id == "smore-linkedin.ollie"
 }
 
@@ -629,7 +630,7 @@ fn contracts(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
             });
         }
         let allowed = match id.as_str() {
-            "camp.smore.mcp" => {
+            "camp.smore.mcp" | "camp.teammates" => {
                 is_builtin_openwork || is_builtin_linkedin || is_builtin_reddit || is_builtin_x
             }
             "camp.smore.mcp.linkedin" | "camp.ollie.mcp" | "smore-linkedin.ollie" => {

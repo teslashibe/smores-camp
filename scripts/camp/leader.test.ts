@@ -237,3 +237,178 @@ test("a leader sees the latest status of its own assignment without copying priv
   f.sessions.root.time = { archived: 1 }
   expect(await context()).toBe("[]")
 })
+
+test("validRoster accepts optional setupStatus, setupSummary and availableTeammates while staying backwards-compatible", () => {
+  const f = fixture()
+  const base = f.getRoster()
+  // Backwards-compatible without optional fields
+  expect(validRoster(base, f.scope)).toBe(true)
+
+  // Valid enriched payload
+  const enriched = {
+    ...base,
+    members: [
+      {
+        ...base.members[0],
+        setupStatus: "needs_setup" as const,
+        setupSummary: "Needs Google connected.",
+      },
+      {
+        ...base.members[0],
+        id: "ollie",
+        preset: "ollie",
+        name: "Ollie",
+        role: "LinkedIn outreach",
+        ready: false,
+        sessionId: "",
+        directory: "",
+        setupStatus: "ready" as const,
+        setupSummary: "LinkedIn sender connected.",
+      },
+    ],
+    availableTeammates: [
+      {
+        id: "penny",
+        name: "Penny",
+        role: "Books",
+        description: "Files receipts and chases late invoices",
+        setupSummary: "Not on team yet — add from Camp team (+) and configure Books and receipt sources.",
+      },
+      {
+        id: "rivet",
+        name: "Rivet",
+        role: "Engineering Manager",
+        description: "Coordinates engineering work on this Mac or in Camp Cloud",
+        setupSummary: "Not on team yet — add from Camp team (+) and configure Engineering location.",
+      },
+    ],
+  }
+  expect(validRoster(enriched, f.scope)).toBe(true)
+
+  // Reject invalid setupStatus enum
+  expect(
+    validRoster(
+      { ...enriched, members: [{ ...enriched.members[0], setupStatus: "connected" }] },
+      f.scope,
+    ),
+  ).toBe(false)
+
+  // Reject oversized (>512) or control/bidi setupSummary and availableTeammates strings
+  expect(
+    validRoster(
+      { ...enriched, members: [{ ...enriched.members[0], setupSummary: "x".repeat(513) }] },
+      f.scope,
+    ),
+  ).toBe(false)
+  expect(
+    validRoster(
+      { ...enriched, members: [{ ...enriched.members[0], setupSummary: "bad\nline" }] },
+      f.scope,
+    ),
+  ).toBe(false)
+  expect(
+    validRoster(
+      { ...enriched, members: [{ ...enriched.members[0], setupSummary: "bidi\u202eoverride" }] },
+      f.scope,
+    ),
+  ).toBe(false)
+  expect(
+    validRoster(
+      { ...enriched, availableTeammates: [{ ...enriched.availableTeammates[0], setupSummary: "x".repeat(513) }] },
+      f.scope,
+    ),
+  ).toBe(false)
+  expect(
+    validRoster(
+      { ...enriched, availableTeammates: [{ ...enriched.availableTeammates[0], description: "bidi\u2066bad" }] },
+      f.scope,
+    ),
+  ).toBe(false)
+
+  // Reject duplicate or invalid availableTeammates
+  expect(
+    validRoster(
+      { ...enriched, availableTeammates: [enriched.availableTeammates[0], enriched.availableTeammates[0]] },
+      f.scope,
+    ),
+  ).toBe(false)
+  expect(validRoster({ ...enriched, availableTeammates: "penny" }, f.scope)).toBe(false)
+  expect(
+    validRoster(
+      {
+        ...enriched,
+        availableTeammates: Array.from({ length: 101 }, (_, i) => ({
+          ...enriched.availableTeammates[0],
+          id: `extra-${i}`,
+        })),
+      },
+      f.scope,
+    ),
+  ).toBe(false)
+})
+
+test("Camp leader context and camp_roster expose setupStatus, setupSummary and availableTeammates", async () => {
+  const f = fixture()
+  const dispose = await CampLeaderPlugin.setup(f.ctx)
+  await f.handlers().bind({ scope: f.scope, rootSessionID: "root" })
+  f.setRoster({
+    scope: f.scope,
+    available: true,
+    revision: 3,
+    members: [
+      {
+        ...f.getRoster().members[0],
+        ready: true,
+        setupStatus: "needs_setup",
+        setupSummary: "Needs Google connected (click Connect Google on Camp leader or open Scout settings → Google access).",
+      },
+      {
+        ...f.getRoster().members[0],
+        id: "ollie",
+        preset: "ollie",
+        name: "Ollie",
+        role: "LinkedIn outreach",
+        sessionId: "",
+        directory: "",
+        ready: false,
+        setupStatus: "needs_setup",
+        setupSummary: "Connect a LinkedIn sender in Ollie · LinkedIn (/smore-linkedin).",
+      },
+    ],
+    availableTeammates: [
+      {
+        id: "penny",
+        name: "Penny",
+        role: "Books",
+        description: "Files receipts and chases late invoices",
+        setupSummary: "Not on team yet — add from Camp team (+) and configure Books and receipt sources.",
+      },
+      {
+        id: "rivet",
+        name: "Rivet",
+        role: "Engineering Manager",
+        description: "Coordinates engineering work on this Mac or in Camp Cloud",
+        setupSummary: "Not on team yet — add from Camp team (+) and configure Engineering location.",
+      },
+    ],
+  })
+
+  const event = { sessionID: "root", agent: "camp-leader", system: [] as any[], tools: { camp_roster: {} } }
+  await f.hooks.context(event)
+  const systemText = event.system.map((s) => s.text).join("\n")
+  expect(systemText).toContain("setupStatus")
+  expect(systemText).toContain("needs_setup")
+  expect(systemText).toContain("availableTeammates")
+  expect(systemText).toContain("Ollie")
+  expect(systemText).toContain("Penny")
+  expect(systemText).toContain("Rivet")
+  expect(systemText).toContain("Never claim all teammates have their required access ready")
+
+  const toolOut = JSON.parse((await f.tools.camp_roster.execute({}, { sessionID: "root", agent: "camp-leader" })).content)
+  expect(toolOut.members.map((m: any) => [m.id, m.ready, m.setupStatus])).toEqual([
+    ["scout", true, "needs_setup"],
+    ["ollie", false, "needs_setup"],
+  ])
+  expect(toolOut.availableTeammates.map((m: any) => m.id)).toEqual(["penny", "rivet"])
+  await dispose!()
+})

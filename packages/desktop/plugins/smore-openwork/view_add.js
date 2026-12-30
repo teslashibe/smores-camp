@@ -550,15 +550,17 @@ function teamStep(view, m, g) {
         const panelVisible = Boolean(!m.forced && panelOnly && preset.panelId && env.Layout && typeof env.Layout.PanelState === "function" && env.Layout.PanelState(preset.panelId) === "visible");
         const on = pinnedChannel ? true : panelOnly ? panelVisible : m.on.indexOf(preset.id) >= 0;
         const actionText = pinnedChannel ? "Open" : panelOnly ? "Open panel" : on ? say("added") : say("add");
+        const cardH = m.forced ? 182 : 202;
         return kit.teamCard({
             key: `add-card-${preset.id}`,
             face: preset.face,
             name: preset.name,
             role: preset.role,
+            wrapRole: !m.forced,
             about: board.atBoard(preset.line, w),
             on,
             w,
-            h: 182,
+            h: cardH,
             action: {
                 key: `add-card-${preset.id}-button`,
                 text: actionText,
@@ -576,7 +578,7 @@ function teamStep(view, m, g) {
             },
         });
     });
-    cards.push(kit.card({ key: "add-card-own", kind: "team", w, h: 182 }, [
+    cards.push(kit.card({ key: "add-card-own", kind: "team", w, h: m.forced ? 182 : 202 }, [
         ui.row({ key: "add-own-who", gap: 10, align: "center" }, [kit.blankFace({ size: 40 }), kit.rowMain(say("ownName"), say("ownRole"), { truncate: true })]),
         kit.text(board.atBoard(say("ownAbout"), w), "body", "text-muted", { grow: 1, wrap: true, maxLines: 3 }),
         kit.button({ key: "add-card-own-button", text: say("describe"), variant: "outline", full: true, disabled: m.busy, onPress: m.forced ? undefined : view.Handler(() => T.go("own")) }),

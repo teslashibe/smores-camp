@@ -726,13 +726,14 @@ pub async fn fetch_live_find(server: &Server, directory: &str, query: &str, limi
     }
 }
 
-/// Internal runtime directory hidden from the default workspace `Files` tree.
-pub(crate) fn is_hidden_runtime_path(path: &str) -> bool { path == ".opencode" || path.starts_with(".opencode/") }
+/// Internal runtime directory hidden from the workspace `Files` tree and file search at any depth.
+pub(crate) fn is_hidden_runtime_path(path: &str) -> bool {
+    path.split(['/', '\\']).any(|seg| seg.eq_ignore_ascii_case(".opencode"))
+}
 
-/// Whether `query` explicitly targets hidden dotfiles such as `.opencode`.
-pub(crate) fn query_allows_hidden_runtime(query: &str) -> bool {
-    let q = query.trim();
-    q.starts_with('.') || q.to_ascii_lowercase().contains(".opencode")
+/// Internal `.opencode` runtime state stays hidden in `Files` filter searches as well.
+pub(crate) fn query_allows_hidden_runtime(_query: &str) -> bool {
+    false
 }
 
 /// Builds a `TreeModel` over known files and directories; empty directories keep a placeholder

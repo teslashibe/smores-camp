@@ -207,9 +207,11 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     const connection = epoch
     const member = () => {
       if (disposed || connection !== epoch || !current() || camp.Generation() !== generation || camp.Get()?.session() !== sessionId) return false
+      const expectedAgent = "camp-team-" + sessionId.slice("ses_camp_team_".length).replace(/_ollie$/, "-ollie")
       const active = sessions.Get(sessionId, "local")
-      return !active || (active.directory === directory && !active.parentId && active.serverId === "local" &&
-        active.agent === "camp-team-" + sessionId.slice("ses_camp_team_".length).replace(/_ollie$/, "-ollie"))
+      return !active || (!active.parentId && active.serverId === "local" &&
+        (!active.directory || active.directory === directory) &&
+        (!active.agent || active.agent === expectedAgent))
     }
     if (!member()) throw new Refusal("signed_out")
     const key = JSON.stringify([directory, sessionId])

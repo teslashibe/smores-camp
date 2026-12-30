@@ -151,6 +151,8 @@ function account(env: OutreachEnv, pad: number) {
   if (signingIn) {
     row.push(muted("Waiting for sign-in…"), space(),
       ui.button({ key: "cancel-sign-in", text: "Cancel", label: "Cancel sign-in", size: "small", variant: "ghost", onPress: env.cancelSignIn }))
+  } else if (!signedIn && env.checkingAccounts()) {
+    row.push(muted("Checking S’more account…"))
   } else if (!signedIn) {
     row.push(ui.button({ key: "sign-in", text: "Sign in to S’more", size: "small", variant: "outline", disabled, onPress: env.signIn }))
     if (queue?.items.length) row.push(space(), muted(manual ? "Manual review · Copy only" : "Local review · Copy only"))
@@ -533,7 +535,7 @@ function listView(env: OutreachEnv, items: OutreachItem[], pad: number, narrow: 
   } else if (!state.sheet) {
     content.push(heading(state.loading ? "Loading posts…" : "No posts yet"))
     if (!state.loading) content.push(muted(manual ? "Open a folder with saved drafts to review them."
-      : !state.signedIn ? "Sign in to find posts or open a folder with saved drafts."
+      : !state.signedIn ? (env.checkingAccounts() ? "Checking S’more account…" : "Sign in to find posts or open a folder with saved drafts.")
       : state.lists.length ? "Choose Tick now to look for posts." : "Create a list of searches or open a folder with saved drafts."))
   }
   return [header, account(env, pad), ui.col({ key: `list-${state.filter}-${state.sheet}`, grow: 1, minH: 0, minW: 0,

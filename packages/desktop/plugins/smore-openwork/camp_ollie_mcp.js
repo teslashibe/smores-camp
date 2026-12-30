@@ -417,10 +417,20 @@ function limited(rules, permissions) {
         rule.action === permissions[i].action && rule.resource === permissions[i].resource && rule.effect === permissions[i].effect);
 }
 
+function healableOllieRules(rules) {
+    if (!Array.isArray(rules) || !rules.length) return false;
+    return rules.every((rule) => {
+        if (!rule || typeof rule !== "object") return false;
+        if (rule.effect === "deny" && rule.action === "*" && rule.resource === "*") return true;
+        if (rule.effect === "ask" && rule.resource === "*" && (rule.action === "edit" || rule.action === "shell")) return true;
+        return sharedPermissions.some((p) => p.effect === rule.effect && p.action === rule.action && p.resource === rule.resource);
+    });
+}
+
 function install(camp) {
     if (camp.forced) return;
     const permissions = camp.smoreMcp ? sharedPermissions : originalPermissions;
-    const upgradeable = rules => camp.smoreMcp && limited(rules, originalPermissions);
+    const upgradeable = rules => (camp.smoreMcp && limited(rules, originalPermissions)) || healableOllieRules(rules);
     const { ctx } = camp;
     const roster = camp.team.roster;
     const Contracts = ctx.GetService("Contracts");
@@ -442,6 +452,10 @@ function install(camp) {
     let changes = Promise.resolve();
     let contributions = [];
     let published;
+    let publishedAuthKey;
+    let shared = null;
+    let sharedGeneration;
+    let ollieBridge = null;
 
     function identity() {
         const who = camp.readOnboarding();
@@ -456,6 +470,15 @@ function install(camp) {
             : { workspaceId: state.workspace.id, profile: stored.profile };
     }
 
+    function authFingerprint(info, who) {
+        const standalone = who.account !== "in";
+        return JSON.stringify([
+            info ? { workspaceId: info.workspaceId, profile: info.profile } : null,
+            standalone ? "" : (who.userId || ""),
+            standalone,
+        ]);
+    }
+
     function publish() {
         const who = camp.readOnboarding();
         const stored = login.Get();
@@ -466,30 +489,37 @@ function install(camp) {
         }
         const info = identity();
         const standalone = who.account !== "in";
-        const key = JSON.stringify([info, standalone]);
+        const authKey = authFingerprint(info, who);
+        const key = JSON.stringify([authKey, info?.workspaceName || ""]);
         if (key === published) return;
         published = key;
-        const shared = camp.smoreMcp?.bind(info, who.userId, () => JSON.stringify([identity(), false]) === key);
-        const generation = shared ? System.RandomId() : undefined;
+        if (!ollieBridge) {
+            ollieBridge = Contracts.Provide("camp.ollie.mcp", {
+                take,
+                session() { return active && current(active) ? active.sessionId : null; },
+            });
+        }
+        if (authKey !== publishedAuthKey) {
+            publishedAuthKey = authKey;
+            shared = camp.smoreMcp?.bind(info, who.userId, () => authFingerprint(identity(), camp.readOnboarding()) === authKey);
+            sharedGeneration = shared ? System.RandomId() : undefined;
+        }
         function openAccount() {
             if (disposed) return;
             if (camp.readOnboarding().account !== "in") camp.actions.auth.openDialog();
             else camp.account.openWorkspaces();
         }
         const channel = name => ({
-            account: shared ? { ...shared[name], generation } : info,
+            account: shared ? { ...shared[name], ...(info?.workspaceName ? { workspaceName: info.workspaceName } : {}), generation: sharedGeneration } : info,
             ...(standalone ? { standalone: true } : {}),
             openAccount,
         });
+        for (const item of contributions.splice(0)) item.Withdraw();
         contributions = [
             Contracts.Provide("camp.smore.mcp", {
                 ...(info ? { workspaceId: info.workspaceId, ...(info.workspaceName ? { workspaceName: info.workspaceName } : {}) } : {}),
                 ...(standalone ? { standalone: true } : {}),
                 openAccount,
-            }),
-            Contracts.Provide("camp.ollie.mcp", {
-                take,
-                session() { return active && current(active) ? active.sessionId : null; },
             }),
             Contracts.Provide("camp.smore.mcp.linkedin", channel("linkedin")),
             Contracts.Provide("camp.smore.mcp.reddit", channel("reddit")),
@@ -507,13 +537,14 @@ function install(camp) {
             !preset.requiresSmoreAuth || !who || who.workspaceId !== peer.workspaceId || who.profile !== peer.profile) return null;
         const current = roster.read();
         if (!current.available || !current.scope || !roster.isCurrent(current.scope)) return null;
-        return { scope: current.scope, generation: sidebar.Generation(), preset, ...who, peer };
+        return { scope: current.scope, generation: sidebar.Generation(), authKey: publishedAuthKey, preset, ...who, peer };
     }
 
     function same(link) {
         const now = context();
-        return now && now.generation === link.generation && now.workspaceId === link.workspaceId &&
-            now.profile === link.profile && now.scope === link.scope && now.preset === link.preset;
+        return now && now.generation === link.generation && now.authKey === link.authKey &&
+            now.workspaceId === link.workspaceId && now.profile === link.profile &&
+            now.scope === link.scope && now.preset === link.preset;
     }
 
     function exclusive(member, list) {
@@ -917,7 +948,9 @@ function install(camp) {
     ctx.Disposing.Connect(() => {
         disposed = true;
         if (active) stop(active);
-        for (const item of contributions) item.Withdraw();
+        for (const item of contributions.splice(0)) item.Withdraw();
+        ollieBridge?.Withdraw();
+        ollieBridge = null;
     });
     task.defer(refresh);
 }
@@ -927,5 +960,5 @@ module.exports = {
     configured: (preset, scope, saved) => configured(preset, scope, saved, true),
     permissions: sharedPermissions,
     limited: rules => limited(rules, sharedPermissions),
-    upgradeable: rules => limited(rules, originalPermissions),
+    upgradeable: rules => limited(rules, originalPermissions) || healableOllieRules(rules),
 };

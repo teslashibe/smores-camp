@@ -651,3 +651,18 @@ test("a hung transport respects the deadline and releases its timers without wai
     assert.deepEqual(plain(result.capabilities), []);
     assert.equal(timers.size, 0);
 });
+
+test("read-only campaign reporting descriptions match connected S'more MCP and ignore negated draft/send verbs", async () => {
+    const f = fixture();
+    f.rows["/api/mcp"].push(connected("smore"));
+    const res1 = await f.discover({
+        description: "Read-only campaign reporting helper: summarize workspace campaign metrics, never draft or send outreach",
+    });
+    assert.equal(res1.ok, true);
+    assert.deepEqual(res1.candidates.map((c) => c.id), ["smore"]);
+    assert.equal(res1.candidates.some((c) => c.id === "camp-outline"), false);
+
+    const res2 = await f.discover({ description: "Summarizes active S'more campaign metrics on demand" });
+    assert.equal(res2.ok, true);
+    assert.deepEqual(res2.candidates.map((c) => c.id), ["smore"]);
+});
