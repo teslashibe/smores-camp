@@ -251,7 +251,7 @@ async function desktop(role = "member") {
         "./providers":{ALL_ACCOUNTS:[],readConnectedIntegrationsAsync:async()=>null,seedOpenWorkDefaultsAsync:async()=>({ok:true})},
         "./upgrade":{run:camp=>{f.camp=camp;}}, "./gateway":{withdraw:async()=>({ok:true})},
         "./camp_work":{install:camp=>{camp.work=localWork;}}, "./camp_reports":{install:no}, "./penny_local":{install:no},
-        "./camp_team":{DEFAULT_TEAM:{members:[]}}, "./screens":{forced:()=>null}, "./account_view":{}, "./account_dialogs":{},
+        "./camp_team":loader()("./camp_team"), "./screens":{forced:()=>null}, "./account_view":{}, "./account_dialogs":{},
     };
     for (const [, id] of fs.readFileSync(path.join(base,"init.js"),"utf8").matchAll(/require\("(\.\/[a-z_]+)"\)/g)) {
         if (!overrides[id] && !["./account_ui","./auth","./auth_flow","./camp_home","./camp_cloud","./readonly"].includes(id)) overrides[id]={};
