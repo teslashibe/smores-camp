@@ -7,6 +7,7 @@ const labels = {
   pending: "New", approved: "For review", skipped: "Skipped", checking: "Pending",
   queued: "Pending", submitted: "Pending", sent: "Replied", blocked: "Unsent",
 }
+const breakableUrl = (url: string) => url.replace(/\S{24}(?=\S)/g, "$&\u200b")
 const filters: [FilterTab, string][] = [["pending", "New"], ["sent", "Replied"], ["skipped", "Skipped"], ["all", "All"]]
 const relation = { root: "Thread starter", parent: "Replying to", quote: "Quoted post", followup: "Follow-up", reply: "Reply" }
 
@@ -18,6 +19,10 @@ function muted(value: string) {
 }
 function heading(value: string) {
   return ui.text(value, { size: 14, weight: "semibold", color: "text-strong", shrink: true, minW: 0, truncate: true })
+}
+function brandHeading(value: string) {
+  return ui.text(value, { role: "heading", size: 16, lineHeight: 22, weight: "semibold", color: "text-strong",
+    shrink: true, minW: 0, truncate: true, noWrap: true })
 }
 function alert(value: string) {
   return ui.text(value, { role: "alert", w: "full", wrap: true, size: 12, color: "status-danger" })
@@ -61,8 +66,8 @@ function icon(key: string, name: string, label: string, action: () => void, disa
   return ui.iconButton({ key, icon: name, label, help: label, size: "small", variant: "ghost-muted",
     disabled, onPress: action })
 }
-function bar(children: (UiNode | false | undefined)[], pad: number, footer = false) {
-  return ui.frame({ w: "full", direction: "row", align: "center", gap: 6, wrap: true, px: pad, py: footer ? 12 : 8,
+function bar(children: (UiNode | false | undefined)[], pad: number, footer = false, wrap = footer) {
+  return ui.frame({ w: "full", direction: "row", align: "center", gap: 6, wrap, px: pad, py: footer ? 12 : 8,
     border: "border-weak", borderSides: footer ? [1, 0, 0, 0] : [0, 0, 1, 0] }, children)
 }
 const space = () => ui.box({ grow: 1, minW: 0 })
@@ -90,7 +95,7 @@ export function sendDialog(ctx: WindowContext) {
       const decide = (accepted: boolean) => { if (pending === request) finish(accepted) }
       return ui.col({ w: "full", minW: 0, gap: 12, pad: 16 }, [
         heading(review.title),
-        ui.col({ w: "full", gap: 4 }, [heading(`From ${review.sender}`), muted(review.url)]),
+        ui.col({ w: "full", gap: 4 }, [heading(`From ${review.sender}`), muted(breakableUrl(review.url))]),
         ui.frame({ key: "review-message", w: "full", pad: 12, radius: 8, fill: "surface-1" }, [
           ui.text(review.message, { w: "full", wrap: true, selectable: true, dir: "auto", size: 15, lineHeight: 22 }),
         ]),
@@ -160,7 +165,7 @@ function account(env: OutreachEnv, pad: number) {
         onChange: e => { if (e.value) env.chooseSender(e.value) } }))
       if (queue?.sender && !env.canSend()) details.push(muted(`Choose the connection for ${queue.sender.handle} to send these drafts.`))
       else if (queue && sender && !env.canSend()) details.push(muted("Choose the account that sent the public reply to send a DM."))
-      if (!settings.learning) details.push(muted("prose-1 learning is off"))
+      if (!settings.learning) details.push(muted("Voice learning is off"))
       else if (sender) details.push(muted(`${sender.sentRepliesCount} / ${settings.threshold} confirmed replies learned`))
     }
     row.push(ui.button({ key: "sign-out", text: "Sign out", variant: "ghost-muted", size: "small", disabled, onPress: env.signOut }))
@@ -332,7 +337,7 @@ function compose(item: OutreachItem, env: OutreachEnv, narrow: boolean) {
     children.push(ui.row({ w: "full", align: "center", gap: 7, wrap: true }, tools))
     if (field === "reply" && item.mode === "reply" && displayStatus(item) === "pending" && !item.replyText && !editor.Text() &&
         state.settings.learning && state.sender && state.sender.sentRepliesCount >= state.settings.threshold && env.canSend()) {
-      children.push(ui.button({ key: "draft", text: "Draft with prose-1", size: "small", variant: "outline",
+      children.push(ui.button({ key: "draft", text: "Draft in my voice", size: "small", variant: "outline",
         disabled: disabled || !!state.error, onPress: env.draft }))
     }
     if (voice.state.message) children.push(ui.row({ key: "mic-help", w: "full", gap: 6, align: "center" }, [
@@ -388,22 +393,22 @@ function actions(item: OutreachItem, env: OutreachEnv, pad: number, narrow: bool
 
 function headerTools(env: OutreachEnv) {
   const disabled = busy(env)
-  return [
+  return ui.row({ key: "header-tools", gap: 4, align: "center", shrink: false }, [
     icon("reload", "refresh", "Reload lists, posts and connections", env.reload, disabled),
     icon("settings", "settings-gear", "Settings", () => env.screen("settings"), disabled),
-  ]
+  ])
 }
 
 function settingsView(env: OutreachEnv, pad: number) {
   const { form, formError } = env.state
   const disabled = busy(env)
   return [
-    bar([icon("back-settings", "arrow-left", "Close settings", env.closeSettings, disabled), heading("Settings")], pad),
+    bar([icon("back-settings", "arrow-left", "Close settings", env.closeSettings, disabled), brandHeading("Tweety · Settings")], pad),
     ui.col({ key: "settings-body", w: "full", grow: 1, minH: 0, scrollY: true, pad, gap: 16 }, [
-      ui.settingsList({ title: "prose-1", w: "full" }, [
-        ui.settingsRow({ id: "learning", title: "Learn my voice", description: form.learning
+      ui.settingsList({ title: "Voice learning", w: "full" }, [
+        ui.settingsRow({ id: "learning", title: "Learn from confirmed sends", description: form.learning
           ? "Only replies you confirm and send count." : "Learning and personalized drafts are off." },
-          ui.switch({ key: "learning", label: "prose-1 learning", checked: form.learning, disabled,
+          ui.switch({ key: "learning", label: "Voice learning", checked: form.learning, disabled,
             onChange: () => env.toggleSetting("learning") })),
         ui.settingsRow({ id: "threshold", title: "Reply threshold", description: "Confirmed replies before personalized drafts. Minimum 1." },
           ui.field({ key: "threshold", label: "Confirmed reply threshold", editor: env.editors.threshold, w: 70, size: "small", disabled })),
@@ -434,18 +439,23 @@ const cost = "Each tick uses workspace credits per query and per extra page, eve
 function listSetup(env: OutreachEnv) {
   const { state, editors } = env
   const disabled = busy(env)
-  const empty = !editors.name.Text().trim() || !editors.queries.Text().trim()
-  return ui.frame({ key: "list-setup", w: "full", minW: 0, gap: 9, pad: 12, radius: 8, fill: "surface-1", focusReturn: "new-list" }, [
+  const queryLines = editors.queries.Text().split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  const tooMany = queryLines.length > 5
+  const empty = !editors.name.Text().trim() || !queryLines.length
+  return ui.frame({ key: "list-setup", w: "full", minW: 0, gap: 9, pad: 12, radius: 8, fill: "surface-1", focusReturn: "new-list",
+    keys: ["Escape"], onKey: () => { if (state.sheet && !disabled) env.toggleSheet() } }, [
     heading("New list"),
-    ui.field({ key: "list-name", label: "List name", editor: editors.name, w: "full", minW: 0, placeholder: "List name", disabled }),
+    ui.field({ key: "list-name", label: "List name", editor: editors.name, w: "full", minW: 0, placeholder: "List name",
+      keys: ["Escape"], disabled }),
     muted("Search queries · One per line, up to 5"),
     ui.field({ key: "list-queries", label: "Search queries, one per line", editor: editors.queries, w: "full", minW: 0,
-      minH: 64, multiline: true, placeholder: "Offline maps\nTrail planning", disabled }),
+      minH: 64, multiline: true, invalid: tooMany, keys: ["Escape"], placeholder: "Offline maps\nTrail planning", disabled }),
+    tooMany ? alert(`Enter up to 5 search queries (currently ${queryLines.length}).`) : null,
     hourly("list-cadence", "Tick hourly", state.cadence === "hourly", disabled, env.toggleCadence),
     muted(cost),
     !state.signedIn && muted("Sign in to save this list."),
     ui.button({ key: "create-list", text: "Create list", size: "small", variant: "primary",
-      disabled: disabled || empty || !state.signedIn || !!state.error, onPress: env.createList }),
+      disabled: disabled || empty || tooMany || !state.signedIn || !!state.error, onPress: env.createList }),
   ])
 }
 
@@ -493,12 +503,17 @@ function listView(env: OutreachEnv, items: OutreachItem[], pad: number, narrow: 
   const manual = state.queue?.delivery === "manual"
   const header = bar([
     !!state.selectedId && icon("back", "arrow-left", "Back to draft", () => env.select(state.selectedId, state.field), disabled),
-    heading("Lists"), space(),
-    !manual && ui.button({ key: "new-list", text: state.sheet ? "Cancel" : "New list", icon: state.sheet ? undefined : "plus",
-      variant: "outline", size: "small", disabled, onPress: env.toggleSheet }),
-    ...headerTools(env),
+    brandHeading("Tweety · X"), space(),
+    headerTools(env),
   ], pad)
   const content: UiNode[] = []
+  if (!manual) {
+    content.push(ui.row({ key: "lists-bar", w: "full", minW: 0, align: "center", gap: 8, wrap: true }, [
+      heading("Lists"), space(),
+      ui.button({ key: "new-list", text: state.sheet ? "Cancel" : "New list", icon: state.sheet ? undefined : "plus",
+        variant: "outline", size: "small", disabled, onPress: env.toggleSheet }),
+    ]))
+  }
   if (!manual && state.sheet) content.push(listSetup(env))
   else if (!manual && state.lists.length) content.push(listControls(env))
   if (state.queue?.items.length) {
@@ -533,7 +548,7 @@ export function renderPanel(view: View, env: OutreachEnv, props: PanelProps) {
     const narrow = props.width < 400
     const pad = narrow ? 12 : 18
     if (!state.local) return ui.col({ w: "full", h: "full", pad, gap: 10 }, [
-      heading("Lists"), muted("Open a local folder to use S’more X."),
+      brandHeading("Tweety · X"), muted("Open a local folder to use S’more X."),
     ])
     const disabled = busy(env)
     const root = ([header, ...body]: UiNode[]) => ui.col({ w: "full", h: "full", fill: "bg-base", minW: 0 }, [
@@ -568,7 +583,7 @@ export function renderPanel(view: View, env: OutreachEnv, props: PanelProps) {
         icon("next", "chevron-right", "Next post", () => env.select(visible[index + 1].id), disabled || index === visible.length - 1),
       ]),
       space(),
-      ...headerTools(env),
+      headerTools(env),
     ], pad)
     const split = props.height >= 580 && !state.error
     const post = ui.col({ key: `context-${item.id}-${state.expanded}`, w: "full", minW: 0, pad,

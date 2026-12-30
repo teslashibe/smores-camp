@@ -1,4 +1,5 @@
 import plugin from "@opencode/plugin"
+import ui from "@opencode/ui"
 import { createAPI, SubmitRejected } from "./api"
 import { collect, due, listsPath, makeList, mergePosts, parseLists, type XList } from "./lists"
 import { renderPanel, renderSidebar, sendDialog } from "./panel"
@@ -7,6 +8,92 @@ import { applyReceipt, archiveHandoff, contextFor, contextPath, displayStatus, i
 import { preferences, type Settings } from "./settings"
 import type { ConnectedSender, Context, Field, FilterTab, OutreachItem, OutreachQueue, OutreachViewState, Screen } from "./types"
 import { createVoice, type MicSettings } from "./voice"
+
+interface Teammate {
+  id: string
+  pluginId: string
+  name: string
+  role: string
+  faceSvg: string
+  line: string
+  says: string
+  panelId: string
+  slash: string
+  requiresSmoreAuth: boolean
+  jobs: { id: string; title: string; line: string; choices: string[]; prompt: string }[]
+}
+
+interface Team {
+  register(teammate: Teammate): string
+  unregister(handle: string): void
+  setBadge(handle: string, count: number): void
+}
+
+const birdFace = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect width="24" height="24" rx="12" fill="#E6ECDD"/>
+  <path d="M16.2 12.2L20.5 6.4Q21.6 6.8 21.1 8.1L17.9 14.1Z" fill="#2C3C31"/>
+  <path d="M17.7 10.6L20.2 7.2" fill="none" stroke="#F5F4EE" stroke-width=".6" stroke-linecap="round"/>
+  <ellipse cx="12.5" cy="14.2" rx="6.2" ry="4.6" fill="#4B6753"/>
+  <path d="M6.8 14.6Q7.6 18.4 12.4 18.8Q14.8 18.8 15.8 17.6Q12.2 16.6 9.8 13.6Q7.6 13.1 6.8 14.6Z" fill="#F2CB5E"/>
+  <path d="M10.5 13.2Q13.6 12.1 17.2 13.4Q18.4 14.6 16.9 15.9Q14.1 16.5 11.4 15.2Q10.1 14.2 10.5 13.2Z" fill="#2C3C31"/>
+  <path d="M12.2 13.9L16.3 14.4M12.8 15.2L16.1 15.5" fill="none" stroke="#F5F4EE" stroke-width=".55" stroke-linecap="round"/>
+  <circle cx="9.6" cy="9.4" r="4.1" fill="#4B6753"/>
+  <path d="M5.6 8.9Q6.5 5.3 9.9 5.3Q13.1 5.3 13.7 8.4Q10.2 7.5 5.6 8.9Z" fill="#2C3C31"/>
+  <path d="M6.1 9.5L2.7 10.7L6.2 11.4Z" fill="#2C3C31"/>
+  <circle cx="8.2" cy="9.3" r="1.05" fill="#1E2A22"/>
+  <circle cx="7.9" cy="9" r=".35" fill="#FFF8F1"/>
+  <path d="M10.5 18.6L10.2 21M12.6 18.6L12.6 21M9.2 21L13.8 21" fill="none" stroke="#8B5632" stroke-width=".85" stroke-linecap="round"/>
+</svg>`
+
+const tweetyTeammate: Teammate = {
+  id: "tweety",
+  pluginId: "smore-x",
+  name: "Tweety",
+  role: "X outreach",
+  faceSvg: birdFace,
+  line: "Finds X posts worth replying to and tracks follow-up DMs",
+  says: "Open /smore-x to review posts waiting for a reply.",
+  panelId: "smore-x:main",
+  slash: "/smore-x",
+  requiresSmoreAuth: true,
+  jobs: [],
+}
+
+function registerTeammate(live: Live<Team>, descriptor: Teammate) {
+  let bound: { team: Team; handle: string } | undefined
+  let count = 0
+  let disposed = false
+  function unbind() {
+    try { if (bound) bound.team.unregister(bound.handle) } catch {}
+    bound = undefined
+  }
+  function bind() {
+    if (disposed) return
+    unbind()
+    const team = live.Get()
+    if (!team) return
+    try {
+      bound = { team, handle: team.register(descriptor) }
+      team.setBadge(bound.handle, count)
+    } catch (error) {
+      console.warn("smore-x: camp.teammates registration failed:", error)
+      unbind()
+    }
+  }
+  bind()
+  const listener = live.Changed.Connect(bind)
+  return {
+    badge(next: number) {
+      if (disposed || count === next) return
+      count = next
+      try { if (bound) bound.team.setBadge(bound.handle, count) } catch (error) {
+        console.warn("smore-x: camp.teammates setBadge failed:", error)
+        unbind()
+      }
+    },
+    dispose() { disposed = true; listener.Disconnect(); unbind() },
+  }
+}
 
 export interface State extends OutreachViewState {
   queue: OutreachQueue | null
@@ -51,8 +138,14 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   const prefs = preferences(store)
   const mic = store.Value<MicSettings>("microphone", { deviceId: "", live: false })
   const views = store.SessionValue<OutreachViewState>("view-state", { selectedId: "", filter: "all" })
+  const roster = ctx.GetService("Contracts").Use<Team>("camp.teammates")
+  const team = registerTeammate(roster, tweetyTeammate)
   const changed = ctx.CreateSignal<[]>()
-  const redraw = () => changed.Fire()
+  const redraw = () => {
+    const pending = state.queue ? visibleItems(state.queue.items, "pending", state.oldest).length : 0
+    team.badge(pending)
+    changed.Fire()
+  }
   const editors = {
     reply: ctx.CreateEditor(), dm: ctx.CreateEditor(), notes: ctx.CreateEditor(),
     name: ctx.CreateEditor(), queries: ctx.CreateEditor(), threshold: ctx.CreateEditor(), maxPostsPerTick: ctx.CreateEditor(),
@@ -583,14 +676,14 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     await run(async route => {
       const safe = () => valid(route) && item === current() && !editors.reply.Text() && !item.replyText &&
         prefs.read().learning && prefs.read().threshold === threshold && state.sender === sender
-      const fact = await dialog.PromptAsync({ title: "Draft with prose-1",
+      const fact = await dialog.PromptAsync({ title: "Draft in my voice",
         body: "What point should the reply make? S’more uses the post, your point and confirmed replies. Drafting uses credits.",
         placeholder: "One detail to include, up to 300 characters", confirmLabel: "Create draft", cancelLabel: "Cancel" })
       if (!fact?.trim() || !safe()) return
       if (Array.from(fact).length > 300 || /[\r\n]/.test(fact)) return notice("warning", "Use one line of up to 300 characters.")
       const thread = [...context.thread.filter(p => p.kind === "root" || p.kind === "parent").slice(-5), context]
         .map(p => ({ from: p.handle.slice(1), body: Array.from(p.text).slice(0, 1000).join("") }))
-      notice("working", "Drafting a reply with prose-1…")
+      notice("working", "Drafting a reply in your voice…")
       const id = await api.draft(binding, { idempotency_key: `smore-x-${system.RandomId()}`, platform: "x", type: "reply",
         model: "prose-1", count: 1, thread, goal: "Respond directly to the last post, without links.", facts: [fact.trim()],
         sender_user_id: sender.userId, learning_threshold: threshold }, async () => safe() && await files.read(queuePath) === lastRaw && safe())
@@ -786,6 +879,14 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       else if (editor === editors[state.field]) void dictate()
     })
   }
+  for (const editor of [editors.name, editors.queries]) {
+    editor.KeyPressed.Connect(key => {
+      if (key === "Escape" && state.sheet && !frozen()) {
+        state.sheet = false
+        redraw()
+      }
+    })
+  }
   prefs.changed.Connect(() => { state.settings = prefs.read(); redraw() })
   const toggle = (cadence: XList["cadence"]) => cadence === "off" ? "hourly" : "off"
   const env = {
@@ -844,9 +945,9 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   }
 
   ctx.AddPanel({
-    id: "main", title: "S’more X", description: "Find X posts, write replies and review follow-up DMs",
-    icon: "speech-bubble", order: 26, width: 500,
-    mobile: { title: "S’more X", kind: "drawer", icon: "speech-bubble", order: 26 },
+    id: "main", title: "Tweety · X", description: "Find X posts, write replies and review follow-up DMs",
+    icon: "speech-bubble", order: 25, width: 500,
+    mobile: { title: "Tweety · X", kind: "drawer", icon: "speech-bubble", order: 25 },
     render: (view, props) => renderPanel(view, env, props),
     onClose: () => { confirmation.cancel(); state.receipt?.cancelReview?.(); if (recording()) voice.cancel(); flush(); void save() },
     onFocus: () => {
@@ -854,11 +955,30 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       if (!state.busy && !state.signingIn) { void load(); if (currentRoute()) void accounts(epoch) }
     },
   })
-  ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 24, render: view => renderSidebar(view, env) })
+  ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 25, render: view => {
+    roster.Generation()
+    if (roster.Get()) return null
+    return renderSidebar(view, env)
+  } })
+  ctx.AddSlot({ id: "header", at: "session.header", render(view, props) {
+    changed.Version()
+    const current = () => {
+      const routed = sessions.Routed()
+      return !disposed && server.IsLocal() && routed?.serverId === "local" && routed.id === props.sessionId &&
+        (!props.directory || routed.directory === props.directory) &&
+        Boolean(routed.agent?.endsWith("-tweety"))
+    }
+    if (props.active === false || (props.server && props.server !== "local") || !current()) return null
+    return ui.button({
+      key: "x", text: props.compact ? undefined : "Tweety · X", icon: "speech-bubble", size: "small",
+      variant: "ghost", label: "Toggle Tweety · X", help: "/smore-x · Alt+Shift+X",
+      pressed: layout.PanelState("main") === "visible", onPress: view.Handler(() => { if (current()) layout.TogglePanel("main") }),
+    })
+  } })
   ctx.AddCommand({
     id: "open", title: "Toggle S’more X", group: "S’more X", section: "session",
-    bind: "alt+shift+o", slash: { name: "smore-x" }, requiresSession: true,
-    keywords: "lists outbox outreach x twitter dm reply smore camp prose",
+    bind: "alt+shift+x", slash: { name: "smore-x" }, requiresSession: true,
+    keywords: "lists outbox outreach x twitter dm reply smore camp tweety",
     run: () => layout.TogglePanel("main"),
   })
   ctx.AddCommand({
@@ -867,7 +987,8 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     enabled: () => layout.PanelState("main") === "visible" && state.screen === "draft" && !!current(),
     run: () => { void dictate() },
   })
-  ctx.Disposing.Connect(() => { disposed = true; cleanup() })
+  roster.Changed.Connect(() => { if (!disposed) redraw() })
+  ctx.Disposing.Connect(() => { disposed = true; team.dispose(); cleanup() })
   api.accountChanged.Connect(() => {
     if (!currentRoute()) return
     confirmation.cancel()

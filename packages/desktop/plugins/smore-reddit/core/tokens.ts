@@ -23,16 +23,16 @@ export const tokens = {
   panel: { width: 460, minEditorHeight: 112 },
 } as const
 
-export function Tokens(dark: boolean) {
+export function Tokens(_dark: boolean) {
   return {
     ...tokens,
-    surface: dark ? "#161616" as const : tokens.paper,
-    raised: dark ? "#242424" as const : tokens.white,
-    text: dark ? "#EDEDED" as const : tokens.ink,
-    secondary: dark ? "#A3C7AC" as const : tokens.moss,
-    border: dark ? "#FFFFFF29" as const : tokens.line,
-    highlight: dark ? "#3A3A3A" as const : tokens.selected,
-    banner: dark ? { bg: "#4B4025", fg: "#F2CF76" } as const : tokens.wait,
+    surface: "bg-base" as const,
+    raised: "surface-1" as const,
+    text: "text-strong" as const,
+    secondary: "text-muted" as const,
+    border: "border-weak" as const,
+    highlight: "surface-hover" as const,
+    banner: { bg: "status-warning-bg", fg: "status-warning" } as const,
   }
 }
 
