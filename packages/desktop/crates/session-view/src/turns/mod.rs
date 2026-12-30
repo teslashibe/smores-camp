@@ -1,18 +1,3 @@
-//! A turn's work as Desktop's New timeline projects it (`session-ui/src/timeline-next/projection.ts`:
-//! `turnRows`, `groupContent`, `groupNotices`; `rules.ts`: `contentShows`, `contentGroup`), by Settings › Preferences › Timeline detail (`detail.rs`).
-//!
-//! Each kind of activity stands on its own row, folds into the turn's activity group, or doesn't
-//! show, a failure included. What folds gathers across a turn's steps, up to the next row of its
-//! own: thoughts, tool calls, notices and, where commentary folds, the text a later tool call
-//! follows. Each subagent event, a launch, a follow-up or a report, is a row of its own in
-//! timeline order, never counted (anomalyco/opencode#64017). Background shells are events: where
-//! their setting groups them their launch joins the group, else launches one after another share
-//! one events row ("Started 2 shells"), as reports one after another do; a report right after the
-//! group that launched it finishes there. The thought the model is writing stands at
-//! the turn's end as Thinking; finished, it settles where thoughts go. A group names what the
-//! agent did (`activity::label`); one of thoughts alone is those thoughts, without a group.
-//! Thoughts one after another with nothing between read as one thought (anomalyco/opencode#66349), and while the turn runs the thoughts it ends on read as Thinking until something else shows.
-
 mod blocks;
 pub(crate) mod heights;
 mod label_settle;
@@ -37,19 +22,14 @@ use opencode_kit::model::{Assistant, Attachment, Notice, Part, ProseText, Reason
 use crate::activity::{call_row, events, rules};
 use crate::detail::{Category, Detail, Placement};
 
-/// One entry of a turn: a step, or a notice that folds with its work.
 #[derive(Clone, Copy, Debug)]
 pub enum Entry<'a> {
     Step(&'a Assistant),
     Notice(&'a Notice),
-    /// A message the turn passes over without showing (a hidden notice).
     Skip,
-    /// The run ended (an idle marker), unshown: a wake-up (a watch, a subagent, a job) can start
-    /// another run in the same turn, and each run keeps its own answer ([`commentary`]).
     Idle,
 }
 
-/// Borrowed tool fields shared by direct (`Step::Tool`) and flattened (`Step::Synthetic`) steps.
 #[derive(Clone, Copy)]
 pub struct ToolRef<'a> {
     pub id: &'a str,
@@ -66,12 +46,10 @@ impl<'a> ToolRef<'a> {
     }
 }
 
-/// One step inside a group, or on its own row.
 #[derive(Debug)]
 pub enum Step<'a> {
     Thought { msg: &'a str, index: usize, body: &'a ReasoningText, took_ms: Option<i64>, started: i64 },
     Tool { id: &'a str, name: &'a str, status: &'a ToolStatus, files: &'a [Attachment], payload: &'a ToolPayload },
-    /// A synthetic tool call or script error flattened from a Code Mode `execute` part (`opencode#67341`).
     Synthetic(std::rc::Rc<codemode::SyntheticTool>),
     Notice(&'a Notice),
     Text { body: &'a ProseText },
@@ -84,7 +62,6 @@ impl<'a> Step<'a> {
         Step::Thought { msg, index, body, took_ms, started }
     }
 
-    /// Tool fields when `self` is either `Step::Tool` or `Step::Synthetic`.
     pub fn tool_ref(&self) -> Option<ToolRef<'_>> {
         match self {
             Step::Tool { id, name, status, files, payload } => Some(ToolRef { id, name, status, files, payload }),
@@ -94,18 +71,13 @@ impl<'a> Step<'a> {
     }
 }
 
-/// How calls on their own row draw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Calls {
-    /// One call as itself.
     One,
-    /// Plain reads sharing a line.
     Reads,
-    /// Edits, writes and patches sharing a file card.
     Files,
 }
 
-/// Which sub-item inside a transcript entry/part a [`Loc`] names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LocKind {
     Direct,
@@ -116,7 +88,6 @@ pub enum LocKind {
     FlattenedError,
 }
 
-/// Where a group's step comes from so virtual rows reconstruct it without re-folding the turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Loc {
     pub entry: u32,
@@ -157,42 +128,22 @@ impl Loc {
     }
 }
 
-/// One timeline row of a turn's assistant work.
 #[derive(Debug)]
 pub enum Block<'a> {
-    /// Folded thoughts, tool calls, notices and commentary; `at`: each step's [`Loc`].
     Group { key: String, steps: Vec<Step<'a>>, at: Vec<Loc> },
     Text { key: String, body: &'a ProseText, msg: usize, part: usize, live: bool },
-    /// Background shells started together, or reporting back one after another, as one events
-    /// row (`groupContent`'s `events`, `groupNotices`): "Started 2 shells".
     Events { key: String, steps: Vec<Step<'a>>, at: Vec<Loc> },
-    /// One subagent event, a call or a report, on a row of its own (`groupContent`'s
-    /// `subagent`, anomalyco/opencode#64017); `at` locates its step directly inside the turn.
     Subagent { key: String, step: Step<'a>, at: Loc },
-    /// A question call, once answered, dismissed or failed (`question_row`).
     Question { id: &'a str, status: &'a ToolStatus, payload: &'a ToolPayload, at: Loc },
-    /// A `request_secret` call, rendered inline while pending and once settled (`tools::secret`).
     Secret { id: &'a str, status: &'a ToolStatus, payload: &'a ToolPayload, at: Loc },
-    /// Thoughts on a row of their own, one after another with nothing between (`groupContent`'s
-    /// `thought`): Thinking separately, or (`live`) the row that stands at the end of a running
-    /// turn in place of the status line (`TimelineRow.Thinking`): the thought the model is
-    /// writing after the finished ones it follows (`before`), or the finished thoughts the turn
-    /// ends on. Its key is its first thought's, so a thought joining it keeps the row.
     Thought { key: String, steps: Vec<Step<'a>>, at: Vec<Loc>, live: bool },
-    /// Calls on their own row (their kind shows separately).
     Calls { key: String, kind: Calls, steps: Vec<Step<'a>>, at: Vec<Loc> },
 }
 
-/// Whether every step is a thought: a notice never merges into a preceding run of thoughts
-/// alone (`projection.ts`'s `joins`), though thoughts after a notice still join it.
 pub(crate) fn all_thoughts(group: &[Step]) -> bool {
     !group.is_empty() && group.iter().all(|s| matches!(s, Step::Thought { .. }))
 }
 
-/// The row key of a notice, delivered or still waiting ("`PendingNotice`"): a subagent's
-/// report on the row its call made, a background shell's in the events that report, else the
-/// notice's own, or the activity group's it opens when notices fold into one (`fold_with`). A
-/// waiting notice becomes the delivered row under the same key, so delivery keeps its row.
 pub fn notice_row_key(n: &Notice, detail: &Detail) -> String {
     match events::notice_event(n) {
         Some(ev) if ev.kind == events::Kind::Subagent => format!("a-{}", n.id),
@@ -219,7 +170,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
     fn flush(&mut self) {
         let seeded = self.key.take().filter(|k| k.len() > 2);
         if !self.group.is_empty() {
-            // A thought-only group still draws the same disclosure as the live tail.
             let key = if all_thoughts(&self.group) {
                 thought_row_key(&self.group, &self.at, self.scope)
             } else {
@@ -230,14 +180,12 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         }
     }
 
-    /// The group's key is its first step's: only that one formats it.
     fn push_grouped(&mut self, first: impl FnOnce() -> String, step: Step<'a>, loc: Loc) {
         if self.key.is_none() { self.key = Some(first()); }
         self.group.push(step);
         self.at.push(loc);
     }
 
-    /// An events block joins the one before it only while nothing came between.
     fn push_event(&mut self, key: String, step: Step<'a>, loc: Loc) {
         let notice = matches!(step, Step::Notice(_));
         match self.out.last_mut() {
@@ -246,9 +194,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         }
     }
 
-    /// The finished thoughts the rows so far end on, at or after `tail_floor`, with nothing after
-    /// them, taken off: the open group's last steps, or the row of thoughts last pushed
-    /// (`trailingThoughts`, `projection.ts:632-637`).
     fn take_tail(&mut self, tail_floor: u32) -> (Vec<Step<'a>>, Vec<Loc>) {
         if self.group.is_empty() {
             if !matches!(self.out.last(), Some(Block::Thought { live: false, at: locs, .. }) if locs.last().is_some_and(|l| l.entry >= tail_floor)) {
@@ -263,7 +208,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         (self.group.split_off(from), self.at.split_off(from))
     }
 
-    /// Places one direct or flattened tool step according to `self.detail` (`turnRows`, `opencode#67341`).
     fn place_tool(&mut self, (mi, pi): (usize, usize), step: Step<'a>, loc_kind: LocKind, group_id: Option<&str>) {
         let Some(t) = step.tool_ref() else { return };
         let sum = t.summary();
@@ -271,7 +215,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         let loc = Loc { entry: mi as u32, part: pi as u32, kind: loc_kind };
         let id = if t.id.is_empty() { fallback_step_id(self.scope, loc) } else { t.id.to_owned() };
         let failed = rules::failed_summary(t.name, t.status, sum);
-        // Claimed results replace standalone notices, even when the Tools group is hidden.
         let placement = if t.name == "wait" {
             let claimed = *t.status == ToolStatus::Completed && sum.wait_output() != opencode_kit::model::WaitOutput::StatusOnly;
             if !claimed && !failed { return; }
@@ -279,7 +222,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         } else {
             self.detail.placement(rule.category)
         };
-        // Camp draws a call as a line of its own and the plan as a card (`call_row`).
         let step = match call_row::place(placement, &rule, &id, step, loc) {
             Ok(block) => {
                 self.flush();
@@ -320,9 +262,6 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
         }
     }
 
-    /// A script's changes, right after it, placed by the Edits setting even where the script itself
-    /// hides (`scriptChangeItems`, `placeScriptChange`): in the group, beside the files edited
-    /// around them, or not at all. `(mi, pi)`: the script's entry and part.
     #[allow(clippy::type_complexity)]
     fn place_changes(&mut self, (mi, pi): (usize, usize), (msg, id, name, status, payload): (&'a str, &'a str, &str, &ToolStatus, &'a ToolPayload)) {
         let placement = self.detail.placement(Category::Edit);
@@ -346,27 +285,18 @@ impl<'a, 'd> GroupAccum<'a, 'd> {
     }
 }
 
-/// Whether a live thought row stands at the end of a running turn in place of the status line
-/// (`timeline-next/rules.ts`'s `liveThinkingShows`): wherever thinking isn't hidden, so the user
-/// sees the streaming thought summary and can open the thought live even when settled thoughts
-/// fold into the activity group.
 pub fn live_thinking_shows(detail: &Detail) -> bool {
     detail.placement(Category::Thinking) != Placement::Hidden
 }
 
-/// Whether step `a` halted on an error, pending retry, or user interruption.
 pub(crate) fn step_halted(a: &Assistant) -> bool {
     a.has_error() || a.retry().is_some() || a.failure().is_some_and(|f| crate::timeline::interrupted(&f.kind))
 }
 
-/// Whether the active run at the end of `messages` ends in thoughts (`projection.ts`'s `quietTail`
-/// and `trailingThoughts`): its last part since the last `Idle` marker is a thought, with only empty
-/// words or hidden notices/calls after it.
 pub fn ends_in_thought(messages: &[opencode_kit::model::Message], detail: &Detail, executing: bool) -> bool {
     crate::working::walk_trailing_thoughts(messages, detail, executing, |_, _, _, _| false)
 }
 
-/// A row of thoughts' key: its first thought's, with a deterministic `(session, loc)` fallback.
 fn thought_row_key(steps: &[Step], locs: &[Loc], scope: (&str, usize)) -> String {
     match steps.first() {
         Some(Step::Thought { msg, index, .. }) if !msg.is_empty() => format!("th-{msg}-{index}"),
@@ -390,34 +320,24 @@ fn fallback_step_id((session, entry_base): (&str, usize), loc: Loc) -> String {
     if session.is_empty() { tag } else { format!("{session}:{tag}") }
 }
 
-/// Folds consecutive assistant messages (a turn's steps) as Desktop's timeline does, by the
-/// default Timeline detail. `live`: the last one is still streaming.
 pub fn fold<'a>(steps: &[&'a Assistant], live: bool) -> Vec<Block<'a>> {
     let entries: Vec<Entry<'a>> = steps.iter().map(|a| Entry::Step(a)).collect();
     fold_with(&entries, live, &Detail::default())
 }
 
-/// Whether an events block holds only reports (notices), or only launches (calls): the two never
-/// share a row (`projection.ts`'s `joins`, `groupContent`).
 fn events_of_notices(steps: &[Step]) -> bool {
     steps.iter().all(|s| matches!(s, Step::Notice(_)))
 }
 
-/// Whether the open activity group started the work `e` is about (`launches`).
 fn launched(group: &[Step], e: &events::Event) -> bool {
     let Some(key) = events::work_key(e) else { return false };
     group.iter().any(|st| st.tool_ref().is_some() && crate::activity::label::step_event(st).is_some_and(|l| events::work_key(&l) == Some(key)))
 }
 
-/// A turn's `entries` as rows, by `detail`. `live`: the last step is still streaming. A block's
-/// `msg` is its entry's index.
 pub fn fold_with<'a>(entries: &[Entry<'a>], live: bool, detail: &Detail) -> Vec<Block<'a>> {
     fold_with_flags(("", 0), entries, live, detail, false, false)
 }
 
-/// Like [`fold_with`], scoped to `(session, entry_base)` and gated by `script_diffs` (the server's
-/// `full_codemode` flag, `opencode#66509`) and `flatten_code_mode` (`opencode#67515`): with
-/// `flatten_code_mode`, scripts flatten into native rows while `script_diffs` keeps script file diff cards active.
 pub fn fold_with_flags<'a>(
     scope: (&str, usize),
     entries: &[Entry<'a>],
@@ -460,9 +380,6 @@ pub(crate) fn fold_turn<'a>(
             Entry::Notice(n) => {
                 ends_on_thought = false;
                 let loc = Loc { entry: mi as u32, part: 0, kind: LocKind::Notice };
-                // Background work reporting back (`groupNotices`): a subagent's report is a row of
-                // its own; a shell's, right after the group that started it, finishes there, else
-                // it is an event of its own.
                 if let Some(ev) = events::notice_event(n) {
                     if ev.kind == events::Kind::Subagent {
                         acc.flush();
@@ -478,10 +395,6 @@ pub(crate) fn fold_turn<'a>(
                     }
                     continue;
                 }
-                // Flush a preceding thought-only run so it stays its own `Thought` row. Once a
-                // notice opens the group, subsequent grouped thoughts join it (unlike official's
-                // `joins` in `packages/session-ui/src/timeline-next/projection.ts:952-970`) so
-                // consecutive silent wakes fold into one `N Notices` row.
                 if all_thoughts(&acc.group) { acc.flush(); }
                 if acc.key.is_none() {
                     let id = if n.id.is_empty() { fallback_step_id(scope, loc) } else { n.id.clone() };
@@ -498,8 +411,6 @@ pub(crate) fn fold_turn<'a>(
         };
         let halted = step_halted(a);
         let live_msg = live && !halted && Some(mi) == last && a.completed.is_none();
-        // Keys count each kind apart, as the server's ordinals do: a thought arriving or
-        // showing up in a refetched copy doesn't re-key the answer beside it.
         let (mut texts, mut thoughts) = (0, 0);
         for (pi, part) in a.parts.iter().enumerate() {
             let is_last = live_msg && pi + 1 == a.parts.len();
@@ -507,7 +418,6 @@ pub(crate) fn fold_turn<'a>(
                 Part::Text { text } => {
                     let n = texts;
                     texts += 1;
-                    // An empty text part shows nothing, live or not: its row arrives with its first words.
                     if text.is_blank() { continue; }
                     ends_on_thought = false;
                     let (loc, placement, key) = text_placement_and_key(scope, &commentary, detail, &a.id, (mi, pi, n));
@@ -528,14 +438,7 @@ pub(crate) fn fold_turn<'a>(
                     let loc = Loc { entry: mi as u32, part: pi as u32, kind: LocKind::Thought(n as u32) };
                     let msg_stem = if a.id.is_empty() { fallback_step_id(scope, loc) } else { a.id.clone() };
                     let step = Step::thought(&a.id, n, text, *started, completed.get());
-                    // The thought the model is writing stands at the end of the turn, even before
-                    // its first words (`textShows`, `stepEvent`'s `reasoning`), after the finished
-                    // thoughts it follows with nothing between (`projection.ts:568-575`, `before`).
                     let grouped = detail.placement(Category::Thinking) == Placement::Grouped;
-                    // A thought that ended with no words still ends the running turn: it reads as
-                    // Thinking until the next part arrives, rather than leaving its row for a
-                    // moment before that part takes it. Grouped falls through and `take_tail`
-                    // peels nonblank thoughts into their own measured row.
                     if !grouped && is_last && (completed.is_none() || text.is_blank()) {
                         let (mut steps, mut locs) = acc.take_tail(tail_floor);
                         acc.flush();
@@ -545,8 +448,6 @@ pub(crate) fn fold_turn<'a>(
                         continue;
                     }
                     if text.is_blank() {
-                        // It still seeds the activity group's key, as it did while it ran, so
-                        // the group a call after it opens is the row its Thinking stood on.
                         if grouped && acc.group.is_empty() && acc.key.is_none() {
                             acc.key = Some(format!("c-{msg_stem}-{n}"));
                         }
@@ -554,7 +455,6 @@ pub(crate) fn fold_turn<'a>(
                     }
                     match detail.placement(Category::Thinking) {
                         Placement::Grouped => acc.push_grouped(|| format!("c-{msg_stem}-{n}"), step, loc),
-                        // A thought right after a row of thoughts joins it (`projection.ts:956-988`).
                         _ if acc.group.is_empty() && matches!(acc.out.last(), Some(Block::Thought { live: false, at: locs, .. }) if locs.last().is_some_and(|l| l.entry >= tail_floor)) => {
                             if let Some(Block::Thought { steps, at: locs, .. }) = acc.out.last_mut() {
                                 steps.push(step);
@@ -575,7 +475,6 @@ pub(crate) fn fold_turn<'a>(
                         for p in flat_parts.iter() {
                             let loc_kind = p.id.rsplit_once(":call:").and_then(|(_, s)| s.parse().ok())
                                 .map_or(LocKind::FlattenedError, LocKind::FlattenedCall);
-                            // A leading report inherits the first call's running disclosure key.
                             let seed = flat_parts.get(1).filter(|_| loc_kind == LocKind::FlattenedError).map(|call| call.id.as_str());
                             acc.place_tool((mi, pi), Step::Synthetic(p.clone()), loc_kind, seed);
                         }
@@ -586,7 +485,6 @@ pub(crate) fn fold_turn<'a>(
                     let rule = rules::rule_summary(name, sum);
                     if rule.hidden && name != call_row::PLAN_TOOL { continue; }
                     if rules::stopped_summary(status, sum) && sum.input.empty_input {
-                        // Reserve the original slot even when its first call no longer paints.
                         if acc.key.is_none() && name != "wait" && !rule.alone && rule.category != Category::Subagents
                             && detail.placement(rule.category) == Placement::Grouped
                         {
@@ -621,19 +519,12 @@ pub(crate) fn fold_turn<'a>(
     }
     let (tail, tail_at) = if phase != Phase::Settled && ends_on_thought { acc.take_tail(tail_floor) } else { (Vec::new(), Vec::new()) };
     acc.flush();
-    // A grouped thought with ink owns the same measured disclosure as a separate
-    // thought. Stop only retires its shimmer; the clip and sticky anchor stay put.
     if !tail.is_empty() {
         acc.out.push(Block::Thought { key: thought_row_key(&tail, &tail_at, scope), steps: tail, at: tail_at, live });
     }
     acc.out
 }
 
-/// The turn's commentary (`turnCommentary`, `session-ui/src/timeline/commentary.ts`,
-/// anomalyco/opencode#64917), by entry and part, run by run: a prompt starts a turn, but wake-ups
-/// from watches, subagents and jobs add idle-bounded runs to it, and each run keeps its own answer
-/// out of the activity group. A run an idle marker closed is settled; the turn's last run is
-/// settled once the turn is (`settled`). Sorted, for `binary_search`.
 #[inline]
 fn text_placement_and_key(
     scope: (&str, usize),
@@ -653,8 +544,6 @@ fn text_placement_and_key(
     (loc, placement, format!("{prefix}-{stem}{sep}{n}"))
 }
 
-/// Returns `(entry_offset, part_index, row_key)` of the last non-blank `Part::Text` in `entries`
-/// that emits a top-level `Block::Text` (`Placement::Separate`).
 pub(crate) fn last_separate_text(
     scope: (&str, usize),
     entries: &[Entry<'_>],
@@ -691,11 +580,6 @@ fn commentary(entries: &[Entry], settled: bool) -> Vec<(usize, usize)> {
     out
 }
 
-/// One run's commentary (`runCommentary`): provider `native.phase` labels take precedence over
-/// tool order (`commentary` always groups, `final_answer` never groups); otherwise text before
-/// the run's last tool call is commentary. A `settled` run whose every visible text would be
-/// commentary keeps its last as the answer, so an interrupted or tool-ending run still leaves
-/// something to read.
 fn run_commentary(entries: &[Entry], run: std::ops::Range<usize>, settled: bool, out: &mut Vec<(usize, usize)>) {
     use opencode_kit::model::TextPhase;
     let parts = || entries[run.clone()].iter().zip(run.clone()).flat_map(|(e, mi)| {
@@ -739,7 +623,6 @@ fn call<'a>(st: &'a Step<'a>) -> Option<crate::tools::Call<'a>> {
     Some(crate::tools::Call::from_payload(t.id, t.name, t.status, t.payload))
 }
 
-/// Plain read sharing a line (`facts.ts:220-225`, `opencode#67341`): not failed, not image, no loaded instructions, not repeated.
 fn grouped_read(st: &Step) -> bool {
     let Some(t) = st.tool_ref().filter(|t| t.name == "read") else { return false };
     let sum = t.summary();
@@ -747,15 +630,12 @@ fn grouped_read(st: &Step) -> bool {
     *t.status != ToolStatus::Error && !image && sum.loaded().is_empty() && sum.repeat_count().is_none()
 }
 
-/// An edit, write or patch that didn't fail: it joins the file card of the steps beside it.
 fn file_tool(st: &Step) -> bool {
     call(st).is_some_and(|c| crate::tools::is_file_tool(&c))
 }
 
-/// A change a script made, which shows with the files edited beside it.
 fn script_change(st: &Step) -> bool { matches!(st, Step::Change { .. }) }
 
-/// A file edit or a script's change: they share a row, in the order they happened (`fileRuns`).
 fn file_like(st: &Step) -> bool { file_tool(st) || script_change(st) }
 
 fn named_skill(st: &Step) -> bool {
@@ -767,4 +647,58 @@ fn named_skill(st: &Step) -> bool {
 
 fn source_call_id<'a>(st: &'a Step<'a>) -> Option<&'a str> {
     st.tool_ref().and_then(|t| t.summary().source_call_id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Block, Detail, GroupAccum, LocKind, Step, ToolPayload, ToolStatus, view};
+    use crate::activity::label::activity;
+    use serde_json::json;
+
+    #[test]
+    fn direct_skills_and_tools_share_one_expandable_group() {
+        let calls = [
+            ("a", "skill", json!({"name": "research"})),
+            ("b", "skill", json!({"name": "draft"})),
+            ("c", "skill", json!({"name": "review"})),
+            ("d", "opencode.list", json!({})),
+            ("e", "opencode.get", json!({})),
+            ("f", "smore.lookup", json!({})),
+            ("g", "lookup", json!({})),
+        ];
+        let calls = calls.map(|(id, name, input)| (id, name, ToolPayload::new(name, input, json!({}))));
+        let detail = Detail::default();
+        let mut rows = GroupAccum::new(("turn", 0), &detail);
+        for (i, &(id, name, ref payload)) in calls.iter().enumerate() {
+            let step = Step::Tool { id, name, payload, status: &ToolStatus::Completed, files: &[] };
+            rows.place_tool((0, i), step, LocKind::Direct, None);
+        }
+        rows.flush();
+        let [Block::Group { steps, at, .. }] = rows.out.as_slice() else { panic!("expected one activity group") };
+        assert_eq!(steps.len(), calls.len());
+        assert_eq!(view::plan(steps, &[]), [(0, 3), (3, 1), (4, 1), (5, 1), (6, 1)]);
+        assert_eq!(view::item_key(steps, at, 0), "skills-a");
+        for (step, (id, name, _)) in steps.iter().zip(&calls) {
+            let tool = step.tool_ref().unwrap();
+            assert_eq!((tool.id, tool.name), (*id, *name));
+        }
+        let label = activity(steps).unwrap();
+        assert_eq!(label.chips, ["S’more Camp", "smore"]);
+        assert!(!label.text().contains("opencode"));
+        assert!(label.other_clauses.iter().any(|c| c.id == "skill" && c.count == Some(3)));
+        assert!(label.cars.iter().any(|car| car.id == "tool" && car.chips == label.chips));
+    }
+
+    #[test]
+    fn named_calls_keep_their_own_lines() {
+        let detail = Detail::default();
+        for name in ["read", "write", "edit", "patch", "list", "shell", "glob", "grep", "webfetch", "websearch", "browser_check", "bash", "apply_patch"] {
+            let payload = ToolPayload::new(name, json!({}), json!({}));
+            let step = Step::Tool { id: "call", name, payload: &payload, status: &ToolStatus::Completed, files: &[] };
+            let mut rows = GroupAccum::new(("turn", 0), &detail);
+            rows.place_tool((0, 0), step, LocKind::Direct, None);
+            rows.flush();
+            assert!(matches!(rows.out.as_slice(), [Block::Calls { key, .. }] if key == "l-call"), "{name}");
+        }
+    }
 }
