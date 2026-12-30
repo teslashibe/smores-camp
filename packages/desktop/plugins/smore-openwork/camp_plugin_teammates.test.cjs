@@ -1062,7 +1062,7 @@ test("Ollie, Rufus and Tweety report live setup status and replay badge and setu
             let routed = { id: "ses_leader", serverId: "local", directory: "/one" };
             const services = {
                 Layout: { OpenPanel() {}, TogglePanel() {}, PanelState: () => "hidden" },
-                Server: { IsLocal: () => true, IsLive: () => true },
+                Server: { IsLocal: () => true, IsLive: () => true, Connected: disconnectableSignal() },
                 Sessions: { Routed: () => routed, RoutedChanged: routedChanged },
                 Contracts: {
                     Provide: () => ({ Withdraw() {} }),
@@ -1160,6 +1160,17 @@ test("Ollie, Rufus and Tweety report live setup status and replay badge and setu
 
         linkedinSenders = [{ connection_id: "li-1", member_urn: "urn:li:person:abc", display_name: "Brendan", status: "connected", can_send: true }];
         redditSenders = [{ connection_id: "rd-1", username: "u/rufus_camp", status: "connected", can_send: true }];
+        const connected = wReddit.ctx.GetService("Server").Connected;
+        connected.Fire(false);
+        connected.Fire(true);
+        await flushAll();
+        assert.deepEqual(byId().rufus, { state: "ready", summary: "Reddit account connected." });
+        const restored = redditSenders;
+        redditSenders = [];
+        connected.Fire(true);
+        await flushAll();
+        assert.equal(byId().rufus.state, "needs_setup");
+        redditSenders = restored;
         xSenders = [{ handle: "@tweety_camp", connectionId: "x-1", accountId: "acc-1", userId: "42", sentRepliesCount: 3 }];
         smoreVersion++;
         campAccount = makeCampAccount();
