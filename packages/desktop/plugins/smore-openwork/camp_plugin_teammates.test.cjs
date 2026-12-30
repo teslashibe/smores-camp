@@ -231,12 +231,10 @@ function channelBackend(f) {
 async function provisionChannels(f) {
     const scope = f.roster.scope();
     const { Server, Process, agents, sessions } = channelBackend(f);
-    const ollie = f.team.memberFromPreset(f.team.presetById("ollie"));
-    const result = await f.team.applyAsync({ Server, Process, scope }, { stage: "done", members: [ollie] });
-    assert.equal(result.ok, true, result.error);
     Object.assign(f.services.Server, Server);
     Object.assign(f.services.Process, Process);
-    assert.equal(f.roster.save({ ...result.team, members: [...f.saved, ...result.team.members] }), true);
+    assert.equal(f.roster.save({ stage: "done", rosterScope: scope, members: f.saved }), true);
+    f.roster.changed.Fire();
     await new Promise(setImmediate);
     f.services.Server.IsLive = () => false;
     assert.equal(sessions.size, channels.length);
@@ -251,12 +249,15 @@ async function provisionChannels(f) {
         assert.equal(session.title, name);
         assert.equal(session.metadata.campTeam, id);
         assert.equal(session.agent, f.team.agentId(member));
-        if (id !== "ollie") assert.ok(session.permissions.some((rule) => rule.action === "smore_*" && rule.effect === "allow"));
+        assert.ok(session.permissions.some((rule) => rule.action === "smore_*" && rule.effect === "allow"));
+        assert.ok(session.permissions.some((rule) => rule.action === "*" && rule.effect === "deny"));
         const { system } = agents.get(session.agent);
         assert.match(system, new RegExp(`\\b${network}\\b`));
-        assert.match(system, /S’more MCP/);
+        assert.match(system, /MCP tools/);
         assert.ok(system.includes(`/smore-${network.toLowerCase()}`));
-        assert.deepEqual(clone(member.tools), [{ kind: "mcp", name: id === "ollie" ? "smore-linkedin" : "smore" }]);
+        const tools = [{ kind: "mcp", name: "smore" }];
+        if (id === "ollie") tools.unshift({ kind: "mcp", name: "smore-linkedin" });
+        assert.deepEqual(clone(member.tools), tools);
     }
     return ids;
 }
