@@ -510,7 +510,7 @@ function reviewWizard(camp, installSelector, discover) {
             await task.wait(force ? 0 : 0.3);
             if (!current() || checkController.signal.aborted) return;
             let timer = null;
-            const timeoutToken = Symbol("check-timeout");
+            const timeoutToken = { timeout: true };
             const deadline = new Promise((resolve) => {
                 timer = setTimeout(() => {
                     checkController.abort();

@@ -524,3 +524,24 @@ test("[P1] camp.smore.mcp exposes workspaceName alongside workspaceId when avail
     assert.equal(provided.account.workspaceName, "Aligned");
     assert.equal(provided.account.profile, "prof-1");
 });
+
+test("[P1] PsychoScript plugins avoid callable Symbol() across smore-openwork and channel plugins", () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const pluginsRoot = path.resolve(__dirname, "..");
+    const dirs = ["smore-openwork", "smore-linkedin", "smore-reddit", "smore-x"];
+    const hits = [];
+    function scan(dir) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                scan(full);
+            } else if ((entry.name.endsWith(".js") || entry.name.endsWith(".ts")) && !entry.name.endsWith(".test.cjs")) {
+                const src = fs.readFileSync(full, "utf8");
+                if (/\bSymbol\s*\(/.test(src)) hits.push(path.relative(pluginsRoot, full));
+            }
+        }
+    }
+    for (const d of dirs) scan(path.join(pluginsRoot, d));
+    assert.deepEqual(hits, [], `Unexpected callable Symbol() in PsychoScript plugins: ${hits.join(", ")}`);
+});
