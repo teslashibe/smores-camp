@@ -2,6 +2,14 @@ const endpoint = "local:/api/experimental/mcp/smore";
 const allowed = /^(?:smore_(?:list|get|lookup|search|find|draft|preview|stage)_[a-z0-9_]+|smore_(?:research_files|research_results|discover_research_sources|propose_research_plan|save_research_plan|check_reddit_mention_recall|choose_draft|cancel_draft_batch|create_reddit_draft|update_reddit_draft|generate_reddit_posts|pick_reddit_campaign_option|plan_reddit_campaign|rewrite_text))$/;
 const refused = { status: 403, json: null };
 const expired = { status: 401, json: null };
+const reviewed = new Set([
+    "smore_submit_reddit_outreach", "smore_submit_linkedin_message", "smore_apply_linkedin_automation",
+    "smore_create_linkedin_campaign", "smore_append_linkedin_campaign",
+]);
+const sidebarTools = new Set([
+    ...reviewed, "smore_mark_linkedin_conversation", "smore_refresh_linkedin_inbox", "smore_sync_linkedin_activity",
+    "smore_save_linkedin_template", "smore_set_linkedin_automation_defaults", "smore_set_watching", "predict_viral_score",
+]);
 
 const proxy = String.raw`
 import http.server, json, queue, secrets, sys, threading
@@ -101,49 +109,97 @@ function install(camp) {
         return !disposed && active === link && (!link.verify || link.verify());
     }
 
-    async function forward(link, rpc, key) {
+    async function confirm(link, channel, action, args) {
+        const sessionId = Sessions.Routed()?.id;
+        const visible = () => {
+            const route = Sessions.Routed();
+            return current(link) && sessionId && route?.id === sessionId && route.serverId === "local" &&
+                Server.IsLocal() && Servers.Current() === "local" &&
+                ctx.GetService("Layout").PanelState(`smore-${channel}:main`, sessionId) === "visible";
+        };
+        const body = JSON.stringify(args, null, 2);
+        if (!visible() || link.confirming || !body || body.length > 65536) return false;
+        link.confirming = true;
+        const until = Date.now() + 45000;
+        try {
+            const approved = await ctx.GetService("Dialog").ConfirmAsync({
+                title: "Approve outreach in S’more?", confirmLabel: "Approve outreach",
+                body: `Workspace: ${link.workspaceId}\nAction: ${action}\nCheck the sender, recipients and exact request before approving.\n\n${body}`,
+            });
+            return approved === true && Date.now() < until && visible();
+        } finally {
+            link.confirming = false;
+        }
+    }
+
+    async function forward(link, rpc, key, sidebar = false) {
         if (!current(link)) return expired;
+        const permits = name => typeof name === "string" && (allowed.test(name) || sidebar && sidebarTools.has(name));
         if (rpc?.jsonrpc !== "2.0" || (typeof rpc.id !== "string" && !Number.isSafeInteger(rpc.id))) return refused;
         const request = { jsonrpc: "2.0", id: rpc.id, method: rpc.method };
         if (rpc.method === "tools/call") {
             const name = rpc.params?.name;
             const args = rpc.params?.arguments ?? {};
-            if (typeof name !== "string" || !allowed.test(name) || typeof args !== "object" || Array.isArray(args)) return refused;
+            if (!permits(name) || typeof args !== "object" || Array.isArray(args)) return refused;
+            if (reviewed.has(name)) {
+                if (name.startsWith("smore_submit_") && (!key || args.idempotency_key !== key)) return refused;
+                const channel = name.includes("_reddit_") ? "reddit" : "linkedin";
+                if (!await confirm(link, channel, name, args) || !current(link)) return refused;
+            }
             request.params = { name, arguments: args };
         } else if (rpc.method === "tools/list") {
             request.params = typeof rpc.params?.cursor === "string" ? { cursor: rpc.params.cursor } : {};
         } else return refused;
-        const answer = await session.mcpRequest(link.workspaceId, request, key);
+        const answer = await session.mcpRequest(link.workspaceId, request, key, sidebar ? "sidebar" : "chat");
         if (!current(link)) return expired;
         if (answer.status !== 200) return { status: answer.status, json: null };
         const json = answer.json;
         if (json?.jsonrpc !== "2.0" || json.id !== request.id) return { status: 502, json: null };
         if (request.method === "tools/list" && !json.error) {
             if (!Array.isArray(json.result?.tools)) return { status: 502, json: null };
-            const tools = json.result.tools.filter(tool => typeof tool?.name === "string" && allowed.test(tool.name));
+            const tools = json.result.tools.filter(tool => permits(tool?.name));
             return { status: 200, json: { ...json, result: { ...json.result, tools } } };
         }
         return { status: 200, json };
     }
 
     function account(info, link) {
+        function enqueue(run) {
+            if (!current(link) || link.jobs.size >= 32) return "";
+            const id = System.RandomId();
+            if (!id || link.jobs.has(id)) return "";
+            link.jobs.set(id, null);
+            task.defer(async () => {
+                if (!current(link) || !link.jobs.has(id)) return;
+                let result;
+                try { result = await run(); } catch { result = { status: 0, json: null }; }
+                if (current(link) && link.jobs.has(id)) link.jobs.set(id, JSON.stringify(result));
+            });
+            task.delay(120, () => link.jobs.delete(id));
+            return id;
+        }
+        function request(text, key, sidebar) {
+            if (typeof text !== "string" || text.length > 1048576 ||
+                (key != null && (typeof key !== "string" || !/^[\x21-\x7e]{1,256}$/.test(key)))) return "";
+            let rpc;
+            try { rpc = JSON.parse(text); } catch { return ""; }
+            return enqueue(() => forward(link, rpc, key, sidebar));
+        }
         return {
             ...info,
-            request(text, key) {
-                if (!current(link) || typeof text !== "string" || text.length > 1048576 || link.jobs.size >= 32 ||
-                    (key && (typeof key !== "string" || !/^[\x21-\x7e]{1,256}$/.test(key)))) return "";
-                let rpc;
-                try { rpc = JSON.parse(text); } catch { return ""; }
-                const id = System.RandomId();
-                if (!id || link.jobs.has(id)) return "";
-                link.jobs.set(id, null);
-                task.defer(async () => {
-                    let result;
-                    try { result = await forward(link, rpc, key); } catch { result = { status: 0, json: null }; }
-                    if (current(link) && link.jobs.has(id)) link.jobs.set(id, JSON.stringify(result));
+            request: (text, key) => request(text, key, false),
+            sidebarRequest: (text, key) => request(text, key, true),
+            xRequest(path, text) {
+                if (typeof path !== "string" || typeof text !== "string" || text.length > 1048576) return "";
+                let body;
+                try { if (text) body = JSON.parse(text); } catch { return ""; }
+                return enqueue(async () => {
+                    if (path === "/api/v1/x/outreach?action=submit" &&
+                        (!await confirm(link, "x", "Submit X outreach", body) || !current(link))) {
+                        return { status: 400, json: { code: "invalid_request" } };
+                    }
+                    return session.xRequest(link.workspaceId, path, body);
                 });
-                task.delay(120, () => link.jobs.delete(id));
-                return id;
             },
             result(id) {
                 if (!current(link) || !link.jobs.has(id)) return null;

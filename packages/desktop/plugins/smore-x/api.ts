@@ -139,24 +139,11 @@ type CampAccount = {
   workspaceName?: string
   generation?: number | string
   request(rpcJSON: string, idempotencyKey?: string): string
+  xRequest(path: string, jsonString: string): string
   result(id: string): string | null
 }
 type CampChannel = { account: CampAccount | null; standalone?: boolean; openAccount?(): void }
-type Tool = "smore_list_x_stored_connections" | "smore_lookup_x_search" | "smore_get_x_outreach" |
-  "smore_draft_x_reply" | "smore_get_draft"
 type StillValid = () => boolean | Promise<boolean>
-type ReplyDraft = {
-  idempotency_key: string
-  platform: "x"
-  type: "reply"
-  model: string
-  count: number
-  thread: { from: string; body: string }[]
-  goal: string
-  facts: string[]
-  sender_user_id?: string
-  learning_threshold?: number
-}
 
 function validate(grant: Grant, audience: Audience) {
   if (!grant || !nonce(grant.client) || grant.resource !== resource(audience) ||
@@ -429,31 +416,61 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     return next.access
   }
 
+  async function campResponse(account: CampAccount, path: string, body: string, active: () => void) {
+    const id = path === "/api/v1/mcp" ? account.request(body) : account.xRequest(path, body)
+    if (id === "" && path === submitPath) throw new SubmitRejected("Check your account and review this message again.")
+    if (typeof id !== "string" || !id) throw new Error(unavailable)
+    for (let i = 0; i < 1200; i++) {
+      active()
+      const raw = account.result(id)
+      if (raw !== null) {
+        let reply: Pick<HttpResponse, "status" | "json">
+        try { reply = JSON.parse(raw) } catch { throw new Error(unavailable) }
+        if (!Number.isInteger(reply?.status)) throw new Error(unavailable)
+        return { status: reply.status, ok: reply.status >= 200 && reply.status < 300, json: reply.json }
+      }
+      await task.wait(0.1)
+    }
+    throw new Error(unavailable)
+  }
+
   async function request(binding: string, path: string, json?: object, stillValid?: StillValid): Promise<unknown> {
     const start = generation.Get()
     const mcp = path === "/api/v1/mcp"
     const submit = path === submitPath
-    if (campSession() !== undefined || binding.startsWith("camp:")) {
-      if (submit) throw new SubmitRejected("Sending requires a reviewed X submission.")
-      throw new Error(unavailable)
+    const shared = campSession()
+    const active = () => {
+      if (start !== generation.Get() || campSession()?.binding !== binding) throw new Error(unavailable)
     }
-    let token: string
+    let token = "", body = ""
     try {
-      token = await exclusive(() => access(start, binding, mcp ? "mcp" : "x"))
       if (submit && (!json || !stillValid)) throw new Error(signInAgain)
+      if (shared) {
+        if (shared.binding !== binding || typeof shared.account.result !== "function" ||
+            typeof shared.account[mcp ? "request" : "xRequest"] !== "function") throw new Error(unavailable)
+        if (json !== undefined) {
+          body = JSON.stringify(json)
+          if (!body) throw new Error(unavailable)
+        }
+      } else {
+        if (shared === null || binding.startsWith("camp:")) throw new Error(unavailable)
+        token = await exclusive(() => access(start, binding, mcp ? "mcp" : "x"))
+      }
       if (stillValid && !await stillValid()) throw new Error(signInAgain)
-      current(start)
+      if (shared) active()
+      else current(start)
     } catch {
       if (submit) throw new SubmitRejected("Check your account and review this message again.")
-      throw new Error(signInAgain)
+      throw new Error(shared !== undefined || binding.startsWith("camp:") ? unavailable : signInAgain)
     }
-    const res = await http({
+    const res = shared ? await campResponse(shared.account, path, body, active) : await http({
       url: issuer + path, method: json ? "POST" : "GET", ...(json ? { json } : {}),
       headers: { authorization: `Bearer ${token}`, accept: mcp ? "application/json, text/event-stream" : "application/json" },
     })
+    if (shared) active()
     if (!res.ok) {
-      const message = res.status === 401 ? signInAgain : unavailable
-      if (res.status === 401 && (res.json?.code === "invalid_token" || res.json?.error === "invalid_token")) {
+      const message = !shared && res.status === 401 ? signInAgain : unavailable
+      if (!shared && res.status === 401 && (res.json?.code === "invalid_token" || res.json?.error === "invalid_token")) {
         await exclusive(async () => {
           const keys = keychain()
           const pair = stored(await keys.GetAsync(secret))
@@ -466,80 +483,42 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
       if (submit && rejected(res.status, res.json?.code)) throw new SubmitRejected(message)
       throw new Error(message)
     }
-    if (res.json == null || start !== generation.Get() || await session() !== binding) throw new Error(unavailable)
+    if (res.json == null || (!shared && (start !== generation.Get() || await session() !== binding))) throw new Error(unavailable)
     return res.json
-  }
-
-  async function campRequest(binding: string, rpc: object, stillValid?: StillValid, idempotencyKey?: string): Promise<unknown> {
-    const start = generation.Get()
-    const active = () => {
-      const shared = campSession()
-      if (!shared || shared.binding !== binding || generation.Get() !== start) throw new Error(unavailable)
-      return shared.account
-    }
-    if (stillValid) {
-      active()
-      if (!await stillValid()) throw new Error(unavailable)
-    }
-    const account = active()
-    if (typeof account.request !== "function" || typeof account.result !== "function") throw new Error(unavailable)
-    const body = JSON.stringify(rpc)
-    const id = idempotencyKey === undefined ? account.request(body) : account.request(body, idempotencyKey)
-    if (typeof id !== "string" || !id) throw new Error(unavailable)
-    for (let i = 0; i < 600; i++) {
-      active()
-      const raw = account.result(id)
-      if (raw !== null) {
-        let reply: { status: number; json: unknown }
-        try { reply = JSON.parse(raw) } catch { throw new Error(unavailable) }
-        if (!Number.isInteger(reply?.status) || reply.status < 200 || reply.status >= 300 || reply.json == null)
-          throw new Error(unavailable)
-        return reply.json
-      }
-      await task.wait(0.1)
-    }
-    throw new Error(unavailable)
-  }
-
-  async function tool(binding: string, name: Tool, args: object, stillValid?: StillValid, idempotencyKey?: string): Promise<unknown> {
-    const rpc = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }
-    const result = await (name === "smore_lookup_x_search" && !binding.startsWith("camp:")
-      ? request(binding, "/api/v1/mcp", rpc, stillValid)
-      : campRequest(binding, rpc, stillValid, idempotencyKey)) as {
-      jsonrpc: string; id: number; error?: unknown; result?: {
-        isError?: boolean; structuredContent?: unknown; content?: { type: string; text?: string }[]
-      }
-    }
-    if (binding.startsWith("camp:") && campSession()?.binding !== binding) throw new Error(unavailable)
-    const data = result.result
-    if (result.jsonrpc === "2.0" && result.id === rpc.id && !result.error && data && !data.isError) {
-      if (data.structuredContent != null) return data.structuredContent
-      const text = Array.isArray(data.content) && data.content.find(block => block?.type === "text")?.text
-      if (typeof text === "string") {
-        try { return JSON.parse(text) } catch {}
-      }
-    }
-    throw new Error(name === "smore_lookup_x_search" ? "X search failed. Check your credits before trying again." : unavailable)
   }
 
   return {
     session, signIn, signOut, cancel, accountChanged,
     async connections(binding: string) {
-      if (!binding.startsWith("camp:")) return senders(await request(binding, "/api/v1/x/accounts?view=connections"))
-      let items: ConnectedSender[] = []
       try {
-        items = senders(await tool(binding, "smore_list_x_stored_connections", {}))
-      } catch {}
-      if (campSession()?.binding !== binding) throw new Error(unavailable)
-      return items
+        return senders(await request(binding, "/api/v1/x/accounts?view=connections"))
+      } catch (error) {
+        if (campSession()?.binding === binding) return []
+        throw error
+      }
     },
-    search(binding: string, query: string, limit: number, cursor?: string, stillValid?: StillValid) {
-      return tool(binding, "smore_lookup_x_search", { query, queryType: "Latest", limit, ...(cursor ? { cursor } : {}) }, stillValid)
+    async search(binding: string, query: string, limit: number, cursor?: string, stillValid?: StillValid): Promise<unknown> {
+      const result = await request(binding, "/api/v1/mcp", {
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name: "smore_lookup_x_search", arguments: { query, queryType: "Latest", limit, ...(cursor ? { cursor } : {}) } },
+      }, stillValid) as { jsonrpc: string; id: number; error?: unknown; result?: {
+        isError?: boolean; structuredContent?: unknown; content?: { type: string; text?: string }[]
+      } }
+      const data = result.result
+      if (result.jsonrpc === "2.0" && result.id === 1 && !result.error && data && !data.isError) {
+        if (data.structuredContent != null) return data.structuredContent
+        const text = Array.isArray(data.content) && data.content.find(block => block?.type === "text")?.text
+        if (typeof text === "string") {
+          try { return JSON.parse(text) } catch {}
+        }
+      }
+      throw new Error("X search failed. Check your credits before trying again.")
     },
     async reviewReply(binding: string, body: object, stillValid: () => boolean) {
       const start = generation.Get()
       const deadline = Date.now() + 300000
-      const active = () => start === generation.Get() && Date.now() < deadline && stillValid()
+      const active = () => start === generation.Get() && Date.now() < deadline &&
+        (!binding.startsWith("camp:") || campSession()?.binding === binding) && stillValid()
       const { review_id: id } = await request(binding, reviews, body, active) as { review_id?: unknown }
       if (typeof id !== "string" || !uuid.test(id) || !active()) throw new Error(unavailable)
       const path = reviews + "/" + id
@@ -559,27 +538,15 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     },
     async receipt(binding: string, id: string) {
       if (typeof id !== "string" || !(uuid.test(id) || receiptKey.test(id))) throw new Error("Invalid receipt ID.")
-      if (binding.startsWith("camp:")) {
-        if (!uuid.test(id)) throw new Error(unavailable)
-        return tool(binding, "smore_get_x_outreach", { batch_id: id })
-      }
       return request(binding, "/api/v1/x/outreach?id=" + encodeURIComponent(id))
     },
-    async draft(binding: string, body: ReplyDraft, stillValid?: StillValid): Promise<string> {
-      const { platform, type, idempotency_key, model, count, thread, goal, facts, sender_user_id, learning_threshold } = body
-      const shared = binding.startsWith("camp:")
-      if (shared && (platform !== "x" || type !== "reply" || typeof idempotency_key !== "string")) throw new Error(unavailable)
-      const result = await (shared
-        ? tool(binding, "smore_draft_x_reply", {
-          idempotency_key, model, count, thread, goal, facts, sender_user_id, learning_threshold,
-        }, stillValid, idempotency_key)
-        : request(binding, "/api/v1/drafts", body, stillValid)) as { draft_id?: unknown }
+    async draft(binding: string, body: object, stillValid?: StillValid): Promise<string> {
+      const result = await request(binding, "/api/v1/drafts", body, stillValid) as { draft_id?: unknown }
       if (typeof result.draft_id !== "string" || !uuid.test(result.draft_id)) throw new Error(unavailable)
       return result.draft_id
     },
     async getDraft(binding: string, id: string) {
       if (typeof id !== "string" || !uuid.test(id)) throw new Error("Invalid draft ID.")
-      if (binding.startsWith("camp:")) return tool(binding, "smore_get_draft", { draft_id: id })
       return request(binding, "/api/v1/drafts/" + id)
     },
   }

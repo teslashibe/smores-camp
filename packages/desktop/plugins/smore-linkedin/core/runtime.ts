@@ -63,18 +63,6 @@ type Accounts = { connect_url: string; connections: SenderChoice[] }
 type Location = { directory: string; id: string; member?: () => boolean }
 const localOptOut = new Set<string>()
 
-function workspaceContract(blueprint: Blueprint, auth: Auth, current: () => boolean) {
-  const transport = Transport(auth, current)
-  if (!auth.camp) return Contract(blueprint, transport)
-  return Contract({
-    ...blueprint,
-    permits(name, scopes) {
-      if (["smore_draft_linkedin_message", "smore_get_draft", "smore_choose_draft"].includes(name)) return true
-      return blueprint.permits?.(name, scopes) !== false
-    },
-  }, transport)
-}
-
 function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location: Location, localQueues: ReturnType<typeof LocalQueues>, current: () => boolean,
                  refresh: () => void, reload: () => void) {
   const layout = ctx.GetService("Layout")
@@ -94,7 +82,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
   const local = standalone && localQueues(key, ready, () => standalone.read("queue", blank()),
     (q, verify, merge) => standalone.write("queue", q, verify, merge))
   const disk = member ?? standalone
-  const api = watch(workspaceContract(blueprint, auth, current))
+  const api = watch(Contract(blueprint, Transport(auth, current)))
   const settings = Settings(blueprint)
   const state: Panel = {
     phase: auth.phase, authMessage: "", waiting: false, waitingForOllie: !disk, limited: false, removalFailed: false,
@@ -772,7 +760,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
         relay = undefined
         if (revision !== -1) {
           const valid = () => !disposed && auth.phase === "ready" && auth.revision === revision && server.IsLocal() && auth.aligned()
-          const client = workspaceContract(blueprint, auth, valid)
+          const client = Contract(blueprint, Transport(auth, valid))
           relay = Relay(ctx, auth.workspace, client, valid, bind, detach, auth.scopes.includes("research:read"), auth.camp?.profile)
         }
       }

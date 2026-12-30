@@ -39,7 +39,7 @@ export interface CampAccount {
   workspaceName?: string
   name?: string
   generation?: number | string
-  request?(rpcJSON: string, idempotencyKey?: string): string
+  sidebarRequest?(rpcJSON: string, idempotencyKey?: string): string
   result?(id: string): string | null
 }
 
@@ -184,7 +184,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   function sameAccount(latest: CampAccount | null | undefined) {
     return camp === latest || (!!camp && !!latest && camp.profile === latest.profile &&
       camp.workspaceId === latest.workspaceId && camp.generation === latest.generation &&
-      typeof camp.request === typeof latest.request && typeof camp.result === typeof latest.result)
+      typeof camp.sidebarRequest === typeof latest.sidebarRequest && typeof camp.result === typeof latest.result)
   }
   function aligned() {
     return !disposed && sameAccount(account())
@@ -420,11 +420,14 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     if (!current()) return { status: 401 }
     if (camp) {
       const bridge = camp
-      if (typeof bridge.request !== "function" || typeof bridge.result !== "function") return { status: 503 }
-      if (request.method === "tools/call" && request.params.name === "smore_submit_reddit_outreach") return { status: 403 }
+      if (typeof bridge.sidebarRequest !== "function" || typeof bridge.result !== "function") return { status: 503 }
+      if (request.method === "tools/call" && request.params.name === "smore_submit_reddit_outreach") {
+        const args = request.params.arguments as { idempotency_key?: string }
+        if (!idempotency || args?.idempotency_key !== idempotency) return { status: 403 }
+      }
       const rpc = JSON.stringify(request)
       if (!current()) return { status: 401 }
-      const id = idempotency ? bridge.request(rpc, idempotency) : bridge.request(rpc)
+      const id = idempotency ? bridge.sidebarRequest(rpc, idempotency) : bridge.sidebarRequest(rpc)
       if (typeof id !== "string" || !id) return { status: 403 }
       for (let poll = 0; poll < 300; poll++) {
         if (poll) await task.wait(0.2)
@@ -494,10 +497,6 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     get waiting() { sync(); return !!pending }, get workspace() { sync(); return camp?.workspaceId ?? credential?.workspace ?? "" },
     get workspaceName() { sync(); return workspaceTitle(camp?.workspaceName ?? camp?.name) || workspaceTitle(credential?.workspaceName) },
     get camp() { sync(); return camp },
-    get scopes() {
-      sync()
-      return camp ? blueprint.scopes.filter(scope => scope.endsWith(":read") || scope === "reddit:posts:write") :
-        credential?.scopes.slice() ?? []
-    },
+    get scopes() { sync(); return camp ? blueprint.scopes.slice() : credential?.scopes.slice() ?? [] },
   }
 }

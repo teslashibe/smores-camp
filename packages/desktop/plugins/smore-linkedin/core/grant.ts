@@ -43,7 +43,7 @@ export interface CampAccount {
   workspaceName?: string
   name?: string
   generation?: number | string
-  request?(rpcJSON: string, idempotencyKey?: string): string
+  sidebarRequest?(rpcJSON: string, idempotencyKey?: string): string
   result?(id: string): string | null
 }
 
@@ -209,7 +209,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   function matches(now: CampAccount | null | undefined) {
     if (!now || !camp) return now === camp
     return now.workspaceId === camp.workspaceId && now.profile === camp.profile && now.generation === camp.generation &&
-      typeof now.request === typeof camp.request && typeof now.result === typeof camp.result
+      typeof now.sidebarRequest === typeof camp.sidebarRequest && typeof now.result === typeof camp.result
   }
 
   function aligned() {
@@ -467,7 +467,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function postShared(shared: CampAccount, request: RpcRequest, idempotency: string | undefined,
                             valid: () => boolean, dispatch?: Dispatch): Promise<Result> {
-    if (typeof shared.request !== "function" || typeof shared.result !== "function" || !valid()) return { status: 401 }
+    if (typeof shared.sidebarRequest !== "function" || typeof shared.result !== "function" || !valid()) return { status: 401 }
     const body = JSON.stringify(request)
     try { dispatch?.start() } catch (withheld) { return { status: 0, withheld } }
     try {
@@ -475,7 +475,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
         dispatch?.unauthorized?.()
         return { status: 401 }
       }
-      const id = idempotency === undefined ? shared.request(body) : shared.request(body, idempotency)
+      const id = idempotency === undefined ? shared.sidebarRequest(body) : shared.sidebarRequest(body, idempotency)
       if (!id) {
         dispatch?.unauthorized?.()
         return { status: 401 }
@@ -565,7 +565,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     get phase() { sync(); return phase }, get revision() { sync(); return revision }, get message() { sync(); return message },
     get waiting() { sync(); return !!pending }, get workspace() { sync(); return camp?.workspaceId ?? credential?.workspace ?? "" },
     get workspaceName() { sync(); return workspaceTitle(camp?.workspaceName ?? camp?.name) || workspaceTitle(credential?.workspaceName) },
-    get scopes() { sync(); return camp ? full.filter(scope => scope.endsWith(":read")) : credential?.scopes.slice() ?? [] },
+    get scopes() { sync(); return camp ? full.slice() : credential?.scopes.slice() ?? [] },
     get limited() {
       sync()
       const granted = credential?.scopes

@@ -819,12 +819,7 @@ export default plugin.defineWindow(ctx => {
     message = ""
     if (next) {
       const current = () => generation === id && ready()
-      const contract = auth.camp ? {
-        ...blueprint, scopes: auth.scopes,
-        requiredTools: blueprint.requiredTools.filter(name =>
-          !["smore_set_watching", "smore_submit_reddit_outreach", "predict_viral_score"].includes(name)),
-      } : blueprint
-      api = Contract(contract, Transport(auth, current))
+      api = Contract(blueprint, Transport(auth, current))
       if (auth.phase === "ready") {
         const pref = Ledger(ctx.GetService("Workspace"), blueprint.id, next, current)
         selection = pref

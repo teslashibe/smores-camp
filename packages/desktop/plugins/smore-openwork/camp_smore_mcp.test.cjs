@@ -11,6 +11,8 @@ const { setImmediate: next } = require("node:timers/promises");
 const origin = "https://app.makesmores.com";
 const mint = origin + "/api/camp/mcp/token";
 const mcp = origin + "/api/v1/mcp";
+const xConnections = "/api/v1/x/accounts?view=connections";
+const xSubmit = "/api/v1/x/outreach?action=submit";
 const logout = origin + "/auth/logout";
 const device = "smd_" + "d".repeat(43);
 const workspace = randomUUID(), other = randomUUID(), user = randomUUID();
@@ -18,6 +20,14 @@ const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
 const call = (name, args = {}) => ({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
 const lookup = call("smore_lookup_people_search", { q: "founders" });
 const history = call("smore_list_linkedin_campaigns");
+const sender = { connection_id: randomUUID(), x_user_id: "12345", handle: "fixture", status: "connected" };
+const xAccounts = (id) => ({ status: 200, json: { items: id === other ? [sender] : [] } });
+const xSubmission = {
+    connection_id: sender.connection_id, idempotency_key: randomUUID(),
+    reviewed_sender: { x_user_id: sender.x_user_id, handle: sender.handle },
+    rows: [{ row_id: "42", action: "dm", handle: "recipient", message: "Reviewed fixture message" }],
+};
+const xReceipt = { status: 200, json: { batch_id: randomUUID() } };
 const reply = (rpc) => ({
     status: 200, json: { jsonrpc: "2.0", id: rpc.id, result: rpc.method === "tools/list"
         ? { tools: [lookup, history].map(({ params }) => ({ name: params.name, inputSchema: { type: "object" } })) }
@@ -70,10 +80,13 @@ function authFixture() {
                 if (url === mint) {
                     const access_token = `smcp_${String(grants.length + 1).padStart(43, "a")}`;
                     grants.push(access_token);
-                    const grant = { access_token, workspace_id: headers["x-workspace-id"], token_type: "Bearer", expires_in: 300 };
+                    const grant = { access_token, audience: json?.audience, workspace_id: headers["x-workspace-id"],
+                        token_type: "Bearer", expires_in: 300 };
                     return hooks.mint ? hooks.mint(grant) : { status: 200, json: grant };
                 }
                 if (url === mcp) return hooks.mcp ? hooks.mcp(json) : reply(json);
+                if (url === origin + xConnections) return xAccounts(headers["x-workspace-id"]);
+                if (url === origin + xSubmit) return xReceipt;
                 if (url === logout) return hooks.logout ? hooks.logout() : { status: 204 };
                 return { status: 404 };
             },
@@ -99,6 +112,7 @@ test("only the token exchange uses the device bearer; MCP gets a cached workspac
         assert.equal(headers["x-workspace-id"], workspace);
     }
     const [exchange, catalog, search] = requests;
+    assert.deepEqual(exchange.json, { audience: "chat" });
     assert.equal(exchange.headers.authorization, `Bearer ${device}`);
     assert.equal(exchange.headers["x-smore-expected-user"], user);
     assert.equal(catalog.headers.authorization, `Bearer ${grants[0]}`);
@@ -112,6 +126,64 @@ test("only the token exchange uses the device bearer; MCP gets a cached workspac
     assert.deepEqual(await session.mcpRequest(workspace, history), reply(history));
     assert.deepEqual(requests.slice(3).map((r) => r.url), [mint, mcp]);
     assert.equal(requests.at(-1).headers.authorization, `Bearer ${grants[1]}`);
+});
+
+test("chat, sidebar and X mint independently while requests overlap and reuse only their own grants", async () => {
+    const { session, requests, hooks, secrets } = authFixture();
+    const gate = hold();
+    const tokens = new Map();
+    hooks.mint = async (grant) => {
+        tokens.set(grant.audience, grant.access_token);
+        await gate.pending;
+        return { status: 200, json: grant };
+    };
+    const key = randomUUID();
+    const pending = Promise.all([
+        session.mcpRequest(workspace, list),
+        session.mcpRequest(workspace, history, key, "sidebar"),
+        session.xRequest(workspace, xConnections),
+    ]);
+    await next();
+    assert.deepEqual(requests.map((r) => r.url), [mint, mint, mint]);
+    assert.deepEqual(requests.map((r) => r.json).sort((a, b) => a.audience.localeCompare(b.audience)),
+        [{ audience: "chat" }, { audience: "sidebar" }, { audience: "x" }]);
+    for (const { method, headers } of requests) {
+        assert.equal(method, "POST");
+        assert.equal(headers.authorization, `Bearer ${device}`);
+        assert.equal(headers["x-workspace-id"], workspace);
+        assert.equal(headers["x-smore-expected-user"], user);
+    }
+    gate.release();
+    assert.deepEqual(await pending, [reply(list), reply(history), xAccounts(workspace)]);
+    assert.deepEqual(await session.xRequest(workspace, xSubmit, xSubmission), xReceipt);
+    assert.deepEqual(await session.mcpRequest(workspace, history, key, "sidebar"), reply(history));
+    assert.deepEqual(await session.mcpRequest(workspace, list, undefined, "chat"), reply(list));
+    const forwarded = requests.slice(3);
+    assert.equal(forwarded.length, 6);
+    assert.doesNotMatch(JSON.stringify(forwarded), /smd_/);
+    for (const { headers } of forwarded) assert.equal(headers["x-workspace-id"], workspace);
+    const sent = (audience) => forwarded.filter((r) => r.headers.authorization === `Bearer ${tokens.get(audience)}`);
+    const payload = ({ method, url, json }) => [method, url, json];
+    assert.deepEqual(sent("chat").map(payload), [["POST", mcp, list], ["POST", mcp, list]]);
+    assert.deepEqual(sent("sidebar").map(payload), [["POST", mcp, history], ["POST", mcp, history]]);
+    assert.deepEqual(sent("sidebar").map((r) => r.headers["idempotency-key"]), [key, key]);
+    assert.deepEqual(sent("x").map(payload), [["GET", origin + xConnections, undefined], ["POST", origin + xSubmit, xSubmission]]);
+    assert.deepEqual([...secrets], [["smore.session", device]]);
+});
+
+test("every grant must identify the requested audience before the call can leave Camp", async () => {
+    for (const [audience, request] of [
+        ["chat", (session) => session.mcpRequest(workspace, list)],
+        ["sidebar", (session) => session.mcpRequest(workspace, list, undefined, "sidebar")],
+        ["x", (session) => session.xRequest(workspace, xConnections)],
+    ]) {
+        for (const returned of [undefined, ...["chat", "sidebar", "x"].filter((name) => name !== audience)]) {
+            const { session, requests, hooks } = authFixture();
+            hooks.mint = (grant) => ({ status: 200, json: { ...grant, audience: returned } });
+            refused(await request(session));
+            assert.deepEqual(requests.map((r) => [r.url, r.json]), [[mint, { audience }]]);
+        }
+    }
 });
 
 test("mismatched and invalid grants never reach MCP or the caller", async () => {
@@ -232,8 +304,16 @@ test("sign-out discards an MCP response that was already in flight", async () =>
 function bridgeFixture(t) {
     const { require } = plugins();
     const signal = { Connect() {} };
+    const prompts = [], decisions = [];
     const services = {
-        Sessions: { RoutedChanged: signal, Changed: signal },
+        Dialog: {
+            async ConfirmAsync(options) {
+                prompts.push(options);
+                return decisions.shift() ?? false;
+            },
+        },
+        Sessions: { RoutedChanged: signal, Changed: signal, Routed: () => ({ id: "local", serverId: "local" }) },
+        Layout: { PanelState: () => "visible" },
         System: { RandomId: randomUUID },
         Server: { IsLocal: () => true, IsLive: () => false, CanWrite: () => false, Connected: signal, OnEvent: () => signal },
         Servers: { Current: () => "local", Changed: signal },
@@ -242,9 +322,15 @@ function bridgeFixture(t) {
     const bindings = [], calls = [];
     const session = {
         setMcpWorkspace(id, who) { bindings.push([id, who]); },
-        async mcpRequest(id, rpc, key) {
-            calls.push({ id, rpc, key });
+        async mcpRequest(id, rpc, key, audience = "chat") {
+            calls.push({ id, rpc, key, audience });
             return reply(rpc);
+        },
+        async xRequest(id, path, json) {
+            calls.push({ id, path, json });
+            if (path === xConnections) return xAccounts(id);
+            if (path === xSubmit) return xReceipt;
+            return { status: 404, json: null };
         },
     };
     const camp = {
@@ -255,7 +341,7 @@ function bridgeFixture(t) {
     t.after(() => bridge.dispose());
     const info = { workspaceId: workspace, workspaceName: "Research", profile: randomUUID() };
     const account = bridge.bind(info, user);
-    return { bridge, session, info, account, bindings, calls };
+    return { bridge, session, info, account, bindings, calls, prompts, decisions, services };
 }
 
 test("the shared account relays JSON-RPC, preserves idempotency and separates concurrent results by request ID", async (t) => {
@@ -273,6 +359,7 @@ test("the shared account relays JSON-RPC, preserves idempotency and separates co
     assert.notEqual(first, second);
     await next();
     assert.deepEqual(calls.map(({ id, rpc }) => [id, rpc]), [[workspace, list], [workspace, history]]);
+    assert.deepEqual(calls.map(({ audience }) => audience), ["chat", "chat"]);
     assert.equal(calls[1].key, key);
     assert.deepEqual(JSON.parse(account.result(second)), reply(history));
     assert.deepEqual(JSON.parse(account.result(first)), reply(list));
@@ -280,7 +367,7 @@ test("the shared account relays JSON-RPC, preserves idempotency and separates co
 });
 
 test("unreviewed sends, enrollments, posts and replies cannot reach the session through the shared account", async (t) => {
-    const { account, calls } = bridgeFixture(t);
+    const { account, calls, prompts } = bridgeFixture(t);
     for (const name of [
         "smore_send_linkedin_one_off", "smore_create_linkedin_campaign", "smore_append_x_campaign",
         "smore_submit_linkedin_message", "smore_submit_reddit_outreach", "smore_post_x", "smore_submit_x_message",
@@ -293,6 +380,137 @@ test("unreviewed sends, enrollments, posts and replies cannot reach the session 
             assert.ok(status >= 400 || json?.error || json?.result?.isError, name);
         }
     }
+    assert.deepEqual(prompts, []);
+});
+
+function redditSubmission(key) {
+    return call("smore_submit_reddit_outreach", {
+        connection_id: randomUUID(), idempotency_key: key,
+        rows: [{ row_id: key, action: "reply", subreddit: "fixture", post_fullname: "t3_example",
+            parent_comment_fullname: "t1_example", message: "Reviewed fixture reply" }],
+    });
+}
+
+test("only an affirmative native review releases the Reddit sidebar submission with its original idempotency key", async (t) => {
+    const { account, calls, prompts, decisions } = bridgeFixture(t);
+    const key = randomUUID();
+    const rpc = redditSubmission(key);
+    const text = JSON.stringify(rpc);
+    const chat = account.request(text, key);
+    await next();
+    if (chat) refused(JSON.parse(account.result(chat)));
+    assert.deepEqual(prompts, []);
+    assert.deepEqual(calls, []);
+    const gate = hold();
+    decisions.push(false, gate.pending);
+    const cancelled = account.sidebarRequest(text, key);
+    await next();
+    assert.equal(prompts.length, 1);
+    refused(JSON.parse(account.result(cancelled)));
+    assert.deepEqual(calls, []);
+    const approved = account.sidebarRequest(text, key);
+    await next();
+    assert.equal(prompts.length, 2);
+    assert.match(JSON.stringify(prompts[1]), /Reviewed fixture reply/);
+    assert.equal(account.result(approved), null);
+    assert.deepEqual(calls, []);
+    gate.release(true);
+    await next();
+    assert.deepEqual(calls, [{ id: workspace, rpc, key, audience: "sidebar" }]);
+    assert.deepEqual(JSON.parse(account.result(approved)), reply(rpc));
+    assert.equal(account.result(approved), null);
+});
+
+test("LinkedIn outreach requires a matching visible local sidebar through confirmation", async (t) => {
+    const { account, services, calls, prompts, decisions } = bridgeFixture(t);
+    const key = randomUUID();
+    const args = { message: "Reviewed LinkedIn reply", idempotency_key: key };
+    const rpc = call("smore_submit_linkedin_message", args);
+    const submit = () => account.sidebarRequest(JSON.stringify(rpc), key);
+    let panel = "smore-reddit:main";
+    services.Layout.PanelState = (id, session) => id === panel && session === "local" ? "visible" : "closed";
+    const wrong = submit();
+    await next();
+    refused(JSON.parse(account.result(wrong)));
+    panel = "smore-linkedin:main";
+    services.Sessions.Routed = () => ({ id: "local", serverId: "remote" });
+    const remote = submit();
+    await next();
+    refused(JSON.parse(account.result(remote)));
+    assert.equal(prompts.length, 0);
+    services.Sessions.Routed = () => ({ id: "local", serverId: "local" });
+    const gate = hold();
+    decisions.push(gate.pending, true);
+    const pending = submit();
+    await next();
+    assert.match(prompts[0].body, /Reviewed LinkedIn reply/);
+    panel = "";
+    gate.release(true);
+    await next();
+    refused(JSON.parse(account.result(pending)));
+    assert.deepEqual(calls, []);
+    panel = "smore-linkedin:main";
+    const approved = submit();
+    await next();
+    assert.deepEqual(JSON.parse(account.result(approved)), reply(rpc));
+    assert.deepEqual(calls, [{ id: workspace, rpc, key, audience: "sidebar" }]);
+});
+
+test("a workspace switch cancels an outstanding sidebar review even when the dialog later confirms", async (t) => {
+    const { account, bridge, info, calls, prompts, decisions } = bridgeFixture(t);
+    const gate = hold();
+    const key = randomUUID();
+    decisions.push(gate.pending);
+    const id = account.sidebarRequest(JSON.stringify(redditSubmission(key)), key);
+    await next();
+    assert.equal(prompts.length, 1);
+    const current = bridge.bind({ ...info, workspaceId: other }, user);
+    gate.release(true);
+    await next();
+    assert.deepEqual(calls, []);
+    assert.equal(account.result(id), null);
+    assert.equal(current.result(id), null);
+});
+
+test("X REST only forwards supported paths, receipt keys and reply drafts", async () => {
+    const { session, requests } = authFixture();
+    const id = randomUUID();
+    const receipt = "/api/v1/x/outreach?id=" + encodeURIComponent("key:12345:smore-x:abc123");
+    const draft = { platform: "x", type: "reply" };
+    for (const [path, body] of [
+        [xSubmit], [xConnections, {}], ["/api/v1/mcp", {}], ["/api/v1/drafts", { ...draft, type: "post" }],
+        [receipt + "&other=1"], [xConnections + "#fragment"], ["/api/connect/x-replies/" + id],
+    ]) refused(await session.xRequest(workspace, path, body));
+    assert.deepEqual(requests, []);
+    const allowed = [[receipt], ["/api/v1/drafts", draft], ["/api/v1/drafts/" + id],
+        ["/api/connect/x-replies", xSubmission], ["/api/connect/x-replies/" + id + "/status"]];
+    for (const [path, body] of allowed) await session.xRequest(workspace, path, body);
+    assert.deepEqual(requests.slice(1).map(r => [r.method, r.url]),
+        allowed.map(([path, body]) => [body ? "POST" : "GET", origin + path]));
+});
+
+test("X REST reads and reviewed submissions share the account result queue", async (t) => {
+    const { account, calls, prompts, decisions } = bridgeFixture(t);
+    const read = account.xRequest(xConnections, "");
+    await next();
+    assert.deepEqual(JSON.parse(account.result(read)), xAccounts(workspace));
+    assert.deepEqual(prompts, []);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].path, xConnections);
+    assert.equal(calls[0].id, workspace);
+    assert.ok(calls[0].json == null);
+    decisions.push(false, true);
+    const cancelled = account.xRequest(xSubmit, JSON.stringify(xSubmission));
+    await next();
+    assert.equal(prompts.length, 1);
+    refused(JSON.parse(account.result(cancelled)));
+    assert.equal(calls.length, 1);
+    const approved = account.xRequest(xSubmit, JSON.stringify(xSubmission));
+    await next();
+    assert.equal(prompts.length, 2);
+    assert.deepEqual(calls.slice(1), [{ id: workspace, path: xSubmit, json: xSubmission }]);
+    assert.deepEqual(JSON.parse(account.result(approved)), xReceipt);
+    assert.equal(account.result(approved), null);
 });
 
 test("a new identity in the same workspace retires pending and unread bridge results and the old request function", async (t) => {
@@ -372,13 +590,21 @@ test("the three channel clients follow Camp workspace changes without launching 
             assert.equal(grant.workspace, id);
             assert.deepEqual(await grant.post(list), reply(list));
             assert.equal(calls.at(-1).id, id);
+            assert.equal(calls.at(-1).audience, "sidebar");
+            assert.deepEqual(calls.at(-1).rpc, list);
         }
         const binding = await x.session();
         assert.equal(await x.signIn(), binding);
-        assert.deepEqual(await x.connections(binding), []);
+        assert.deepEqual(await x.connections(binding), id === workspace ? [] : [{
+            handle: "@fixture", connectionId: sender.connection_id, userId: sender.x_user_id,
+            accountId: sender.x_user_id, sentRepliesCount: 0,
+        }]);
         assert.equal(calls.at(-1).id, id);
-        assert.equal(calls.at(-1).rpc.params.name, "smore_list_x_stored_connections");
+        assert.equal(calls.at(-1).path, xConnections);
+        assert.ok(calls.at(-1).json == null);
+        const before = calls.length;
         await assert.rejects(x.submit(binding, {}, () => true));
+        assert.equal(calls.length, before);
     }
     active = bridge.bind(null, "");
     version++;

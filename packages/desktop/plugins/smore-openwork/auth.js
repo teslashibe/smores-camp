@@ -298,19 +298,19 @@ function create(services, originArg) {
             typeof userId !== "string" || !/^[!-~]+$/.test(userId)) {
             mcp = null;
         } else if (mcp?.workspaceId !== workspaceId || mcp.userId !== userId) {
-            mcp = { workspaceId, userId, device: "", grant: null, pending: null };
+            mcp = { workspaceId, userId, device: "", audiences: new Map() };
         }
     }
 
-    async function mintMcp(active) {
+    async function mintMcp(active, audience, cache) {
         const start = Date.now();
-        const res = await send("POST", MCP_TOKEN_PATH, null, active.device, active.workspaceId, {
+        const res = await send("POST", MCP_TOKEN_PATH, { audience }, active.device, active.workspaceId, {
             "x-smore-expected-user": active.userId,
         });
         if (active !== mcp) return { status: 401 };
         if (res.status !== 200) return { status: res.status };
         const body = res.json;
-        if (body?.workspace_id !== active.workspaceId || body.token_type !== "Bearer" ||
+        if (body?.workspace_id !== active.workspaceId || body.audience !== audience || body.token_type !== "Bearer" ||
             typeof body.access_token !== "string" || !/^smcp_[A-Za-z0-9_-]{43}$/.test(body.access_token) ||
             !Number.isInteger(body.expires_in) || body.expires_in <= 0 || body.expires_in > 300) {
             return { status: 502 };
@@ -319,33 +319,51 @@ function create(services, originArg) {
         const ttl = body.expires_in * 1000;
         const expires = start + ttl - Math.min(15000, ttl / 10);
         if (expires <= Date.now()) return { status: 502 };
-        active.grant = { token: body.access_token, expires };
-        return active.grant;
+        cache.grant = { token: body.access_token, expires };
+        return cache.grant;
     }
 
-    async function mcpRequest(workspaceId, rpc, idempotencyKey) {
+    function mcpRequest(workspaceId, rpc, idempotencyKey, audience = "chat") {
+        if (audience !== "sidebar" && audience !== "chat") return Promise.resolve({ status: 403, json: null });
+        return grantRequest(workspaceId, audience, MCP_PATH, rpc, idempotencyKey);
+    }
+
+    function xRequest(workspaceId, path, body) {
+        const uuid = "[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}";
+        const receipt = "key%3A[1-9][0-9]{0,29}%3A(?:[a-zA-Z0-9_.-]|%3A){8,128}";
+        const get = new RegExp(`^/api/(?:v1/x/accounts\\?view=connections|v1/x/outreach\\?id=(?:${uuid}|${receipt})|v1/drafts/${uuid}|connect/x-replies/${uuid}/status)$`);
+        const ok = body === undefined ? get.test(path) : body && typeof body === "object" && !Array.isArray(body) &&
+            (path === "/api/v1/x/outreach?action=submit" || path === "/api/connect/x-replies" ||
+                path === "/api/v1/drafts" && body.platform === "x" && body.type === "reply");
+        if (typeof path !== "string" || !ok) return Promise.resolve({ status: 403, json: null });
+        return grantRequest(workspaceId, "x", path, body);
+    }
+
+    async function grantRequest(workspaceId, audience, path, body, idempotencyKey) {
         const active = mcp;
         const denied = { status: 401, json: null };
         if (!active || active.workspaceId !== workspaceId) return denied;
         const device = await readToken();
         if (!device || active !== mcp) return denied;
-        let grant = active.grant;
+        if (!active.audiences.has(audience)) active.audiences.set(audience, {});
+        const cache = active.audiences.get(audience);
+        let grant = cache.grant;
         if (!grant || grant.expires <= Date.now()) {
-            if (!active.pending) active.pending = mintMcp(active).finally(() => { active.pending = null; });
-            grant = await active.pending;
+            if (!cache.pending) cache.pending = mintMcp(active, audience, cache).finally(() => { cache.pending = null; });
+            grant = await cache.pending;
             if (active !== mcp) return denied;
             if (!grant.token) return { status: grant.status, json: null };
-            if (active.grant !== grant || grant.expires <= Date.now()) return denied;
+            if (cache.grant !== grant || grant.expires <= Date.now()) return denied;
         }
-        const headers = { accept: "application/json, text/event-stream" };
+        const headers = { accept: audience === "x" ? "application/json" : "application/json, text/event-stream" };
         if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
-        const res = await send("POST", MCP_PATH, rpc, grant.token, workspaceId, headers);
+        const res = await send(body === undefined ? "GET" : "POST", path, body, grant.token, workspaceId, headers);
         if (active !== mcp) return denied;
-        if ((res.status === 401 || res.status === 403) && grant === active.grant) active.grant = null;
+        if (res.status === 401 && grant === cache.grant) cache.grant = null;
         if (await readToken() !== device || active !== mcp) return denied;
         const json = res.json ?? null;
         const text = JSON.stringify(json);
-        if (text.includes(grant.token) || text.includes(device)) return { status: 502, json: null };
+        if (text.includes(device) || /smcp_[\w-]{43}/.test(text)) return { status: 502, json: null };
         return { status: res.status, json };
     }
 
@@ -410,6 +428,7 @@ function create(services, originArg) {
         request,
         setMcpWorkspace,
         mcpRequest,
+        xRequest,
         share,
         unshare,
         sharedCommand,
