@@ -786,6 +786,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         assert.doesNotMatch(JSON.stringify(config), /smd_|smcp_/);
         assert.equal(config.oauth, false);
         assert.equal(config.codemode, false);
+        assert.equal(config.headers["X-Camp-Relay-Pid"], String(children.at(-1).pid));
         return config;
     }
     const first = await connect(workspace);

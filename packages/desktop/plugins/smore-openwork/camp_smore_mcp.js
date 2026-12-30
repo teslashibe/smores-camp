@@ -65,7 +65,7 @@ function channelActions(id) {
 }
 
 const proxy = String.raw`
-import http.server, json, queue, secrets, sys, threading
+import http.server, json, os, queue, secrets, sys, threading
 
 key = secrets.token_urlsafe(32)
 pending = {}
@@ -141,7 +141,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     server.handle_error = lambda *args: None
     host = "127.0.0.1:" + str(server.server_port)
     with output:
-        sys.stdout.write(json.dumps(dict(port=server.server_port, key=key, generation=secrets.token_hex(16))) + "\n")
+        sys.stdout.write(json.dumps(dict(port=server.server_port, pid=os.getpid(), key=key, generation=secrets.token_hex(16))) + "\n")
         sys.stdout.flush()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     for line in sys.stdin.buffer:
@@ -465,13 +465,14 @@ function install(camp) {
                     task.spawn(() => dispatch(link, child, data).catch(() => stop(link)));
                     continue;
                 }
-                if (!Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
+                if (!Number.isSafeInteger(data.pid) || data.pid <= 0 ||
+                    !Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
                     !/^[0-9a-f]{32}$/.test(data.generation) ||
                     typeof data.key !== "string" || !/^[\w-]{43}$/.test(data.key)) return stop(link);
                 link.generation = data.generation;
                 link.config = {
                     type: "remote", protocol: "legacy", pool: false, oauth: false, codemode: false,
-                    url: `http://127.0.0.1:${data.port}/mcp`, headers: { "X-Camp-Smore": data.key }, timeout: { execution: 120000 },
+                    url: `http://127.0.0.1:${data.port}/mcp`, headers: { "X-Camp-Smore": data.key, "X-Camp-Relay-Pid": String(data.pid) }, timeout: { execution: 120000 },
                 };
                 task.defer(refresh);
             }

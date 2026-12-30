@@ -346,7 +346,7 @@ reconcile()
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     server.handle_error = lambda *args: None
     host = "127.0.0.1:" + str(server.server_port)
-    print(json.dumps(dict(port=server.server_port, key=key)), flush=True)
+    print(json.dumps(dict(port=server.server_port, pid=os.getpid(), key=key)), flush=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     for line in sys.stdin.buffer:
         reply = json.loads(line)
@@ -839,12 +839,13 @@ function install(camp) {
         }
     }
 
-    async function register(link, { port, key }) {
-        if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof key !== "string" || !/^[\w-]{43}$/.test(key) ||
+    async function register(link, { port, pid, key }) {
+        if (!Number.isSafeInteger(pid) || pid <= 0 ||
+            !Number.isInteger(port) || port < 1 || port > 65535 || typeof key !== "string" || !/^[\w-]{43}$/.test(key) ||
             !await verified(link)) return stop(link);
         const config = {
             type: "remote", protocol: "legacy", pool: false, oauth: false, codemode: false,
-            url: `http://127.0.0.1:${port}/mcp`, headers: { "X-Camp-Ollie": key }, timeout: { execution: 150000 },
+            url: `http://127.0.0.1:${port}/mcp`, headers: { "X-Camp-Ollie": key, "X-Camp-Relay-Pid": String(pid) }, timeout: { execution: 150000 },
         };
         const res = await team.withTurn(Store, () => change(link, "PUT", config));
         if (!current(link) || !res?.ok) return stop(link);

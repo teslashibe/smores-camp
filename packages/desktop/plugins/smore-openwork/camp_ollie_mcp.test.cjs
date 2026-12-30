@@ -427,6 +427,7 @@ test("a real Ollie preset and scoped root receive a private, runtime-only loopba
     assert.equal(config.type, "remote");
     assert.equal(config.oauth, false);
     assert.equal(config.pool, false);
+    assert.equal(config.headers["X-Camp-Relay-Pid"], String(f.children[0].pid));
     assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     assert.match(config.headers["X-Camp-Ollie"], /^[\w-]{43}$/);
     assert.equal(f.changes[0].options.directory, f.folder);
