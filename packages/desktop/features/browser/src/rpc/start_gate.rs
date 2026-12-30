@@ -1,5 +1,4 @@
-//! Fail-open new-session prompt gate: the write worker waits at most PROMPT_GATE_TIMEOUT_MS between
-//! POST /api/session and POST /prompt while the new session attaches (machine.ts:507-509).
+pub(super) mod channel;
 
 use std::sync::mpsc::Sender;
 
@@ -11,13 +10,6 @@ use super::session::SessionAttachment;
 use super::{apply_batch_effects, is_base_connected, session_directory};
 use super::super::host::BrowserRpcHost;
 
-/// Ephemeral one-shot waiter for a new-session start (`POST /api/session` -> `attach` -> `/prompt`).
-///
-/// Invariant: no prompt is ever held longer than `PROMPT_GATE_TIMEOUT_MS` (1 s), dropped,
-/// duplicated, reordered, or sent to another server regardless of window close, tab switch,
-/// server switch, app quit, or panic. Dropping this struct ALWAYS wakes the owning `Server`'s
-/// write worker immediately (`self.release.send(())`), and the worker itself bounds the wait
-/// with `rx.recv_timeout(1 s)`.
 pub(super) struct StartWaiter {
     server_key: ServerKey,
     session_id: String,
@@ -36,8 +28,6 @@ impl Drop for StartWaiter {
     }
 }
 
-/// Releases all pending new-session prompt-gate waiters immediately (called on window close so
-/// closing a window mid-hold wakes the worker thread in 0 ms to post the prompt on its own server).
 pub fn release_start_waiters(app: &mut dyn BrowserRpcHost) {
     if app.rpc_untracked().start_waiters.is_empty() {
         return;
@@ -45,13 +35,8 @@ pub fn release_start_waiters(app: &mut dyn BrowserRpcHost) {
     app.rpc_mut().start_waiters.clear();
 }
 
-/// Handles `Incoming::PromptGate` (new-session start only): begins `experimental.browser` attach
-/// right after `POST /api/session` succeeds and holds `release` until attach settles (`<= 1 s`
-/// enforced fail-open inside the worker thread). Releases in 0 ms when the window is not showing
-/// this server, SSE is down, or attach is already settled (`Attached`/`Backoff`/`Unsupported`/
-/// `Unavailable`/`Blocked`).
 pub fn hold_start_gate(app: &mut dyn BrowserRpcHost, session_id: &str, directory: &str, release: Sender<()>) {
-    if !app.is_live() || !app.browser_rpc_enabled() || session_id.is_empty() {
+    if !app.is_live() || !app.browser_rpc_enabled() || session_id.is_empty() || channel::has_fixed_permissions(session_id) {
         let _ = release.send(());
         return;
     }
@@ -60,8 +45,6 @@ pub fn hold_start_gate(app: &mut dyn BrowserRpcHost, session_id: &str, directory
         return;
     };
     let active_server = app.active_server().clone();
-    // `show_start` promotes the draft's tab to the new session and routes to it, so the start is
-    // on this window when its tab (or route) is still there on the active server.
     let on_this_window = app.routed_session().is_some_and(|(rk, id)| *rk == active_server && id == session_id)
         || app.has_open_non_draft_tab(&active_server, session_id);
     if !on_this_window {
