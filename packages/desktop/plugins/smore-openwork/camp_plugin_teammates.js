@@ -105,7 +105,7 @@ function channelServer(Server, member, current, ollie) {
     const permissions = ollie ? ollie.permissions : [
         { action: "*", resource: "*", effect: "deny" },
         { action: "question", resource: "*", effect: "allow" },
-        { action: "smore_*", resource: "*", effect: "allow" },
+        ...require("./camp_smore_mcp").channelActions(member.id).map(action => ({ action, resource: "*", effect: "allow" })),
     ];
     function matches(info) {
         const rules = info?.permissions;

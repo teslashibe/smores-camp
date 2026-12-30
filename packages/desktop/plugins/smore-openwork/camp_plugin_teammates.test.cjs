@@ -254,7 +254,19 @@ async function provisionChannels(f) {
         assert.equal(session.title, name);
         assert.equal(session.metadata.campTeam, id);
         assert.equal(session.agent, f.team.agentId(member));
-        assert.ok(session.permissions.some((rule) => rule.action === "smore_*" && rule.effect === "allow"));
+        const shared = session.permissions.filter(rule => rule.action.startsWith("smore_") && rule.effect === "allow")
+            .map(rule => rule.action);
+        const expected = {
+            ollie: ["smore_list_linkedin_campaigns", "smore_draft_linkedin_message"],
+            rufus: ["smore_get_reddit_campaign", "smore_draft_reddit_reply", "smore_get_research_evidence"],
+            tweety: ["smore_list_x_campaigns", "smore_draft_x_reply", "smore_get_research_evidence"],
+        };
+        assert.ok(shared.every(action => /^smore_[a-z0-9_]+$/.test(action)));
+        assert.ok(expected[id].every(action => shared.includes(action)));
+        for (const [other, actions] of Object.entries(expected)) {
+            if (other !== id) assert.ok(actions.slice(0, 2).every(action => !shared.includes(action)));
+        }
+        assert.ok(!shared.some(action => /_(submit|send|approve|enroll|apply|set|save|cancel)_/.test(action)));
         assert.ok(session.permissions.some((rule) => rule.action === "*" && rule.effect === "deny"));
         const { system } = agents.get(session.agent);
         assert.match(system, new RegExp(`\\b${network}\\b`));
