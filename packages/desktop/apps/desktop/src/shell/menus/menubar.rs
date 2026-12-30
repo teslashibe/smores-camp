@@ -270,7 +270,7 @@ fn file() -> Vec<MenuItem<App>> {
         ),
         fixed(act_item(m, "File/NewWindow", t!("desktop.menu.newWindow"), Act::NewWindow), "mod+shift+n"),
         MenuItem::separator().menu("File"),
-        keyed(act_item(m, "File/CloseTab", t!("command.tab.close"), Act::CloseTab), Bind::TabClose).keys_first(),
+        keyed(act_item(m, "File/CloseTab", t!("rune.menu.file.closeTab"), Act::CloseTab), Bind::TabClose).keys_first(),
         fixed(act_item(m, "File/CloseWindow", t!("desktop.menu.closeWindow"), Act::CloseWindow), "mod+shift+w"),
         fixed(act_item(m, "File/CloseAll", t!("rune.menu.file.closeAll"), Act::CloseAll).alternate(), "mod+alt+shift+w"),
     ]

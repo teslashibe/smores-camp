@@ -1,6 +1,7 @@
 {
   "command.quickOpen": "Open project or session",
   "command.tab.closeSession": "Close session tab",
+  "command.usage.view.description": "See your S’more Camp allowance and Console budgets",
   "deepLink.open.description": "A link asked S’more Camp to open this folder.",
   "desktop.backgroundNotice.message": "S’more Camp keeps running in the background",
   "desktop.cameraUsage": "S’more Camp lets websites you allow in the browser pane use your camera.",
@@ -11,6 +12,7 @@
   "desktop.menu.app": "S’more Camp",
   "desktop.menu.ariaLabel": "S’more Camp menu",
   "desktop.menu.documentation": "S’more Camp Documentation",
+  "desktop.menu.reloadWebview": "Reload Window",
   "desktop.microphoneUsage": "S’more Camp uses your microphone for voice calls and lets websites you allow in the browser pane use it.",
   "desktop.networkVolumesUsage": "S’more Camp uses files on network volumes for projects you open and commands you run there.",
   "desktop.recovery.loadFailed": "S’more Camp failed to load",
@@ -511,6 +513,7 @@
   "rune.menu.edit.findNext": "Find Next",
   "rune.menu.edit.findPrevious": "Find Previous",
   "rune.menu.file.closeAll": "Close All",
+  "rune.menu.file.closeTab": "Close Tab",
   "rune.message.quote": "Quote",
   "rune.model.favorited": "Favorited",
   "rune.navigation.age.days": "{{count}}d",

@@ -726,28 +726,27 @@ pub async fn fetch_live_find(server: &Server, directory: &str, query: &str, limi
     }
 }
 
+/// Internal runtime directory hidden from the default workspace `Files` tree.
+pub(crate) fn is_hidden_runtime_path(path: &str) -> bool { path == ".opencode" || path.starts_with(".opencode/") }
+
+/// Whether `query` explicitly targets hidden dotfiles such as `.opencode`.
+pub(crate) fn query_allows_hidden_runtime(query: &str) -> bool {
+    let q = query.trim();
+    q.starts_with('.') || q.to_ascii_lowercase().contains(".opencode")
+}
+
 /// Builds a `TreeModel` over known files and directories; empty directories keep a placeholder
 /// sentinel child so they render with an expandable folder chevron until opened.
-pub fn build_workspace_tree(
-    files: &crate::path_index::PackedPaths,
-    dirs: &BTreeSet<String>,
-    expanded: &BTreeSet<String>,
-) -> TreeModel<FileNode<bool>> {
-    let mut entries: Vec<(String, bool)> = files.iter().map(|p| (p.to_owned(), false)).collect();
-    for d in dirs {
+pub fn build_workspace_tree(files: &crate::path_index::PackedPaths, dirs: &BTreeSet<String>, expanded: &BTreeSet<String>) -> TreeModel<FileNode<bool>> {
+    let mut entries: Vec<(String, bool)> = files.iter().filter(|p| !is_hidden_runtime_path(p)).map(|p| (p.to_owned(), false)).collect();
+    for d in dirs.iter().filter(|d| !is_hidden_runtime_path(d)) {
         let prefix = format!("{d}/");
-        let has_child = files.has_prefix(&prefix)
-            || opencode_search::path_index::btree_has_prefix(dirs, &prefix);
-        if !has_child {
+        if !files.has_prefix(&prefix) && !opencode_search::path_index::btree_has_prefix(dirs, &prefix) {
             entries.push((format!("{d}/__placeholder__"), true));
         }
     }
-    let mut tree = FileTree::new()
-        .compact_folders(false)
-        .build(entries.iter().map(|(p, placeholder)| (p.as_str(), *placeholder)));
-    for d in expanded {
-        tree.set_expanded(d, true);
-    }
+    let mut tree = FileTree::new().compact_folders(false).build(entries.iter().map(|(p, placeholder)| (p.as_str(), *placeholder)));
+    for d in expanded.iter().filter(|d| !is_hidden_runtime_path(d)) { tree.set_expanded(d, true); }
     tree
 }
 

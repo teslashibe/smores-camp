@@ -283,7 +283,7 @@ fn table() -> Vec<Binding> {
         // Desktop's title over a project's session, which its catalog keeps (`use-session-commands.tsx:666-677`).
         row(AutoAccept, "permissions.autoaccept", key!("command.permissions.autoaccept.project"), Session, on("mod+shift+a")),
         row(FocusInput, "input.focus", key!("command.input.focus"), General, on("ctrl+l")),
-        row(TabNew, "tab.new", key!("command.session.new"), General, on("mod+t, mod+n")),
+        row(TabNew, "tab.new", key!("command.session.new"), General, on("mod+n, mod+t")),
         row(TabClose, "tab.close", key!("command.tab.close"), General, on("mod+w")),
         // `titlebar.tsx:480-486`: the session tab, even while a pane's tab would take Ctrl+W.
         row(TabCloseSession, "tab.closeSession", key!("command.tab.closeSession"), General, on("mod+alt+w")),

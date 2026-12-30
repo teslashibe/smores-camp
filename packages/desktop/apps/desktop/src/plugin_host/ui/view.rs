@@ -24,12 +24,14 @@ fn show_dev(app: &App) -> bool {
 }
 
 fn listed_in_settings(lp: &Plugin, dev: bool) -> bool {
+    // setext: a built-in made for another system (WSL on a Mac) is not broken, so it stays out.
+    if lp.tier == Tier::Bundled
+        && !opencode_plugin_runtime::boot::runs_here(&lp.manifest, crate::plugin_host::services::app::channel())
+    {
+        return false;
+    }
     if lp.manifest.id == "smore-openwork" || dev || lp.tier != Tier::Bundled {
         return true;
-    }
-    // setext: a built-in made for another system (WSL on a Mac) is not broken, so it stays out.
-    if !opencode_plugin_runtime::boot::runs_here(&lp.manifest, crate::plugin_host::services::app::channel()) {
-        return false;
     }
     // Keep broken built-ins visible for recovery and previously-disabled built-ins restorable.
     matches!(lp.life, Life::Errored { .. } | Life::Refused(_) | Life::Disabled)

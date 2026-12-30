@@ -155,8 +155,15 @@ fn prepare_tab_bar(
     // (`tab-strip-scroll.ts`).
     let keys = pane_keys(pane);
     let add = add_shown(pane, pane_active, shown_new_id);
-    let controls = pane == SessionPane::Bottom;
-    let room = pane_w - 16.0 - if controls { 32.0 } else { 0.0 } - if add { 36.0 } else { 0.0 };
+    let controls_w = if pane == SessionPane::Bottom {
+        32.0
+    } else if pane == SessionPane::Side && super::toggle_in_strip_when_open(host) {
+        // `side-toggle-slot`: 28 pt button + 4 pt trailing margin + 4 pt strip gap.
+        36.0
+    } else {
+        0.0
+    };
+    let room = (pane_w - 16.0 - controls_w - if add { 36.0 } else { 0.0 }).max(0.0);
     let new_natural = new_tab_natural();
     let active_of =
         |e: &ResolvedEntry| shown_new_id.is_none() && pane_active == Some(e.key.as_str());
@@ -357,6 +364,7 @@ fn assemble_tab_bar(
         .h(28.0)
         .shrink()
         .min_w(0.0)
+        .clip_x()
         .child(viewport)
         .child(start_scrim)
         .child(end_scrim);

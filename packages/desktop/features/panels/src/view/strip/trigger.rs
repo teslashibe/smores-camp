@@ -109,6 +109,7 @@ fn tab_pill_shell(
         .pr(pr)
         .gap(8.0)
         .center_y()
+        .clip_x()
         .radius(6.0)
         .focus_inset(p)
         .hover_group()
@@ -362,7 +363,8 @@ fn build_tab_trigger<H: PanelsHost + 'static>(
                 .font(TAB_UI)
                 .color(label_color)
                 .truncate_fade()
-                .shrink(),
+                .shrink()
+                .min_w(0.0),
         );
     }
 
