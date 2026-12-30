@@ -41,7 +41,13 @@ test('Home Board and List share durable IDs and group two questions on one job',
     const kit = new Proxy({}, { get: (_, name) => make(name) });
     const ui = new Proxy({}, { get: (_, name) => make(name) });
     const module = { exports: {} };
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../packages/desktop/plugins/smore-openwork/camp_home.js'), 'utf8'), { module, require: id => id === '@opencode/ui' ? ui : id === './kit' ? kit : id === './camp_team' ? { normalize: raw => raw, DEFAULT_TEAM: { members: [] } } : {} });
+    const root = path.join(__dirname, '../../packages/desktop/plugins/smore-openwork');
+    const campTeam = { exports: {} };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'camp_team.js'), 'utf8'), {
+        module: campTeam, require: id => id === './camp_rivet' ? { preset: { id: 'rivet', name: 'Rivet', jobs: [] } } : {},
+    });
+    const deps = { '@opencode/ui': ui, './kit': kit, './camp_team': campTeam.exports };
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'camp_home.js'), 'utf8'), { module, require: id => deps[id] || {} });
     const values = new Map(); const opened = [];
     const records = [{ id: 'job-1', deliveryMessageId: 'msg_camp_receipt', memberId: 'scout', state: 'needs-user', updatedAt: Date.now(), origin: { kind: 'direct' }, questions: [{ text: 'First decision' }, { text: 'Second decision' }] }, { id: 'job-2', memberId: 'scout', state: 'queued', updatedAt: Date.now(), origin: { kind: 'scheduled' }, questions: [] }];
     const team = Array.from({ length: 100 }, (_, i) => ({ id: i ? 'member-' + i : 'scout', name: 'Synthetic ' + i, face: 'fox' }));

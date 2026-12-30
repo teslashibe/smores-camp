@@ -22,10 +22,10 @@ function fixture() {
     const calls = [], tasks = [], waits = [];
     const state = { live: false, server: "local", request: async () => ({ ok: true }) };
     const Server = {
-        IsLive: () => state.live, Connected: signal(), OnEvent: signal,
+        EncodeUri: encodeURIComponent, IsLive: () => state.live, Connected: signal(), OnEvent: signal,
         async RequestAsync(method, path, body, options) {
             calls.push({ method, path, options });
-            return state.request();
+            return state.request(path);
         },
     };
     const Servers = { Current: () => state.server, Changed: signal() };
@@ -37,7 +37,7 @@ function fixture() {
     };
     const mod = {};
     const source = readFileSync(require.resolve("./camp_roster"), "utf8");
-    vm.runInNewContext(source, { module: mod, task, require: () => ({}) });
+    vm.runInNewContext(source, { module: mod, task, require: () => ({ agentId: member => "camp-team-" + member.id }) });
     const roster = mod.exports.install(ctx, Value("team", { stage: "done", members: [] }));
     return { state, calls, waits, account, Server, Servers, ctx, roster, start: tasks[0] };
 }
@@ -89,4 +89,48 @@ test("retries stop when the server stays unavailable and never send a local dire
     assert.equal(f.calls.length, 5);
     assert.ok(f.calls.every(c => c.options.server === "remote" && !("directory" in c.options)));
     assert.equal(f.roster.read().available, false);
+});
+
+function teammate(f, failure, session = { agent: "camp-team-hoot" }) {
+    f.state.live = true;
+    f.roster.save({ ...f.roster.team(), members: [{ id: "hoot", name: "Hoot", dir: "/work/Team/Hoot", sessionId: "hoot-chat" }] });
+    let requests = 0;
+    f.state.request = async path => {
+        if (path === "/api/session?limit=1") return { ok: true };
+        if (path === "/api/session/hoot-chat") return { ok: true, json: { data: session } };
+        assert.equal(path, "/api/agent/camp-team-hoot");
+        return failure(++requests);
+    };
+    return () => requests;
+}
+
+test("an existing session becomes ready once the server loads its agent", async () => {
+    const f = fixture();
+    const calls = teammate(f, n => n < 3 ? { ok: false, status: 404 } : { ok: true, status: 200 });
+    await f.start();
+    assert.equal(calls(), 3);
+    assert.equal(f.roster.read().members[0].ready, true);
+    assert.ok(f.calls.slice(1).every(c => c.options.directory === "/work/Team/Hoot"));
+});
+
+test("genuinely missing, forbidden, archived and mismatched teammates stay unavailable", async () => {
+    for (const [status, session, count] of [
+        [404, undefined, 5], [403, undefined, 1],
+        [404, { agent: "camp-team-hoot", time: { archived: 1 } }, 1], [200, { agent: "other" }, 1],
+    ]) {
+        const f = fixture();
+        const calls = teammate(f, () => ({ ok: status === 200, status }), session);
+        await f.start();
+        assert.equal(calls(), count);
+        assert.equal(f.roster.read().members[0].ready, false);
+    }
+});
+
+test("a member check never overwrites an edit made while waiting for registration", async () => {
+    const f = fixture();
+    const calls = teammate(f, () => ({ ok: false, status: 404 }));
+    f.state.wait = () => f.roster.save({ ...f.roster.team(), members: [] });
+    await f.start();
+    assert.equal(calls(), 1);
+    assert.equal(f.roster.read().members.length, 0);
 });

@@ -119,15 +119,27 @@ function install(ctx, teamStore) {
             if (!member.dir || !member.sessionId) return Object.assign({}, member, { ready: false });
             const options = { server, directory: member.dir, timeout: 10 };
             const agent = campTeam.agentId(member);
-            const [registered, session] = await Promise.all([
-                Server.RequestAsync("GET", `/api/agent/${Server.EncodeUri(agent)}`, null, options),
+            const lookup = () => Server.RequestAsync("GET", `/api/agent/${Server.EncodeUri(agent)}`, null, options);
+            const [initial, session] = await Promise.all([
+                lookup(),
                 Server.RequestAsync("GET", `/api/session/${Server.EncodeUri(member.sessionId)}`, null, options),
             ]);
-            const data = session && session.json && (session.json.data || session.json);
-            const ready = Boolean(registered && registered.ok && session && session.ok && data && data.agent === agent && !data.time?.archived);
-            return Object.assign({}, member, { ready });
+            const data = session?.json?.data || session?.json;
+            if (!session?.ok || data?.agent !== agent || data.time?.archived) return { ...member, ready: false };
+            let registered = initial;
+            for (const delay of [0.3, 0.6, 1.2, 2.4]) {
+                if (registered?.status !== 404 || !valid() || turn !== sequence) break;
+                await task.wait(delay);
+                if (!valid() || turn !== sequence) break;
+                registered = await lookup();
+            }
+            return { ...member, ready: Boolean(registered?.ok) };
         }));
-        if (!valid() || turn !== sequence || JSON.stringify(before) !== JSON.stringify(team())) return;
+        if (!valid()) return;
+        if (turn !== sequence || JSON.stringify(before) !== JSON.stringify(team())) {
+            task.spawn(refresh);
+            return;
+        }
         save(Object.assign({}, before, { members }));
     }
 
