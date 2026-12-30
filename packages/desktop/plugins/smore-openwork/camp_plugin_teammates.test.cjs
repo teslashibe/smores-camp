@@ -134,7 +134,7 @@ function fixture(disk = new Map()) {
         },
         Sessions: { Changed: signal(), Get: () => ({}), SetOwner: (id, value) => events.push(["owner", id, value]) },
         Store: { Value, Memory: Value },
-        I18n: { Locale() {}, Has: () => false },
+        I18n: { Locale() {}, Has: () => false, T: key => key },
         Tabs: { Open: ({ sessionId }) => { events.push(["session", sessionId]); focus(sessionId); return true; } },
         Toast: { Info: (text) => events.push(["toast", text]) },
         App: { Route: () => route, RouteChanged: signal() }, Commands: {},
@@ -198,6 +198,11 @@ function channelBackend(f) {
         IsLive: () => true, EncodeUri: encodeURIComponent, Invalidate() {},
         async RequestAsync(method, url, body) {
             const path = url.replace(/^local:/, "");
+            if (method === "GET" && path === "/api/session?limit=1") return { ok: true, json: { data: [] } };
+            if (method === "POST" && path === "/api/experimental/automation") {
+                assert.ok(sessions.has(body.sessionID));
+                return { ok: true, json: { data: { id: randomUUID() } } };
+            }
             if (method === "GET" && path.startsWith("/api/agent/")) return { ok: true };
             if (method === "GET" && path.startsWith("/api/session/")) return { ok: false, status: 404 };
             if (method === "POST" && path === "/api/session") {
@@ -361,6 +366,31 @@ test("editing the rest of the team cannot archive pinned channel chats or remove
     assert.equal(edited.ok, true, edited.error);
     assert.deepEqual(clone(edited.team.members), before);
     for (const member of before) assert.ok(agents.has(f.team.agentId(member)));
+});
+
+test("the first channel click in an empty workspace preserves the starter team and provisions all three chats once", async () => {
+    const disk = channelWorkspace();
+    disk.set("camp", { stage: "new", members: [] });
+    const f = fixture(disk);
+    assert.equal(f.roster.team().stage, "new");
+    const { Server, Process, sessions } = channelBackend(f);
+    Object.assign(f.services.Server, Server);
+    Object.assign(f.services.Process, Process);
+    f.focus("leader");
+    registerChannels(f);
+    const start = f.events.length;
+    await f.find("side-panel-tweety").onPress();
+    await new Promise(setImmediate);
+    assert.equal(f.roster.team().stage, "done");
+    assert.deepEqual(clone(f.saved.map(m => m.id)).sort(), ["hoot", "ollie", "rufus", "scout", "tweety"]);
+    assert.equal(sessions.size, f.saved.length);
+    for (const member of f.saved) {
+        assert.ok(member.ready && sessions.has(member.sessionId), member.id);
+        assert.equal(member.scope, f.roster.scope());
+    }
+    const { sessionId } = f.saved.find(m => m.id === "tweety");
+    assert.deepEqual(navigationSince(f, start), [["session", sessionId], ["panel", "smore-x:main", { sessionId }]]);
+    assertPinned(f, "tweety");
 });
 
 test("a first click joins channel setup and the menu reuses that chat without opening a panel on the leader", async () => {
