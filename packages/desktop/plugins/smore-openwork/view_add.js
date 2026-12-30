@@ -544,10 +544,12 @@ function teamStep(view, m, g) {
     const cols = g.cw >= 860 ? 5 : 3;
     const w = (g.cw - 10 * (cols - 1)) / cols;
     const cards = model.PRESETS.map((preset) => {
+        const pinnedChannel = Boolean(model.channelFor(preset));
         const panelOnly = model.isPanelOnlyPlugin(preset);
+        const openOnly = pinnedChannel || panelOnly;
         const panelVisible = Boolean(!m.forced && panelOnly && preset.panelId && env.Layout && typeof env.Layout.PanelState === "function" && env.Layout.PanelState(preset.panelId) === "visible");
-        const on = panelOnly ? panelVisible : m.on.indexOf(preset.id) >= 0;
-        const actionText = panelOnly ? "Open panel" : on ? say("added") : say("add");
+        const on = pinnedChannel ? true : panelOnly ? panelVisible : m.on.indexOf(preset.id) >= 0;
+        const actionText = pinnedChannel ? "Open" : panelOnly ? "Open panel" : on ? say("added") : say("add");
         return kit.teamCard({
             key: `add-card-${preset.id}`,
             face: preset.face,
@@ -560,11 +562,11 @@ function teamStep(view, m, g) {
             action: {
                 key: `add-card-${preset.id}-button`,
                 text: actionText,
-                icon: !panelOnly && on ? "check" : undefined,
+                icon: !openOnly && on ? "check" : undefined,
                 label: `${actionText}, ${preset.name}`,
                 disabled: m.busy,
                 onPress: m.forced ? undefined : view.Handler(() => {
-                    if (panelOnly) {
+                    if (openOnly) {
                         T.close();
                         model.openPluginPanel(preset, { Layout: env.Layout });
                         return;

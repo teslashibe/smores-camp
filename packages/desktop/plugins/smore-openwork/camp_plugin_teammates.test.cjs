@@ -794,3 +794,72 @@ test("registration and pending readiness checks leave the restored roster and pe
         assert.deepEqual(clone(pending.Get()), clone({ scope: member.scope, members: [member] }));
     }
 });
+
+test("unready or previously removed Ollie entries recover cleanly and legacy wildcard channel sessions upgrade permissions", async () => {
+    const f = fixture(channelWorkspace());
+    registerChannels(f);
+    const scope = f.roster.scope();
+    const { Server, Process, sessions } = channelBackend(f);
+    Object.assign(f.services.Server, Server);
+    Object.assign(f.services.Process, Process);
+
+    const olliePreset = f.team.presetById("ollie");
+    const rufusPreset = f.team.presetById("rufus");
+    const unreadyOllie = {
+        ...f.team.memberFromPreset(olliePreset),
+        scope,
+        dir: `/one/Team/${f.team.scopeId(scope)}/Ollie`,
+        sessionId: f.team.fixedSessionId({ id: "ollie", preset: "ollie", scope }),
+        ready: false,
+    };
+    const readyRufus = {
+        ...f.team.memberFromPreset(rufusPreset),
+        scope,
+        dir: `/one/Team/${f.team.scopeId(scope)}/Rufus`,
+        sessionId: f.team.fixedSessionId({ id: "rufus", preset: "rufus", scope }),
+        ready: false,
+    };
+    sessions.set(readyRufus.sessionId, {
+        id: readyRufus.sessionId,
+        title: "Rufus",
+        agent: f.team.agentId(readyRufus),
+        metadata: { campTeam: "rufus", campMemberId: "rufus" },
+        location: { directory: readyRufus.dir },
+        permissions: [
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "question", resource: "*", effect: "allow" },
+            { action: "smore_*", resource: "*", effect: "allow" },
+        ],
+    });
+    const origRequest = f.services.Server.RequestAsync;
+    f.services.Server.RequestAsync = async (method, url, body) => {
+        const path = url.replace(/^local:/, "");
+        const getMatch = /^\/api\/session\/([^/]+)$/.exec(path);
+        if (getMatch && method === "GET" && sessions.has(getMatch[1])) {
+            return { ok: true, json: { data: clone(sessions.get(getMatch[1])) } };
+        }
+        if (getMatch && method === "PATCH" && sessions.has(getMatch[1])) {
+            const cur = sessions.get(getMatch[1]);
+            Object.assign(cur, clone(body));
+            return { ok: true, json: { data: clone(cur) } };
+        }
+        return origRequest(method, url, body);
+    };
+
+    assert.equal(f.roster.save({ stage: "done", rosterScope: scope, members: [unreadyOllie, readyRufus] }), true);
+    const rosters = f.services.Store.Value("camp-rosters", { contexts: {} });
+    const stored = rosters.Get();
+    stored.contexts[scope].removed = [{ id: "ollie" }];
+    rosters.Set(stored);
+    f.roster.changed.Fire();
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+
+    const recoveredOllie = f.saved.find((m) => m.id === "ollie");
+    const recoveredRufus = f.saved.find((m) => m.id === "rufus");
+    assert.equal(recoveredOllie.ready, true);
+    assert.equal(recoveredRufus.ready, true);
+    const rufusPerms = sessions.get(readyRufus.sessionId).permissions;
+    assert.equal(rufusPerms.some((r) => r.action === "smore_*"), false);
+    assert.equal(rufusPerms.some((r) => r.action === "smore_get_reddit_campaign" && r.effect === "allow"), true);
+    assert.equal(require("./camp_smore_mcp").channelActions("unknown-channel"), undefined);
+});

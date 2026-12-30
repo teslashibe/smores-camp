@@ -100,21 +100,37 @@ function descriptor(input) {
     });
 }
 
+const legacyChannelWildcard = [
+    { action: "*", resource: "*", effect: "deny" },
+    { action: "question", resource: "*", effect: "allow" },
+    { action: "smore_*", resource: "*", effect: "allow" },
+];
+
+function samePermissions(rules, expected) {
+    return Array.isArray(rules) && rules.length === expected.length &&
+        expected.every((rule, i) => rule.action === rules[i].action && rule.resource === rules[i].resource && rule.effect === rules[i].effect);
+}
+
 function channelServer(Server, member, current, ollie) {
     const root = `/api/session/${Server.EncodeUri(member.sessionId)}`;
     const permissions = ollie ? ollie.permissions : [
         { action: "*", resource: "*", effect: "deny" },
         { action: "question", resource: "*", effect: "allow" },
-        ...require("./camp_smore_mcp").channelActions(member.id).map(action => ({ action, resource: "*", effect: "allow" })),
+        ...(require("./camp_smore_mcp").channelActions(member.id) || []).map(action => ({ action, resource: "*", effect: "allow" })),
     ];
-    function matches(info) {
-        const rules = info?.permissions;
-        const limited = ollie ? ollie.limited(rules) : Array.isArray(rules) && rules.length === permissions.length &&
-            permissions.every((rule, i) => rule.action === rules[i].action && rule.resource === rules[i].resource && rule.effect === rules[i].effect);
+    function baseMatches(info) {
         return info?.id === member.sessionId && !info.parentID && !info.fork && !info.time?.archived &&
             info.agent === team.agentId(member) && info.metadata?.campTeam === member.id &&
             info.metadata.campMemberAccess === undefined && (!info.metadata.campMemberId || info.metadata.campMemberId === member.id) &&
-            info.location?.directory === member.dir && !info.location.workspaceID && limited;
+            info.location?.directory === member.dir && !info.location.workspaceID;
+    }
+    function matches(info) {
+        const rules = info?.permissions;
+        const limited = ollie ? ollie.limited(rules) : samePermissions(rules, permissions);
+        return baseMatches(info) && limited;
+    }
+    function upgradeable(rules) {
+        return samePermissions(rules, legacyChannelWildcard) || Boolean(ollie?.upgradeable?.(rules));
     }
     return {
         IsLive: current,
@@ -123,9 +139,16 @@ function channelServer(Server, member, current, ollie) {
         async RequestAsync(method, path, body, options) {
             if (!current()) return null;
             const create = method === "POST" && path === "/api/session";
-            const result = await Server.RequestAsync(method, `local:${path}`, create ? { ...body, permissions } : body,
+            let result = await Server.RequestAsync(method, `local:${path}`, create ? { ...body, permissions } : body,
                 { ...options, directory: member.dir });
             if (!current()) return null;
+            if (method === "GET" && path === root && result?.ok && !matches(result.json?.data) &&
+                baseMatches(result.json?.data) && upgradeable(result.json?.data?.permissions)) {
+                const patched = await Server.RequestAsync("PATCH", `local:${root}`, { permissions }, { ...options, directory: member.dir });
+                if (!current() || !patched?.ok) return null;
+                result = await Server.RequestAsync("GET", `local:${root}`, null, { ...options, directory: member.dir });
+                if (!current()) return null;
+            }
             if ((create || method === "GET" && path === root) && result?.ok && !matches(result.json?.data)) return null;
             return result;
         },
@@ -154,10 +177,9 @@ function installChannels(camp, disposed) {
         if (old && !team.channelMember(before.members, preset, scope)) return null;
         if (old?.ready) return old;
         const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
-        if (ollie && (old || !ollie.configured || !ollie.permissions || !ollie.limited ||
-            Store.Value("camp-rosters", { contexts: {} }).Get().contexts[scope]?.removed?.some((m) => m.id === preset.id))) return null;
+        if (ollie && (!ollie.configured || !ollie.permissions || !ollie.limited)) return null;
         const unchanged = () => valid() && JSON.stringify(roster.team().members.find((m) => m.id === preset.id)) === JSON.stringify(old);
-        const member = ollie ? ollie.configured(preset, scope) : { ...team.memberFromPreset(preset), scope, jobs: [] };
+        const member = ollie ? ollie.configured(preset, scope, old) : { ...team.memberFromPreset(preset), scope, jobs: [] };
         const Process = ctx.GetService("Process");
         if (old) member.dir = old.dir;
         else {
@@ -168,7 +190,7 @@ function installChannels(camp, disposed) {
         member.sessionId = team.fixedSessionId(member);
         const merge = (list, next) => old ? list.map((m) => m.id === preset.id ? next : m) : list.concat(next);
         if (!team.channelMember(merge(before.members, member), preset, scope) ||
-            ollie && before.members.some((m) => m.name.toLowerCase() === preset.name.toLowerCase())) return null;
+            ollie && before.members.some((m) => m.id !== preset.id && m.name.toLowerCase() === preset.name.toLowerCase())) return null;
         const model = camp.models.usable();
         const result = await team.applyAsync({
             Server: channelServer(Server, member, unchanged, ollie), Process, scope, cannotRun: camp.models.cannotRun,
@@ -206,7 +228,7 @@ function installChannels(camp, disposed) {
     function sync() {
         if (!available()) return;
         const saved = roster.team();
-        if (saved.stage !== "done") return;
+        if (saved?.stage !== "done") return;
         for (const preset of team.PRESETS) {
             if (team.channelFor(preset) && !team.channelMember(saved.members, preset, saved.rosterScope)?.ready) ensure(preset);
         }
