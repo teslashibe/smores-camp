@@ -85,6 +85,7 @@ export type MemberDiscovery = (
 
 export interface McpEditor extends Editor {
   readonly member?: (discover: MemberDiscovery) => void
+  readonly addMcp?: Editor["add"]
 }
 
 export interface Editor {
@@ -105,6 +106,7 @@ export interface Editor {
 
 type Data = {
   discover?: MemberDiscovery | null
+  smore: Map<string, string>
   tools: Map<string, RegisteredTool>
   overridden: Set<string>
   definitions: Map<string, ToolDefinition>
@@ -199,6 +201,10 @@ function eligible(member: Member, data: Data, name: string, tool: Tool.Info) {
     return Boolean(data.discover) && !data.tools.has(name) && tool.name === member.mcp.tool.name &&
       tool.options?.namespace === member.mcp.name && tool.options.codemode === false
   if (data.tools.get(name) !== tool) return false
+  if (name.startsWith("smore_"))
+    return Boolean(member.smore && data.smore.get(name) === member.smore && Permission.memberAllows(member, name, ["*"]) &&
+      tool.options?.namespace === "smore" && tool.options.codemode === false && name === `smore_${tool.name}` &&
+      !tool.freeform && !Tool.durablePhases(tool.execute))
   if (tool.name !== name || tool.options?.namespace !== undefined || tool.options?.codemode !== false ||
       tool.freeform !== undefined || Tool.durablePhases(tool.execute)) return false
   if (tool.options?.permission !== undefined && tool.options.permission !== name) return false
@@ -216,6 +222,7 @@ function outline(input: unknown) {
 }
 
 function allowedInput(name: string, input: unknown, member?: Member) {
+  if (name.startsWith("smore_")) return Boolean(member?.smore && isRecord(input) && Permission.memberAllows(member, name, ["*"]))
   if (name === member?.mcp?.action) return Permission.memberMcpInput(name, input)
   if (name === "camp_outline") return outline(input) !== undefined
   if (name === "question") return true
@@ -431,7 +438,8 @@ const layer = Layer.effect(
         if (name !== "question") {
           const decoded = yield* decode(name === "camp_outline" ? { ...tool, input: outlineSchema } : tool, input)
           if (!allowedInput(name, decoded, current)) return yield* refused()
-          yield* permission.assert({
+          const smore = name.startsWith("smore_")
+          if (!smore) yield* permission.assert({
             action: name,
             resources: [name === "skill" ? "camp-research" : "*"],
             ...Permission.invocation(context),
@@ -439,7 +447,7 @@ const layer = Layer.effect(
           const live = yield* membership(context)
           if (live?.kind !== "member" || live.key !== memberKey || !eligible(live, state.get(), name, tool))
             return yield* refused()
-          const result = name === live.mcp?.action
+          const result = smore || name === live.mcp?.action
             ? yield* tool.execute(decoded, { ...context, tool: calls(new Map(), context) })
             : memberResult(name, decoded, name === "skill" ? yield* research(live) : undefined)
           if (!result) return yield* refused()
@@ -667,6 +675,7 @@ const layer = Layer.effect(
       name: "tool",
       initial: () => ({
         tools: new Map(),
+        smore: new Map(),
         overridden: new Set(),
         definitions: new Map(),
         namespaces: new Map(),
@@ -692,6 +701,15 @@ const layer = Layer.effect(
         add: (tool) => {
           const id = effectiveName(tool)
           commit(editor, id, { ...tool, id })
+        },
+        addMcp: (tool) => {
+          const id = effectiveName(tool)
+          const schema: unknown = tool.input
+          if (tool.options?.namespace === "smore" && isRecord(schema) && typeof schema["x-camp-smore"] === "string") {
+            const { "x-camp-smore": generation, ...input } = schema
+            editor.smore.set(id, generation)
+            commit(editor, id, { ...tool, input, id })
+          } else commit(editor, id, { ...tool, id })
         },
         update: (id, update) => {
           const current = editor.tools.get(id)
@@ -733,8 +751,8 @@ const layer = Layer.effect(
     )
 
     return Service.of({
-      transform: (apply) => state.transform(({ member: _, ...editor }) => apply(editor)),
-      [memberMcp]: state.transform,
+      transform: (apply) => state.transform(({ member: _, addMcp: _add, ...editor }) => apply(editor)),
+      [memberMcp]: (apply) => state.transform((editor) => apply({ ...editor, add: editor.addMcp ?? editor.add })),
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values(), exposed)),
       codeModeTools: (paths) => Effect.sync(() =>

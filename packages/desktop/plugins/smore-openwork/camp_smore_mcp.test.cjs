@@ -621,7 +621,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     const modules = plugins();
     const endpoint = "local:/api/experimental/mcp/smore";
     const registrations = new Map(), children = [], calls = [], writes = [];
-    const members = ["ollie", "rufus", "tweety", "own-1"].map(id => ({
+    const members = ["ollie", "rufus", "tweety", "own-1", "own-2"].map(id => ({
         id, dir: "/" + id, sessionId: "ses_" + id, ready: true, tools: id === "own-1" ? [] : [{ kind: "mcp", name: "smore" }],
     }));
     const signal = () => {
@@ -667,7 +667,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     const camp = {
         ctx: { GetService: name => services[name], Disposing: signal() },
         readOnboarding: () => ({ workspaceDir: "/leader" }),
-        team: { roster: { changed: signal(), team: () => ({ members }) } },
+        team: { changed: signal(), state: { own: { picked: {}, tools: {} } }, roster: { changed: signal(), team: () => ({ members }) } },
         session: {
             setMcpWorkspace() {},
             async mcpRequest(id, rpc) {
@@ -698,6 +698,13 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         return config;
     }
     const first = await connect(workspace);
+    const own = camp.team.state.own;
+    camp.team.changed.fire();
+    assert.equal(own.tools["mcp:smore"], true);
+    own.picked["mcp:smore"] = true;
+    own.tools["mcp:smore"] = false;
+    camp.team.changed.fire();
+    assert.equal(own.tools["mcp:smore"], false);
     services.Sessions.Changed.fire({ serverId: "local", directory: "/later" });
     await next();
     assert.equal(registrations.get("/later"), first);
@@ -709,12 +716,16 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     assert.equal((await send(first, list, { ...first.headers, Origin: "https://example.org" })).status, 403);
     const catalog = await (await send(first, list)).json();
     assert.deepEqual(catalog.result.tools.map(tool => tool.name), ["lookup_people_search", "list_linkedin_campaigns"]);
+    const generation = catalog.result.tools[0].inputSchema["x-camp-smore"];
+    assert.match(generation, /^[a-f0-9]{32}$/);
+    assert.deepEqual(bridge.catalog("/own-2"), { generation, actions: [lookup.params.name, history.params.name] });
+    assert.equal(bridge.catalog("/occupied"), undefined);
     const routed = (name, id) => {
         const rpc = call(name);
         rpc.params._meta = { "ai.opencode/sessionID": id };
         return rpc;
     };
-    for (const id of ["ses_leader", "ses_new", "ses_ollie", "ses_rufus", "ses_tweety"]) {
+    for (const id of ["ses_leader", "ses_new", "ses_ollie", "ses_rufus", "ses_tweety", "ses_own-2"]) {
         const result = await (await send(first, routed("list_linkedin_campaigns", id))).json();
         assert.deepEqual(result, reply(history).json);
         assert.deepEqual(calls.at(-1), [workspace, history]);
@@ -722,13 +733,16 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     for (const rpc of [routed("list_linkedin_campaigns", "ses_own-1"), routed("submit_reddit_outreach", "ses_new")]) {
         assert.ok((await (await send(first, rpc)).json()).error);
     }
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
     const second = await connect(other);
     assert.equal(children[0].killed, true);
     assert.notDeepEqual(first.headers, second.headers);
+    assert.equal(bridge.catalog("/own-2"), undefined);
     await send(second, list);
+    assert.notEqual(bridge.catalog("/own-2").generation, generation);
     assert.equal(calls.at(-1)[0], other);
     bridge.bind(null, "");
+    assert.equal(bridge.catalog("/own-2"), undefined);
     await next();
     assert.equal(registrations.size, 0);
     assert.ok(children.every(child => child.killed));

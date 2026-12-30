@@ -50,6 +50,12 @@ function lookup(id) {
     return reviewed.find((entry) => entry.id === id) || null;
 }
 
+function smoreChat(member) {
+    if (!member || member.campSmore === false || member.setup?.restricted?.includes("smore")) return false;
+    if (member.tools === undefined) return true;
+    return Array.isArray(member.tools) && member.tools.some((tool) => tool?.kind === "mcp" && tool.name === "smore");
+}
+
 function needsGoogle(server, camp) {
     if (server?.name !== lookup("google-inbox").name || ["connected", "pending", "disabled"].includes(server.status)) return false;
     camp.changed.Version();
@@ -321,4 +327,4 @@ async function discover(options = {}) {
     return { ok: true, status: "ok", ...selected, review, metadata, missingInventory };
 }
 
-module.exports = Object.freeze({ discover, lookup, needsGoogle });
+module.exports = Object.freeze({ discover, lookup, needsGoogle, smoreChat });

@@ -197,6 +197,7 @@ export type Member =
       readonly directory: string
       readonly board?: boolean
       readonly mcp?: MemberMcp
+      readonly smore?: string
       readonly preparation?: { readonly id: string; readonly proof: string; readonly args: Record<string, unknown> }
     }
 
@@ -290,10 +291,15 @@ function binding(chain: readonly SessionSchema.Info[], location: Location.Interf
 
 export function memberServer(member: Member | undefined, server: string) {
   if (member === undefined) return true
-  if (member.kind === "member") return false
+  if (member.kind === "member")
+    return server === "smore" && Boolean(member.key && member.smore) && !member.board && member.actions.some(smoreAction)
   if (server === "camp-scout-google") return member.memberID === "scout"
   if (server === "camp-google-penny") return member.memberID === "penny"
   return !/^camp-(scout-google|google-penny)(?:[^a-zA-Z0-9-]|$)/i.test(server)
+}
+
+function smoreAction(name: string) {
+  return /^smore_(?:(?:list|get|lookup|search|find|draft|preview|stage)_[a-z0-9_]+|research_files|research_results|discover_research_sources|propose_research_plan|save_research_plan|check_reddit_mention_recall|choose_draft|cancel_draft_batch|create_reddit_draft|update_reddit_draft|generate_reddit_posts|pick_reddit_campaign_option|plan_reddit_campaign|rewrite_text)$/.test(name)
 }
 
 export function memberAllows(member: Member | undefined, action: string, resources: readonly string[]) {
@@ -307,6 +313,7 @@ export function memberAllows(member: Member | undefined, action: string, resourc
     if (server) return memberServer(member, server[1])
     return true
   }
+  if (action.startsWith("smore_") && (!smoreAction(action) || !memberServer(member, "smore"))) return false
   return Boolean(member.key) && member.actions.includes(action) && resources.length === 1 &&
     resources[0] === (action === "skill" ? "camp-research" : "*")
 }
@@ -317,6 +324,10 @@ const memberReply = Schema.Struct({
   epoch: Schema.String,
   receipt: Schema.String,
   ids: memberIDs,
+  smore: Schema.optionalKey(Schema.Struct({
+    generation: Schema.String.check(Schema.isMaxLength(128)),
+    actions: Schema.Array(Schema.String.check(Schema.isMaxLength(128))).check(Schema.isMaxLength(512)),
+  })),
   timing: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   program: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
   timingProbe: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
@@ -351,12 +362,15 @@ function memberPolicy(
   permissions: Permission.Ruleset,
   statements: ReturnType<typeof ManagedPolicy.statements>,
   options?: PermissionPolicy.EvaluateOptions,
+  smore?: typeof memberReply.Type.smore,
 ) {
   const policies = [
     PermissionPolicy.fromRules(permissions),
     ...chain.map((s) => PermissionPolicy.fromRules(permissions, memberRules(s.permissions ?? []))),
   ]
   const actions = ["question"]
+  if (!board && chain.length === 1 && smore?.generation && chain[0].metadata?.campSmore !== false)
+    actions.push(...new Set(smore.actions.filter(smoreAction)))
   if (!board && chain.length === 1 && ids.includes("camp-outline")) actions.push("camp_outline")
   if (!board && chain.length === 1 && ids.includes("camp-timing")) actions.push("camp-timing_total")
   if (!board && ids.includes("camp-research")) actions.push("skill")
@@ -495,10 +509,12 @@ const layer = Layer.effect(
       const info = yield* agents.resolve(ref.agent)
       if (!info) return locked
       const statements = ManagedPolicy.statements(yield* config.entries())
+      const smore = chain.length === 1 && chain[0].metadata?.campSmore !== false ? reply.smore : undefined
       return {
         kind: "member",
-        key: `${ref.rootID}/${ref.revision}/${reply.epoch}`,
-        ...memberPolicy(chain, ref.board, reply.ids, info.permissions, statements, options),
+        key: `${ref.rootID}/${ref.revision}/${reply.epoch}${smore?.generation ? "/" + smore.generation : ""}`,
+        ...memberPolicy(chain, ref.board, reply.ids, info.permissions, statements, options, smore),
+        ...(smore?.generation ? { smore: smore.generation } : {}),
         ...(chain.length === 1 && mcp ? { mcp } : {}),
         ...(chain.length === 1 && mcp && reply.timingProbe && reply.timingRequest ? {
           preparation: {

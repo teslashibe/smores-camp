@@ -98,19 +98,23 @@ function install(camp, options) {
     const System = camp.ctx.GetService("System");
     const Store = camp.ctx.GetService("Store");
     const store = Store.Value("camp-rosters", { contexts: {} });
+    const chats = Store.Value("camp-smore-chats", {});
     const roster = camp.team.roster;
     const agentId = require("./camp_team").agentId;
+    const { smoreChat } = require("./camp_member_catalog");
     const verify = options && options.verify;
     const refused = { ok: false, error: "Teammate access is unavailable." };
     const key = (member) => JSON.stringify([member.scope, member.id]);
     const probes = new Map();
-    const read = (member) => store.Get().memberAccess?.[key(member)];
+    const records = (member) => member.setup ? store : chats;
+    const read = (member) => records(member).Get().memberAccess?.[key(member)];
     const write = (member, entry) => {
-        const state = store.Get();
+        const target = records(member);
+        const state = target.Get();
         const next = { ...state.memberAccess };
         if (entry) next[key(member)] = entry;
         else delete next[key(member)];
-        store.Set({ ...state, memberAccess: next });
+        target.Set({ ...state, memberAccess: next });
     };
     const stamp = () => System?.RandomId() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     let epoch = stamp();
@@ -133,10 +137,11 @@ function install(camp, options) {
     }
     function registered(member, entry) {
         const row = committed(member);
-        if (!row?.ready || row.setup?.phase !== "active" || !entry || entry.state !== "active" ||
-            !entry.receipt || row.setup.revision !== entry.revision || entry.sessionId !== row.sessionId ||
-            entry.directory !== row.dir || entry.agent !== agentId(row) || !Array.isArray(row.setup.components) ||
+        if (!row?.ready || !entry || entry.state !== "active" || !entry.receipt || entry.sessionId !== row.sessionId ||
+            entry.directory !== row.dir || entry.agent !== agentId(row) ||
             JSON.stringify(read(member)) !== JSON.stringify(entry)) return false;
+        if (entry.chatOnly) return !row.setup && entry.ids.length === 0;
+        if (row.setup?.phase !== "active" || row.setup.revision !== entry.revision || !Array.isArray(row.setup.components)) return false;
         const ids = capabilities(row.setup.components.filter((item) => assets.includes(item.id) &&
             (item.status === "ready" || item.id === "camp-timing" && item.status === "installed")), row);
         return ids && JSON.stringify(ids) === JSON.stringify(entry.ids) && ids.every((id) => row.capabilities?.includes(id));
@@ -174,7 +179,7 @@ function install(camp, options) {
         return !expected || rules.length === expected.length && rules.every((rule, i) => rule.action === expected[i].action &&
             rule.effect === expected[i].effect && rule.resource === expected[i].resource);
     }
-    async function refresh(member, installed, valid) {
+    async function refresh(member, installed, valid, chatOnly = false) {
         const ids = capabilities(installed, member);
         const attempt = stamp();
         const start = epoch;
@@ -184,11 +189,18 @@ function install(camp, options) {
             const entry = { sessionId: member.sessionId, directory: member.dir, agent: agentId(member), ids };
             const old = read(member);
             if (old && (old.sessionId !== entry.sessionId || old.directory !== entry.directory)) return refused;
+            if (chatOnly) {
+                if (old && !old.chatOnly || ids.length) return refused;
+                entry.chatOnly = true;
+            }
             write(member, { ...entry, state: "pending", attempt });
             const pending = () => fresh() && read(member)?.attempt === attempt;
             if (!await verified(member, ids) || !pending()) return refused;
             const info = await request(member, "GET", null);
             if (!info || !pending()) return refused;
+            const eligible = (session) => !chatOnly || session.metadata.campSmore !== false &&
+                (session.metadata.campMemberAccess === undefined || session.metadata.campSmoreChat === true);
+            if (!eligible(info)) return refused;
             const bound = await Server.RpcAsync("camp-member-access", "bind", {
                 rootID: member.sessionId, memberID: member.id, agent: entry.agent, ids,
             }, { server: "local", directory: member.dir, timeout: 10 });
@@ -197,15 +209,29 @@ function install(camp, options) {
                 typeof result.receipt !== "string" || !result.receipt) return refused;
             const { revision, receipt } = result;
             const latest = await request(member, "GET", null);
-            if (!latest || !pending()) return refused;
+            if (!latest || !pending() || !eligible(latest)) return refused;
             const rules = permissions(latest.permissions, member.sessionId + "/" + revision);
             if (!rules || !await request(member, "PATCH", {
-                metadata: { ...latest.metadata, campMemberAccess: 1 }, permissions: rules,
+                metadata: { ...latest.metadata, campMemberAccess: 1, ...(chatOnly ? { campSmoreChat: true } : {}) }, permissions: rules,
             }) || !pending() || !await confirmed(member, revision, rules) || !pending()) return refused;
             write(member, { ...entry, revision, receipt, state: "active" });
             return { ok: true, revision };
         } catch (_) {
             return refused;
+        }
+    }
+    const binding = new Set();
+    async function connectChat(member) {
+        const valid = () => {
+            const row = committed(member);
+            return Boolean(row?.ready && !row.setup && smoreChat(row) && camp.smoreMcp?.connected(row.dir));
+        };
+        if (!valid() || binding.has(key(member)) || registered(member, read(member))) return;
+        binding.add(key(member));
+        try {
+            return await refresh(member, [], valid, true);
+        } finally {
+            binding.delete(key(member));
         }
     }
     function revoke(member, revision) {
@@ -282,14 +308,16 @@ function install(camp, options) {
         const entry = read(member);
         const probe = probes.get(data.revision);
         const valid = () => start === epoch && registered(member, entry) && entry.revision === data.revision &&
-            (!member.setup.components.some((c) => c.id === "camp-timing" && c.status === "installed") ||
+            (!member.setup?.components.some((c) => c.id === "camp-timing" && c.status === "installed") ||
                 probe && probes.get(data.revision) === probe);
         const proof = valid() && await verified(member, entry.ids).catch(() => false);
         const allowed = proof && valid();
         if (!current(member) || epoch !== start) return;
+        const smore = allowed && smoreChat(committed(member)) && camp.smoreMcp?.catalog(member.dir);
         await Server.RpcAsync("camp-member-access", "reply", {
             requestID: data.requestID, epoch: allowed ? start : "", receipt: allowed ? entry.receipt : "",
             ids: allowed ? entry.ids : [],
+            ...(smore ? { smore } : {}),
             ...(allowed && proof.timing ? { timing: proof.timing, program: timingServer } : {}),
             ...(allowed && proof.timing && probe && probes.get(data.revision) === probe
                 ? { timingProbe: probe.token, timingRequest: probe.request } : {}),
@@ -303,7 +331,7 @@ function install(camp, options) {
     });
     Server.Connected.Connect(() => { epoch = stamp(); });
     camp.ctx.Disposing.Connect(() => { disposed = true; });
-    return { session, refresh, active, permits, revoke, timingApproval, timingApproved, prepareTiming };
+    return { session, refresh, active, permits, revoke, timingApproval, timingApproved, prepareTiming, connectChat };
 }
 
 module.exports = { install, session };

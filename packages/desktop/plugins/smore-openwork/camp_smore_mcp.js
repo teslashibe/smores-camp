@@ -1,4 +1,5 @@
 const endpoint = "local:/api/experimental/mcp/smore";
+const { smoreChat } = require("./camp_member_catalog");
 const allowed = /^(?:smore_(?:list|get|lookup|search|find|draft|preview|stage)_[a-z0-9_]+|smore_(?:research_files|research_results|discover_research_sources|propose_research_plan|save_research_plan|check_reddit_mention_recall|choose_draft|cancel_draft_batch|create_reddit_draft|update_reddit_draft|generate_reddit_posts|pick_reddit_campaign_option|plan_reddit_campaign|rewrite_text))$/;
 const refused = { status: 403, json: null };
 const expired = { status: 401, json: null };
@@ -83,7 +84,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     server.handle_error = lambda *args: None
     host = "127.0.0.1:" + str(server.server_port)
-    print(json.dumps(dict(port=server.server_port, key=key)), flush=True)
+    print(json.dumps(dict(port=server.server_port, key=key, generation=secrets.token_hex(16))), flush=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     for line in sys.stdin.buffer:
         message = json.loads(line)
@@ -101,12 +102,30 @@ function install(camp) {
     const Sessions = ctx.GetService("Sessions");
     const System = ctx.GetService("System");
     const Process = ctx.GetService("Process");
+    const roster = camp.team.roster;
+    const access = roster.scope && require("./camp_member_access").install(camp);
     let active;
     let disposed = false;
     let updates = Promise.resolve();
 
     function current(link) {
         return !disposed && active === link && (!link.verify || link.verify());
+    }
+
+    function connected(directory) {
+        return Boolean(active && current(active) && local() && active.connected.has(directory));
+    }
+
+    function catalog(directory) {
+        if (!connected(directory) || !active.actions.size) return;
+        return { generation: active.generation, actions: [...active.actions] };
+    }
+
+    function connectChats(directory) {
+        if (!access || !connected(directory)) return;
+        for (const row of roster.team().members) {
+            if (row.dir === directory && /^own-\d+$/.test(row.id)) task.spawn(() => access.connectChat(row));
+        }
     }
 
     async function confirm(link, channel, action, args) {
@@ -236,7 +255,11 @@ function install(camp) {
                 const res = await Server.RequestAsync("PUT", endpoint, { config: link.config }, { directory, timeout: 20 });
                 if (!current(link)) return;
                 for (let attempt = 0; res?.ok && current(link) && attempt < 20; attempt++) {
-                    if (await status(directory) === "connected") return;
+                    if (await status(directory) === "connected" && current(link) && link.config) {
+                        link.connected.add(directory);
+                        connectChats(directory);
+                        return;
+                    }
                     await task.wait(0.25);
                 }
                 if (!current(link)) return;
@@ -260,8 +283,10 @@ function install(camp) {
         for (const item of [Sessions.Routed(), ...Sessions.Open(), ...Sessions.List({ server: "local" })]) {
             if (item?.serverId === "local") attach(link, item.directory);
         }
-        for (const member of camp.team.roster.team().members) {
-            if (member.ready) attach(link, member.dir);
+        for (const member of roster.team().members) {
+            if (!member.ready) continue;
+            attach(link, member.dir);
+            if (/^own-\d+$/.test(member.id) && connected(member.dir)) task.spawn(() => access?.connectChat(member));
         }
     }
 
@@ -269,6 +294,8 @@ function install(camp) {
         const child = link.child;
         link.child = null;
         link.config = null;
+        link.connected.clear();
+        link.actions.clear();
         if (child?.Running()) child.Kill();
         for (const [directory, owned] of link.dirs) {
             if (owned) update(() => Server.RequestAsync("DELETE", endpoint, null, { directory, timeout: 10 }));
@@ -279,9 +306,9 @@ function install(camp) {
     async function dispatch(link, child, { ticket, rpc }) {
         if (!/^[0-9a-f]{32}$/.test(ticket) || !current(link) || link.child !== child) return;
         const sid = rpc?.params?._meta?.["ai.opencode/sessionID"];
-        const member = sid && camp.team.roster.team().members.find(item => item.sessionId === sid);
+        const member = sid && roster.team().members.find(item => item.sessionId === sid);
         const blocked = typeof sid === "string" && sid.startsWith("ses_camp_team_") && !member ||
-            member && Array.isArray(member.tools) && !member.tools.some(t => t.kind === "mcp" && t.name === "smore");
+            member && (!member.ready || !smoreChat(member) || !connected(member.dir));
         if (rpc.method === "tools/call" && typeof rpc.params?.name === "string") {
             rpc.params.name = "smore_" + rpc.params.name;
         }
@@ -291,7 +318,10 @@ function install(camp) {
             code: -32000, message: answer.status === 403 ? "Review this action in the channel sidebar." : "S’more is unavailable.",
         } };
         if (rpc.method === "tools/list" && reply.result) {
-            reply.result.tools = reply.result.tools.map(tool => ({ ...tool, name: tool.name.slice(6) }));
+            reply.result.tools = reply.result.tools.map(tool => {
+                if (link.actions.size < 512 && tool.name.length <= 128) link.actions.add(tool.name);
+                return { ...tool, name: tool.name.slice(6), inputSchema: { ...tool.inputSchema, "x-camp-smore": link.generation } };
+            });
         }
         if (!child.Write(JSON.stringify({ ticket, reply }) + "\n")) stop(link);
     }
@@ -315,7 +345,9 @@ function install(camp) {
                     continue;
                 }
                 if (!Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
+                    !/^[0-9a-f]{32}$/.test(data.generation) ||
                     typeof data.key !== "string" || !/^[\w-]{43}$/.test(data.key)) return stop(link);
+                link.generation = data.generation;
                 link.config = {
                     type: "remote", protocol: "legacy", pool: false, oauth: false, codemode: false,
                     url: `http://127.0.0.1:${data.port}/mcp`, headers: { "X-Camp-Smore": data.key }, timeout: { execution: 120000 },
@@ -335,7 +367,7 @@ function install(camp) {
         }
         session.setMcpWorkspace(info?.workspaceId || "", userId || "");
         if (!info || !userId) return null;
-        active = { workspaceId: info.workspaceId, verify, jobs: new Map(), dirs: new Map() };
+        active = { workspaceId: info.workspaceId, verify, jobs: new Map(), dirs: new Map(), connected: new Set(), actions: new Set() };
         task.defer(refresh);
         return account(info, active);
     }
@@ -356,7 +388,11 @@ function install(camp) {
         refresh();
     });
     ctx.Disposing.Connect(dispose);
-    camp.smoreMcp = { bind, dispose };
+    camp.team.changed?.Connect(() => {
+        const own = camp.team.state?.own;
+        if (!disposed && own && Servers.Current() === "local" && !own.picked["mcp:smore"]) own.tools["mcp:smore"] = true;
+    });
+    camp.smoreMcp = { bind, dispose, connected, catalog };
     return camp.smoreMcp;
 }
 
