@@ -763,7 +763,7 @@ export default plugin.defineWindow(ctx => {
     workspaceName?: string
     workspace?: { name?: string }
     openAccount(): void
-  }>("camp.smore.mcp")
+  }>("camp.smore.mcp.reddit")
   let integrated = !!roster.Get()
   function campAccount(): CampAccount | null | undefined {
     try {

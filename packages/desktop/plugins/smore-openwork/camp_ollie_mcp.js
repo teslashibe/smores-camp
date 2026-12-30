@@ -440,7 +440,7 @@ function install(camp) {
     let busy = false;
     let dirty = false;
     let changes = Promise.resolve();
-    let contribution;
+    let contributions = [];
     let published;
 
     function identity() {
@@ -470,17 +470,31 @@ function install(camp) {
         if (key === published) return;
         published = key;
         const shared = camp.smoreMcp?.bind(info, who.userId, () => JSON.stringify([identity(), false]) === key);
-        contribution = Contracts.Provide("camp.smore.mcp", {
-            take,
-            session() { return active && current(active) ? active.sessionId : null; },
-            account: shared ? { ...shared, generation: System.RandomId() } : info,
+        const generation = shared ? System.RandomId() : undefined;
+        function openAccount() {
+            if (disposed) return;
+            if (camp.readOnboarding().account !== "in") camp.actions.auth.openDialog();
+            else camp.account.openWorkspaces();
+        }
+        const channel = name => ({
+            account: shared ? { ...shared[name], generation } : info,
             ...(standalone ? { standalone: true } : {}),
-            openAccount() {
-                if (disposed) return;
-                if (camp.readOnboarding().account !== "in") camp.actions.auth.openDialog();
-                else camp.account.openWorkspaces();
-            },
+            openAccount,
         });
+        contributions = [
+            Contracts.Provide("camp.smore.mcp", {
+                ...(info ? { workspaceId: info.workspaceId, ...(info.workspaceName ? { workspaceName: info.workspaceName } : {}) } : {}),
+                ...(standalone ? { standalone: true } : {}),
+                openAccount,
+            }),
+            Contracts.Provide("camp.ollie.mcp", {
+                take,
+                session() { return active && current(active) ? active.sessionId : null; },
+            }),
+            Contracts.Provide("camp.smore.mcp.linkedin", channel("linkedin")),
+            Contracts.Provide("camp.smore.mcp.reddit", channel("reddit")),
+            Contracts.Provide("camp.smore.mcp.x", channel("x")),
+        ];
     }
 
     function context() {
@@ -902,7 +916,7 @@ function install(camp) {
     ctx.Disposing.Connect(() => {
         disposed = true;
         if (active) stop(active);
-        contribution.Withdraw();
+        for (const item of contributions) item.Withdraw();
     });
     task.defer(refresh);
 }

@@ -698,7 +698,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
       workspaceName?: string
       workspace?: { name?: string }
       openAccount(): void
-    }>("camp.smore.mcp")
+    }>("camp.smore.mcp.linkedin")
     const roster = contracts.Use<Team>("camp.teammates")
     const team = teammate(roster, blueprint.teammate)
     let integrated = !!roster.Get()

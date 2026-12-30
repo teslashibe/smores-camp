@@ -7,10 +7,7 @@ const reviewed = new Set([
     "smore_submit_reddit_outreach", "smore_submit_linkedin_message", "smore_apply_linkedin_automation",
     "smore_create_linkedin_campaign", "smore_append_linkedin_campaign",
 ]);
-const sidebarTools = new Set([
-    ...reviewed, "smore_mark_linkedin_conversation", "smore_refresh_linkedin_inbox", "smore_sync_linkedin_activity",
-    "smore_save_linkedin_template", "smore_set_linkedin_automation_defaults", "smore_set_watching", "predict_viral_score",
-]);
+const linkedinSidebarPattern = /^smore_(?:(?:list|get|draft|preview)_linkedin_[a-z0-9_]+|lookup_(?!(?:reddit|x)_)[a-z0-9_]+)$/;
 
 const research = [
     "smore_get_brief", "smore_get_research_plan", "smore_get_research_evidence", "smore_research_results",
@@ -32,6 +29,31 @@ const x = [
     "smore_list_x_conversations", "smore_get_x_conversation", "smore_get_x_reply", "smore_find_x_posts",
     "smore_lookup_x_search", "smore_draft_x_post", "smore_draft_x_reply",
 ];
+
+const linkedinSidebar = new Set([
+    ...research, "smore_get_draft", "smore_choose_draft", "smore_cancel_draft_batch",
+    "smore_list_outbound_lists", "smore_list_outbound_list_people", "smore_list_outbound_list_uploads",
+    "smore_list_workspace_campaigns", "smore_get_workspace_campaign",
+    "smore_mark_linkedin_conversation", "smore_refresh_linkedin_inbox", "smore_sync_linkedin_activity",
+    "smore_save_linkedin_template", "smore_set_linkedin_automation_defaults",
+    "smore_submit_linkedin_message", "smore_apply_linkedin_automation",
+    "smore_create_linkedin_campaign", "smore_append_linkedin_campaign",
+]);
+const redditSidebar = new Set([
+    ...reddit, "smore_get_draft", "smore_choose_draft", "smore_cancel_draft_batch",
+    "smore_check_reddit_mention_recall", "smore_list_reddit_mention_exclusions",
+    "smore_generate_reddit_posts", "smore_pick_reddit_campaign_option", "smore_plan_reddit_campaign",
+    "smore_rewrite_text", "smore_get_reddit_context", "smore_lookup_reddit_trends",
+    "smore_lookup_reddit_subreddit_posts", "smore_lookup_reddit_benchmarks",
+    "smore_set_watching", "predict_viral_score", "smore_submit_reddit_outreach",
+]);
+
+function sidebarPermits(channel, name) {
+    if (typeof name !== "string") return false;
+    if (channel === "linkedin") return linkedinSidebar.has(name) || linkedinSidebarPattern.test(name);
+    if (channel === "reddit") return redditSidebar.has(name);
+    return false;
+}
 
 function channelActions(id) {
     if (id === "rufus") return reddit;
@@ -116,7 +138,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     server.handle_error = lambda *args: None
     host = "127.0.0.1:" + str(server.server_port)
-    print(json.dumps(dict(port=server.server_port, key=key, generation=secrets.token_hex(16))), flush=True)
+    with output:
+        sys.stdout.write(json.dumps(dict(port=server.server_port, key=key, generation=secrets.token_hex(16))) + "\n")
+        sys.stdout.flush()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     for line in sys.stdin.buffer:
         message = json.loads(line)
@@ -188,25 +212,43 @@ function install(camp) {
         }
     }
 
-    async function forward(link, rpc, key, sidebar = false) {
+    async function forward(link, rpc, key, channel) {
         if (!current(link)) return expired;
-        const permits = name => typeof name === "string" && (allowed.test(name) || sidebar && sidebarTools.has(name));
-        if (rpc?.jsonrpc !== "2.0" || (typeof rpc.id !== "string" && !Number.isSafeInteger(rpc.id))) return refused;
+        const permits = name => channel ? sidebarPermits(channel, name) : typeof name === "string" && allowed.test(name);
+        if (rpc?.jsonrpc !== "2.0" || (rpc.params !== undefined && (typeof rpc.params !== "object" || rpc.params === null || Array.isArray(rpc.params)))) {
+            return refused;
+        }
+        if (channel && !("id" in rpc) && (rpc.method === "notifications/initialized" || rpc.method === "notifications/cancelled")) {
+            return { status: 202, json: null };
+        }
+        if (typeof rpc.id !== "string" && !Number.isSafeInteger(rpc.id)) return refused;
+        if (channel && rpc.method === "ping") return { status: 200, json: { jsonrpc: "2.0", id: rpc.id, result: {} } };
+        if (channel && rpc.method === "initialize") {
+            return {
+                status: 200,
+                json: {
+                    jsonrpc: "2.0", id: rpc.id,
+                    result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "smore", version: "1.0.0" } },
+                },
+            };
+        }
         const request = { jsonrpc: "2.0", id: rpc.id, method: rpc.method };
         if (rpc.method === "tools/call") {
             const name = rpc.params?.name;
-            const args = rpc.params?.arguments ?? {};
-            if (!permits(name) || typeof args !== "object" || Array.isArray(args)) return refused;
+            const rawArgs = rpc.params?.arguments;
+            if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) return refused;
+            const args = rawArgs ?? {};
+            if (!permits(name)) return refused;
             if (reviewed.has(name)) {
                 if (name.startsWith("smore_submit_") && (!key || args.idempotency_key !== key)) return refused;
-                const channel = name.includes("_reddit_") ? "reddit" : "linkedin";
-                if (!await confirm(link, channel, name, args) || !current(link)) return refused;
+                const target = name.includes("_reddit_") ? "reddit" : "linkedin";
+                if (channel !== target || !await confirm(link, target, name, args) || !current(link)) return refused;
             }
             request.params = { name, arguments: args };
         } else if (rpc.method === "tools/list") {
             request.params = typeof rpc.params?.cursor === "string" ? { cursor: rpc.params.cursor } : {};
         } else return refused;
-        const answer = await session.mcpRequest(link.workspaceId, request, key, sidebar ? "sidebar" : "chat");
+        const answer = await session.mcpRequest(link.workspaceId, request, key, channel ? "sidebar" : "chat");
         if (!current(link)) return expired;
         if (answer.status !== 200) return { status: answer.status, json: null };
         const json = answer.json;
@@ -220,48 +262,59 @@ function install(camp) {
     }
 
     function account(info, link) {
-        function enqueue(run) {
+        function enqueue(channel, run) {
             if (!current(link) || link.jobs.size >= 32) return "";
             const id = System.RandomId();
             if (!id || link.jobs.has(id)) return "";
-            link.jobs.set(id, null);
+            link.jobs.set(id, { channel, value: null });
             task.defer(async () => {
-                if (!current(link) || !link.jobs.has(id)) return;
-                let result;
-                try { result = await run(); } catch { result = { status: 0, json: null }; }
-                if (current(link) && link.jobs.has(id)) link.jobs.set(id, JSON.stringify(result));
+                if (!current(link) || link.jobs.get(id)?.channel !== channel) return;
+                let answer;
+                try { answer = await run(); } catch { answer = { status: 0, json: null }; }
+                const slot = link.jobs.get(id);
+                if (current(link) && slot?.channel === channel) slot.value = JSON.stringify(answer);
             });
             task.delay(120, () => link.jobs.delete(id));
             return id;
         }
-        function request(text, key, sidebar) {
-            if (typeof text !== "string" || text.length > 1048576 ||
-                (key != null && (typeof key !== "string" || !/^[\x21-\x7e]{1,256}$/.test(key)))) return "";
-            let rpc;
-            try { rpc = JSON.parse(text); } catch { return ""; }
-            return enqueue(() => forward(link, rpc, key, sidebar));
+        function result(channel, id) {
+            if (!current(link)) return null;
+            const slot = link.jobs.get(id);
+            if (!slot || slot.channel !== channel) return null;
+            if (slot.value !== null) link.jobs.delete(id);
+            return slot.value;
+        }
+        function sidebar(channel) {
+            return {
+                ...info,
+                sidebarRequest(text, key) {
+                    if (typeof text !== "string" || text.length > 1048576 ||
+                        (key != null && (typeof key !== "string" || !/^[\x21-\x7e]{1,256}$/.test(key)))) return "";
+                    let rpc;
+                    try { rpc = JSON.parse(text); } catch { return ""; }
+                    return enqueue(channel, () => forward(link, rpc, key, channel));
+                },
+                result: id => result(channel, id),
+            };
         }
         return {
-            ...info,
-            request: (text, key) => request(text, key, false),
-            sidebarRequest: (text, key) => request(text, key, true),
-            xRequest(path, text) {
-                if (typeof path !== "string" || typeof text !== "string" || text.length > 1048576) return "";
-                let body;
-                try { if (text) body = JSON.parse(text); } catch { return ""; }
-                return enqueue(async () => {
-                    if (path === "/api/v1/x/outreach?action=submit" &&
-                        (!await confirm(link, "x", "Submit X outreach", body) || !current(link))) {
-                        return { status: 400, json: { code: "invalid_request" } };
-                    }
-                    return session.xRequest(link.workspaceId, path, body);
-                });
-            },
-            result(id) {
-                if (!current(link) || !link.jobs.has(id)) return null;
-                const value = link.jobs.get(id);
-                if (value !== null) link.jobs.delete(id);
-                return value;
+            linkedin: sidebar("linkedin"),
+            reddit: sidebar("reddit"),
+            x: {
+                ...info,
+                xRequest(path, text) {
+                    if (typeof path !== "string" || typeof text !== "string" || text.length > 1048576) return "";
+                    let body;
+                    try { if (text) body = JSON.parse(text); } catch { return ""; }
+                    return enqueue("x", async () => {
+                        if (path === "/api/v1/x/outreach?action=submit" &&
+                            (!await confirm(link, "x", "Submit X outreach", body) || !current(link))) {
+                            return { status: 400, json: { code: "invalid_request" } };
+                        }
+                        return session.xRequest(link.workspaceId, path, body);
+                    });
+                },
+                result: id => result("x", id),
             },
         };
     }

@@ -28,6 +28,7 @@ const xSubmission = {
     rows: [{ row_id: "42", action: "dm", handle: "recipient", message: "Reviewed fixture message" }],
 };
 const xReceipt = { status: 200, json: { batch_id: randomUUID() } };
+const redditRead = call("smore_list_reddit_connections");
 const reply = (rpc) => ({
     status: 200, json: { jsonrpc: "2.0", id: rpc.id, result: rpc.method === "tools/list"
         ? { tools: [lookup, history].map(({ params }) => ({ name: params.name, inputSchema: { type: "object" } })) }
@@ -342,7 +343,11 @@ function bridgeFixture(t) {
         setMcpWorkspace(id, who) { bindings.push([id, who]); },
         async mcpRequest(id, rpc, key, audience = "chat") {
             calls.push({ id, rpc, key, audience });
-            return reply(rpc);
+            const res = reply(rpc);
+            if (rpc.method === "tools/list") {
+                res.json = { ...res.json, result: { tools: [...res.json.result.tools, { name: redditRead.params.name, inputSchema: { type: "object" } }] } };
+            }
+            return res;
         },
         async xRequest(id, path, json) {
             calls.push({ id, path, json });
@@ -358,44 +363,81 @@ function bridgeFixture(t) {
     const bridge = require("./camp_smore_mcp").install(camp);
     t.after(() => bridge.dispose());
     const info = { workspaceId: workspace, workspaceName: "Research", profile: randomUUID() };
-    const account = bridge.bind(info, user);
-    return { bridge, session, info, account, bindings, calls, prompts, decisions, services };
+    const channels = bridge.bind(info, user);
+    return { bridge, session, info, channels, bindings, calls, prompts, decisions, services };
 }
 
-test("the shared account relays JSON-RPC, preserves idempotency and separates concurrent results by request ID", async (t) => {
-    const { account, bindings, calls, info } = bridgeFixture(t);
+test("per-channel sidebar transports isolate results, preserve idempotency and filter catalog discovery by channel", async (t) => {
+    const { channels, bindings, calls, info } = bridgeFixture(t);
     assert.deepEqual(bindings.at(-1), [workspace, user]);
-    assert.deepEqual(JSON.parse(JSON.stringify(account)), info);
+    assert.deepEqual(Object.keys(channels).sort(), ["linkedin", "reddit", "x"]);
+    assert.deepEqual(JSON.parse(JSON.stringify(channels.linkedin)), info);
+    assert.deepEqual(JSON.parse(JSON.stringify(channels.reddit)), info);
+    assert.deepEqual(JSON.parse(JSON.stringify(channels.x)), info);
+    assert.equal(channels.linkedin.request, undefined);
+    assert.equal(channels.linkedin.xRequest, undefined);
+    assert.equal(channels.reddit.request, undefined);
+    assert.equal(channels.reddit.xRequest, undefined);
+    assert.equal(channels.x.request, undefined);
+    assert.equal(channels.x.sidebarRequest, undefined);
+
     const key = randomUUID();
-    const first = account.request(JSON.stringify(list));
-    const second = account.request(JSON.stringify(history), key);
-    for (const id of [first, second]) {
+    const first = channels.linkedin.sidebarRequest(JSON.stringify(list));
+    const second = channels.linkedin.sidebarRequest(JSON.stringify(history), key);
+    const third = channels.reddit.sidebarRequest(JSON.stringify(list));
+    for (const id of [first, second, third]) {
         assert.equal(typeof id, "string");
         assert.ok(id);
-        assert.equal(account.result(id), null);
     }
+    assert.equal(channels.linkedin.result(first), null);
+    assert.equal(channels.reddit.result(first), null);
     assert.notEqual(first, second);
     await next();
-    assert.deepEqual(calls.map(({ id, rpc }) => [id, rpc]), [[workspace, list], [workspace, history]]);
-    assert.deepEqual(calls.map(({ audience }) => audience), ["chat", "chat"]);
+    assert.deepEqual(calls.map(({ id, rpc }) => [id, rpc]), [[workspace, list], [workspace, history], [workspace, list]]);
+    assert.deepEqual(calls.map(({ audience }) => audience), ["sidebar", "sidebar", "sidebar"]);
     assert.equal(calls[1].key, key);
-    assert.deepEqual(JSON.parse(account.result(second)), reply(history));
-    assert.deepEqual(JSON.parse(account.result(first)), reply(list));
-    assert.equal(account.result(first), null);
+    assert.equal(channels.reddit.result(second), null);
+    assert.equal(channels.x.result(second), null);
+    assert.deepEqual(JSON.parse(channels.linkedin.result(second)), reply(history));
+    const liTools = JSON.parse(channels.linkedin.result(first)).json.result.tools.map(t => t.name);
+    const rdTools = JSON.parse(channels.reddit.result(third)).json.result.tools.map(t => t.name);
+    assert.deepEqual(liTools, [lookup.params.name, history.params.name]);
+    assert.deepEqual(rdTools, [redditRead.params.name]);
+    assert.equal(channels.linkedin.result(first), null);
+
+    const pingId = channels.linkedin.sidebarRequest(JSON.stringify({ jsonrpc: "2.0", id: 9, method: "ping" }));
+    const initId = channels.reddit.sidebarRequest(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "initialize", params: {} }));
+    const notifyId = channels.linkedin.sidebarRequest(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }));
+    await next();
+    assert.deepEqual(JSON.parse(channels.linkedin.result(pingId)), { status: 200, json: { jsonrpc: "2.0", id: 9, result: {} } });
+    assert.equal(JSON.parse(channels.reddit.result(initId)).json.result.protocolVersion, "2025-11-25");
+    assert.deepEqual(JSON.parse(channels.linkedin.result(notifyId)), { status: 202, json: null });
 });
 
-test("unreviewed sends, enrollments, posts and replies cannot reach the session through the shared account", async (t) => {
-    const { account, calls, prompts } = bridgeFixture(t);
-    for (const name of [
-        "smore_send_linkedin_one_off", "smore_create_linkedin_campaign", "smore_append_x_campaign",
-        "smore_submit_linkedin_message", "smore_submit_reddit_outreach", "smore_post_x", "smore_submit_x_message",
+test("cross-channel tool calls and unreviewed sends are rejected before reaching the session or native dialog", async (t) => {
+    const { channels, calls, prompts } = bridgeFixture(t);
+    for (const [channel, forbidden] of [
+        [channels.linkedin, [
+            "smore_send_linkedin_one_off", "smore_append_x_campaign", "smore_post_x", "smore_submit_x_message",
+            "smore_list_reddit_connections", "smore_get_watching", "smore_set_watching", "smore_create_reddit_draft",
+            "smore_submit_reddit_outreach", "predict_viral_score", "smore_lookup_x_search", "smore_lookup_reddit_trends",
+        ]],
+        [channels.reddit, [
+            "smore_send_linkedin_one_off", "smore_create_linkedin_campaign", "smore_append_linkedin_campaign",
+            "smore_submit_linkedin_message", "smore_save_linkedin_template", "smore_set_linkedin_automation_defaults",
+            "smore_mark_linkedin_conversation", "smore_list_linkedin_connections", "smore_lookup_people_search",
+            "smore_lookup_x_search", "smore_post_x", "smore_submit_x_message",
+        ]],
     ]) {
-        const id = account.request(JSON.stringify(call(name)));
-        await next();
-        assert.equal(calls.length, 0, name);
-        if (id) {
-            const { status, json } = JSON.parse(account.result(id));
-            assert.ok(status >= 400 || json?.error || json?.result?.isError, name);
+        for (const name of forbidden) {
+            const key = randomUUID();
+            const id = channel.sidebarRequest(JSON.stringify(call(name, { idempotency_key: key })), key);
+            await next();
+            assert.equal(calls.length, 0, name);
+            if (id) {
+                const { status, json } = JSON.parse(channel.result(id));
+                assert.ok(status >= 400 || json?.error || json?.result?.isError, name);
+            }
         }
     }
     assert.deepEqual(prompts, []);
@@ -410,51 +452,51 @@ function redditSubmission(key) {
 }
 
 test("only an affirmative native review releases the Reddit sidebar submission with its original idempotency key", async (t) => {
-    const { account, calls, prompts, decisions } = bridgeFixture(t);
+    const { channels, calls, prompts, decisions } = bridgeFixture(t);
     const key = randomUUID();
     const rpc = redditSubmission(key);
     const text = JSON.stringify(rpc);
-    const chat = account.request(text, key);
+    const cross = channels.linkedin.sidebarRequest(text, key);
     await next();
-    if (chat) refused(JSON.parse(account.result(chat)));
+    if (cross) refused(JSON.parse(channels.linkedin.result(cross)));
     assert.deepEqual(prompts, []);
     assert.deepEqual(calls, []);
     const gate = hold();
     decisions.push(false, gate.pending);
-    const cancelled = account.sidebarRequest(text, key);
+    const cancelled = channels.reddit.sidebarRequest(text, key);
     await next();
     assert.equal(prompts.length, 1);
-    refused(JSON.parse(account.result(cancelled)));
+    refused(JSON.parse(channels.reddit.result(cancelled)));
     assert.deepEqual(calls, []);
-    const approved = account.sidebarRequest(text, key);
+    const approved = channels.reddit.sidebarRequest(text, key);
     await next();
     assert.equal(prompts.length, 2);
     assert.match(JSON.stringify(prompts[1]), /Reviewed fixture reply/);
-    assert.equal(account.result(approved), null);
+    assert.equal(channels.reddit.result(approved), null);
     assert.deepEqual(calls, []);
     gate.release(true);
     await next();
     assert.deepEqual(calls, [{ id: workspace, rpc, key, audience: "sidebar" }]);
-    assert.deepEqual(JSON.parse(account.result(approved)), reply(rpc));
-    assert.equal(account.result(approved), null);
+    assert.deepEqual(JSON.parse(channels.reddit.result(approved)), reply(rpc));
+    assert.equal(channels.reddit.result(approved), null);
 });
 
 test("LinkedIn outreach requires a matching visible local sidebar through confirmation", async (t) => {
-    const { account, services, calls, prompts, decisions } = bridgeFixture(t);
+    const { channels, services, calls, prompts, decisions } = bridgeFixture(t);
     const key = randomUUID();
     const args = { message: "Reviewed LinkedIn reply", idempotency_key: key };
     const rpc = call("smore_submit_linkedin_message", args);
-    const submit = () => account.sidebarRequest(JSON.stringify(rpc), key);
+    const submit = () => channels.linkedin.sidebarRequest(JSON.stringify(rpc), key);
     let panel = "smore-reddit:main";
     services.Layout.PanelState = (id, session) => id === panel && session === "local" ? "visible" : "closed";
     const wrong = submit();
     await next();
-    refused(JSON.parse(account.result(wrong)));
+    refused(JSON.parse(channels.linkedin.result(wrong)));
     panel = "smore-linkedin:main";
     services.Sessions.Routed = () => ({ id: "local", serverId: "remote" });
     const remote = submit();
     await next();
-    refused(JSON.parse(account.result(remote)));
+    refused(JSON.parse(channels.linkedin.result(remote)));
     assert.equal(prompts.length, 0);
     services.Sessions.Routed = () => ({ id: "local", serverId: "local" });
     const gate = hold();
@@ -465,29 +507,29 @@ test("LinkedIn outreach requires a matching visible local sidebar through confir
     panel = "";
     gate.release(true);
     await next();
-    refused(JSON.parse(account.result(pending)));
+    refused(JSON.parse(channels.linkedin.result(pending)));
     assert.deepEqual(calls, []);
     panel = "smore-linkedin:main";
     const approved = submit();
     await next();
-    assert.deepEqual(JSON.parse(account.result(approved)), reply(rpc));
+    assert.deepEqual(JSON.parse(channels.linkedin.result(approved)), reply(rpc));
     assert.deepEqual(calls, [{ id: workspace, rpc, key, audience: "sidebar" }]);
 });
 
 test("a workspace switch cancels an outstanding sidebar review even when the dialog later confirms", async (t) => {
-    const { account, bridge, info, calls, prompts, decisions } = bridgeFixture(t);
+    const { channels, bridge, info, calls, prompts, decisions } = bridgeFixture(t);
     const gate = hold();
     const key = randomUUID();
     decisions.push(gate.pending);
-    const id = account.sidebarRequest(JSON.stringify(redditSubmission(key)), key);
+    const id = channels.reddit.sidebarRequest(JSON.stringify(redditSubmission(key)), key);
     await next();
     assert.equal(prompts.length, 1);
     const current = bridge.bind({ ...info, workspaceId: other }, user);
     gate.release(true);
     await next();
     assert.deepEqual(calls, []);
-    assert.equal(account.result(id), null);
-    assert.equal(current.result(id), null);
+    assert.equal(channels.reddit.result(id), null);
+    assert.equal(current.reddit.result(id), null);
 });
 
 test("X REST only forwards supported paths, receipt keys and reply drafts", async () => {
@@ -508,32 +550,32 @@ test("X REST only forwards supported paths, receipt keys and reply drafts", asyn
 });
 
 test("X REST reads and reviewed submissions share the account result queue", async (t) => {
-    const { account, calls, prompts, decisions } = bridgeFixture(t);
-    const read = account.xRequest(xConnections, "");
+    const { channels, calls, prompts, decisions } = bridgeFixture(t);
+    const read = channels.x.xRequest(xConnections, "");
     await next();
-    assert.deepEqual(JSON.parse(account.result(read)), xAccounts(workspace));
+    assert.deepEqual(JSON.parse(channels.x.result(read)), xAccounts(workspace));
     assert.deepEqual(prompts, []);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].path, xConnections);
     assert.equal(calls[0].id, workspace);
     assert.ok(calls[0].json == null);
     decisions.push(false, true);
-    const cancelled = account.xRequest(xSubmit, JSON.stringify(xSubmission));
+    const cancelled = channels.x.xRequest(xSubmit, JSON.stringify(xSubmission));
     await next();
     assert.equal(prompts.length, 1);
-    refused(JSON.parse(account.result(cancelled)));
+    refused(JSON.parse(channels.x.result(cancelled)));
     assert.equal(calls.length, 1);
-    const approved = account.xRequest(xSubmit, JSON.stringify(xSubmission));
+    const approved = channels.x.xRequest(xSubmit, JSON.stringify(xSubmission));
     await next();
     assert.equal(prompts.length, 2);
     assert.deepEqual(calls.slice(1), [{ id: workspace, path: xSubmit, json: xSubmission }]);
-    assert.deepEqual(JSON.parse(account.result(approved)), xReceipt);
-    assert.equal(account.result(approved), null);
+    assert.deepEqual(JSON.parse(channels.x.result(approved)), xReceipt);
+    assert.equal(channels.x.result(approved), null);
 });
 
 test("a new identity in the same workspace retires pending and unread bridge results and the old request function", async (t) => {
-    const { bridge, session, account, info, bindings, calls } = bridgeFixture(t);
-    const ready = account.request(JSON.stringify(list));
+    const { bridge, session, channels, info, bindings, calls } = bridgeFixture(t);
+    const ready = channels.linkedin.sidebarRequest(JSON.stringify(list));
     await next();
     const gate = hold();
     const request = session.mcpRequest;
@@ -542,26 +584,26 @@ test("a new identity in the same workspace retires pending and unread bridge res
         await gate.pending;
         return result;
     };
-    const pending = account.request(JSON.stringify(lookup));
+    const pending = channels.linkedin.sidebarRequest(JSON.stringify(lookup));
     await next();
     assert.equal(calls.length, 2);
     const second = randomUUID();
     const current = bridge.bind({ ...info, profile: randomUUID() }, second);
     assert.deepEqual(bindings.at(-1), [workspace, second]);
     gate.release();
-    account.request(JSON.stringify(history));
+    channels.linkedin.sidebarRequest(JSON.stringify(history));
     await next();
     for (const id of [ready, pending]) {
-        assert.equal(account.result(id), null);
-        assert.equal(current.result(id), null);
+        assert.equal(channels.linkedin.result(id), null);
+        assert.equal(current.linkedin.result(id), null);
     }
     assert.equal(calls.length, 2);
-    const fresh = current.request(JSON.stringify(history));
+    const fresh = current.linkedin.sidebarRequest(JSON.stringify(history));
     await next();
-    assert.deepEqual(JSON.parse(current.result(fresh)), reply(history));
+    assert.deepEqual(JSON.parse(current.linkedin.result(fresh)), reply(history));
     assert.equal(bridge.bind(null, ""), null);
     assert.equal(bindings.at(-1)[0], "");
-    current.request(JSON.stringify(list));
+    current.linkedin.sidebarRequest(JSON.stringify(list));
     await next();
     assert.equal(calls.length, 3);
 });
@@ -570,24 +612,24 @@ test("the global connector avoids callable symbols in the desktop runtime", () =
     assert.doesNotMatch(readFileSync(join(__dirname, "camp_smore_mcp.js"), "utf8"), /\bSymbol\s*\(/);
 });
 
-test("the three channel clients follow Camp workspace changes without launching OAuth", async (t) => {
-    const { account, bridge, info, calls } = bridgeFixture(t);
-    let active = account, version = 1, standaloneAttempts = 0;
+test("the three channel clients follow isolated per-channel Camp contracts without launching OAuth", async (t) => {
+    const { channels, bridge, info, calls } = bridgeFixture(t);
+    let active = channels, version = 1, standaloneAttempts = 0;
     const unexpected = () => { standaloneAttempts++; throw new Error("Unexpected standalone access"); };
     const signal = { Connect() {} };
     const services = {
         Store: { Memory(key, value) { return { Get: () => value, Set(next) { value = next; }, Changed: signal }; } },
         Contracts: { Use(name) {
-            assert.equal(name, "camp.smore.mcp");
-            return { Get: () => ({ account: active }), Generation: () => version, Changed: signal };
+            assert.equal(name, "camp.smore.mcp.x");
+            return { Get: () => ({ account: active?.x ?? null }), Generation: () => version, Changed: signal };
         } },
     };
     const ctx = { GetService: name => services[name] || unexpected() };
     const x = require("../smore-x/api.ts").createAPI(ctx);
-    const grants = ["linkedin", "reddit"].map(channel => {
+    const grants = [["linkedin", [lookup, history]], ["reddit", [redditRead]]].map(([channel, expectedTools]) => {
         const { Grant } = require(`../smore-${channel}/core/grant.ts`);
-        return Grant({ id: channel, scopes: [`${channel}:outreach:read`] }, { Available: unexpected },
-            { FetchAsync: unexpected }, unexpected, unexpected, () => {}, () => active);
+        return [Grant({ id: channel, scopes: [`${channel}:outreach:read`] }, { Available: unexpected },
+            { FetchAsync: unexpected }, unexpected, unexpected, () => {}, () => active?.[channel] ?? null), expectedTools];
     });
     const previous = global.task;
     global.task = { wait: () => next() };
@@ -598,15 +640,19 @@ test("the three channel clients follow Camp workspace changes without launching 
         if (id === other) {
             active = bridge.bind({ ...info, workspaceId: other }, user);
             version++;
-            for (const grant of grants) grant.rebind();
+            for (const [grant] of grants) grant.rebind();
             await assert.rejects(x.search(original, "founders", 1));
         }
-        for (const grant of grants) {
+        for (const [grant, expectedTools] of grants) {
             await grant.restore();
             await grant.start();
             assert.equal(grant.phase, "ready");
             assert.equal(grant.workspace, id);
-            assert.deepEqual(await grant.post(list), reply(list));
+            const expected = {
+                status: 200,
+                json: { jsonrpc: "2.0", id: list.id, result: { tools: expectedTools.map(({ params }) => ({ name: params.name, inputSchema: { type: "object" } })) } },
+            };
+            assert.deepEqual(await grant.post(list), expected);
             assert.equal(calls.at(-1).id, id);
             assert.equal(calls.at(-1).audience, "sidebar");
             assert.deepEqual(calls.at(-1).rpc, list);
@@ -626,7 +672,7 @@ test("the three channel clients follow Camp workspace changes without launching 
     }
     active = bridge.bind(null, "");
     version++;
-    for (const grant of grants) {
+    for (const [grant] of grants) {
         grant.rebind();
         assert.equal(grant.phase, "signed_out");
         assert.equal((await grant.post(list)).status, 401);

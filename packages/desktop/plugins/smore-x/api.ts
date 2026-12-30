@@ -138,7 +138,6 @@ type CampAccount = {
   workspaceId: string
   workspaceName?: string
   generation?: number | string
-  request(rpcJSON: string, idempotencyKey?: string): string
   xRequest(path: string, jsonString: string): string
   result(id: string): string | null
 }
@@ -201,7 +200,7 @@ function rejected(status: number, code: unknown) {
 
 export function createAPI(ctx: WindowContext, requireCamp = false) {
   const store = ctx.GetService("Store")
-  const camp = ctx.GetService("Contracts").Use<CampChannel>("camp.smore.mcp")
+  const camp = ctx.GetService("Contracts").Use<CampChannel>("camp.smore.mcp.x")
   const generation = store.Memory<number>("oauth-generation", 0)
   const updated = store.Memory<number>("oauth-session", 0)
   const writing = store.Memory<number>("oauth-writing-until", 0)
@@ -417,7 +416,7 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   }
 
   async function campResponse(account: CampAccount, path: string, body: string, active: () => void) {
-    const id = path === "/api/v1/mcp" ? account.request(body) : account.xRequest(path, body)
+    const id = account.xRequest(path, body)
     if (id === "" && path === submitPath) throw new SubmitRejected("Check your account and review this message again.")
     if (typeof id !== "string" || !id) throw new Error(unavailable)
     for (let i = 0; i < 1200; i++) {
@@ -447,7 +446,7 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
       if (submit && (!json || !stillValid)) throw new Error(signInAgain)
       if (shared) {
         if (shared.binding !== binding || typeof shared.account.result !== "function" ||
-            typeof shared.account[mcp ? "request" : "xRequest"] !== "function") throw new Error(unavailable)
+            mcp || typeof shared.account.xRequest !== "function") throw new Error(unavailable)
         if (json !== undefined) {
           body = JSON.stringify(json)
           if (!body) throw new Error(unavailable)

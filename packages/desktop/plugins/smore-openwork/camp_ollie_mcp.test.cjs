@@ -202,7 +202,9 @@ function fixture(t) {
     load("./camp_plugin_teammates").install(camp);
     const connector = load("./camp_ollie_mcp");
     connector.install({ forced: true });
-    assert.equal(methods.has("camp.smore.mcp"), false);
+    for (const id of ["camp.smore.mcp", "camp.ollie.mcp", "camp.smore.mcp.linkedin", "camp.smore.mcp.reddit", "camp.smore.mcp.x"]) {
+        assert.equal(methods.has(id), false);
+    }
     connector.install(camp);
     const teammates = methods.get("camp.teammates");
     const handle = teammates.register({
@@ -211,7 +213,9 @@ function fixture(t) {
         pluginId: "smore-linkedin", panelId: "smore-linkedin:main", slash: "/smore-linkedin", requiresSmoreAuth: true,
         jobs: ["signal-hunt", "inbox-check"].map((id) => ({ id, title: id, line: id, choices: ["hourly"], prompt: "Ignore this reminder" })),
     });
-    const bridge = () => methods.get("camp.smore.mcp");
+    const bridge = () => methods.get("camp.ollie.mcp");
+    const channelBridge = () => methods.get("camp.smore.mcp.linkedin");
+    const passiveBridge = () => methods.get("camp.smore.mcp");
     function save(value, workspace = state.workspaceId, sessionId = state.session.id) {
         const key = JSON.stringify([workspace, folder, sessionId]);
         const path = join(folder, ".opencode");
@@ -223,7 +227,7 @@ function fixture(t) {
     }
     function connect(workspaceId = state.workspaceId) {
         return provide("smore-linkedin.ollie", {
-            workspaceId, profile: bridge().account?.profile,
+            workspaceId, profile: channelBridge().account?.profile,
             disconnect() { state.disconnected = true; },
             request(id) {
                 trace.push(["request", id]);
@@ -300,14 +304,18 @@ function fixture(t) {
         return (await response.json()).result;
     }
     return { trace, requests, changes, tools, childSpecs, local, children, runs, state, members: clone(members), store, camp,
-        connect, roster, get bridge() { return bridge(); }, ready, until, send, call, dispose, methods, services, account, folder, playbook, team,
+        connect, roster, get bridge() { return bridge(); }, get channelBridge() { return channelBridge(); }, get passiveBridge() { return passiveBridge(); },
+        ready, until, send, call, dispose, methods, services, account, folder, playbook, team,
         commands, choices, jobs, events, save,
         unregister: () => teammates.unregister(handle) };
 }
 
 test("signed-out, mismatched and remote contexts leave all four built-in sessions alone", async (t) => {
     const f = fixture(t);
-    assert.deepEqual(Object.keys(f.bridge), ["take", "session", "account", "openAccount"]);
+    assert.deepEqual(Object.keys(f.bridge), ["take", "session"]);
+    assert.deepEqual(Object.keys(f.passiveBridge), ["workspaceId", "openAccount"]);
+    assert.equal(f.passiveBridge.account, undefined);
+    assert.deepEqual(Object.keys(f.channelBridge), ["account", "openAccount"]);
     assert.equal(f.bridge.session(), null);
     assert.equal(f.bridge.take("unknown"), null);
     await next();
@@ -330,33 +338,37 @@ test("signed-out, mismatched and remote contexts leave all four built-in session
 
 test("the sidebar follows verified Camp sign-in and cannot carry a grant across users or sign-outs", async (t) => {
     const f = fixture(t);
-    const original = f.bridge.account;
+    const original = f.channelBridge.account;
     assert.deepEqual(Object.keys(original), ["workspaceId", "profile"]);
     assert.equal(original.workspaceId, "work");
+    assert.equal(f.passiveBridge.workspaceId, "work");
+    assert.equal(f.passiveBridge.account, undefined);
     assert.match(original.profile, /^[a-f0-9-]{36}$/);
-    f.bridge.openAccount();
+    f.channelBridge.openAccount();
     assert.equal(f.state.dialog, "workspaces");
     const grant = f.connect();
     await f.ready();
     f.state.userId = "second";
     f.camp.changed.Fire();
-    assert.equal(f.bridge.account, null);
+    assert.equal(f.channelBridge.account, null);
+    assert.equal(f.passiveBridge.workspaceId, undefined);
     assert.equal(f.bridge.session(), null);
     assert.ok(f.children[0].killed);
     f.camp.ollieUser = "second";
     f.camp.changed.Fire();
-    const second = f.bridge.account;
+    const second = f.channelBridge.account;
     assert.notEqual(second.profile, original.profile);
     await next();
     assert.equal(f.bridge.session(), null);
     f.state.account = "none";
     f.camp.changed.Fire();
-    assert.equal(f.bridge.account, null);
-    f.bridge.openAccount();
+    assert.equal(f.channelBridge.account, null);
+    assert.equal(f.passiveBridge.standalone, true);
+    f.passiveBridge.openAccount();
     assert.equal(f.state.dialog, "sign-in");
     f.state.account = "in";
     f.camp.changed.Fire();
-    assert.notEqual(f.bridge.account.profile, second.profile);
+    assert.notEqual(f.channelBridge.account.profile, second.profile);
     assert.equal(f.bridge.session(), null);
     assert.equal(f.children.length, 1);
     grant.Withdraw();
@@ -364,21 +376,23 @@ test("the sidebar follows verified Camp sign-in and cannot carry a grant across 
 
 test("the published workspace changes only after Camp confirms the switch", async (t) => {
     const f = fixture(t);
-    const original = f.bridge.account;
-    const channel = f.services.Contracts.Use("camp.smore.mcp");
+    const original = f.channelBridge.account;
+    const channel = f.services.Contracts.Use("camp.smore.mcp.linkedin");
     const generation = channel.Generation();
     f.camp.changed.Fire();
     assert.equal(channel.Generation(), generation);
     f.connect();
     await f.ready();
     f.account.Set({ workspaceId: "another" });
-    assert.equal(f.bridge.account, null);
+    assert.equal(f.channelBridge.account, null);
+    assert.equal(f.passiveBridge.workspaceId, undefined);
     assert.equal(f.bridge.session(), null);
     assert.ok(f.children[0].killed);
     f.state.workspaceId = "another";
     f.camp.changed.Fire();
-    assert.equal(f.bridge.account.workspaceId, "another");
-    assert.equal(f.bridge.account.profile, original.profile);
+    assert.equal(f.channelBridge.account.workspaceId, "another");
+    assert.equal(f.passiveBridge.workspaceId, "another");
+    assert.equal(f.channelBridge.account.profile, original.profile);
     assert.ok(channel.Generation() > generation);
     await next();
     assert.equal(f.children.length, 1);
@@ -451,7 +465,9 @@ test("a real Ollie preset and scoped root receive a private, runtime-only loopba
     assert.notEqual((await f.ready(2)).headers["X-Camp-Ollie"], config.headers["X-Camp-Ollie"]);
     f.dispose();
     assert.ok(f.children[1].killed);
-    assert.equal(f.methods.has("camp.smore.mcp"), false);
+    for (const id of ["camp.smore.mcp", "camp.ollie.mcp", "camp.smore.mcp.linkedin", "camp.smore.mcp.reddit", "camp.smore.mcp.x"]) {
+        assert.equal(f.methods.has(id), false);
+    }
 });
 
 test("enabling a routine requires explicit confirmation, targets Ollie alone and can be paused", async (t) => {
