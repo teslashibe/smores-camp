@@ -88,6 +88,7 @@ function authFixture() {
                 if (url === origin + xConnections) return xAccounts(headers["x-workspace-id"]);
                 if (url === origin + xSubmit) return xReceipt;
                 if (url === logout) return hooks.logout ? hooks.logout() : { status: 204 };
+                if (hooks.generic) return hooks.generic();
                 return { status: 404 };
             },
         },
@@ -200,14 +201,31 @@ test("mismatched and invalid grants never reach MCP or the caller", async () => 
 
 test("the generic request API cannot return a grant or send the device token to MCP, and echoed credentials stay private", async () => {
     const { session, requests, grants, hooks } = authFixture();
-    refused(await session.request("POST", "/api/camp/mcp/token", null, workspace));
-    refused(await session.request("POST", "/api/v1/mcp", list, workspace));
+    for (const path of [
+        "/api/camp/mcp/token", "/api/v1/mcp", "/api/camp/mcp/token/", "/api/v1/mcp?x=1",
+        "/api/v1/./mcp", "/api/v1//mcp", "/api/other/../camp/mcp/token", "/api/camp/mcp/%74oken",
+        "/api/v1/mcp#fragment", "/api/v1\\mcp", "//example.org/api/me", "https://example.org/api/me",
+    ]) refused(await session.request("POST", path, list, workspace));
     assert.deepEqual(requests, []);
     for (const credential of [() => device, () => grants[0]]) {
         hooks.mcp = () => ({ status: 200, json: { result: { content: [{ type: "text", text: `Bearer ${credential()}` }] } } });
         refused(await session.mcpRequest(workspace, lookup));
     }
     assert.deepEqual(requests.map((r) => r.url), [mint, mcp, mcp]);
+    for (const credential of [device, grants[0]]) {
+        hooks.generic = () => ({ status: 200, json: { nested: [{ text: `Bearer ${credential}` }] } });
+        refused(await session.request("GET", "/api/workspaces?cursor=test%2Fpage", null, workspace));
+    }
+    assert.equal(requests.length, 5);
+});
+
+test("Ollie has explicit LinkedIn campaign, drafting and lookup actions only on the shared server", () => {
+    const { permissions } = plugins().require("./camp_ollie_mcp");
+    const shared = permissions.filter(rule => rule.action.startsWith("smore_") && rule.effect === "allow").map(rule => rule.action);
+    for (const action of ["smore_list_linkedin_campaigns", "smore_lookup_people_search", "smore_draft_linkedin_message"]) {
+        assert.ok(shared.includes(action));
+    }
+    assert.ok(shared.every(name => /^smore_(?:lookup_|(?:list|get|draft|preview)_linkedin_)\w+$/.test(name)));
 });
 
 test("concurrent requests share one exchange and both stop if the keychain identity changes during minting", async () => {
@@ -624,15 +642,38 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     const members = ["ollie", "rufus", "tweety", "own-1", "own-2"].map(id => ({
         id, dir: "/" + id, sessionId: "ses_" + id, ready: true, tools: id === "own-1" ? [] : [{ kind: "mcp", name: "smore" }],
     }));
+    members.push({ id: "legacy", dir: "/legacy", sessionId: "ses_camp_team_legacy", ready: true, campSmore: false });
+    const sessions = new Map();
+    function add(id, directory, parentId, serverId = "local") {
+        sessions.set(id, { id, directory, serverId, parentId });
+    }
+    for (const member of members) add(member.sessionId, member.dir);
+    add("ses_camp_leader", "/leader");
+    add("ses_new", "/new");
+    add("ses_child", "/new", "ses_camp_team_legacy");
+    add("ses_grandchild", "/new", "ses_child");
+    add("ses_hidden", "/legacy");
+    add("ses_ownchild", "/new", "ses_own-1");
+    add("ses_unrelated", "/ollie");
+    add("ses_camp_attempt", "/new");
+    add("ses_camp_team_stale", "/new");
+    add("ses_remote", "/new", null, "remote");
+    add("ses_orphan", "/new", "ses_missing");
+    add("ses_cycle", "/new", "ses_cycle");
+    add("ses_normal_child", "/new", "ses_new");
+    const stale = hold();
+    const started = hold();
     const signal = () => {
         const listeners = [];
         return { Connect(fn) { listeners.push(fn); }, fire(...args) { for (const fn of listeners) fn(...args); } };
     };
     const services = {
         Sessions: {
+            Get: (id, server) => server === "local" ? sessions.get(id) : null,
             Routed: () => ({ serverId: "local", directory: "/new" }),
             Open: () => [{ serverId: "remote", directory: "/remote" }, { serverId: "local", directory: "/leader" }],
-            List: ({ server }) => [{ serverId: server, directory: "/existing" }, { serverId: server, directory: "/occupied" }],
+            List: ({ server }) => [{ serverId: server, directory: "/existing" }, { serverId: server, directory: "/occupied" },
+                sessions.get("ses_hidden")],
             Changed: signal(), RoutedChanged: signal(),
         },
         Servers: { Current: () => "local", Changed: signal() },
@@ -641,6 +682,10 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
             async RequestAsync(method, path, body, { directory }) {
                 if (method === "GET") {
                     assert.equal(path, "local:/api/mcp");
+                    if (directory === "/pending") {
+                        started.release();
+                        await stale.pending;
+                    }
                     const present = directory === "/occupied" || registrations.has(directory);
                     return { ok: true, json: { location: { directory },
                         data: present ? [{ name: "smore", status: { status: "connected" } }] : [] } };
@@ -688,7 +733,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         await next();
         await once(children.at(-1).stdout, "data", { signal: AbortSignal.timeout(5000) });
         await next();
-        const dirs = ["/leader", "/new", "/existing", ...members.map(m => m.dir)];
+        const dirs = ["/leader", "/new", "/existing", ...members.filter(m => !["legacy", "own-1"].includes(m.id)).map(m => m.dir)];
         assert.deepEqual([...registrations.keys()].sort(), dirs.sort());
         const config = registrations.get("/new");
         assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
@@ -725,15 +770,45 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         rpc.params._meta = { "ai.opencode/sessionID": id };
         return rpc;
     };
-    for (const id of ["ses_leader", "ses_new", "ses_ollie", "ses_rufus", "ses_tweety", "ses_own-2"]) {
+    for (const id of ["ses_camp_leader", "ses_new", "ses_normal_child", "ses_ollie", "ses_own-2"]) {
         const result = await (await send(first, routed("list_linkedin_campaigns", id))).json();
         assert.deepEqual(result, reply(history).json);
         assert.deepEqual(calls.at(-1), [workspace, history]);
     }
-    for (const rpc of [routed("list_linkedin_campaigns", "ses_own-1"), routed("submit_reddit_outreach", "ses_new")]) {
+    for (const [id, name] of [["ses_rufus", "get_reddit_campaign"], ["ses_tweety", "list_x_campaigns"]]) {
+        const result = await (await send(first, routed(name, id))).json();
+        const request = call("smore_" + name);
+        assert.deepEqual(result, reply(request).json);
+        assert.deepEqual(calls.at(-1), [workspace, request]);
+        assert.ok((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error);
+        assert.ok((await (await send(first, routed(name, "ses_ollie"))).json()).error);
+    }
+    for (const id of [null, 1, {}, [], "", "ses_own-1", "ses_camp_team_legacy", "ses_hidden", "ses_child", "ses_grandchild",
+        "ses_ownchild", "ses_unrelated", "ses_camp_attempt", "ses_camp_team_stale", "ses_remote", "ses_orphan", "ses_cycle", "ses_missing"]) {
+        assert.ok((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error);
+    }
+    for (const rpc of [call("list_linkedin_campaigns"), routed("submit_reddit_outreach", "ses_new")]) {
         assert.ok((await (await send(first, rpc)).json()).error);
     }
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 8);
+    const enabled = members.find(m => m.id === "own-2");
+    enabled.campSmore = false;
+    camp.team.roster.changed.fire();
+    services.Sessions.Changed.fire(sessions.get("ses_own-2"));
+    await next();
+    assert.equal(registrations.has("/own-2"), false);
+    assert.ok((await (await send(first, routed("list_linkedin_campaigns", "ses_own-2"))).json()).error);
+    assert.equal(calls.length, 8);
+    enabled.campSmore = true;
+    camp.team.roster.changed.fire();
+    await next();
+    assert.equal(registrations.get("/own-2"), first);
+    services.Sessions.Changed.fire({ serverId: "local", directory: "/pending" });
+    await started.pending;
+    services.Server.Connected.fire();
+    stale.release();
+    await next();
+    assert.ok(!writes.some(([method,,dir]) => method === "PUT" && dir === "/pending"));
     const second = await connect(other);
     assert.equal(children[0].killed, true);
     assert.notDeepEqual(first.headers, second.headers);

@@ -400,7 +400,17 @@ const originalPermissions = [
     ...[...upstream, ...virtual.map(({ name }) => name)].map((name) =>
         ({ action: `${pluginId}_${name}`, resource: "*", effect: "allow" })),
 ];
-const sharedPermissions = [...originalPermissions, { action: "smore_*", resource: "*", effect: "allow" }];
+const sharedPermissions = [
+    ...originalPermissions,
+    ...[
+        ...lookups.map(name => "smore_lookup_" + name),
+        "smore_list_linkedin_connections", "smore_get_linkedin_activity_policy", "smore_list_linkedin_people",
+        "smore_list_linkedin_conversations", "smore_get_linkedin_conversation", "smore_draft_linkedin_message",
+        "smore_list_linkedin_templates", "smore_preview_linkedin_template", "smore_get_linkedin_automation_defaults",
+        "smore_list_linkedin_campaigns", "smore_get_linkedin_campaign", "smore_list_linkedin_campaign_batches",
+        "smore_list_linkedin_campaign_recipients", "smore_get_linkedin_outbound_stats",
+    ].map(action => ({ action, resource: "*", effect: "allow" })),
+];
 
 function limited(rules, permissions) {
     return Array.isArray(rules) && rules.length === permissions.length && rules.every((rule, i) =>

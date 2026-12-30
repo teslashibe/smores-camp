@@ -280,14 +280,26 @@ function create(services, originArg) {
         signInToken = "";
     }
 
+    function devicePath(path) {
+        if (typeof path !== "string" || !path.startsWith("/api/") || /[\x00-\x20\\#\x7f]/.test(path)) return false;
+        const pathname = path.split("?", 1)[0];
+        if (pathname.split("/").slice(1).some(part => !part || part === "." || part === ".." || part.includes("%"))) return false;
+        return pathname !== MCP_TOKEN_PATH && pathname !== MCP_PATH;
+    }
+
+    function exposesCredential(json, device) {
+        const text = JSON.stringify(json ?? null);
+        return text.includes(device) || /smcp_[\w-]{43}/.test(text);
+    }
+
     async function request(method, path, json, workspaceId) {
-        if (path === MCP_TOKEN_PATH || path === MCP_PATH) return { status: 403, json: null, signedOut: false };
+        if (!devicePath(path)) return { status: 403, json: null, signedOut: false };
         const token = await readToken();
         if (!token) {
             return { status: 0, json: null, signedOut: true };
         }
         const res = await send(method, path, json || null, token, workspaceId || "");
-        if (typeof res.json?.access_token === "string" && res.json.access_token.startsWith("smcp_")) {
+        if (exposesCredential(res.json, token)) {
             return { status: 403, json: null, signedOut: false };
         }
         return { status: res.status, json: res.json == null ? null : res.json, signedOut: false };
@@ -362,8 +374,7 @@ function create(services, originArg) {
         if (res.status === 401 && grant === cache.grant) cache.grant = null;
         if (await readToken() !== device || active !== mcp) return denied;
         const json = res.json ?? null;
-        const text = JSON.stringify(json);
-        if (text.includes(device) || /smcp_[\w-]{43}/.test(text)) return { status: 502, json: null };
+        if (exposesCredential(json, device)) return { status: 502, json: null };
         return { status: res.status, json };
     }
 

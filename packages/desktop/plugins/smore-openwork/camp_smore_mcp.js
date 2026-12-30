@@ -12,12 +12,41 @@ const sidebarTools = new Set([
     "smore_save_linkedin_template", "smore_set_linkedin_automation_defaults", "smore_set_watching", "predict_viral_score",
 ]);
 
+const research = [
+    "smore_get_brief", "smore_get_research_plan", "smore_get_research_evidence", "smore_research_results",
+    "smore_research_files", "smore_list_research_templates", "smore_discover_research_sources",
+];
+const reddit = [
+    ...research, "smore_list_reddit_connections", "smore_search_subreddits", "smore_get_reddit_analytics",
+    "smore_get_reddit_campaign", "smore_get_reddit_outreach", "smore_get_reddit_draft", "smore_get_reddit_posts",
+    "smore_get_reddit_posts_state", "smore_get_reddit_post_comments", "smore_get_reddit_post_insights",
+    "smore_get_reddit_post_metrics", "smore_get_reddit_posting_context", "smore_get_reddit_mentions",
+    "smore_get_reddit_mention_rows", "smore_get_reddit_mention_contributors", "smore_get_signals",
+    "smore_get_pain_points", "smore_get_solution_requests", "smore_get_top_posts", "smore_get_watching",
+    "smore_draft_reddit_reply", "smore_draft_reddit_post", "smore_create_reddit_draft", "smore_update_reddit_draft",
+];
+const x = [
+    ...research, "smore_list_x_connections", "smore_list_x_activity_accounts", "smore_get_x_activity_account",
+    "smore_get_x_activity_policy", "smore_get_x_account_identity", "smore_list_x_campaigns", "smore_get_x_campaign",
+    "smore_list_x_campaign_recipients", "smore_get_x_outreach", "smore_get_x_outbound_stats",
+    "smore_list_x_conversations", "smore_get_x_conversation", "smore_get_x_reply", "smore_find_x_posts",
+    "smore_lookup_x_search", "smore_draft_x_post", "smore_draft_x_reply",
+];
+
+function channelActions(id) {
+    if (id === "rufus") return reddit;
+    if (id === "tweety") return x;
+    if (id === "ollie") return require("./camp_ollie_mcp").permissions
+        .filter(rule => rule.effect === "allow" && rule.action.startsWith("smore_")).map(rule => rule.action);
+}
+
 const proxy = String.raw`
 import http.server, json, queue, secrets, sys, threading
 
 key = secrets.token_urlsafe(32)
 pending = {}
 lock = threading.Lock()
+output = threading.Lock()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     timeout = 15
@@ -68,7 +97,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.answer(429)
                     pending[ticket] = inbox
                 try:
-                    print(json.dumps(dict(ticket=ticket, rpc=msg), allow_nan=False), flush=True)
+                    line = json.dumps(dict(ticket=ticket, rpc=msg), allow_nan=False) + "\n"
+                    with output:
+                        sys.stdout.write(line)
+                        sys.stdout.flush()
                     reply = inbox.get(timeout=110)
                 except queue.Empty:
                     return self.answer(504)
@@ -112,8 +144,13 @@ function install(camp) {
         return !disposed && active === link && (!link.verify || link.verify());
     }
 
+    function permitted(directory) {
+        return typeof directory === "string" && directory.length > 0 && !roster.team().members.some(member =>
+            member.dir === directory && (!member.ready || !smoreChat(member)));
+    }
+
     function connected(directory) {
-        return Boolean(active && current(active) && local() && active.connected.has(directory));
+        return Boolean(active && current(active) && local() && active.connected.has(directory) && permitted(directory));
     }
 
     function catalog(directory) {
@@ -245,28 +282,36 @@ function install(camp) {
         return row ? row.status?.status : "absent";
     }
 
+    function detach(link, directory) {
+        const entry = link.dirs.get(directory);
+        link.dirs.delete(directory);
+        link.connected.delete(directory);
+        if (entry?.owned) update(() => Server.RequestAsync("DELETE", endpoint, null, { directory, timeout: 10 }));
+    }
+
     function attach(link, directory) {
-        if (!directory || !link.config || link.dirs.has(directory)) return;
-        link.dirs.set(directory, false);
+        const config = link.config;
+        if (!config || link.dirs.has(directory) || !permitted(directory)) return;
+        const entry = { owned: false };
+        link.dirs.set(directory, entry);
+        const valid = () => current(link) && link.config === config && link.dirs.get(directory) === entry &&
+            local() && permitted(directory);
         update(async () => {
             try {
-                if (!current(link) || !local() || await status(directory) !== "absent" || !current(link) || !local()) return;
-                link.dirs.set(directory, true);
-                const res = await Server.RequestAsync("PUT", endpoint, { config: link.config }, { directory, timeout: 20 });
-                if (!current(link)) return;
-                for (let attempt = 0; res?.ok && current(link) && attempt < 20; attempt++) {
-                    if (await status(directory) === "connected" && current(link) && link.config) {
+                if (!valid() || await status(directory) !== "absent" || !valid()) return;
+                entry.owned = true;
+                const res = await Server.RequestAsync("PUT", endpoint, { config }, { directory, timeout: 20 });
+                for (let attempt = 0; res?.ok && valid() && attempt < 20; attempt++) {
+                    if (await status(directory) === "connected" && valid()) {
                         link.connected.add(directory);
                         connectChats(directory);
                         return;
                     }
+                    if (!valid()) return;
                     await task.wait(0.25);
                 }
-                if (!current(link)) return;
-                await Server.RequestAsync("DELETE", endpoint, null, { directory, timeout: 10 });
-                link.dirs.delete(directory);
             } finally {
-                if (link.dirs.get(directory) === false) link.dirs.delete(directory);
+                if (link.dirs.get(directory) === entry && !link.connected.has(directory)) detach(link, directory);
             }
         });
     }
@@ -279,12 +324,15 @@ function install(camp) {
             return;
         }
         if (!link.config) return;
+        for (const directory of link.dirs.keys()) {
+            if (!permitted(directory)) detach(link, directory);
+        }
         attach(link, camp.readOnboarding().workspaceDir);
         for (const item of [Sessions.Routed(), ...Sessions.Open(), ...Sessions.List({ server: "local" })]) {
             if (item?.serverId === "local") attach(link, item.directory);
         }
         for (const member of roster.team().members) {
-            if (!member.ready) continue;
+            if (!member.ready || !smoreChat(member)) continue;
             attach(link, member.dir);
             if (/^own-\d+$/.test(member.id) && connected(member.dir)) task.spawn(() => access?.connectChat(member));
         }
@@ -297,22 +345,40 @@ function install(camp) {
         link.connected.clear();
         link.actions.clear();
         if (child?.Running()) child.Kill();
-        for (const [directory, owned] of link.dirs) {
-            if (owned) update(() => Server.RequestAsync("DELETE", endpoint, null, { directory, timeout: 10 }));
+        for (const directory of link.dirs.keys()) detach(link, directory);
+    }
+
+    function allowedSession(id, action) {
+        const seen = new Set();
+        const members = roster.team().members;
+        while (typeof id === "string" && id.length > 0 && !seen.has(id) && seen.size < 64) {
+            const item = Sessions.Get(id, "local");
+            if (item?.id !== id || item.serverId !== "local" || !connected(item.directory)) return false;
+            if (id.startsWith("ses_camp_") && id !== "ses_camp_leader" && !id.startsWith("ses_camp_team_")) return false;
+            const owners = members.filter(row => row.sessionId === id || row.dir === item.directory);
+            if (owners.length) {
+                const member = owners[0];
+                const actions = channelActions(member.id);
+                return owners.length === 1 && !seen.size && !item.parentId && member.sessionId === id &&
+                    member.ready && smoreChat(member) && member.dir === item.directory &&
+                    (!actions || action === undefined || actions.includes(action));
+            }
+            if (id.startsWith("ses_camp_team_")) return false;
+            if (item.parentId == null || item.parentId === "") return true;
+            seen.add(id);
+            id = item.parentId;
         }
-        link.dirs.clear();
+        return false;
     }
 
     async function dispatch(link, child, { ticket, rpc }) {
         if (!/^[0-9a-f]{32}$/.test(ticket) || !current(link) || link.child !== child) return;
         const sid = rpc?.params?._meta?.["ai.opencode/sessionID"];
-        const member = sid && roster.team().members.find(item => item.sessionId === sid);
-        const blocked = typeof sid === "string" && sid.startsWith("ses_camp_team_") && !member ||
-            member && (!member.ready || !smoreChat(member) || !connected(member.dir));
         if (rpc.method === "tools/call" && typeof rpc.params?.name === "string") {
             rpc.params.name = "smore_" + rpc.params.name;
         }
-        const answer = blocked || (rpc.method === "tools/call" && !sid) ? refused : await forward(link, rpc);
+        const blocked = (rpc.method === "tools/call" || sid !== undefined) && !allowedSession(sid, rpc.params?.name);
+        const answer = blocked ? refused : await forward(link, rpc);
         if (!current(link) || link.child !== child) return;
         const reply = answer.json || { jsonrpc: "2.0", id: rpc.id, error: {
             code: -32000, message: answer.status === 403 ? "Review this action in the channel sidebar." : "S’more is unavailable.",
@@ -396,4 +462,4 @@ function install(camp) {
     return camp.smoreMcp;
 }
 
-module.exports = { install };
+module.exports = { install, channelActions };
