@@ -1444,3 +1444,30 @@ test("workspace switch synchronously clears plugin setup state and leaderRoster 
     assert.equal(m.penny.setupStatus, "ready");
     assert.equal(m.penny.setupSummary, "Local receipt folder configured for Clean Studio.");
 });
+
+test("switching workspaces follows the open channel without taking over a later navigation", async () => {
+    const f = fixture(channelWorkspace());
+    registerChannels(f);
+    const first = await provisionChannels(f);
+    f.account.Set({ workspaceId: "two" });
+    const second = await provisionChannels(f);
+    for (const channel of channels) {
+        await openChannel(f, channel, second[channel.id]);
+        f.account.Set({ workspaceId: "one" });
+        await new Promise(setImmediate);
+        assert.equal(f.services.App.Route().sessionId, first[channel.id]);
+        assert.equal(f.services.Layout.PanelState(channel.panelId), "visible");
+        f.account.Set({ workspaceId: "two" });
+        await new Promise(setImmediate);
+        assert.equal(f.services.App.Route().sessionId, second[channel.id]);
+        assert.equal(f.services.Layout.PanelState(channel.panelId), "visible");
+    }
+    f.account.Set({ workspaceId: "one" });
+    f.focus("ordinary");
+    await new Promise(setImmediate);
+    assert.equal(f.services.App.Route().sessionId, "ordinary");
+    f.account.Set({ workspaceId: "two" });
+    await new Promise(setImmediate);
+    assert.equal(f.services.App.Route().sessionId, "ordinary");
+    assert.equal(f.panels.has("ordinary"), false);
+});
