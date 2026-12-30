@@ -298,7 +298,7 @@ test("[P1] Ollie exact descriptor registers cleanly with cross-VM null-prototype
     assert.equal(faces.validFace(svgMatch[1]), true, "Ollie otter SVG must pass camp_faces validation");
 
     const teammates = loadPluginModule("./camp_plugin_teammates", {
-        "./camp_owners": { refreshPlugin() {} },
+        "./camp_owners": { install() {}, mark() {}, refreshPlugin() {}, refresh() {} },
         "./config": {},
         "./migration": {},
     });
@@ -503,10 +503,10 @@ test("[P1] camp.smore.mcp exposes workspaceName alongside workspaceId when avail
         Servers: { Current: () => "local", Changed: signal() },
         Process: {},
         System: { RandomId: () => "rand-1" },
-        Sessions: { Changed: signal() },
+        Sessions: { Changed: signal(), StatusChanged: signal(), List: () => [], Get: () => null },
     };
     const ollieMcp = loadPluginModule("./camp_ollie_mcp", {
-        "./camp_owners": { refreshPlugin() {} },
+        "./camp_owners": { install() {}, mark() {}, refreshPlugin() {}, refresh() {} },
         "./config": {},
         "./migration": {},
     });
@@ -556,4 +556,92 @@ test("[P1] PsychoScript plugins avoid callable Symbol() across smore-openwork an
     }
     for (const d of dirs) scan(path.join(pluginsRoot, d));
     assert.deepEqual(hits, [], `Unexpected callable Symbol() in PsychoScript plugins: ${hits.join(", ")}`);
+});
+
+test("[P2] pinned channel presets render as Open in /team and invoke openPluginPanel without mutating stage:new draft", () => {
+    const signal = () => {
+        const listeners = [];
+        return { Version: () => 0, Connect: (fn) => listeners.push(fn), Fire: (...a) => listeners.forEach((fn) => fn(...a)) };
+    };
+    const campTeam = loadPluginModule("./camp_team", {
+        "./camp_owners": { install() {}, mark() {}, refreshPlugin() {}, refresh() {} },
+        "./config": {},
+        "./migration": {},
+    });
+    const olliePreset = campTeam.addPlugin({
+        id: "ollie",
+        pluginId: "smore-linkedin",
+        name: "Ollie",
+        role: "LinkedIn outreach",
+        line: "Find buying signals",
+        says: "Open /smore-linkedin",
+        panelId: "smore-linkedin:main",
+        slash: "/smore-linkedin",
+        requiresSmoreAuth: true,
+        jobs: [{ id: "signal-hunt", title: "Signal hunt", line: "Hunt", choices: ["hourly"], prompt: "Hunt" }],
+    }, "otter");
+    let opened = 0;
+    olliePreset.openPanel = () => { opened++; };
+    assert.ok(campTeam.channelFor(olliePreset));
+    assert.equal(campTeam.isPanelOnlyPlugin(olliePreset), false);
+
+    const storeMap = new Map();
+    const Store = {
+        Value: (k, init) => {
+            if (!storeMap.has(k)) storeMap.set(k, init);
+            return { Get: () => storeMap.get(k), Set: (v) => storeMap.set(k, v), Changed: signal(), Version: () => 0 };
+        },
+        Memory: (k, init) => {
+            if (!storeMap.has(k)) storeMap.set(k, init);
+            return { Get: () => storeMap.get(k), Set: (v) => storeMap.set(k, v), Changed: signal(), Version: () => 0 };
+        },
+    };
+    const liveRoster = {
+        team: () => Store.Value("camp", campTeam.DEFAULT_TEAM).Get(),
+        save: (t) => { Store.Value("camp", campTeam.DEFAULT_TEAM).Set(t); return true; },
+        changed: signal(),
+        scope: () => "s",
+        isCurrent: () => true,
+    };
+    const campSetup = loadPluginModule("./camp_setup", {
+        "./camp_team": campTeam,
+        "./camp_owners": { install() {}, mark() {}, refreshPlugin() {}, refresh() {} },
+        "./camp_roster": { install: () => liveRoster },
+        "./config": {},
+        "./migration": {},
+    });
+    const editor = () => ({ Text: () => "", SetText() {}, Changed: signal(), KeyPressed: signal(), Version: () => 0 });
+    const ctx = {
+        GetService: (name) => name === "Store" ? Store : { FromSvg: () => "img", IsLive: () => false, IsLocal: () => true },
+        CreateSignal: signal,
+        CreateEditor: editor,
+        AddSlot() {},
+        AddCommand() {},
+        AddDialog() {},
+        AddPage() {},
+        AddPopover() {},
+        Disposing: signal(),
+    };
+    const setup = campSetup.install(ctx, {
+        Store,
+        Server: { IsLive: () => false, IsLocal: () => true, OnEvent: () => signal() },
+        Process: {},
+        Sessions: { Changed: signal(), StatusChanged: signal(), List: () => [], Get: () => null },
+        Tabs: {},
+        Images: { FromSvg: () => "img" },
+        Notifications: {},
+        Toast: { Info() {} },
+        Layout: { OpenPanel() {}, PanelState: () => "closed" },
+        Commands: { Run: () => true },
+        usableModel: () => null,
+        cannotRun: () => false,
+    });
+    setup.open("team");
+    assert.equal(setup.state.phase, "team");
+    setup.togglePreset(olliePreset);
+    assert.equal(opened, 1);
+    assert.equal(setup.state.phase, "closed");
+    const teamData = liveRoster.team();
+    assert.equal(teamData.stage, "new");
+    assert.deepEqual(plain(teamData.members), []);
 });

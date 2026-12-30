@@ -778,7 +778,8 @@ export default plugin.defineWindow(ctx => {
       if (!info || !info.profile?.trim() || !info.workspaceId?.trim()) return null
       const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
         channel.workspaceName ?? channel.workspace?.name)
-      return label ? { ...info, workspaceName: label } : info
+      if (!label || label === info.workspaceName) return info
+      return { ...info, workspaceName: label }
     } catch { return null }
   }
   const team = register(roster)
@@ -921,7 +922,7 @@ export default plugin.defineWindow(ctx => {
   }
   ctx.AddPanel({ id: "main", title: "Rufus · Reddit", description: blueprint.role, icon: "globe", order: 27,
     width: tokens.panel.width, mobile: { title: "Rufus · Reddit", kind: "drawer", icon: "globe", order: 27 },
-    render, onClose: () => session?.close() })
+    render, onClose: ({ sessionId }) => { if (sessionId === sessions.Routed()?.id) session?.close() } })
   ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 27, render(view) {
     roster.Generation()
     if (roster.Get()) return null
@@ -947,7 +948,8 @@ export default plugin.defineWindow(ctx => {
     return ui.button({
       key: "reddit", text: props.compact ? undefined : "Rufus · Reddit", icon: "globe", size: "small",
       variant: "ghost", label: `Toggle ${blueprint.name}`, help: `${blueprint.slash} · Alt+Shift+R`,
-      pressed: layout.PanelState("main") === "visible", onPress: view.Handler(() => { if (current()) layout.TogglePanel("main") }),
+      pressed: layout.PanelState("main", props.sessionId) === "visible",
+      onPress: view.Handler(() => { if (current()) layout.TogglePanel("main", { sessionId: props.sessionId }) }),
     })
   } })
   ctx.AddCommand({ id: "open", title: blueprint.name, group: blueprint.name, section: "session", requiresSession: true,

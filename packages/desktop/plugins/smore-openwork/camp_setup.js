@@ -365,7 +365,7 @@ function install(ctx, env) {
     // A ready-made member's Add or Added: on the team or off it. Panel-only outreach plugins
     // without scheduled chat jobs open their side panel directly rather than creating a dummy chat.
     function togglePreset(preset) {
-        if (camp.isPanelOnlyPlugin(preset)) {
+        if (camp.isPanelOnlyPlugin(preset) || camp.channelFor(preset)) {
             close();
             camp.openPluginPanel(preset, { Layout: env.Layout, Commands: env.Commands });
             return;

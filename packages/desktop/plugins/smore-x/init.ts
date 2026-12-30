@@ -949,8 +949,16 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     icon: "speech-bubble", order: 25, width: 500,
     mobile: { title: "Tweety · X", kind: "drawer", icon: "speech-bubble", order: 25 },
     render: (view, props) => renderPanel(view, env, props),
-    onClose: () => { confirmation.cancel(); state.receipt?.cancelReview?.(); if (recording()) voice.cancel(); flush(); void save() },
-    onFocus: () => {
+    onClose: ({ sessionId }) => {
+      if (sessionId !== sid) return
+      confirmation.cancel()
+      state.receipt?.cancelReview?.()
+      if (recording()) voice.cancel()
+      flush()
+      void save()
+    },
+    onFocus: ({ sessionId }) => {
+      if (sessionId !== sid) return
       confirmation.check()
       if (!state.busy && !state.signingIn) { void load(); if (currentRoute()) void accounts(epoch) }
     },
@@ -972,7 +980,8 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     return ui.button({
       key: "x", text: props.compact ? undefined : "Tweety · X", icon: "speech-bubble", size: "small",
       variant: "ghost", label: "Toggle Tweety · X", help: "/smore-x · Alt+Shift+X",
-      pressed: layout.PanelState("main") === "visible", onPress: view.Handler(() => { if (current()) layout.TogglePanel("main") }),
+      pressed: layout.PanelState("main", props.sessionId) === "visible",
+      onPress: view.Handler(() => { if (current()) layout.TogglePanel("main", { sessionId: props.sessionId }) }),
     })
   } })
   ctx.AddCommand({

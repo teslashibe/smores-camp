@@ -21,6 +21,27 @@ function descriptor(id = "lake") {
 }
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
+const channels = [
+    { id: "ollie", name: "Ollie", network: "LinkedIn", panelId: "smore-linkedin:main" },
+    { id: "rufus", name: "Rufus", network: "Reddit", panelId: "smore-reddit:main" },
+    { id: "tweety", name: "Tweety", network: "X", panelId: "smore-x:main" },
+];
+
+function registerChannels(f, entries = channels) {
+    for (const { id, name, network } of entries) {
+        const plugin = descriptor(network.toLowerCase());
+        const jobs = id === "ollie" ? ["signal-hunt", "inbox-check"].map((id) => ({ ...plugin.jobs[0], id })) : [];
+        f.api.register({ ...plugin, id, name, role: `${network} outreach`, jobs });
+    }
+}
+
+function channelWorkspace() {
+    return new Map([
+        ["onboarding", { stage: "done", userId: "user", account: "in", workspaceDir: "/one", leaderSessionId: "leader" }],
+        ["account", { workspaceId: "one" }],
+    ]);
+}
+
 function signal() {
     let version = 0;
     const listeners = [];
@@ -37,6 +58,7 @@ function fixture(disk = new Map()) {
     const timers = new Set();
     const task = {
         spawn: (fn) => fn(),
+        wait: async () => {},
         delay(_seconds, fn) {
             const fire = () => { timers.delete(fire); fn(); };
             timers.add(fire);
@@ -50,7 +72,8 @@ function fixture(disk = new Map()) {
         face: node, badge: (text, tone) => ({ text, tone }), icon: (name) => name,
     };
     const mocks = {
-        "@opencode/ui": { row: node, col: node }, "./kit": kit, "./camp_home": {}, "./camp_leader": {},
+        "@opencode/ui": { row: node, col: node }, "./kit": kit, "./camp_home": {},
+        "./camp_leader": { openLeader: (camp) => services.Tabs.Open({ sessionId: camp.readOnboarding().leaderSessionId }) },
         "./config": {}, "./migration": {},
     };
     function load(id) {
@@ -89,21 +112,33 @@ function fixture(disk = new Map()) {
     const store = Value("camp", { stage: "done", members });
     const account = Value("account", {});
     const onboarding = Value("onboarding", { stage: "ready", workspaceDir: "/one" });
+    const panels = new Map();
+    let route = {};
+    function focus(sessionId) {
+        route = { kind: "session", sessionId };
+        services.App.RouteChanged.Fire(route);
+    }
     const services = {
         Contracts: { Provide(name, contract) {
             assert.equal(name, "camp.teammates");
             api = contract;
             return { Withdraw: () => events.push("withdraw") };
         } },
-        System: { RandomId: randomUUID },
-        Layout: { OpenPanel: (panel) => events.push(["panel", panel]), PanelState: () => "hidden" },
+        System: { RandomId: randomUUID }, Process: {},
+        Layout: {
+            OpenPanel(panel, ...args) {
+                events.push(["panel", panel, ...clone(args)]);
+                panels.set(args[0]?.sessionId ?? route.sessionId, panel);
+            },
+            PanelState: (panel, sessionId = route.sessionId) => panels.get(sessionId) === panel ? "visible" : "hidden",
+        },
         Sessions: { Changed: signal(), Get: () => ({}), SetOwner: (id, value) => events.push(["owner", id, value]) },
-        Store: { Value },
-        I18n: { Locale() {}, Has: () => false },
-        Tabs: { Open: ({ sessionId }) => { events.push(["session", sessionId]); return true; } },
+        Store: { Value, Memory: Value },
+        I18n: { Locale() {}, Has: () => false, T: key => key },
+        Tabs: { Open: ({ sessionId }) => { events.push(["session", sessionId]); focus(sessionId); return true; } },
         Toast: { Info: (text) => events.push(["toast", text]) },
-        App: { Route: () => ({}) }, Commands: {},
-        Server: { IsLive: () => false, Connected: signal(), OnEvent: signal, EncodeUri: encodeURIComponent },
+        App: { Route: () => route, RouteChanged: signal() }, Commands: {},
+        Server: { IsLive: () => false, IsLocal: () => true, CanWrite: () => true, Connected: signal(), OnEvent: signal, EncodeUri: encodeURIComponent },
         Servers: { Current: () => "local", Changed: signal() },
         Dialog: { async SelectAsync(spec) { events.push(["menu", spec]); return "panel"; } },
     };
@@ -122,7 +157,8 @@ function fixture(disk = new Map()) {
     const startup = events.splice(0);
     const camp = {
         ctx, changed: signal(), pages: { changed: signal(), currentPage: () => "" },
-        team: { roster }, readOnboarding: onboarding.Get,
+        team: { roster, read: roster.team, state: { phase: "closed" }, changed: signal() }, readOnboarding: onboarding.Get,
+        models: { usable: () => null, cannotRun: () => false },
     };
     camp.changed.Connect(() => events.push("redraw"));
     const bridge = load("./camp_plugin_teammates");
@@ -150,9 +186,295 @@ function fixture(disk = new Map()) {
     }
     return {
         api, events, startup, dispose: ctx.Disposing.Fire, team, ctx, services, find, owners, faces: load("./camp_faces"),
+        focus, panels, config: mocks["./config"], migration: mocks["./migration"],
         roster, account, onboarding, store, timers, addSession, get saved() { return roster.team().members; },
     };
 }
+
+function channelBackend(f) {
+    const sessions = new Map();
+    const agents = new Map();
+    const Server = {
+        IsLive: () => true, EncodeUri: encodeURIComponent, Invalidate() {},
+        async RequestAsync(method, url, body) {
+            const path = url.replace(/^local:/, "");
+            if (method === "GET" && path === "/api/session?limit=1") return { ok: true, json: { data: [] } };
+            if (method === "POST" && path === "/api/experimental/automation") {
+                assert.ok(sessions.has(body.sessionID));
+                return { ok: true, json: { data: { id: randomUUID() } } };
+            }
+            if (method === "GET" && path.startsWith("/api/agent/")) return { ok: true };
+            if (method === "GET" && path.startsWith("/api/session/")) return { ok: false, status: 404 };
+            if (method === "POST" && path === "/api/session") {
+                assert.ok(body.id && !sessions.has(body.id));
+                sessions.set(body.id, clone(body));
+                return { ok: true, json: { data: clone(body) } };
+            }
+            const bind = /^\/api\/session\/([^/]+)\/agent$/.exec(path);
+            assert.equal(method, "POST");
+            assert.ok(bind, path);
+            assert.equal(sessions.get(bind[1]).agent, body.agent);
+            return { ok: true };
+        },
+    };
+    const root = `/one/Team/${f.team.scopeId(f.roster.scope())}`;
+    f.migration.prepareWorkspaceFolderAsync = async () => ({ ok: true, path: "/one" });
+    const Process = {
+        async RunAsync({ stdin }) {
+            const dirs = Object.fromEntries(JSON.parse(stdin).members.map(({ id, name, dir }) => [id, dir || `${root}/${name}`]));
+            return { ok: true, stdout: JSON.stringify({ ok: true, root, dirs }) };
+        },
+    };
+    f.config.write = async (_process, _script, payload) => {
+        for (const id of payload.remove) agents.delete(id);
+        for (const agent of payload.members) agents.set(agent.agentId, agent);
+        return { ok: true };
+    };
+    return { Server, Process, sessions, agents };
+}
+
+async function provisionChannels(f) {
+    const scope = f.roster.scope();
+    const { Server, Process, agents, sessions } = channelBackend(f);
+    Object.assign(f.services.Server, Server);
+    Object.assign(f.services.Process, Process);
+    assert.equal(f.roster.save({ stage: "done", rosterScope: scope, members: f.saved }), true);
+    f.roster.changed.Fire();
+    await new Promise(setImmediate);
+    f.services.Server.IsLive = () => false;
+    assert.equal(sessions.size, channels.length);
+    const ids = {};
+    for (const { id, name, network } of channels) {
+        assert.equal(f.team.isPanelOnlyPlugin(f.team.presetById(id)), false);
+        const member = f.saved.find((m) => m.id === id);
+        assert.equal(member.ready, true);
+        assert.equal(member.scope, scope);
+        const session = sessions.get(member.sessionId);
+        ids[id] = member.sessionId;
+        assert.equal(session.title, name);
+        assert.equal(session.metadata.campTeam, id);
+        assert.equal(session.agent, f.team.agentId(member));
+        const shared = session.permissions.filter(rule => rule.action.startsWith("smore_") && rule.effect === "allow")
+            .map(rule => rule.action);
+        const expected = {
+            ollie: ["smore_list_linkedin_campaigns", "smore_draft_linkedin_message"],
+            rufus: ["smore_get_reddit_campaign", "smore_draft_reddit_reply", "smore_get_research_evidence"],
+            tweety: ["smore_list_x_campaigns", "smore_draft_x_reply", "smore_get_research_evidence"],
+        };
+        assert.ok(shared.every(action => /^smore_[a-z0-9_]+$/.test(action)));
+        assert.ok(expected[id].every(action => shared.includes(action)));
+        for (const [other, actions] of Object.entries(expected)) {
+            if (other !== id) assert.ok(actions.slice(0, 2).every(action => !shared.includes(action)));
+        }
+        assert.ok(!shared.some(action => /_(submit|send|approve|enroll|apply|set|save|cancel)_/.test(action)));
+        assert.ok(session.permissions.some((rule) => rule.action === "*" && rule.effect === "deny"));
+        const { system } = agents.get(session.agent);
+        assert.match(system, new RegExp(`\\b${network}\\b`));
+        assert.match(system, /MCP tools/);
+        assert.ok(system.includes(`/smore-${network.toLowerCase()}`));
+        const tools = [{ kind: "mcp", name: "smore" }];
+        if (id === "ollie") tools.unshift({ kind: "mcp", name: "smore-linkedin" });
+        assert.deepEqual(clone(member.tools), tools);
+    }
+    return ids;
+}
+
+function assertPinned(f, selected = "") {
+    const list = f.find("side-members");
+    for (const { id, name } of channels) {
+        assert.equal(list.children.filter((row) => row.key === `side-member-${id}`).length, 1, name);
+        const entry = f.find(`side-panel-${id}`, list);
+        assert.equal(entry.text, name);
+        assert.equal(entry.on, id === selected, name);
+    }
+}
+
+function navigationSince(f, start) {
+    return f.events.slice(start).filter(([event]) => event === "session" || event === "panel");
+}
+
+async function openChannel(f, { id, panelId }, sessionId) {
+    const start = f.events.length;
+    await f.find(`side-panel-${id}`).onPress();
+    assertPinned(f, id);
+    assert.deepEqual(navigationSince(f, start), [["session", sessionId], ["panel", panelId, { sessionId }]]);
+    assert.equal(f.services.App.Route().sessionId, sessionId);
+}
+
+test("Ollie, Rufus and Tweety open and highlight their own chat with a session-scoped channel panel", async () => {
+    const f = fixture(channelWorkspace());
+    registerChannels(f);
+    const sessions = await provisionChannels(f);
+    f.focus("ordinary");
+    assertPinned(f);
+    for (const channel of channels) await openChannel(f, channel, sessions[channel.id]);
+    assert.deepEqual([...f.panels], channels.map(({ id, panelId }) => [sessions[id], panelId]));
+    for (const { id, panelId } of channels) {
+        const sessionId = sessions[id];
+        f.panels.delete(sessionId);
+        const start = f.events.length;
+        f.focus(sessionId);
+        assertPinned(f, id);
+        assert.deepEqual(navigationSince(f, start), [["panel", panelId, { sessionId }]]);
+        assert.equal(f.services.Layout.PanelState(panelId), "visible");
+    }
+    for (const [key, sessionId] of [["side-leader", "leader"], ["side-member-scout", "local-scout"], ["side-member-hoot", "local-hoot"]]) {
+        const start = f.events.length;
+        await f.find(key).onPress();
+        assert.equal(f.find(key).on, true);
+        assertPinned(f);
+        assert.deepEqual(navigationSince(f, start), [["session", sessionId]]);
+        assert.equal(f.panels.has(sessionId), false);
+    }
+    for (const sessionId of [undefined, "new-session"]) {
+        const start = f.events.length;
+        f.focus(sessionId);
+        assertPinned(f);
+        assert.deepEqual(navigationSince(f, start), []);
+        assert.equal(f.panels.has(sessionId), false);
+    }
+    for (const { panelId } of channels) {
+        f.services.Layout.OpenPanel(panelId, { sessionId: "new-session" });
+        assertPinned(f);
+    }
+});
+
+test("channel rows survive a workspace switch and restart without reusing another workspace's chats", async () => {
+    const disk = channelWorkspace();
+    const f = fixture(disk);
+    registerChannels(f);
+    const first = await provisionChannels(f);
+    const stale = channels.map(({ id }) => f.find(`side-panel-${id}`));
+    f.account.Set({ workspaceId: "two" });
+    assertPinned(f);
+    const start = f.events.length;
+    for (const row of stale) await row.onPress();
+    assert.deepEqual(navigationSince(f, start), []);
+    const second = await provisionChannels(f);
+    assert.equal(new Set([...Object.values(first), ...Object.values(second)]).size, 6);
+    for (const channel of channels) await openChannel(f, channel, second[channel.id]);
+    f.account.Set({ workspaceId: "one" });
+    assertPinned(f);
+    for (const channel of channels) await openChannel(f, channel, first[channel.id]);
+    f.dispose();
+    const restored = fixture(disk);
+    registerChannels(restored);
+    assertPinned(restored);
+    for (const channel of channels) await openChannel(restored, channel, first[channel.id]);
+    restored.account.Set({ workspaceId: "two" });
+    for (const channel of channels) await openChannel(restored, channel, second[channel.id]);
+});
+
+test("editing the rest of the team cannot archive pinned channel chats or remove their agents", async () => {
+    const f = fixture(channelWorkspace());
+    registerChannels(f);
+    const { Server, Process, agents } = channelBackend(f);
+    const scope = f.roster.scope();
+    const members = channels.map(({ id }) => f.team.memberFromPreset(f.team.presetById(id)));
+    const initial = await f.team.applyAsync({ Server, Process, scope }, { stage: "done", members });
+    assert.equal(initial.ok, true, initial.error);
+    const before = clone(initial.team.members);
+    const edited = await f.team.applyAsync({ Server, Process, scope, previous: initial.team }, { stage: "done", members: [] });
+    assert.equal(edited.ok, true, edited.error);
+    assert.deepEqual(clone(edited.team.members), before);
+    for (const member of before) assert.ok(agents.has(f.team.agentId(member)));
+});
+
+test("the first channel click in an empty workspace preserves the starter team and provisions all three chats once", async () => {
+    const disk = channelWorkspace();
+    disk.set("camp", { stage: "new", members: [] });
+    const f = fixture(disk);
+    assert.equal(f.roster.team().stage, "new");
+    const { Server, Process, sessions } = channelBackend(f);
+    Object.assign(f.services.Server, Server);
+    Object.assign(f.services.Process, Process);
+    f.focus("leader");
+    registerChannels(f);
+    const start = f.events.length;
+    await f.find("side-panel-tweety").onPress();
+    await new Promise(setImmediate);
+    assert.equal(f.roster.team().stage, "done");
+    assert.deepEqual(clone(f.saved.map(m => m.id)).sort(), ["hoot", "ollie", "rufus", "scout", "tweety"]);
+    assert.equal(sessions.size, f.saved.length);
+    for (const member of f.saved) {
+        assert.ok(member.ready && sessions.has(member.sessionId), member.id);
+        assert.equal(member.scope, f.roster.scope());
+    }
+    const { sessionId } = f.saved.find(m => m.id === "tweety");
+    assert.deepEqual(navigationSince(f, start), [["session", sessionId], ["panel", "smore-x:main", { sessionId }]]);
+    assertPinned(f, "tweety");
+});
+
+test("a first click joins channel setup and the menu reuses that chat without opening a panel on the leader", async () => {
+    const f = fixture(channelWorkspace());
+    const rufus = channels.find(({ id }) => id === "rufus");
+    const { Server, Process, sessions } = channelBackend(f);
+    Object.assign(f.services.Server, Server);
+    Object.assign(f.services.Process, Process);
+    f.focus("leader");
+    const start = f.events.length;
+    registerChannels(f, [rufus]);
+    await f.find("side-panel-rufus").onPress();
+    const sessionId = f.saved.find((m) => m.id === "rufus").sessionId;
+    const expected = [["session", sessionId], ["panel", rufus.panelId, { sessionId }]];
+    assert.deepEqual(navigationSince(f, start), expected);
+    f.focus("leader");
+    const menu = f.events.length;
+    await f.find("side-menu-rufus").onPress();
+    assert.deepEqual(navigationSince(f, menu), expected);
+    assert.equal(sessions.size, 1);
+    assert.equal(f.panels.has("leader"), false);
+});
+
+test("a failed channel chat open never falls back to a panel on the current session", async () => {
+    const f = fixture(channelWorkspace());
+    registerChannels(f);
+    await provisionChannels(f);
+    f.focus("ordinary");
+    f.services.Tabs.Open = () => false;
+    const start = f.events.length;
+    for (const { id } of channels) await f.find(`side-panel-${id}`).onPress();
+    assert.deepEqual(navigationSince(f, start), []);
+    assert.equal(f.panels.size, 0);
+    assertPinned(f);
+});
+
+test("a pending channel probe cannot take over a new session or another workspace", async () => {
+    for (const interruption of ["session", "workspace"]) {
+        const f = fixture(channelWorkspace());
+        registerChannels(f);
+        const sessions = await provisionChannels(f);
+        const probe = Promise.withResolvers();
+        const requests = [];
+        f.services.Sessions.Get = () => null;
+        f.services.Server.IsLive = () => true;
+        f.services.Server.RequestAsync = (method, path) => {
+            requests.push([method, path]);
+            return probe.promise;
+        };
+        const start = f.events.length;
+        const pending = channels.map(({ id }) => f.find(`side-panel-${id}`).onPress());
+        assert.deepEqual(requests, channels.map(({ id }) => ["GET", `/api/session/${sessions[id]}`]));
+        f.services.Server.IsLive = () => false;
+        if (interruption === "workspace") f.account.Set({ workspaceId: "two" });
+        else f.focus("new-session");
+        probe.resolve({ ok: true });
+        await Promise.all(pending);
+        assert.deepEqual(navigationSince(f, start), []);
+        assertPinned(f);
+    }
+});
+
+test("custom teammate prompts honor the saved S’more MCP choice and distinguish a plugin with the same title", () => {
+    const { team } = fixture();
+    const make = (tools) => team.customMember({ members: [] }, { name: "Analyst", does: "Review campaigns", tools });
+    const selected = make([{ kind: "mcp", name: "S’more MCP" }]);
+    assert.deepEqual(clone(selected.tools), [{ kind: "mcp", name: "smore" }]);
+    assert.match(team.systemPrompt(selected), /Never send outreach from chat/);
+    assert.match(team.systemPrompt(make()), /Use S’more MCP/);
+    assert.doesNotMatch(team.systemPrompt(make([])), /Use S’more MCP/);
+    assert.doesNotMatch(team.systemPrompt(make([{ kind: "plugin", name: "S’more MCP" }])), /Use S’more MCP/);
+});
 
 test("registration adds a preset with optional reminders, isolated copies and a private disposer", () => {
     const f = fixture();
@@ -471,4 +793,73 @@ test("registration and pending readiness checks leave the restored roster and pe
         assert.equal(pending.Version(), 0);
         assert.deepEqual(clone(pending.Get()), clone({ scope: member.scope, members: [member] }));
     }
+});
+
+test("unready or previously removed Ollie entries recover cleanly and legacy wildcard channel sessions upgrade permissions", async () => {
+    const f = fixture(channelWorkspace());
+    registerChannels(f);
+    const scope = f.roster.scope();
+    const { Server, Process, sessions } = channelBackend(f);
+    Object.assign(f.services.Server, Server);
+    Object.assign(f.services.Process, Process);
+
+    const olliePreset = f.team.presetById("ollie");
+    const rufusPreset = f.team.presetById("rufus");
+    const unreadyOllie = {
+        ...f.team.memberFromPreset(olliePreset),
+        scope,
+        dir: `/one/Team/${f.team.scopeId(scope)}/Ollie`,
+        sessionId: f.team.fixedSessionId({ id: "ollie", preset: "ollie", scope }),
+        ready: false,
+    };
+    const readyRufus = {
+        ...f.team.memberFromPreset(rufusPreset),
+        scope,
+        dir: `/one/Team/${f.team.scopeId(scope)}/Rufus`,
+        sessionId: f.team.fixedSessionId({ id: "rufus", preset: "rufus", scope }),
+        ready: false,
+    };
+    sessions.set(readyRufus.sessionId, {
+        id: readyRufus.sessionId,
+        title: "Rufus",
+        agent: f.team.agentId(readyRufus),
+        metadata: { campTeam: "rufus", campMemberId: "rufus" },
+        location: { directory: readyRufus.dir },
+        permissions: [
+            { action: "*", resource: "*", effect: "deny" },
+            { action: "question", resource: "*", effect: "allow" },
+            { action: "smore_*", resource: "*", effect: "allow" },
+        ],
+    });
+    const origRequest = f.services.Server.RequestAsync;
+    f.services.Server.RequestAsync = async (method, url, body) => {
+        const path = url.replace(/^local:/, "");
+        const getMatch = /^\/api\/session\/([^/]+)$/.exec(path);
+        if (getMatch && method === "GET" && sessions.has(getMatch[1])) {
+            return { ok: true, json: { data: clone(sessions.get(getMatch[1])) } };
+        }
+        if (getMatch && method === "PATCH" && sessions.has(getMatch[1])) {
+            const cur = sessions.get(getMatch[1]);
+            Object.assign(cur, clone(body));
+            return { ok: true, json: { data: clone(cur) } };
+        }
+        return origRequest(method, url, body);
+    };
+
+    assert.equal(f.roster.save({ stage: "done", rosterScope: scope, members: [unreadyOllie, readyRufus] }), true);
+    const rosters = f.services.Store.Value("camp-rosters", { contexts: {} });
+    const stored = rosters.Get();
+    stored.contexts[scope].removed = [{ id: "ollie" }];
+    rosters.Set(stored);
+    f.roster.changed.Fire();
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+
+    const recoveredOllie = f.saved.find((m) => m.id === "ollie");
+    const recoveredRufus = f.saved.find((m) => m.id === "rufus");
+    assert.equal(recoveredOllie.ready, true);
+    assert.equal(recoveredRufus.ready, true);
+    const rufusPerms = sessions.get(readyRufus.sessionId).permissions;
+    assert.equal(rufusPerms.some((r) => r.action === "smore_*"), false);
+    assert.equal(rufusPerms.some((r) => r.action === "smore_get_reddit_campaign" && r.effect === "allow"), true);
+    assert.equal(require("./camp_smore_mcp").channelActions("unknown-channel"), undefined);
 });

@@ -636,8 +636,9 @@ function install(camp) {
         const before = roster.team();
         const old = before.members.find((m) => m.id === "ollie");
         if (before.stage !== "done" || before.rosterScope !== link.scope) return;
-        if (old && (!old.ready || !exclusive(old, before.members))) return;
-        if (!old && saved.Get().contexts[link.scope]?.removed?.some((m) => m.id === "ollie")) return;
+        const pinned = Boolean(team.channelFor?.(link.preset));
+        if (old && ((!old.ready && !pinned) || !exclusive(old, before.members))) return;
+        if (!old && !pinned && saved.Get().contexts[link.scope]?.removed?.some((m) => m.id === "ollie")) return;
         const member = configured(link.preset, link.scope, old, camp.smoreMcp);
         if (!edit && old?.jobs.some((job) => job.on && job.automationId)) {
             for (const job of member.jobs) {
@@ -673,7 +674,7 @@ function install(camp) {
         if (!exclusive(expected, before.members)) return;
         const local = scopedServer(expected, unchanged, link);
         const found = await local.RequestAsync("GET", "/api/session/" + Server.EncodeUri(expected.sessionId), null, { timeout: 10 });
-        if (!found?.ok && (old || found?.status !== 404)) return;
+        if (!found?.ok && (old?.ready || found?.status !== 404)) return;
         const model = camp.models.usable();
         const result = await team.applyAsync({
             Server: local, Process, scope: link.scope, cannotRun: camp.models.cannotRun,
@@ -923,7 +924,8 @@ function install(camp) {
 
 module.exports = {
     install,
-    configured: (preset, scope) => configured(preset, scope, null, true),
+    configured: (preset, scope, saved) => configured(preset, scope, saved, true),
     permissions: sharedPermissions,
     limited: rules => limited(rules, sharedPermissions),
+    upgradeable: rules => limited(rules, originalPermissions),
 };
