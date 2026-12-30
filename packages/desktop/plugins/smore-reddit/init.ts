@@ -12,7 +12,7 @@ import { visible } from "./core/surface"
 import { Tokens, tokens, type Palette } from "./core/tokens"
 import type { Contract as API, Filter, Item, Lists, Sample, Teammate } from "./core/types"
 import { blueprint } from "./blueprint"
-import { accounts, draftPost, existingPost, liveRules, redditAdapter, ReviewError, trackedPosts, type LiveRules } from "./adapter"
+import { accounts, connectedAccounts, draftPost, existingPost, liveRules, redditAdapter, ReviewError, trackedPosts, type LiveRules } from "./adapter"
 import {
   choosePostDraft, factsText, FlowError, getTopPosts, getWatching, postWorkflow, sendTime,
   setWatching, startPostDraft, subredditName, type RankedDraft, type Trend,
@@ -814,6 +814,7 @@ export default plugin.defineWindow(ctx => {
   let account: Account | undefined
   let accountState: "checking" | "ready" | "needs_setup" = "checking"
   let checkedRevision = -1
+  let accountProbe = 0
   let restoring = true
   let generation = 0
   let scope = ""
@@ -848,27 +849,26 @@ export default plugin.defineWindow(ctx => {
 
   function syncAccounts() {
     if (auth.phase !== "ready" || !server.IsLocal()) {
+      accountProbe++
       checkedRevision = -1
       accountState = "checking"
       return
     }
     if (auth.revision === checkedRevision) return
     const rev = auth.revision
+    const attempt = ++accountProbe
     checkedRevision = rev
     accountState = "checking"
-    const valid = () => !disposed && auth.phase === "ready" && auth.revision === rev && server.IsLocal() && auth.aligned()
+    const valid = () => !disposed && accountProbe === attempt && auth.phase === "ready" && auth.revision === rev && server.IsLocal() && auth.aligned()
     const checkApi = Contract({
       ...blueprint,
       scopes: auth.camp ? auth.scopes : blueprint.scopes,
       requiredTools: ["smore_list_reddit_connections"],
     }, Transport(auth, valid))
-    void accounts(checkApi).then(choices => {
+    void connectedAccounts(checkApi, valid, seconds => task.wait(seconds)).then(connected => {
       if (!valid()) return
-      accountState = choices.length > 0 ? "ready" : "needs_setup"
-      redraw()
-    }).catch(() => {
-      if (!valid()) return
-      accountState = account ? "ready" : "needs_setup"
+      if (connected === undefined) checkedRevision = -1
+      accountState = (connected ?? !!account) ? "ready" : "needs_setup"
       redraw()
     })
   }
@@ -932,6 +932,8 @@ export default plugin.defineWindow(ctx => {
     if (!pref) return
     const choices = await accounts(api)
     if (pref !== selection || !ready()) return
+    accountProbe++
+    checkedRevision = auth.revision
     accountState = choices.length > 0 ? "ready" : "needs_setup"
     if (!choices.length) {
       message = "Connect a Reddit account in S’more Settings → Connections, then try again."
@@ -1031,6 +1033,12 @@ export default plugin.defineWindow(ctx => {
     bind: blueprint.shortcut, slash: { name: blueprint.slash.slice(1) }, run: () => layout.TogglePanel("main") })
   ctx.AddCommand({ id: "dictate", title: "Dictate a Reddit reply", group: blueprint.name, section: "session",
     requiresSession: true, bind: "mod+alt+m", editable: true, enabled: () => !!session?.editing(), run: () => session?.dictate() })
+  server.Connected.Connect(up => {
+    if (disposed) return
+    accountProbe++
+    checkedRevision = -1
+    if (up) syncAccounts()
+  })
   sessions.RoutedChanged.Connect(() => route())
   camp.Changed.Connect(() => { if (!disposed) auth.rebind() })
   roster.Changed.Connect(() => { if (!disposed) { auth.rebind(); redraw() } })

@@ -1,3 +1,4 @@
+import { Refusal } from "./core/contract"
 import type { Adapter, Contract, Item, Lists, Receipt, Source, Writing } from "./core/types"
 
 export interface Account {
@@ -60,6 +61,19 @@ export async function accounts(api: Contract): Promise<Account[]> {
     if (!row.connection_id || row.can_send !== true || row.status !== "connected" || !sender) return []
     return [{ connectionId: row.connection_id, sender, karma: value(row.karma?.total), ageDays: value(row.account_age_days) }]
   })
+}
+
+export async function connectedAccounts(api: Contract, current: () => boolean, wait: (seconds: number) => Promise<unknown>) {
+  for (const delay of [0, 1, 3]) {
+    if (delay) await wait(delay)
+    if (!current()) return
+    try {
+      const choices = await accounts(api)
+      return current() ? choices.length > 0 : undefined
+    } catch (error) {
+      if (!current() || !(error instanceof Refusal) || error.code !== "offline") return
+    }
+  }
 }
 
 export function draftPost(api: Contract, args: {
