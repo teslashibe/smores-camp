@@ -21,9 +21,8 @@ function say(key, args) {
 const PRIMARY_ACCOUNTS = [
     { key: "claude", serverId: "claude-agent", init: "CL", mark: "claude", name: "Claude", line: "Uses Claude Code on this computer" },
     { key: "gpt", serverId: "openai", init: "CG", mark: "openai", name: "ChatGPT", line: "Sign in with ChatGPT, also runs Codex" },
-    { key: "anti", serverId: "google-agy", init: "G", mark: "google", name: "Google", line: "Sign in with Antigravity in your browser" },
+    { key: "anti", serverId: "google-agy", serverIds: ["google-agy", "google-agy-acp"], init: "G", mark: "google", name: "Google", line: "Sign in with Antigravity in your browser" },
     { key: "venice", serverId: "venice", init: "V", mark: "venice", name: "Venice", line: "Private, open-weight models" },
-    { key: "or", serverId: "openrouter", init: "OR", mark: "openrouter", name: "OpenRouter", line: "Free models with a free account" },
     { key: "ollama", serverId: "ollama", init: "OL", mark: "ollama", name: "Ollama", line: "Local models that run on this computer" },
 ];
 
@@ -35,12 +34,13 @@ const MORE_ACCOUNTS = [
 
 const ALL_ACCOUNTS = PRIMARY_ACCOUNTS.concat(MORE_ACCOUNTS);
 
-// The cards of set-up's platforms step in the order of `DesktopModels.dc.html`: six cards, then
-// the five under "Other platforms". `key` is an account's key above, or "free" (the models that
-// need no account) or "smore" (the S’more sign-in). `mark` is a design mark of the kit, "flame"
-// the S’more flame. `text` and `line` are keys of the plugin's catalog (`locales/`).
+function accountMatchesProvider(account, providerId) {
+    if (!account || !providerId) return false;
+    return account.serverId === providerId || (Array.isArray(account.serverIds) && account.serverIds.includes(providerId));
+}
+
+// The cards of set-up's platforms step: connected accounts and S’more sign-in, then other platforms.
 const SETUP_CARDS = [
-    { key: "free", mark: "openrouter", text: "platforms.card.free", line: "platforms.card.free.line" },
     { key: "claude", mark: "claude", text: "platforms.card.claude" },
     { key: "gpt", mark: "openai", text: "platforms.card.gpt" },
     { key: "anti", mark: "antigravity", text: "platforms.card.anti" },
@@ -49,7 +49,6 @@ const SETUP_CARDS = [
 ];
 
 const SETUP_MORE_CARDS = [
-    { key: "or", mark: "openrouter", text: "platforms.card.or" },
     { key: "ollama", mark: "ollama", text: "platforms.card.ollama" },
     { key: "lm", mark: "lmstudio", text: "platforms.card.lm" },
     { key: "ali", mark: "alibaba", text: "platforms.card.ali" },
@@ -514,9 +513,10 @@ async function readProviderAccessAsync(Server, linked) {
         const disconnected = [];
         for (const item of list) {
             if (!item || !item.id || linked.includes(item.id)) continue;
-            if (ownKey(item) || (item.integrationID ? linked.includes(item.integrationID) : onThisComputer(item.settings && item.settings.baseURL))) {
+            const agyAcpActive = item.id === "google-agy-acp" && (item.activation === "auto" || item.activation === "enabled");
+            if (agyAcpActive || ownKey(item) || (item.integrationID ? linked.includes(item.integrationID) : onThisComputer(item.settings && item.settings.baseURL))) {
                 connected.push(item.id);
-            } else if (item.integrationID || item.id === "opencode" || ALL_ACCOUNTS.some((a) => a.serverId === item.id)) {
+            } else if (item.integrationID || item.id === "opencode" || ALL_ACCOUNTS.some((a) => accountMatchesProvider(a, item.id))) {
                 disconnected.push(item.id);
             }
         }
@@ -671,6 +671,7 @@ module.exports = {
     PRIMARY_ACCOUNTS,
     MORE_ACCOUNTS,
     ALL_ACCOUNTS,
+    accountMatchesProvider,
     SETUP_CARDS,
     SETUP_MORE_CARDS,
     REGIONS,

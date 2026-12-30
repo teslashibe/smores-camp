@@ -124,21 +124,39 @@ function install(camp) {
             if (id === "new") await create(); else await refresh();
         } else { Dialog.Open("rivet-engineering"); await refresh(); }
     }
+    const breakLong = (value) => String(value || "").replace(/[^\s]{24}(?=[^\s])/g, "$&\u200b");
     ctx.AddCommand({ id: "rivet-engineering", title: "Rivet local engineering", section: "general", slash: { name: "engineering", description: "Approve and review Rivet’s local engineering work" }, run() { task.spawn(open); } });
     ctx.AddSlot({ id: "rivet-engineering-button", at: "session.header", order: 35, render(view, props) {
-        const member = camp.team.read().members.find((member) => member.preset === "rivet" && member.sessionId === props.sessionId);
-        return member ? ui.button({ text: "Local engineering", variant: "ghost", onPress: view.Handler(() => task.spawn(open)) }) : null;
+        const member = props && camp.team.read().members.find((member) => member.preset === "rivet" && member.sessionId === props.sessionId);
+        if (!member) return null;
+        kit.begin?.(view);
+        const onPress = view.Handler(() => task.spawn(open));
+        if (props.compact) {
+            return kit.iconButton
+                ? kit.iconButton({ key: "rivet-engineering-header", icon: "terminal", size: 28, label: "Local engineering", help: "Local engineering", onPress })
+                : kit.button({ key: "rivet-engineering-header", icon: "terminal", label: "Local engineering", help: "Local engineering", variant: "ghost", size: "sm", onPress });
+        }
+        return kit.button({ key: "rivet-engineering-header", text: "Local engineering", label: "Local engineering", help: "Local engineering", variant: "ghost", size: "sm", onPress });
     } });
     ctx.AddDialog({ id: "rivet-engineering", title: "Rivet local engineering", size: "normal", render(view) {
         kit.begin(view); changed.Version();
         const taskState = selected && selected.scope === scope() ? selected : null;
-        const line = taskState ? [taskState.status, taskState.reason, taskState.worktree, taskState.patch && taskState.patch.path, ...(taskState.checks || []).map((check) => check.result ? `${check.result.id} · ${check.result.ok ? "passed" : "failed"}` : check.reason)].filter(Boolean).join("\n") : state.reason || "Approve a repository, files and checks for a tracked Rivet task";
-        const button = (text, handler, disabled) => ui.button({ text, variant: "outline", disabled: Boolean(disabled), onPress: view.Handler(() => task.spawn(handler)) });
-        return ui.col({ gap: 12, w: "full" }, [
-            kit.text(line, "body", "text-strong", { wrap: true }),
+        const summaryLines = taskState
+            ? [taskState.status, taskState.reason, ...(taskState.checks || []).map((check) => check.result ? `${check.result.id} · ${check.result.ok ? "passed" : "failed"}` : check.reason)].filter(Boolean).map(breakLong).join("\n")
+            : breakLong(state.reason || "Approve a repository, files and checks for a tracked Rivet task");
+        const pathLine = (key, rawPath) => rawPath
+            ? kit.text(String(rawPath), "mono", "text-muted", { key, truncate: true, shrink: true, minW: 0, w: "full", help: String(rawPath) })
+            : null;
+        const button = (text, handler, disabled) => kit.button
+            ? kit.button({ text, variant: "outline", disabled: Boolean(disabled), onPress: view.Handler(() => task.spawn(handler)) })
+            : ui.button({ text, variant: "outline", disabled: Boolean(disabled), onPress: view.Handler(() => task.spawn(handler)) });
+        return ui.col({ gap: 12, w: "full", minW: 0 }, [
+            summaryLines ? kit.text(summaryLines, "body", "text-strong", { wrap: true, w: "full", minW: 0 }) : null,
+            pathLine("rivet-worktree-path", taskState && taskState.worktree),
+            pathLine("rivet-patch-path", taskState && taskState.patch && taskState.patch.path),
             App.Platform === "macos" && App.Channel === "dev" ? button("Inspect repository · Read only", inspect, busy || !binding()) : null,
-            ui.row({ gap: 8 }, [button("Refresh", refresh, busy), button("Approve a task", create, busy || !state.available)]),
-            taskState ? ui.row({ gap: 8 }, [button("Check progress", () => act("advance"), busy), button("Resume", () => act("resume"), busy || !["checks-failed", "cancelled", "needs-decision"].includes(taskState.status)), button("Stop", () => act("cancel"), stopping || taskState.status === "done" || taskState.status === "cancelled")]) : null,
+            ui.row({ gap: 8, wrap: true }, [button("Refresh", refresh, busy), button("Approve a task", create, busy || !state.available)]),
+            taskState ? ui.row({ gap: 8, wrap: true }, [button("Check progress", () => act("advance"), busy), button("Resume", () => act("resume"), busy || !["checks-failed", "cancelled", "needs-decision"].includes(taskState.status)), button("Stop", () => act("cancel"), stopping || taskState.status === "done" || taskState.status === "cancelled")]) : null,
             taskState && taskState.implementation ? button("Open implementation", async () => { Dialog.Close(); Tabs.Open({ sessionId: taskState.implementation.childSessionId, server: "local" }); }, false) : null,
             taskState && taskState.review ? button("Open independent review", async () => { Dialog.Close(); Tabs.Open({ sessionId: taskState.review.childSessionId, server: "local" }); }, false) : null,
             taskState && taskState.patch && taskState.patch.path ? button("Show patch evidence", async () => { System.Reveal(taskState.patch.path); }, false) : null,

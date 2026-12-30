@@ -6,6 +6,7 @@ const ui = require("@opencode/ui");
 const parts = require("./parts");
 const providers = require("./providers");
 const config = require("./config");
+const modelVariants = require("./model_variants");
 
 const SQUAD_SIZES = ["2", "3", "4", "6", "8", "12"];
 
@@ -51,7 +52,7 @@ function accountMeta(acctKey, customName) {
         const init = String(customName).trim().slice(0, 2).toUpperCase() || "KY";
         return { key: "own", init, mark: "", name: customName };
     }
-    const found = providers.ALL_ACCOUNTS.find((a) => a.key === acctKey || a.serverId === acctKey);
+    const found = providers.ALL_ACCOUNTS.find((a) => a.key === acctKey || providers.accountMatchesProvider(a, acctKey));
     if (found) {
         return { key: found.key, init: found.init, mark: found.mark, name: found.name };
     }
@@ -66,7 +67,7 @@ function accountTile(acct) {
 function accountKeyFromModel(modelValue) {
     const prefix = String(modelValue || "").split("/")[0];
     if (prefix === "smore") return "smore";
-    const found = providers.ALL_ACCOUNTS.find((a) => a.key === prefix || a.serverId === prefix);
+    const found = providers.ALL_ACCOUNTS.find((a) => a.key === prefix || providers.accountMatchesProvider(a, prefix));
     return found ? found.key : "smore";
 }
 
@@ -82,6 +83,24 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
 
     const seen = new Set();
     const options = [];
+    const live = Models && typeof Models.List === "function" ? (() => {
+        try { return Models.List() || []; } catch (_err) { return []; }
+    })() : [];
+
+    // Live Antigravity ACP models appear first so signed-in S’more Cloud models do not displace
+    // the local Antigravity default in Settings -> Models.
+    for (const entry of live) {
+        if (!entry || !entry.providerId || !entry.modelId) continue;
+        if (modelVariants.isOpenRouterProvider(entry.providerId)) continue;
+        if (entry.providerId !== "google-agy-acp") continue;
+        const fullId = `${entry.providerId}/${entry.modelId}`;
+        if (seen.has(fullId)) continue;
+        seen.add(fullId);
+        const mName = entry.name || entry.modelId;
+        const pName = entry.providerName || "Antigravity CLI (ACP)";
+        options.push({ value: fullId, label: `${mName} (${pName})` });
+    }
+
     for (const model of smoreModels || []) {
         const id = `smore/${model.id}`;
         if (!seen.has(id)) {
@@ -93,9 +112,19 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
         const discovered = onboardingState.discovered && onboardingState.discovered[k];
         const acct = providers.ALL_ACCOUNTS.find((a) => a.key === k);
         const curated = discovered && discovered.length
-            ? discovered.map((id) => ({ id: `${acct.serverId}/${id}`, label: `${id} (${acct.name})` }))
+            ? discovered.map((id) => {
+                const full = id.includes("/") ? id : `${acct.serverId}/${id}`;
+                const slash = full.indexOf("/");
+                const pid = full.slice(0, slash);
+                const mid = full.slice(slash + 1);
+                const matched = live.find((m) => m && m.providerId === pid && m.modelId === mid);
+                const mName = (matched && matched.name) || mid;
+                const pName = (matched && matched.providerName) || acct.name;
+                return { id: full, label: `${mName} (${pName})` };
+            })
             : onboardingState.discovered ? [] : CURATED_MODELS[k] || [];
         for (const item of curated) {
+            if (modelVariants.isOpenRouterProvider(item.id.split("/")[0])) continue;
             if (!seen.has(item.id)) {
                 seen.add(item.id);
                 const label = k === "own" && customName
@@ -107,30 +136,26 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
     }
 
     // Merge live models from OpenCode's catalog so newly connected provider models show immediately.
-    // Camp's own free models (the catalog marks them `free`) need no account, so they are offered
-    // too, after the connected platforms' models.
-    if (Models && typeof Models.List === "function") {
-        try {
-            const live = Models.List() || [];
-            const free = [];
-            for (const entry of live) {
-                if (!entry || !entry.providerId || !entry.modelId) continue;
-                const fullId = `${entry.providerId}/${entry.modelId}`;
-                if (seen.has(fullId)) continue;
-                const match = providers.ALL_ACCOUNTS.find((a) => a.serverId === entry.providerId);
-                const mName = entry.name || entry.modelId;
-                if (match && conn[match.key] && !onboardingState.discovered) {
-                    seen.add(fullId);
-                    options.push({ value: fullId, label: `${mName} (${match.name})` });
-                } else if (entry.free) {
-                    seen.add(fullId);
-                    free.push({ value: fullId, label: t("squad.model.free", { name: mName }) });
-                }
+    // OpenRouter and OpenRouter-backed free models are excluded.
+    if (live.length) {
+        const free = [];
+        for (const entry of live) {
+            if (!entry || !entry.providerId || !entry.modelId) continue;
+            if (modelVariants.isOpenRouterProvider(entry.providerId)) continue;
+            const fullId = `${entry.providerId}/${entry.modelId}`;
+            if (seen.has(fullId)) continue;
+            const match = providers.ALL_ACCOUNTS.find((a) => providers.accountMatchesProvider(a, entry.providerId));
+            const mName = entry.name || entry.modelId;
+            const pName = entry.providerName || (match ? match.name : entry.providerId);
+            if (match && conn[match.key] && !onboardingState.discovered) {
+                seen.add(fullId);
+                options.push({ value: fullId, label: `${mName} (${pName})` });
+            } else if (entry.free) {
+                seen.add(fullId);
+                free.push({ value: fullId, label: t("squad.model.free", { name: mName }) });
             }
-            options.push(...free);
-        } catch (_err) {
-            // Safe fallback to curated catalog
         }
+        options.push(...free);
     }
 
     // Nothing to run on yet: one row that says so keeps the lists from being empty.
@@ -140,10 +165,9 @@ function buildModelOptions(onboardingState, Models, smoreModels, t) {
     return options;
 }
 
-// The squad starts on the first account that has models, in the order the models step lists them
-// (`DesktopWork.dc.html`): the lead on that account's first model, its largest, and the team
-// members on the one half-way down its list, a mid-sized one.
-const DEFAULT_ORDER = Object.freeze(["claude-agent", "openai", "google-agy", "smore"]);
+// The squad starts on the first account that has models, preferring Antigravity ACP and
+// existing connected accounts before falling back to S’more Cloud.
+const DEFAULT_ORDER = Object.freeze(["google-agy-acp", "claude-agent", "openai", "google-agy", "smore"]);
 
 function startingSquad(options) {
     const prefixes = DEFAULT_ORDER.concat(providers.ALL_ACCOUNTS.map((a) => a.serverId));
@@ -155,14 +179,26 @@ function startingSquad(options) {
     return { lead: first, crew: first };
 }
 
-function resolveSquadValues(squadState, _onboardingState, options) {
+function resolveSquadValues(squadState, _onboardingState, options, preferredDefault) {
     const start = startingSquad(options);
-    const valid = (v) => options.some((o) => o.value === v);
-    const lead = valid(squadState.lead) ? squadState.lead : start.lead;
-    const crew = valid(squadState.crew) ? squadState.crew : start.crew;
-    const defaultModel = valid(squadState.defaultModel) ? squadState.defaultModel : lead;
+    const valid = (v) => Boolean(v) && options.some((o) => o.value === v);
+    const configured = (v) => typeof v === "string" && v.includes("/") && !modelVariants.isOpenRouterProvider(v.split("/")[0]);
+    const preferred = valid(preferredDefault) ? preferredDefault : "";
+    const defaultModel = valid(squadState.defaultModel)
+        ? squadState.defaultModel
+        : preferred || (configured(squadState.defaultModel) ? squadState.defaultModel : start.lead);
+    const lead = valid(squadState.lead)
+        ? squadState.lead
+        : configured(squadState.lead)
+            ? squadState.lead
+            : preferred || start.lead;
+    const crew = valid(squadState.crew)
+        ? squadState.crew
+        : configured(squadState.crew)
+            ? squadState.crew
+            : preferred || start.crew;
     const count = SQUAD_SIZES.includes(String(squadState.count)) ? String(squadState.count) : "4";
-    const effort = ["low", "medium", "high"].includes(squadState.effort) ? squadState.effort : "high";
+    const effort = ["", "low", "medium", "high"].includes(squadState.effort) ? squadState.effort : "";
 
     return { lead, crew, defaultModel, count, effort };
 }
@@ -287,17 +323,19 @@ if payload.get("crew") and payload.get("lead"):
 const PY_SAVE_CHOICE = PY_TEAM + `
 field = payload["field"]
 effort = payload.get("effort")
-if effort not in (None, "low", "medium", "high"): raise ValueError("Unsupported effort")
+if effort not in (None, "", "low", "medium", "high"): raise ValueError("Unsupported effort")
 if field == "defaultModel":
     if not payload.get("defaultModel"): raise ValueError("No model")
     data["model"] = payload["defaultModel"] + ("#" + effort if effort else "")
 elif field == "effort":
-    if not effort: raise ValueError("No effort")
     current = data.get("model")
     if isinstance(current, str) and "/" in current:
-        data["model"] = current.split("#")[0] + "#" + effort
+        data["model"] = current.split("#")[0] + ("#" + effort if effort else "")
     elif isinstance(current, dict) and current.get("providerID") and current.get("model"):
-        current["variant"] = effort
+        if effort:
+            current["variant"] = effort
+        else:
+            current.pop("variant", None)
 elif field in ("lead", "count", "crew"):
     description, template = team_text(int(payload["count"]))
     worker, command = squad_entries()
@@ -313,7 +351,7 @@ else:
     raise ValueError("Unknown choice")
 `;
 
-async function syncSquadToServerAsync(Process, Composer, values) {
+async function syncSquadToServerAsync(Process, Composer, values, serverModels) {
     const saved = await config.write(Process, PY_SYNC_SQUAD, values);
     if (!saved.ok) return saved;
     if (Composer && typeof Composer.Active === "function" && Composer.Active() && values.defaultModel) {
@@ -321,8 +359,9 @@ async function syncSquadToServerAsync(Process, Composer, values) {
         if (slash > 0) {
             const pid = values.defaultModel.slice(0, slash);
             const mid = values.defaultModel.slice(slash + 1);
+            const effort = modelVariants.resolveVariantForModel(serverModels || null, pid, mid, values.effort);
             try {
-                Composer.SetModel(pid, mid, values.effort);
+                modelVariants.applyComposerModel(Composer, pid, mid, effort);
             } catch (_err) {
                 // Model may not be active in composer yet
             }

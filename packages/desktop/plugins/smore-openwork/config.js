@@ -120,7 +120,7 @@ print(json.dumps({"ok":True, "changed": data != original}))
 `;
 
 async function write(Process, edit, payload) {
-    const failure = { ok: false, error: "Couldn’t update OpenCode settings. Check the global config file and its permissions." };
+    const failure = { ok: false, error: "Couldn’t update Camp settings. Check the global config file and its permissions." };
     if (!Process || !Process.RunAsync) return failure;
     try {
         const out = await Process.RunAsync({

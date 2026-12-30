@@ -1,4 +1,4 @@
-// Settings, S’mores account (`DesktopAccount`, `DesktopAccountMember`) and the rows of
+// Settings, S’more account (`DesktopAccount`, `DesktopAccountMember`) and the rows of
 // Settings, Platforms.
 //
 // `draw(view, screen, camp)` draws the account page's content; account_ui.js registers the page and
@@ -56,11 +56,9 @@ const PLATFORM_PHRASES = {
 const PLATFORMS = [
     { id: "smore", key: "smore", words: "smore", connect: "connect-smore" },
     { id: "venice", key: "venice", words: "venice", mark: "venice", connect: "connect-venice", disconnect: "disconnect-venice" },
-    { id: "openrouter-free", key: "free", words: "free", mark: "openrouter", connect: "connect-free", disconnect: "disconnect-free" },
     { id: "claude", key: "claude", words: "claude", mark: "claude", connect: "connect-claude", disconnect: "disconnect-claude" },
     { id: "chatgpt", key: "gpt", words: "chatgpt", mark: "openai", connect: "connect-gpt", disconnect: "disconnect-gpt" },
     { id: "google", key: "anti", words: "google", mark: "mark-antigravity", connect: "connect-anti", disconnect: "disconnect-anti" },
-    { id: "openrouter", key: "or", words: "openrouter", mark: "openrouter", connect: "connect-or", disconnect: "disconnect-or" },
     { id: "ollama", key: "ollama", words: "ollama", line: "local", mark: "ollama", connect: "connect-ollama", disconnect: "disconnect-ollama" },
     { id: "alibaba", key: "ali", words: "alibaba", mark: "alibaba", connect: "connect-ali", disconnect: "disconnect-ali" },
     { id: "lmstudio", key: "lm", words: "lmstudio", line: "local", mark: "lmstudio", connect: "connect-lm", disconnect: "disconnect-lm" },
@@ -275,9 +273,10 @@ function install(camp) {
 function platformRows(camp, t) {
     const st = camp.readOnboarding();
     const connected = st.connected || {};
-    const free = camp.ctx.GetService("Models").List().some((m) => m.free);
+    const liveModels = camp.ctx.GetService("Models").List() || [];
+    const agyConnected = Boolean(connected.anti) || liveModels.some((m) => m && (m.providerId === "google-agy-acp" || m.providerId === "google-agy"));
     const mac = camp.ctx.GetService("App").Platform === "macos";
-    const isOn = (key) => (key === "smore" ? st.account === "in" : key === "free" ? free : Boolean(connected[key]));
+    const isOn = (key) => (key === "smore" ? st.account === "in" : key === "anti" ? agyConnected : Boolean(connected[key]));
     return PLATFORMS.map((p) => {
         const line = `platforms.row.${p.line || p.words}.line`;
         return {
@@ -294,4 +293,4 @@ function platformRows(camp, t) {
     });
 }
 
-module.exports = { draw, install };
+module.exports = { draw, install, PLATFORMS, platformRows };

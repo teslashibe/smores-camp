@@ -36,26 +36,35 @@ const PAINTS = {
 // The design's name for each of its colours.
 const NAMES = {
     "#FBFAF6": "Paper",
+    "#161616": "Obsidian",
+    "#1F1F1F": "Charcoal",
     "#1E2A22": "Flame ink",
     "#2F382E": "Ink",
+    "#EDEDED": "Chalk",
+    "#F1ECE8": "Warm chalk",
     "#F5F4EE": "Cream",
     "#FF6A2B": "Flame",
     "#4B6753": "Moss",
+    "#12C905": "Signal green",
+    "#C8FFC4": "Diff mint",
     "#A6DDB0": "Mint",
     "#D29A62": "Graham",
+    "#FCD53A": "Amber",
     "#F2CB5E": "Gold",
     "#9B2C1D": "Bad ink",
+    "#FC533A": "Coral red",
     "#F7DDD6": "Bad tint",
     "#2C3C31": "Pine",
+    "#EDB2F1": "Lilac",
     "#DCE4DA": "Mist",
 };
 
-// The theme as the board prints it. The forced screen shows exactly this.
+// The theme as the board prints it, aligned with the registered light and dark S’more palettes (`theme.js`).
 const BOARD = {
     id: "smore",
     name: "S’more",
     light: { neutral: "#FBFAF6", ink: "#2F382E", primary: "#FF6A2B", success: "#4B6753", warning: "#D29A62", error: "#9B2C1D", info: "#2C3C31", interactive: "#2F382E", diffAdd: "#4B6753", diffDelete: "#9B2C1D" },
-    dark: { neutral: "#1E2A22", ink: "#F5F4EE", primary: "#FF6A2B", success: "#A6DDB0", warning: "#F2CB5E", error: "#F7DDD6", info: "#DCE4DA", interactive: "#F5F4EE", diffAdd: "#A6DDB0", diffDelete: "#F7DDD6" },
+    dark: { neutral: "#1F1F1F", ink: "#F1ECE8", primary: "#FF6A2B", success: "#12C905", warning: "#FCD53A", error: "#FC533A", info: "#EDB2F1", interactive: "#FF6A2B", diffAdd: "#C8FFC4", diffDelete: "#FC533A" },
 };
 
 // The board's words.

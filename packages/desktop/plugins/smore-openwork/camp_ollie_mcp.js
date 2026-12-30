@@ -436,7 +436,10 @@ function install(camp) {
         if (disposed || who.account !== "in" || !who.userId || who.userId !== camp.ollieUser ||
             stored.userId !== who.userId || !stored.profile || state.phase !== "ready" ||
             !state.workspace?.id || state.workspace.id !== account.Get().workspaceId) return null;
-        return { workspaceId: state.workspace.id, profile: stored.profile };
+        const workspaceName = typeof state.workspace.name === "string" ? state.workspace.name.trim() : "";
+        return workspaceName
+            ? { workspaceId: state.workspace.id, workspaceName, profile: stored.profile }
+            : { workspaceId: state.workspace.id, profile: stored.profile };
     }
 
     function publish() {

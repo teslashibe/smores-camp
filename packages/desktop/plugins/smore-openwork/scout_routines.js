@@ -273,20 +273,33 @@ function install(camp, options) {
             if (refreshAgain && !disposed) { refreshAgain = false; task.spawn(refresh); }
         }
     }
-    function draw(view, member) {
+    function draw(view, member, props) {
+        kit.begin?.(view);
         changed.Version();
+        const compact = Boolean(props && props.compact);
         const known = statuses[member.id];
         const scope = camp.team.roster.scope();
         const status = known && known.scope === scope && known.sessionId === member.sessionId ? known.status : null;
         const access = camp.googleAccess.state(member);
         const previous = access && access.account && access.version ? state({ scope: access.scope, memberId: member.id, source: { account: access.account }, capabilityVersion: access.version }) : null;
         const description = !status ? "Checking readiness" : status.blocker || (previous && previous.stale ? "Coverage stale" : "Read-only checks ready");
-        return ui.row({ key: "scout-proactive-" + member.id, gap: 8, align: "center", minW: 0 }, [
-            kit.button({ text: "Scout checks", variant: "ghost", size: "sm", onPress: view.Handler(() => settings(member, scope)) }),
-            kit.text(description, "meta", "text-muted", { truncate: true, minW: 0 }),
-            status && status.nextAt ? kit.text("Next " + new Date(status.nextAt).toLocaleString(), "meta", "text-muted", { truncate: true, minW: 0 }) : null,
-            previous?.request && previous.request.ownerSessionId === member.sessionId && camp.work ?
-                kit.button({ text: "Latest brief", variant: "outline", size: "sm", onPress: view.Handler(() => openBrief(previous.request)) }) : null,
+        const nextLine = status && status.nextAt ? "Next " + new Date(status.nextAt).toLocaleString() : "";
+        const help = [description, nextLine].filter(Boolean).join(" · ");
+        const hasBrief = Boolean(previous?.request && previous.request.ownerSessionId === member.sessionId && camp.work);
+        if (compact) {
+            const compactButton = (key, icon, label, tip, onPress) => kit.iconButton
+                ? kit.iconButton({ key, icon, size: 28, label, help: tip, onPress })
+                : kit.button({ key, icon, label, help: tip, variant: "ghost", size: "sm", onPress });
+            return ui.row({ key: "scout-proactive-" + member.id, gap: 4, align: "center", shrink: false }, [
+                compactButton("scout-checks", "sliders", "Scout checks", "Scout checks · " + help, view.Handler(() => settings(member, scope))),
+                hasBrief ? compactButton("scout-brief", "file", "Latest brief", "Latest brief", view.Handler(() => openBrief(previous.request))) : null,
+            ]);
+        }
+        return ui.row({ key: "scout-proactive-" + member.id, gap: 8, align: "center", shrink: true, minW: 0 }, [
+            kit.button({ key: "scout-checks", text: "Scout checks", label: "Scout checks", help, variant: "ghost", size: "sm", onPress: view.Handler(() => settings(member, scope)) }),
+            kit.text(description, "meta", "text-muted", { truncate: true, shrink: true, minW: 0 }),
+            nextLine ? kit.text(nextLine, "meta", "text-muted", { truncate: true, shrink: true, minW: 0 }) : null,
+            hasBrief ? kit.button({ key: "scout-brief", text: "Latest brief", label: "Latest brief", variant: "outline", size: "sm", onPress: view.Handler(() => openBrief(previous.request)) }) : null,
         ]);
     }
     const api = { run, settings, dismiss, draw, changed, onConnected };

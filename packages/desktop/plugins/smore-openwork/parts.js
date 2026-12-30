@@ -2,6 +2,7 @@
 // S’more Sign-in, Settings › Squad, and the in-timeline Squad card.
 
 const ui = require("@opencode/ui");
+const core = require("./kit_core");
 
 const TITLE_STYLE = Object.freeze({
     size: 13,
@@ -34,14 +35,14 @@ function letterTile(initials, muted) {
             shrink: false,
             radius: 6,
             center: true,
-            fill: muted ? "surface-2" : "#2C3C31",
+            fill: muted ? "surface-2" : core.color("pine"),
         },
         [
             ui.text(String(initials || "?"), {
                 size: 12,
                 weight: "semibold",
                 lineHeight: 16,
-                color: muted ? "text-strong" : "#F5F4EE",
+                color: muted ? "text-strong" : core.color("cream"),
                 noWrap: true,
             }),
         ],
@@ -102,12 +103,12 @@ function iconTile(iconName, darkFill) {
             shrink: false,
             radius: 6,
             center: true,
-            fill: darkFill ? "#2C3C31" : "surface-2",
+            fill: darkFill ? core.color("pine") : "surface-2",
         },
         [
             ui.icon(iconName, {
                 size: 16,
-                color: darkFill ? "#F5F4EE" : "text-strong",
+                color: darkFill ? core.color("cream") : "text-strong",
             }),
         ],
     );
@@ -220,14 +221,15 @@ function listRow(opts) {
             py: 12,
             gap: 12,
             align: "center",
+            wrap: true,
         },
         [
             opts.leading || null,
-            ui.col({ grow: 1, shrink: true, minW: 120, gap: 2 }, [
-                ui.text(opts.title, TITLE_STYLE),
+            ui.col({ grow: 1, shrink: true, minW: 80, gap: 2 }, [
+                ui.text(opts.title, Object.assign({}, TITLE_STYLE, { wrap: true })),
                 opts.description ? ui.text(opts.description, LINE_STYLE) : null,
             ]),
-            ...(right.length > 0 ? [ui.row({ gap: 8, align: "center", shrink: false }, right)] : []),
+            ...(right.length > 0 ? [ui.row({ gap: 8, align: "center", shrink: true, minW: 0, wrap: true }, right)] : []),
         ],
     );
 }
@@ -246,6 +248,7 @@ function radioRow(opts) {
             py: 12,
             gap: 12,
             align: "center",
+            wrap: true,
             cursor: "pointer",
             hover: "surface-hover",
             onPress: opts.onSelect,
@@ -260,12 +263,12 @@ function radioRow(opts) {
                 }),
             ]),
             opts.leading || null,
-            ui.col({ grow: 1, shrink: true, minW: 120, gap: 2 }, [
-                ui.text(opts.title, TITLE_STYLE),
+            ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
+                ui.text(opts.title, Object.assign({}, TITLE_STYLE, { wrap: true })),
                 opts.description ? ui.text(opts.description, LINE_STYLE) : null,
             ]),
             // `.oc-row .meta`: a short note at the end of the row, such as a price.
-            opts.meta ? ui.text(opts.meta, Object.assign({}, LINE_STYLE, { wrap: false, noWrap: true, tabular: true })) : null,
+            opts.meta ? ui.text(opts.meta, Object.assign({}, LINE_STYLE, { wrap: false, noWrap: true, tabular: true, shrink: true })) : null,
         ],
     );
 }

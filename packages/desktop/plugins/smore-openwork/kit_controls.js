@@ -38,7 +38,10 @@ const BUTTONS = {
 exports.button = function (o) {
     if (o.variant && !BUTTONS[o.variant]) warn(`no button variant named "${o.variant}", drawn as neutral`);
     const v = BUTTONS[o.variant] || BUTTONS.neutral;
-    const ink = o.onDark && v === BUTTONS.ghost ? "onInkSoft" : v.ink;
+    const ghostOnInk = Boolean(o.onInk && v === BUTTONS.ghost);
+    const ghostOnDark = Boolean(!ghostOnInk && o.onDark && v === BUTTONS.ghost);
+    const ink = ghostOnInk ? "onInkSoft" : ghostOnDark ? "tipInkSoft" : v.ink;
+    const hover = ghostOnInk ? "onInkHover" : ghostOnDark ? "tipHover" : v.hover;
     const kids = [];
     if (o.busy) kids.push(spinner({ color: ink }));
     else if (o.icon) kids.push(icon(o.icon, 16, ink));
@@ -55,7 +58,7 @@ exports.button = function (o) {
         fill: v.fill ? color(v.fill) : undefined,
         border: v.border ? color(v.border) : undefined,
         borderWidth: v.border ? 1 : undefined,
-        hover: v.hover ? color(v.hover) : undefined,
+        hover: hover ? color(hover) : undefined,
     }, kids);
 };
 
@@ -143,7 +146,7 @@ exports.collapseButton = function (o) {
     ]);
 };
 
-/** The top row's link: the ghost button with the 16 arrow after it ("S’mores cloud"). */
+/** The top row's link: the ghost button with the 16 arrow after it ("S’more Cloud"). */
 exports.topLink = function (o) {
     return exports.button(Object.assign({ variant: "ghost", iconRight: "arrow-up-right" }, o));
 };
@@ -351,10 +354,13 @@ const BADGES = {
 };
 
 /** `.oc-badge`: 16 high, radius 4, label 12/16 medium. tone: neutral (default) | success | warn | wait. */
-exports.badge = function (label, tone) {
+exports.badge = function (label, tone, extra) {
     if (tone && !BADGES[tone]) warn(`no badge tone named "${tone}", drawn as neutral`);
     const pair = BADGES[tone] || BADGES.neutral;
-    return ui.frame({ direction: "row", align: "center", h: 16, px: 6, radius: 4, fill: color(pair[0]), shrink: false }, [text(label, "label", pair[1], { noWrap: true })]);
+    const canShrink = Boolean(extra && (extra.shrink || extra.maxW !== undefined));
+    return ui.frame(strip(Object.assign({ direction: "row", align: "center", h: 16, px: 6, radius: 4, fill: color(pair[0]), shrink: canShrink ? true : false, minW: canShrink ? 0 : undefined }, extra)), [
+        text(label, "label", pair[1], canShrink ? { truncate: true, shrink: true, minW: 0 } : { noWrap: true }),
+    ]);
 };
 
 /** `.oc-chip`: 28 high, radius 6, 13/20, an optional 16 icon; `open` keeps the hover fill. */

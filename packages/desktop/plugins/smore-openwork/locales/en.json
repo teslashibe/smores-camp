@@ -609,7 +609,7 @@
   "add.toolsError": "Couldn’t read the installed plugins and MCP servers, so try again in a moment",
   "add.connected": "Connected",
   "add.pending": "Starting",
-  "add.disabled": "Turned off in the OpenCode settings",
+  "add.disabled": "Turned off in Camp settings",
   "add.needsAuth": "Needs you to sign in",
   "add.connectGoogle": "Connect Google first",
   "add.failed": "Couldn’t start",

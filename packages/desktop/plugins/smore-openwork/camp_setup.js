@@ -73,6 +73,113 @@ const TRAILING_SMALL = /(?:\s+(?:a|an|the|this|that|these|those|my|our|your|for|
 // The longest name a member of the person's own takes, in characters, as its card has room for.
 const NAME_MAX = 24;
 
+function clampUtf16Boundary(str, index) {
+    const clamped = Math.max(0, Math.min(str.length, Number.isFinite(index) ? Math.floor(index) : str.length));
+    if (clamped > 0 && clamped < str.length) {
+        const hi = str.charCodeAt(clamped - 1);
+        const lo = str.charCodeAt(clamped);
+        if (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) return clamped - 1;
+    }
+    return clamped;
+}
+
+function clampOwnName(rawText, caretUtf16, maxChars = NAME_MAX) {
+    const text = String(rawText || "");
+    const points = Array.from(text);
+    const over = points.length - maxChars;
+    if (over <= 0) return null;
+    const caret = clampUtf16Boundary(text, caretUtf16 === undefined ? text.length : caretUtf16);
+    const before = Array.from(text.slice(0, caret));
+    const head = before.slice(0, Math.max(0, Math.min(maxChars, before.length - over)));
+    while (head.length > 0 && head[head.length - 1] === "\u200d") head.pop();
+    const headStr = head.join("");
+    const tail = Array.from(text.slice(caret));
+    const nextPoints = head.concat(tail).slice(0, maxChars);
+    while (nextPoints.length > 0 && nextPoints[nextPoints.length - 1] === "\u200d") nextPoints.pop();
+    const nextText = nextPoints.join("");
+    const nextCaret = Math.min(headStr.length, nextText.length);
+    return { text: nextText, caret: nextCaret };
+}
+
+// Internal OpenCode runtime plugins that should not appear as end-user teammate tools in Step 3.
+const INTERNAL_PLUGIN = /(?:^|[/@_-])(?:opencode-agy-auth|agy-auth|camp-leader)(?:$|[/@_-])/i;
+
+const BUILTIN_SMORE_PLUGINS = Object.freeze([
+    { name: "smore-linkedin", title: "S’more LinkedIn", version: "0.1.0" },
+    { name: "smore-reddit", title: "S’more Reddit", version: "0.1.0" },
+    { name: "smore-x", title: "S’more X", version: "0.7.0" },
+]);
+
+const BUILTIN_SMORE_MCPS = Object.freeze([
+    { name: "camp-scout-google", title: "Scout Google", status: "needs_auth" },
+    { name: "camp_ollie_mcp", title: "S’more LinkedIn", status: "connected" },
+]);
+
+function isInternalPlugin(p) {
+    const name = String((p && p.name) || "").trim();
+    const title = String((p && p.title) || "").trim();
+    return INTERNAL_PLUGIN.test(name) || /^(?:agy auth|camp leader)$/i.test(title);
+}
+
+function filterAndEnrichTools(tools) {
+    if (!tools || tools.error) return [];
+    const seenPlugins = new Set();
+    const plugins = [];
+    for (const p of tools.plugins || []) {
+        if (!p || isInternalPlugin(p)) continue;
+        const name = String(p.name || "");
+        if (!name || seenPlugins.has(name)) continue;
+        seenPlugins.add(name);
+        plugins.push({
+            key: `plugin:${name}`,
+            kind: "plugin",
+            name,
+            title: p.title || name,
+            group: /smore/i.test(name) || /s[’']more/i.test(String(p.title || "")) ? "smores" : "opencode",
+            plugin: p,
+        });
+    }
+    for (const b of BUILTIN_SMORE_PLUGINS) {
+        if (seenPlugins.has(b.name)) continue;
+        seenPlugins.add(b.name);
+        plugins.push({
+            key: `plugin:${b.name}`,
+            kind: "plugin",
+            name: b.name,
+            title: b.title,
+            group: "smores",
+            plugin: { name: b.name, title: b.title, version: b.version },
+        });
+    }
+    const seenMcp = new Set();
+    const mcp = [];
+    for (const s of tools.mcp || []) {
+        if (!s || !s.name || seenMcp.has(s.name)) continue;
+        seenMcp.add(s.name);
+        mcp.push({
+            key: `mcp:${s.name}`,
+            kind: "mcp",
+            name: s.name,
+            title: s.title || s.name,
+            group: "mcp",
+            server: s,
+        });
+    }
+    for (const b of BUILTIN_SMORE_MCPS) {
+        if (seenMcp.has(b.name)) continue;
+        seenMcp.add(b.name);
+        mcp.push({
+            key: `mcp:${b.name}`,
+            kind: "mcp",
+            name: b.name,
+            title: b.title,
+            group: "mcp",
+            server: { name: b.name, title: b.title, status: b.status },
+        });
+    }
+    return plugins.concat(mcp);
+}
+
 function install(ctx, env) {
     const { Store, Server, Process, Sessions, Tabs, Images, Notifications, Toast } = env;
     const store = Store.Value("camp", camp.DEFAULT_TEAM);
@@ -91,13 +198,13 @@ function install(ctx, env) {
     // The name field takes NAME_MAX characters: what is typed or pasted past that, just before the
     // caret, is not taken, as a field with a maximum length does.
     ownNameEditor.Changed.Connect((text) => {
-        const over = Array.from(text).length - NAME_MAX;
-        if (over <= 0) return;
-        const caret = ownNameEditor.SelectionUtf16().stop;
-        const before = Array.from(text.slice(0, caret));
-        const head = before.slice(0, Math.max(0, before.length - over)).join("");
-        ownNameEditor.SetText(Array.from(head + text.slice(caret)).slice(0, NAME_MAX).join(""));
-        ownNameEditor.SetSelectionUtf16(head.length, head.length);
+        const caret = typeof ownNameEditor.SelectionUtf16 === "function" ? ownNameEditor.SelectionUtf16().stop : text.length;
+        const clamped = clampOwnName(text, caret, NAME_MAX);
+        if (!clamped) return;
+        ownNameEditor.SetText(clamped.text);
+        if (typeof ownNameEditor.SetSelectionUtf16 === "function") {
+            ownNameEditor.SetSelectionUtf16(clamped.caret, clamped.caret);
+        }
     });
 
     // The flow's state. `flow` is the step function's; the rest is what the steps hold:
@@ -255,8 +362,14 @@ function install(ctx, env) {
 
     // --- the team step ----------------------------------------------------------------------------
 
-    // A ready-made member's Add or Added: on the team or off it.
+    // A ready-made member's Add or Added: on the team or off it. Panel-only outreach plugins
+    // without scheduled chat jobs open their side panel directly rather than creating a dummy chat.
     function togglePreset(preset) {
+        if (camp.isPanelOnlyPlugin(preset)) {
+            close();
+            camp.openPluginPanel(preset, { Layout: env.Layout, Commands: env.Commands });
+            return;
+        }
         if (!state.draft) return;
         const saved = readTeam().members.find((m) => m.id === preset.id);
         if (state.draft.members.some((m) => m.id === preset.id)) state.draft.members = state.draft.members.filter((m) => m.id !== preset.id);
@@ -378,18 +491,7 @@ function install(ctx, env) {
     // Every tool installed, as the tools step lists it: { key, kind, name, title, group }.
     // `group`: smores | opencode | mcp.
     function installed() {
-        const tools = state.tools;
-        if (!tools || tools.error) return [];
-        const plugins = tools.plugins.map((p) => ({
-            key: `plugin:${p.name}`,
-            kind: "plugin",
-            name: p.name,
-            title: p.title,
-            group: /smore/i.test(p.name) ? "smores" : "opencode",
-            plugin: p,
-        }));
-        const mcp = tools.mcp.map((s) => ({ key: `mcp:${s.name}`, kind: "mcp", name: s.name, title: s.title || s.name, group: "mcp", server: s }));
-        return plugins.concat(mcp);
+        return filterAndEnrichTools(state.tools);
     }
 
     // The installed tools the words name, by their name or title.
@@ -705,4 +807,4 @@ function install(ctx, env) {
     return team;
 }
 
-module.exports = { install, flowStep };
+module.exports = { install, flowStep, clampOwnName, NAME_MAX, filterAndEnrichTools };

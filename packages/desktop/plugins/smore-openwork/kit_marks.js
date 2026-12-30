@@ -33,6 +33,18 @@ exports.workspaceBadge = function (value) {
     return ui.frame({ w: 24, h: 24, radius: 6, direction: "box", center: true, shrink: false, fill: color("pine") }, [text(value, "webInitials", "cream")]);
 };
 
+exports.faceLabel = function (name, explicitLabel) {
+    if (explicitLabel !== undefined) return String(explicitLabel || "");
+    const key = `kit.face.${name}`;
+    const translated = t(key);
+    if (translated && translated !== key) return translated;
+    const match = /^plugin-([a-z][a-z0-9-]*?)(?:-\d+)?$/i.exec(String(name || ""));
+    if (match) {
+        return match[1].split("-").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+    }
+    return "";
+};
+
 /** `.oc-face`: a camp team face as a circle. `name`: fox | raccoon | beaver | owl | deer | bird. `size` 20 (default), 24, 28, 32, 36, 40, 56 or 96. */
 exports.face = function (o) {
     const size = o.size || 20;
@@ -40,7 +52,8 @@ exports.face = function (o) {
     if (!svg) warn(`no team face named "${o.name}", drawn as an empty circle`);
     const image = core.picture(`face-${o.name}`, svg);
     if (!image) return ui.frame({ key: o.key, w: size, h: size, radius: size / 2, fill: color("mist"), shrink: false }, []);
-    return ui.image(strip({ key: o.key, image, w: size, h: size, radius: size / 2, fit: "cover", shrink: false, role: "img", label: o.label || t(`kit.face.${o.name}`) }));
+    const label = exports.faceLabel(o.name, o.label);
+    return ui.image(strip({ key: o.key, image, w: size, h: size, radius: size / 2, fit: "cover", shrink: false, role: label ? "img" : undefined, label: label || undefined }));
 };
 
 /**
@@ -65,7 +78,7 @@ exports.flame = function (w, h) {
     return ui.image({ image, w, h, fit: "fill", shrink: false, role: "img", label: t("kit.brand") });
 };
 
-/** The brand: the flame and the Funnel Display wordmark, gap 8, in a 32 high row padded 8. `text` is the word ("S’mores" unless given). */
+/** The brand: the flame and the Funnel Display wordmark, gap 8, in a 32 high row padded 8. `text` is the word ("S’more" unless given). */
 exports.brand = function (o) {
     return ui.row({ key: o && o.key, minH: 32, px: 8, gap: 8, align: "center" }, [
         ui.frame({ mt: -2, shrink: false }, [exports.flame(14, 18)]),

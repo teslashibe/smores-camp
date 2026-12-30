@@ -656,7 +656,7 @@ function install(ctx, deps) {
         refresh: () => send({ type: "refresh" }),
         // Opens the Sign in dialog.
         signIn: () => deps.signIn(),
-        // The S’mores cloud in the browser: openCloud(page) with "home", "people", "billing" or
+        // S’more Cloud in the browser: openCloud(page) with "home", "people", "billing" or
         // "security", and openLink(url) for one of S’more's own links.
         openCloud,
         openLink,
