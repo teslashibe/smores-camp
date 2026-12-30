@@ -802,8 +802,25 @@ function install(camp) {
         return update;
     }
 
-    function stop(link) {
+    function why(link) {
+        const now = context();
+        const member = roster.team().members.find((m) => m.id === "ollie");
+        const reasons = [];
+        if (!now) reasons.push("context");
+        else {
+            if (now.generation !== link.generation) reasons.push("sidebar-generation");
+            if (now.authKey !== link.authKey) reasons.push("auth");
+            if (now.scope !== link.scope) reasons.push("scope");
+            if (now.workspaceId !== link.workspaceId || now.profile !== link.profile) reasons.push("workspace");
+            if (now.preset !== link.preset) reasons.push("preset");
+        }
+        if (!member?.ready) reasons.push("member-not-ready");
+        return reasons.join(",") || "session-unverified";
+    }
+
+    function stop(link, reason) {
         if (active !== link) return;
+        console.warn("smore-openwork: Ollie relay stopped: " + (reason || why(link)));
         active = null;
         waiting.clear();
         if (link.generation === sidebar.Generation()) {
@@ -855,7 +872,7 @@ function install(camp) {
         let targeting = false;
         try {
             if (allowed(link.catalog, name, args)) {
-                if (!await verified(link)) return stop(link);
+                if (!await verified(link)) return stop(link, "dispatch-unverified");
                 targeting = name === "ollie_save_icp";
                 const result = await relay(link, "tools/call", { name, arguments: args });
                 if (result.ok) {
@@ -906,7 +923,7 @@ function install(camp) {
     function refresh() {
         if (disposed) return;
         publish();
-        if (active && !current(active)) stop(active);
+        if (active && !current(active)) stop(active, "refresh:" + why(active));
         if (active || !context()) return;
         dirty = true;
         if (busy) return;
@@ -939,15 +956,15 @@ function install(camp) {
         Server.OnEvent(kind, { server: "local" }).Connect((event) => {
             const link = active;
             if (!link || link.sessionId !== event.data?.sessionID) return;
-            if (kind === "session.archived" || kind === "session.deleted" || kind === "session.moved") return stop(link);
+            if (kind === "session.archived" || kind === "session.deleted" || kind === "session.moved") return stop(link, kind);
             task.spawn(async () => {
-                if (!await verified(link).catch(() => false)) stop(link);
+                if (!await verified(link).catch(() => false)) stop(link, kind + ":unverified");
             });
         });
     }
     ctx.Disposing.Connect(() => {
         disposed = true;
-        if (active) stop(active);
+        if (active) stop(active, "disposing");
         for (const item of contributions.splice(0)) item.Withdraw();
         ollieBridge?.Withdraw();
         ollieBridge = null;

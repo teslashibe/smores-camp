@@ -94,6 +94,7 @@ type Auth = ReturnType<typeof Grant>
 type Accounts = { connect_url: string; connections: SenderChoice[] }
 type Location = { directory: string; id: string; member?: () => boolean }
 const localOptOut = new Set<string>()
+const rebindGrace = 15000
 
 function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location: Location, localQueues: ReturnType<typeof LocalQueues>, current: () => boolean,
                  refresh: () => void, reload: () => void, reportSenders?: (connected: boolean) => void) {
@@ -114,10 +115,12 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
   const local = standalone && localQueues(key, ready, () => standalone.read("queue", blank()),
     (q, verify, merge) => standalone.write("queue", q, verify, merge))
   const disk = member ?? standalone
+  const reconnectAfter = disk ? 0 : Date.now() + rebindGrace
+  if (!disk) task.delay(rebindGrace / 1000, () => { if (!disposed) refresh() })
   const api = watch(Contract(blueprint, Transport(auth, current)))
   const settings = Settings(blueprint)
   const state: Panel = {
-    phase: auth.phase, authMessage: "", waiting: false, waitingForOllie: !disk, limited: false, removalFailed: false,
+    phase: auth.phase, authMessage: "", waiting: false, get waitingForOllie() { return !disk && Date.now() >= reconnectAfter }, limited: false, removalFailed: false,
     workspace, settings, senders: [], canConnect: false, tools: new Set<string>(), message: "", busy: true, recording: false,
     tab: "Outreach", filter: "New", inboxFilter: "Waiting on you", cards: [], activations: [], conversations: [],
     note: ctx.CreateEditor(), after: ctx.CreateEditor(), reply: ctx.CreateEditor(), badge: 0,
@@ -758,6 +761,9 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     let owner: Location | undefined
     let relay: ReturnType<typeof Relay> | undefined
     let signed = -1
+    let heldBadge = 0
+    let heldRevision = -1
+    let holdUntil = 0
     let checkedRevision = -1
     let senderState: "checking" | "ready" | "needs_setup" = "checking"
     let restoring = true
@@ -802,7 +808,27 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     }
     function redraw() {
       if (disposed) return
-      team.badge(active?.state.badge ?? 0)
+      const revision = auth.phase === "ready" && server.IsLocal() ? auth.revision : -1
+      if (revision !== heldRevision) {
+        heldRevision = revision
+        heldBadge = 0
+        holdUntil = 0
+      }
+      const live = active?.target.current() === true ? active : undefined
+      if (live) {
+        heldBadge = live.state.badge
+        holdUntil = 0
+      } else if (heldBadge && !holdUntil) {
+        holdUntil = Date.now() + rebindGrace
+        task.delay(rebindGrace / 1000, () => {
+          if (!disposed && holdUntil && Date.now() >= holdUntil) {
+            heldBadge = 0
+            holdUntil = 0
+            redraw()
+          }
+        })
+      }
+      team.badge(live ? live.state.badge : holdUntil && Date.now() < holdUntil ? heldBadge : 0)
       team.setup(currentSetup())
       signal.Fire()
     }
