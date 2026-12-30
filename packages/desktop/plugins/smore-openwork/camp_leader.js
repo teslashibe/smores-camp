@@ -315,7 +315,7 @@ const SIGNED_OUT_SUMMARY = "Sign in to S’more and choose a workspace in Settin
 
 function hostPluginSetupSummary(channelId, plugin, projected, raw, state, code, verified) {
     if (code === "signed_out") return SIGNED_OUT_SUMMARY;
-    const known = HOST_CHANNEL_SUMMARIES[channelId];
+    const known = Object.hasOwn(HOST_CHANNEL_SUMMARIES, channelId) ? HOST_CHANNEL_SUMMARIES[channelId] : null;
     if (known) return verified ? (known[state] || known.checking) : known.unverified;
     const slash = plugin && typeof plugin.slash === "string" && /^\/[a-z][a-z0-9-]{0,63}$/.test(plugin.slash) ? plugin.slash : "";
     const name = cleanLabel((plugin && plugin.name) || projected.name || (raw && raw.name) || projected.id, 40) || "plugin";

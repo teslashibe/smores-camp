@@ -42,6 +42,47 @@ test("new member conversations route real prompts and automation once per input,
   expect(hooks.size).toBe(0)
 })
 
+test("pinned interactive channel chats (ollie, rufus, tweety) retain their own MCP tools instead of routing through reporting receipts", async () => {
+  const hooks = new Map<string, (arg: any) => Promise<void>>()
+  const calls: any[] = []
+  async function hook(name: string, callback: (arg: any) => Promise<void>) {
+    hooks.set(name, callback)
+    return { async dispose() { hooks.delete(name) } }
+  }
+  const ctx: any = {
+    tool: { hook },
+    session: {
+      hook,
+      get: async ({ sessionID }: any) => ({
+        id: sessionID,
+        metadata: { campTeam: sessionID.replace("ses_", "") },
+      }),
+    },
+  }
+  const reg = await installTeamJobs(ctx, {
+    direct: async (request) => {
+      calls.push(request)
+      return { id: "work-" + request.key, childSessionId: "worker" }
+    },
+  })
+  for (const channel of ["ollie", "rufus", "tweety"]) {
+    const prompt: any = { sessionID: `ses_${channel}`, messageID: `msg_${channel}`, prompt: {} }
+    await hooks.get("prompt")!(prompt)
+    expect(prompt.metadata).toBeUndefined()
+    const turn: any = {
+      sessionID: `ses_${channel}`,
+      tools: { smore_list_x_connections: {}, question: {} },
+      system: [],
+      messages: [{ id: `msg_${channel}`, role: "user", content: [{ type: "text", text: "Check accounts" }] }],
+    }
+    await hooks.get("context")!(turn)
+    expect(Object.keys(turn.tools)).toEqual(["smore_list_x_connections", "question"])
+    await expect(hooks.get("execute.before")!({ sessionID: `ses_${channel}` })).resolves.toBeUndefined()
+  }
+  expect(calls).toHaveLength(0)
+  await reg.dispose()
+})
+
 test("local child access follows the reviewed worktree and role, even after a file is replaced", async () => {
   const root = await mkdtemp(join(tmpdir(), "camp-admission-"))
   try {

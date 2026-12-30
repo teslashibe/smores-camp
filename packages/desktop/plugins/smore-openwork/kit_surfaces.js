@@ -54,7 +54,7 @@ exports.teamCard = function (o) {
     return exports.card({ key: o.key, kind: "team", on: o.on, w: o.w, h: o.h, grow: o.grow }, [
         ui.row({ gap: 10, align: "center" }, [
             marks.face({ name: o.face, size: 40, label: "" }),
-            rowMain(o.name, o.role, { truncate: true }),
+            rowMain(o.name, o.role, o.wrapRole ? { truncateTitle: true } : { truncate: true }),
         ]),
         text(o.about || "", "body", "text-muted", { grow: lines ? 1 : undefined, wrap: true, maxLines: lines }),
         controls.button(Object.assign({ full: true, variant: o.on ? "dark" : "outline" }, o.action)),
@@ -111,8 +111,9 @@ exports.row = function (o, kids) {
  */
 function rowMain(title, sub, o) {
     const fit = o && o.truncate ? { truncate: true } : { wrap: true };
+    const titleFit = o && o.truncateTitle ? { truncate: true } : fit;
     return ui.col({ grow: 1, minW: 0 }, [
-        text(title, "bodyMedium", "text-strong", fit),
+        text(title, "bodyMedium", "text-strong", titleFit),
         sub ? text(sub, "body", "text-muted", fit) : null,
     ]);
 }

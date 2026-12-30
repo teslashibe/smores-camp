@@ -163,12 +163,14 @@ export async function permitted(request: DispatchRequest, tool: string, input: u
 // A member's original session is a conversation and a place to receive status.
 // Only the worker identified by the saved card can act. Forks and ordinary
 // OpenCode chats never inherit a reporting session's ability to assign work.
+const CHANNEL_CHATS = new Set(["ollie", "rufus", "tweety"])
+
 export async function installTeamJobs(ctx: Hooks, dispatch: Dispatch) {
   async function owner(sessionID: string) {
     const session = await ctx.session.get({ sessionID })
     if (session?.id !== sessionID || session.parentID || session.fork) return
     const member = session.metadata?.campTeam
-    if (typeof member === "string" && member) return member
+    if (typeof member === "string" && member && !CHANNEL_CHATS.has(member)) return member
   }
 
   // Mark the real prompt, then wait for durable delivery before routing it.

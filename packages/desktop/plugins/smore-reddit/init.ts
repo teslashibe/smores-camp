@@ -31,11 +31,23 @@ interface Team {
 function register(provider: Live<Team>) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
-  let setup: SetupStatus | undefined
+  let latest: SetupStatus | undefined
+  let applied: SetupStatus | undefined
   let disposed = false
   function release() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
     bound = undefined
+    applied = undefined
+  }
+  function pushSetup() {
+    if (!bound || !latest) return
+    try {
+      const ok = bound.team.setSetup ? bound.team.setSetup(bound.handle, latest) !== false : true
+      applied = ok ? latest : undefined
+    } catch (error) {
+      console.warn("smore-reddit: camp.teammates setSetup failed:", error)
+      release()
+    }
   }
   function bind() {
     if (disposed) return
@@ -45,7 +57,7 @@ function register(provider: Live<Team>) {
     try {
       bound = { team, handle: team.register(blueprint.teammate) }
       team.setBadge(bound.handle, count)
-      if (setup) team.setSetup?.(bound.handle, setup)
+      pushSetup()
     } catch (error) {
       console.warn("smore-reddit: camp.teammates registration failed:", error)
       release()
@@ -63,12 +75,11 @@ function register(provider: Live<Team>) {
       }
     },
     setup(value: SetupStatus) {
-      if (disposed || (setup && setup.state === value.state && setup.code === value.code && setup.summary === value.summary && setup.workspaceId === value.workspaceId)) return
-      setup = { state: value.state, code: value.code, summary: value.summary, ...(value.workspaceId ? { workspaceId: value.workspaceId } : {}) }
-      try { bound?.team.setSetup?.(bound.handle, setup) } catch (error) {
-        console.warn("smore-reddit: camp.teammates setSetup failed:", error)
-        release()
-      }
+      if (disposed) return
+      const normalized: SetupStatus = { state: value.state, code: value.code, summary: value.summary, ...(value.workspaceId ? { workspaceId: value.workspaceId } : {}) }
+      latest = normalized
+      if (applied && applied.state === normalized.state && applied.code === normalized.code && applied.summary === normalized.summary && applied.workspaceId === normalized.workspaceId) return
+      pushSetup()
     },
     dispose() { disposed = true; listener.Disconnect(); release() },
   }

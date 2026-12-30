@@ -271,32 +271,53 @@ function install(camp) {
     let disposed = false;
     const channels = installChannels(camp, () => disposed);
     const currentScope = () => (camp.team?.roster && typeof camp.team.roster.scope === "function" ? camp.team.roster.scope() || "" : "");
+    const readOnboardingRecord = () => (typeof camp.readOnboarding === "function" ? camp.readOnboarding() || {} : onboardingStore.Get() || {});
+    const currentUserId = () => {
+        const onboarding = readOnboardingRecord();
+        return onboarding.account === "in" && typeof onboarding.userId === "string" ? onboarding.userId.trim() : "";
+    };
     const currentWorkspaceId = () => {
         if (camp.account && typeof camp.account.state === "function") {
             const st = camp.account.state();
-            if (st?.phase === "ready" && typeof st.workspace?.id === "string") return st.workspace.id.trim();
+            return st?.phase === "ready" && typeof st.workspace?.id === "string" ? st.workspace.id.trim() : "";
         }
+        const onboarding = readOnboardingRecord();
+        if (onboarding.account === "none" || onboarding.account === "out") return "";
         const raw = accountStore.Get()?.workspaceId;
         return typeof raw === "string" ? raw.trim() : "";
     };
     let activeScope = currentScope();
     let activeWorkspaceId = currentWorkspaceId();
+    let activeUserId = currentUserId();
 
     function syncSetupScope() {
         if (disposed) return;
         const nextScope = currentScope();
         const nextWorkspaceId = currentWorkspaceId();
-        if (nextScope === activeScope && nextWorkspaceId === activeWorkspaceId) return;
+        const nextUserId = currentUserId();
+        if (nextScope === activeScope && nextWorkspaceId === activeWorkspaceId && nextUserId === activeUserId) return;
+        const authChanged = nextWorkspaceId !== activeWorkspaceId || nextUserId !== activeUserId;
+        const scopeChanged = nextScope !== activeScope;
         activeScope = nextScope;
         activeWorkspaceId = nextWorkspaceId;
-        let cleared = false;
+        activeUserId = nextUserId;
+        let updated = false;
         for (const { preset } of entries.values()) {
-            if (preset.setup !== null) {
+            if (preset.setup === null) continue;
+            if (preset.requiresSmoreAuth) {
+                if (authChanged) {
+                    preset.setup = null;
+                    updated = true;
+                } else if (scopeChanged) {
+                    preset.setup = { ...preset.setup, scope: nextScope };
+                    updated = true;
+                }
+            } else if (scopeChanged || authChanged) {
                 preset.setup = null;
-                cleared = true;
+                updated = true;
             }
         }
-        if (cleared) changed.Fire();
+        if (updated) changed.Fire();
     }
     camp.team?.roster?.changed?.Connect(syncSetupScope);
     accountStore.Changed?.Connect(syncSetupScope);
@@ -378,14 +399,18 @@ function install(camp) {
         if (!allowedCodes) return false;
         if (hasOwnKey(input, "summary") && !text(input.summary, 200)) return false;
         if (hasOwnKey(input, "code") && !allowedCodes.includes(input.code)) return false;
+        let reportedWorkspace = "";
         if (hasOwnKey(input, "workspaceId")) {
             if (typeof input.workspaceId !== "string" || input.workspaceId.length > 128 ||
                 /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(input.workspaceId)) return false;
-            const reportedWorkspace = input.workspaceId.trim();
-            if (reportedWorkspace && reportedWorkspace !== activeWorkspaceId) return false;
+            reportedWorkspace = input.workspaceId.trim();
+            if (!reportedWorkspace || reportedWorkspace !== activeWorkspaceId) return false;
         }
         const summary = hasOwnKey(input, "summary") ? input.summary.trim() : defaultSetupSummary(input.code);
         const code = hasOwnKey(input, "code") ? input.code : inferSetupCode(input.state, summary);
+        if (entry.preset.requiresSmoreAuth && activeWorkspaceId && code !== "signed_out" && reportedWorkspace !== activeWorkspaceId) {
+            return false;
+        }
         const next = {
             state: input.state,
             code,

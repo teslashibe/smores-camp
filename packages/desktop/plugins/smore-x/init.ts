@@ -63,14 +63,42 @@ const tweetyTeammate: Teammate = {
   jobs: [],
 }
 
+function sameSetup(a: SetupStatus | undefined, b: SetupStatus) {
+  return !!a && a.state === b.state && a.code === b.code && a.summary === b.summary && a.workspaceId === b.workspaceId
+}
+
+function campWorkspaceId(value: string) {
+  if (!value.startsWith("camp:")) return undefined
+  const raw = value.slice(5)
+  if (!raw.startsWith("[")) return undefined
+  try {
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) && typeof parsed[1] === "string" && parsed[1].trim() ? parsed[1].trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function registerTeammate(live: Live<Team>, descriptor: Teammate) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
-  let setup: SetupStatus | undefined
+  let latest: SetupStatus | undefined
+  let applied: SetupStatus | undefined
   let disposed = false
   function unbind() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
     bound = undefined
+    applied = undefined
+  }
+  function pushSetup() {
+    if (!bound || !latest) return
+    try {
+      const ok = bound.team.setSetup ? bound.team.setSetup(bound.handle, latest) !== false : true
+      applied = ok ? latest : undefined
+    } catch (error) {
+      console.warn("smore-x: camp.teammates setSetup failed:", error)
+      unbind()
+    }
   }
   function bind() {
     if (disposed) return
@@ -80,7 +108,7 @@ function registerTeammate(live: Live<Team>, descriptor: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
-      if (setup) team.setSetup?.(bound.handle, setup)
+      pushSetup()
     } catch (error) {
       console.warn("smore-x: camp.teammates registration failed:", error)
       unbind()
@@ -98,14 +126,13 @@ function registerTeammate(live: Live<Team>, descriptor: Teammate) {
       }
     },
     setup(next: SetupStatus) {
-      if (disposed || (setup && setup.state === next.state && setup.code === next.code && setup.summary === next.summary && setup.workspaceId === next.workspaceId)) return
-      setup = next.workspaceId
+      if (disposed) return
+      const normalized: SetupStatus = next.workspaceId
         ? { state: next.state, code: next.code, summary: next.summary, workspaceId: next.workspaceId }
         : { state: next.state, code: next.code, summary: next.summary }
-      try { if (bound) bound.team.setSetup?.(bound.handle, setup) } catch (error) {
-        console.warn("smore-x: camp.teammates setSetup failed:", error)
-        unbind()
-      }
+      latest = normalized
+      if (sameSetup(applied, normalized)) return
+      pushSetup()
     },
     dispose() { disposed = true; listener.Disconnect(); unbind() },
   }
@@ -160,11 +187,11 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   let accountsChecked = false
   let checkingAccounts = false
   function currentSetup(): SetupStatus {
-    const workspaceId = binding.startsWith("camp:") ? binding.slice(5) : undefined
+    const workspaceId = campWorkspaceId(binding)
     if (!server.IsLocal()) {
       return { state: "needs_setup", code: "signed_out", summary: "Sign in to S’more and choose a workspace in Settings → S’more account." }
     }
-    if (state.signingIn || !accountsChecked || checkingAccounts) {
+    if (state.signingIn || !accountsChecked) {
       return { state: "checking", code: "checking", summary: "Checking connected X account.", ...(workspaceId ? { workspaceId } : {}) }
     }
     if (!state.signedIn) {
@@ -340,7 +367,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       if (!active()) return
       const prior = binding === account ? state.sender?.connectionId : undefined
       const senders = account ? await api.connections(account) : []
-      if (!active()) return
+      if (!active() || (account && await api.session() !== account) || !active()) return
       setAccount(account)
       state.signedIn = !!account
       state.senders = senders
@@ -364,21 +391,26 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   async function probeAccounts(route: number) {
     if (disposed || !server.IsLocal()) return
     const read = ++accountRead
-    const active = () => !disposed && route === epoch && !currentRoute() && read === accountRead && server.IsLocal()
+    const active = () => !disposed && route === epoch && read === accountRead && server.IsLocal()
     checkingAccounts = true
     redraw()
     try {
       const account = await api.session()
       if (!active()) return
+      const prior = binding === account ? state.sender?.connectionId : undefined
       const senders = account ? await api.connections(account) : []
       if (!active() || (account && await api.session() !== account) || !active()) return
+      setAccount(account)
       state.signedIn = !!account
       state.senders = senders
+      chooseAccount(prior)
       accountsChecked = true
     } catch {
       if (!active()) return
+      setAccount("")
       state.signedIn = false
       state.senders = []
+      state.sender = undefined
       accountsChecked = true
     } finally {
       if (read === accountRead) {
@@ -543,11 +575,15 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       state.sheet = state.autoEnabled = state.oldest = false
       state.lists = []
       state.listId = listsRaw = ""
-      setAccount("")
-      state.sender = undefined
-      state.signedIn = false
-      state.senders = []
-      accountsChecked = false
+      if (!server.IsLocal()) {
+        setAccount("")
+        state.sender = undefined
+        state.signedIn = false
+        state.senders = []
+        accountsChecked = false
+      } else {
+        chooseAccount()
+      }
       editors.name.SetText("")
       editors.queries.SetText("")
       const saved = views.Get(sid)
@@ -555,7 +591,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     } else redraw()
     if (!sid || !local) {
       redraw()
-      if (server.IsLocal()) void probeAccounts(epoch)
+      if (server.IsLocal() && !accountsChecked && !checkingAccounts) void probeAccounts(epoch)
       return
     }
     for (const path of [queuePath, listsPath]) {
@@ -565,7 +601,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
         watcher.Changed.Connect(() => { if (!state.dirty && !state.busy && !recording()) void load() })
       } catch {}
     }
-    void accounts(epoch)
+    if (!accountsChecked && !checkingAccounts) void accounts(epoch)
     if (state.dirty) void save().then(ok => { if (ok) void load() })
     else void load()
   }
@@ -966,6 +1002,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   const toggle = (cadence: XList["cadence"]) => cadence === "off" ? "hourly" : "off"
   const env = {
     state, editors, voice, dictate, select, reload, decide, consent, copyDraft, screen, signIn, signOut, cancelSignIn,
+    checkingAccounts: () => !accountsChecked,
     canSend, draft, checkDelivery: () => checkDelivery(), tick: () => tick(), saveSettings, createList, toggleAuto,
     toggleSheet: () => {
       if (frozen()) return

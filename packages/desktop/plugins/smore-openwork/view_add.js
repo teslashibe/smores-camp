@@ -555,6 +555,7 @@ function teamStep(view, m, g) {
             face: preset.face,
             name: preset.name,
             role: preset.role,
+            wrapRole: true,
             about: board.atBoard(preset.line, w),
             on,
             w,

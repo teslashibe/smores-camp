@@ -407,7 +407,7 @@ function install(camp) {
         while (typeof id === "string" && id.length > 0 && !seen.has(id) && seen.size < 64) {
             const item = Sessions.Get(id, "local");
             if (item?.id !== id || item.serverId !== "local" || !connected(item.directory)) return false;
-            if (id.startsWith("ses_camp_") && id !== "ses_camp_leader" && !id.startsWith("ses_camp_team_")) return false;
+            if (id.startsWith("ses_camp_") && id !== "ses_camp_leader" && !id.startsWith("ses_camp_leader_") && !id.startsWith("ses_camp_team_")) return false;
             const owners = members.filter(row => row.sessionId === id || row.dir === item.directory);
             if (owners.length) {
                 const member = owners[0];

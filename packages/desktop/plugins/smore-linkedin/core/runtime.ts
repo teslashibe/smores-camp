@@ -36,11 +36,23 @@ function hasConnectedLinkedInSender(rows: unknown) {
 function teammate(live: Live<Team>, descriptor: Teammate) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
-  let setup: SetupStatus | undefined
+  let latest: SetupStatus | undefined
+  let applied: SetupStatus | undefined
   let disposed = false
   function unbind() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
     bound = undefined
+    applied = undefined
+  }
+  function pushSetup() {
+    if (!bound || !latest) return
+    try {
+      const ok = bound.team.setSetup ? bound.team.setSetup(bound.handle, latest) !== false : true
+      applied = ok ? latest : undefined
+    } catch (error) {
+      console.warn("smore-linkedin: camp.teammates setSetup failed:", error)
+      unbind()
+    }
   }
   function bind() {
     if (disposed) return
@@ -50,7 +62,7 @@ function teammate(live: Live<Team>, descriptor: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
-      if (setup) team.setSetup?.(bound.handle, setup)
+      pushSetup()
     } catch (error) {
       console.warn("smore-linkedin: camp.teammates registration failed:", error)
       unbind()
@@ -69,12 +81,11 @@ function teammate(live: Live<Team>, descriptor: Teammate) {
       }
     },
     setup(next: SetupStatus) {
-      if (disposed || (setup && setup.state === next.state && setup.code === next.code && setup.summary === next.summary && setup.workspaceId === next.workspaceId)) return
-      setup = { state: next.state, code: next.code, summary: next.summary, ...(next.workspaceId ? { workspaceId: next.workspaceId } : {}) }
-      try { if (bound) bound.team.setSetup?.(bound.handle, setup) } catch (error) {
-        console.warn("smore-linkedin: camp.teammates setSetup failed:", error)
-        unbind()
-      }
+      if (disposed) return
+      const normalized: SetupStatus = { state: next.state, code: next.code, summary: next.summary, ...(next.workspaceId ? { workspaceId: next.workspaceId } : {}) }
+      latest = normalized
+      if (applied && applied.state === normalized.state && applied.code === normalized.code && applied.summary === normalized.summary && applied.workspaceId === normalized.workspaceId) return
+      pushSetup()
     },
   }
 }
