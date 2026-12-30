@@ -1,6 +1,3 @@
-// Committed team state shared by setup, the sidebar and the leader bridge.
-// Store is already local-profile scoped. Account, server and work folder also
-// partition the saved teams, so changing context never routes to the old team.
 function context(onboarding, account, server, profile) {
     return JSON.stringify([profile || "", onboarding.userId || "local", account.workspaceId || "local", server || "local", onboarding.workspaceDir || ""]);
 }
@@ -33,6 +30,7 @@ function install(ctx, teamStore) {
     let switching = false;
     let disposed = false;
     let sequence = 0;
+    let check = 0;
     let connected = Server.IsLive();
     const profile = Store.Value("camp-profile-id", "");
     if (!profile.Get()) profile.Set(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
@@ -45,15 +43,13 @@ function install(ctx, teamStore) {
         const state = saved.Get();
         const before = state.contexts[active] || { revision: 0, team: empty(), removed: [] };
         if (JSON.stringify(before.team) === JSON.stringify(team)) return;
-        sequence += 1; // A readiness check started before this edit must never undo it.
+        sequence += 1;
         const removed = before.removed.concat(before.team.members.filter((member) => !team.members.some((next) => next.id === member.id)));
         const entry = { revision: before.revision + 1, team, removed };
         saved.Set({ contexts: Object.assign({}, state.contexts, { [active]: entry }) });
         changed.Fire();
     }
 
-    // Native Store.Changed signals are deferred invalidations with no value.
-    // Make the edit visible before navigation, including to readers in this turn.
     function save(team) {
         if (disposed || active !== current() || team.rosterScope !== active) return false;
         teamStore.Set(team);
@@ -66,13 +62,12 @@ function install(ctx, teamStore) {
         const key = current();
         if (active === key) return;
         const state = saved.Get();
-        // Adopt an existing unpartitioned team only once, in the first context.
         const local = teamStore.Get();
         const first = !active && !local.rosterScope && !Object.keys(state.contexts).length;
-        // A previous run may have closed between the team write and its notification.
         const recover = !active && local.rosterScope === key;
         const next = recover || first ? local : state.contexts[key] ? state.contexts[key].team : empty();
         active = key;
+        check += 1;
         sequence += 1;
         switching = true;
         teamStore.Set(Object.assign({}, next, { rosterScope: key }));
@@ -95,16 +90,30 @@ function install(ctx, teamStore) {
     }
 
     async function refresh() {
-        if (disposed || !Server.IsLive()) { changed.Fire(); return; }
+        if (disposed) return;
         const key = active;
+        const probe = ++check;
+        const server = Servers.Current() || "local";
+        const directory = server === "local" && onboarding.Get().workspaceDir;
+        const options = { server, timeout: 10, ...(directory ? { directory } : {}) };
+        const valid = () => !disposed && probe === check && key === current() && key === active;
+        for (const delay of [0, 0.25, 0.75, 2, 4]) {
+            if (delay) await task.wait(delay);
+            if (!valid()) return;
+            let health;
+            if (Server.IsLive()) {
+                try {
+                    health = await Server.RequestAsync("GET", "/api/session?limit=1", null, options);
+                } catch {}
+            }
+            if (!valid()) return;
+            connected = Boolean(health?.ok && Server.IsLive());
+            if (connected || !delay) changed.Fire();
+            if (connected) break;
+        }
+        if (!connected || !valid()) return;
         const turn = ++sequence;
         const before = team();
-        const server = Servers.Current() || "local";
-        const health = await Server.RequestAsync("GET", "/api/session?limit=1", null, { server, timeout: 10 });
-        if (disposed || key !== current() || turn !== sequence) return;
-        connected = Boolean(health && health.ok);
-        changed.Fire();
-        if (!connected) return;
         const campTeam = require("./camp_team");
         const members = await Promise.all(before.members.map(async (member) => {
             if (!member.dir || !member.sessionId) return Object.assign({}, member, { ready: false });
@@ -118,7 +127,7 @@ function install(ctx, teamStore) {
             const ready = Boolean(registered && registered.ok && session && session.ok && data && data.agent === agent && !data.time?.archived);
             return Object.assign({}, member, { ready });
         }));
-        if (disposed || key !== current() || key !== active || turn !== sequence || JSON.stringify(before) !== JSON.stringify(team())) return;
+        if (!valid() || turn !== sequence || JSON.stringify(before) !== JSON.stringify(team())) return;
         save(Object.assign({}, before, { members }));
     }
 
@@ -127,7 +136,7 @@ function install(ctx, teamStore) {
     onboarding.Changed.Connect(activate);
     account.Changed.Connect(activate);
     Servers.Changed.Connect(activate);
-    Server.Connected.Connect((up) => { connected = up; activate(); changed.Fire(); if (up) task.spawn(refresh); });
+    Server.Connected.Connect((up) => { check += 1; connected = up; activate(); changed.Fire(); if (up) task.spawn(refresh); });
     for (const kind of ["agent.updated", "session.updated", "session.deleted"]) Server.OnEvent(kind).Connect(() => task.spawn(refresh));
     ctx.Disposing.Connect(() => { disposed = true; sequence += 1; });
     activate();
