@@ -132,9 +132,17 @@ type Grant = {
   refresh: string
   expires: number
 }
-type Pair = Record<Audience, Grant> & { hint: string }
-type CampAccount = { hint(): string; openSignIn(): void }
-const campHint = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[0-9a-f]{64}$/
+type Pair = Record<Audience, Grant> & { hint: "" }
+type CampAccount = {
+  profile: string
+  workspaceId: string
+  workspaceName?: string
+  generation?: number | string
+  xRequest(path: string, jsonString: string): string
+  result(id: string): string | null
+}
+type CampChannel = { account: CampAccount | null; standalone?: boolean; openAccount?(): void }
+type StillValid = () => boolean | Promise<boolean>
 
 function validate(grant: Grant, audience: Audience) {
   if (!grant || !nonce(grant.client) || grant.resource !== resource(audience) ||
@@ -148,7 +156,7 @@ function validate(grant: Grant, audience: Audience) {
 function paired({ mcp, x, hint }: Pair): Pair {
   validate(mcp, "mcp")
   validate(x, "x")
-  if ((hint !== "" && !campHint.test(hint)) || mcp.client !== x.client || mcp.binding !== x.binding ||
+  if (hint !== "" || mcp.client !== x.client || mcp.binding !== x.binding ||
       new Set([mcp.access, mcp.refresh, x.access, x.refresh]).size !== 4)
     throw new Error(signInAgain)
   return { mcp, x, hint }
@@ -192,7 +200,7 @@ function rejected(status: number, code: unknown) {
 
 export function createAPI(ctx: WindowContext, requireCamp = false) {
   const store = ctx.GetService("Store")
-  const camp = ctx.GetService("Contracts").Use<CampAccount>("smore-openwork.x")
+  const camp = ctx.GetService("Contracts").Use<CampChannel>("camp.smore.mcp.x")
   const generation = store.Memory<number>("oauth-generation", 0)
   const updated = store.Memory<number>("oauth-session", 0)
   const writing = store.Memory<number>("oauth-writing-until", 0)
@@ -200,6 +208,7 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   let stop: (() => void) | undefined
   let usesCamp = requireCamp || !!camp.Get()
   let published = 0
+  camp.Changed.Connect(cancel)
 
   function publish() {
     published = updated.Get() + 1
@@ -213,24 +222,29 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     },
   }
 
-  function accountHint() {
+  function campSession() {
     try {
-      const account = camp.Get()
-      if (!account && !usesCamp) return ""
+      const channel = camp.Get()
+      if (!channel) return usesCamp ? null : undefined
       usesCamp = true
-      const hint = account?.hint()
-      return typeof hint === "string" && campHint.test(hint) ? hint : null
+      const account = channel.account
+      if (account === null && channel.standalone) return undefined
+      if (!account?.profile?.trim() || !account.workspaceId?.trim()) return null
+      const version = camp.Generation?.() ?? generation.Get()
+      const binding = "camp:" + JSON.stringify([account.profile, account.workspaceId, version, account.generation])
+      return { account, binding }
     } catch { return null }
   }
 
   function keychain() {
+    if (campSession() !== undefined) throw new Error(unavailable)
     const store = ctx.GetService("Secrets")
     if (!store.Available()) throw new Error(signInAgain)
     return store
   }
 
   function current(start: number) {
-    if (start !== generation.Get()) throw new Error(signInAgain)
+    if (start !== generation.Get() || campSession() !== undefined) throw new Error(signInAgain)
   }
 
   function advance() {
@@ -262,17 +276,16 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     catch { throw new Error(unavailable) }
   }
 
-  async function exchange(audience: Audience, client: string, fields: Record<string, string>, hint: string) {
-    if (hint !== accountHint()) throw new Error(signInAgain)
+  async function exchange(start: number, audience: Audience, client: string, fields: Record<string, string>) {
+    current(start)
     const now = Date.now()
     const res = await http({
       url: issuer + "/oauth/token", method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: form({ ...fields, client_id: client, resource: resource(audience), smore_account_binding: "1",
-        ...(hint ? { smore_account_hint: hint } : {}) }),
+      body: form({ ...fields, client_id: client, resource: resource(audience), smore_account_binding: "1" }),
     })
+    current(start)
     const token = res.json
     if (!res.ok || token?.token_type !== "Bearer" || (token.iss !== undefined && token.iss !== issuer) ||
-        hint !== accountHint() || (hint && token.smore_account_matched !== true) ||
         (token.client_id !== undefined && token.client_id !== client) ||
         !Number.isInteger(token.expires_in) || token.expires_in < 1 || token.expires_in > 3600) throw new Error(signInAgain)
     return validate({
@@ -282,13 +295,6 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   }
 
   async function authorize(start: number) {
-    const hint = accountHint()
-    if (hint === null) {
-      const account = camp.Get()
-      if (!account) throw new Error(signInAgain)
-      account.openSignIn()
-      return ""
-    }
     const prior = await exclusive(() => keychain().GetAsync(secret))
     current(start)
     const browser = listen(ctx)
@@ -313,7 +319,7 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
           client = registration.client_id
           redirect = callback
         }
-        if (callback !== redirect || accountHint() !== hint) throw new Error(signInAgain)
+        if (callback !== redirect) throw new Error(signInAgain)
         ctx.GetService("System").OpenExternal(issuer + "/oauth/authorize?" + form({
           response_type: "code", client_id: client, redirect_uri: redirect, scope: scopes[audience],
           state, code_challenge: challenge, code_challenge_method: "S256", resource: resource(audience),
@@ -325,14 +331,14 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
         lastCode = reply.code
         lastState = state
         lastChallenge = challenge
-        return exchange(audience, client, {
+        return exchange(start, audience, client, {
           grant_type: "authorization_code", redirect_uri: redirect, code: reply.code, code_verifier: reply.verifier,
-        }, hint)
+        })
       }
       const mcp = await approve("mcp")
       current(start)
       const x = await approve("x")
-      const grants = paired({ mcp, x, hint })
+      const grants = paired({ mcp, x, hint: "" })
       await exclusive(() => replace(start, prior, JSON.stringify(grants)))
       current(start)
       publish()
@@ -351,6 +357,8 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   }
 
   function signIn() {
+    const shared = campSession()
+    if (shared !== undefined) return Promise.resolve(shared?.binding ?? "")
     if (!signing) {
       const start = advance()
       const attempt: Promise<string> = authorize(start).catch(() => {
@@ -364,6 +372,11 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
 
   async function signOut() {
     cancel()
+    if (campSession() !== undefined) {
+      updated.Set(updated.Get() + 1)
+      camp.Get()?.openAccount?.()
+      return
+    }
     await exclusive(async () => {
       try {
         const keys = keychain()
@@ -377,9 +390,11 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   async function session() {
     const start = generation.Get()
     try {
-      if (accountHint() === null) return ""
+      const shared = campSession()
+      if (shared !== undefined) return shared?.binding ?? ""
       const grants = await exclusive(async () => stored(await keychain().GetAsync(secret)))
-      return start === generation.Get() && !signing && grants && grants.hint === accountHint() ? grants.x.binding : ""
+      current(start)
+      return !signing && grants ? grants.x.binding : ""
     } catch { return "" }
   }
 
@@ -387,12 +402,12 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     const raw = await keychain().GetAsync(secret)
     const pair = stored(raw)
     current(start)
-    if (signing || !pair || pair.hint !== accountHint() || pair.x.binding !== binding) throw new Error(signInAgain)
+    if (signing || !pair || pair.x.binding !== binding) throw new Error(signInAgain)
     const old = pair[audience]
     if (old.expires > Date.now() + 30000) return old.access
     const marker = "rotating." + ctx.GetService("System").RandomId()
     await replace(start, raw, marker)
-    const next = await exchange(audience, old.client, { grant_type: "refresh_token", refresh_token: old.refresh }, pair.hint)
+    const next = await exchange(start, audience, old.client, { grant_type: "refresh_token", refresh_token: old.refresh })
     if (next.binding !== binding || new Set([old.refresh, old.access, next.refresh, next.access]).size !== 4)
       throw new Error(signInAgain)
     pair[audience] = next
@@ -400,29 +415,61 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     return next.access
   }
 
-  async function request(binding: string, path: string, json?: object, stillValid?: () => boolean | Promise<boolean>): Promise<unknown> {
+  async function campResponse(account: CampAccount, path: string, body: string, active: () => void) {
+    const id = account.xRequest(path, body)
+    if (id === "" && path === submitPath) throw new SubmitRejected("Check your account and review this message again.")
+    if (typeof id !== "string" || !id) throw new Error(unavailable)
+    for (let i = 0; i < 1200; i++) {
+      active()
+      const raw = account.result(id)
+      if (raw !== null) {
+        let reply: Pick<HttpResponse, "status" | "json">
+        try { reply = JSON.parse(raw) } catch { throw new Error(unavailable) }
+        if (!Number.isInteger(reply?.status)) throw new Error(unavailable)
+        return { status: reply.status, ok: reply.status >= 200 && reply.status < 300, json: reply.json }
+      }
+      await task.wait(0.1)
+    }
+    throw new Error(unavailable)
+  }
+
+  async function request(binding: string, path: string, json?: object, stillValid?: StillValid): Promise<unknown> {
     const start = generation.Get()
-    const hint = accountHint()
     const mcp = path === "/api/v1/mcp"
     const submit = path === submitPath
-    let token: string
+    const shared = campSession()
+    const active = () => {
+      if (start !== generation.Get() || campSession()?.binding !== binding) throw new Error(unavailable)
+    }
+    let token = "", body = ""
     try {
-      token = await exclusive(() => access(start, binding, mcp ? "mcp" : "x"))
       if (submit && (!json || !stillValid)) throw new Error(signInAgain)
+      if (shared) {
+        if (shared.binding !== binding || typeof shared.account.result !== "function" ||
+            mcp || typeof shared.account.xRequest !== "function") throw new Error(unavailable)
+        if (json !== undefined) {
+          body = JSON.stringify(json)
+          if (!body) throw new Error(unavailable)
+        }
+      } else {
+        if (shared === null || binding.startsWith("camp:")) throw new Error(unavailable)
+        token = await exclusive(() => access(start, binding, mcp ? "mcp" : "x"))
+      }
       if (stillValid && !await stillValid()) throw new Error(signInAgain)
-      if (hint === null || hint !== accountHint()) throw new Error(signInAgain)
-      current(start)
+      if (shared) active()
+      else current(start)
     } catch {
       if (submit) throw new SubmitRejected("Check your account and review this message again.")
-      throw new Error(signInAgain)
+      throw new Error(shared !== undefined || binding.startsWith("camp:") ? unavailable : signInAgain)
     }
-    const res = await http({
+    const res = shared ? await campResponse(shared.account, path, body, active) : await http({
       url: issuer + path, method: json ? "POST" : "GET", ...(json ? { json } : {}),
       headers: { authorization: `Bearer ${token}`, accept: mcp ? "application/json, text/event-stream" : "application/json" },
     })
+    if (shared) active()
     if (!res.ok) {
-      const message = res.status === 401 ? signInAgain : unavailable
-      if (res.status === 401 && (res.json?.code === "invalid_token" || res.json?.error === "invalid_token")) {
+      const message = !shared && res.status === 401 ? signInAgain : unavailable
+      if (!shared && res.status === 401 && (res.json?.code === "invalid_token" || res.json?.error === "invalid_token")) {
         await exclusive(async () => {
           const keys = keychain()
           const pair = stored(await keys.GetAsync(secret))
@@ -435,16 +482,21 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
       if (submit && rejected(res.status, res.json?.code)) throw new SubmitRejected(message)
       throw new Error(message)
     }
-    if (res.json == null || start !== generation.Get() || await session() !== binding) throw new Error(unavailable)
+    if (res.json == null || (!shared && (start !== generation.Get() || await session() !== binding))) throw new Error(unavailable)
     return res.json
   }
 
   return {
     session, signIn, signOut, cancel, accountChanged,
     async connections(binding: string) {
-      return senders(await request(binding, "/api/v1/x/accounts?view=connections"))
+      try {
+        return senders(await request(binding, "/api/v1/x/accounts?view=connections"))
+      } catch (error) {
+        if (campSession()?.binding === binding) return []
+        throw error
+      }
     },
-    async search(binding: string, query: string, limit: number, cursor?: string, stillValid?: () => boolean | Promise<boolean>): Promise<unknown> {
+    async search(binding: string, query: string, limit: number, cursor?: string, stillValid?: StillValid): Promise<unknown> {
       const result = await request(binding, "/api/v1/mcp", {
         jsonrpc: "2.0", id: 1, method: "tools/call",
         params: { name: "smore_lookup_x_search", arguments: { query, queryType: "Latest", limit, ...(cursor ? { cursor } : {}) } },
@@ -464,7 +516,8 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     async reviewReply(binding: string, body: object, stillValid: () => boolean) {
       const start = generation.Get()
       const deadline = Date.now() + 300000
-      const active = () => start === generation.Get() && Date.now() < deadline && stillValid()
+      const active = () => start === generation.Get() && Date.now() < deadline &&
+        (!binding.startsWith("camp:") || campSession()?.binding === binding) && stillValid()
       const { review_id: id } = await request(binding, reviews, body, active) as { review_id?: unknown }
       if (typeof id !== "string" || !uuid.test(id) || !active()) throw new Error(unavailable)
       const path = reviews + "/" + id
@@ -479,14 +532,14 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
       }
       throw new Error(unavailable)
     },
-    submit(binding: string, body: object, stillValid: () => boolean | Promise<boolean>) {
+    submit(binding: string, body: object, stillValid: StillValid) {
       return request(binding, submitPath, body, stillValid)
     },
     async receipt(binding: string, id: string) {
       if (typeof id !== "string" || !(uuid.test(id) || receiptKey.test(id))) throw new Error("Invalid receipt ID.")
       return request(binding, "/api/v1/x/outreach?id=" + encodeURIComponent(id))
     },
-    async draft(binding: string, body: object, stillValid?: () => boolean | Promise<boolean>): Promise<string> {
+    async draft(binding: string, body: object, stillValid?: StillValid): Promise<string> {
       const result = await request(binding, "/api/v1/drafts", body, stillValid) as { draft_id?: unknown }
       if (typeof result.draft_id !== "string" || !uuid.test(result.draft_id)) throw new Error(unavailable)
       return result.draft_id

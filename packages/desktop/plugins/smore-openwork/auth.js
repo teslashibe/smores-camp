@@ -1,42 +1,16 @@
-// S’more account sign-in for the desktop app (`DesktopSignIn.dc.html`, `DesktopSignUp.dc.html`):
-// an emailed six-digit code, then the account's second step when it has one (an authenticator
-// code or a backup code). A finished sign-in gives this Mac a device token of its own.
-//
-// Rules this file keeps:
-// - Every request goes to S’more's own origin over HTTPS. The one exception is a development
-//   server on this machine (see `resolveOrigin`).
-// - The device token lives only in the OS keychain: the app's own item (`Secrets`), and a second
-//   item the model runtime can read (see `share`). The ten-minute sign-in token that sits between
-//   the email code and the second step stays in memory.
-// - Codes and tokens are never logged, never written to a plugin store or a file, never put on a
-//   command line, and never returned to callers: callers get a reason word and build their own
-//   message from it, or the answer of a request this file sent for them (`request`).
-//
-// The routes are S’more's native sign-in routes (`/auth/device/*`). They take no cookie and no
-// request token, and they refuse a browser. The device token is sent as a bearer and is good for
-// a short list of routes: `GET /api/me`, `POST /auth/logout` (which revokes it),
-// `GET /api/workspaces`, the model billing routes (`/api/billing/models`,
-// `/api/billing/model-checkout`, `/api/billing/model-checkouts/{id}`) and the model gateway
-// (`/api/models/v1/*`). The account's owner sees this Mac under Settings, Security, Signed-in
-// devices in the web app and can sign it out there.
-
 const PRODUCTION_ORIGIN = "https://app.makesmores.com";
 const DEVICE_TOKEN_PREFIX = "smd_";
 const TOKEN_SECRET = "smore.session";
-// The keychain item the model runtime reads the device token from. `/usr/bin/security` makes
-// it, so `/usr/bin/security` can read it back without a keychain prompt; the app's own item
-// answers only to the app. A development server gets an item of its own.
+const MCP_TOKEN_PATH = "/api/camp/mcp/token";
+const MCP_PATH = "/api/v1/mcp";
 const SHARED_SERVICE = "smore-openwork.model-gateway";
 const SHARED_SERVICE_DEV = "smore-openwork.model-gateway.dev";
 const SHARED_LABEL = "S’more Camp model access";
 const SECURITY_TOOL = "/usr/bin/security";
-// A scratch run (`RUNE_DIRS_ROOT`) never touches the login keychain.
 const SECURITY_SHELL = 'if [ -n "$RUNE_DIRS_ROOT" ]; then exit 0; fi; exec /usr/bin/security -i';
 const DEVICE_NAME_MAX = 64;
 const TIMEOUT_S = 20;
 
-// `--openwork-auth-origin http://127.0.0.1:<port>` points sign-in at a server on this machine,
-// for development. Anything that is not a loopback address is ignored.
 function resolveOrigin(arg) {
     const match = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.exec(String(arg || ""));
     return match ? match[0] : PRODUCTION_ORIGIN;
@@ -55,8 +29,6 @@ function isDeviceToken(value) {
     return typeof value === "string" && value.startsWith(DEVICE_TOKEN_PREFIX) && value.length > DEVICE_TOKEN_PREFIX.length;
 }
 
-// A name for the shared keychain item's account: letters, digits, dots and dashes only, since
-// it is written into a `security` command.
 function sharedName(name) {
     return /^[A-Za-z0-9.-]{1,64}$/.test(String(name || "")) ? String(name) : "";
 }
@@ -64,23 +36,18 @@ function sharedName(name) {
 function create(services, originArg) {
     const windows = services.App && services.App.Platform === "windows";
     const linux = services.App && services.App.Platform === "linux";
-    // Windows and Linux keep the runtime's copy of the token in the app's own secret store and
-    // hand it over through the app's executable (`share`); only macOS has `/usr/bin/security`.
     const viaApp = windows || linux;
     const USER_AGENT = windows ? "SmoreOpenWork (Windows)" : linux ? "SmoreOpenWork (Linux)" : "SmoreOpenWork (Macintosh)";
     const Http = services.Http;
     const Process = services.Process;
     const origin = resolveOrigin(originArg);
-    // A loopback development server must never see a production credential.
     const Secrets = origin === PRODUCTION_ORIGIN ? services.Secrets : null;
     const sharedService = origin === PRODUCTION_ORIGIN ? SHARED_SERVICE : SHARED_SERVICE_DEV;
 
     let signInToken = "";
-    // Used only when this Mac has no keychain: the sign-in then lasts until the app quits.
     let tokenInMemory = "";
-    // This Mac's name, as System Settings shows it: what the web app lists this device as.
-    // It is read once, in the background, and a sign-in never waits for it: until it is known
-    // the server lists the device as "Desktop app".
+    let mcp = null;
+    let deviceChanges = 0;
     let deviceName = "";
     if (Process && typeof Process.RunAsync === "function") {
         Promise.resolve()
@@ -94,10 +61,8 @@ function create(services, originArg) {
             .catch(() => {});
     }
 
-    // One request. `bearer` is the sign-in token or the device token, when the route takes one.
-    // `workspaceId` names the workspace the request is for (`X-Workspace-ID`).
-    async function send(method, path, json, bearer, workspaceId) {
-        const headers = { accept: "application/json", "user-agent": USER_AGENT };
+    async function send(method, path, json, bearer, workspaceId, extraHeaders) {
+        const headers = { accept: "application/json", "user-agent": USER_AGENT, ...extraHeaders };
         if (bearer) {
             headers.authorization = `Bearer ${bearer}`;
         }
@@ -144,16 +109,11 @@ function create(services, originArg) {
         if (Secrets && Secrets.Available()) {
             try {
                 await Secrets.DeleteAsync(TOKEN_SECRET);
-            } catch (_err) {
-                // Nothing stored.
-            }
+            } catch (_err) {}
         }
     }
 
-    // The device token on this Mac, or "". Version 0.0.2 kept a web session under the same
-    // keychain name: that value is not a device token, so it is removed and the person signs
-    // in again.
-    async function readToken() {
+    async function storedToken() {
         if (tokenInMemory) {
             return tokenInMemory;
         }
@@ -173,28 +133,48 @@ function create(services, originArg) {
         return stored;
     }
 
-    async function writeToken(token) {
-        tokenInMemory = "";
-        if (Secrets && Secrets.Available()) {
-            try {
-                if (await Secrets.SetAsync(TOKEN_SECRET, token)) {
-                    return;
-                }
-            } catch (_err) {
-                // Falls through to memory.
-            }
+    async function readToken() {
+        const active = mcp;
+        const token = await storedToken();
+        if (active && active === mcp) {
+            if (!token || (active.device && active.device !== token)) mcp = null;
+            else active.device = token;
         }
-        tokenInMemory = token;
+        return token;
     }
 
-    async function clearToken() {
+    async function writeToken(token) {
+        mcp = null;
+        deviceChanges++;
         tokenInMemory = "";
-        signInToken = "";
-        await forgetStored();
+        try {
+            if (Secrets && Secrets.Available()) {
+                try {
+                    if (await Secrets.SetAsync(TOKEN_SECRET, token)) return;
+                } catch (_err) {}
+            }
+            tokenInMemory = token;
+        } finally {
+            deviceChanges--;
+        }
     }
 
-    // A sign-in route answered 200: either this Mac has its device token, or the second step
-    // is next.
+    async function clearToken(revoke = false) {
+        mcp = null;
+        deviceChanges++;
+        try {
+            if (revoke) {
+                const token = await readToken();
+                if (token) await send("POST", "/auth/logout", null, token);
+            }
+            tokenInMemory = "";
+            signInToken = "";
+            await forgetStored();
+        } finally {
+            deviceChanges--;
+        }
+    }
+
     async function accept(res) {
         const next = res.json && typeof res.json.next === "string" ? res.json.next : "";
         if (next === "two_step" || next === "two_step_setup") {
@@ -224,7 +204,6 @@ function create(services, originArg) {
         return Object.assign({}, result, { workspaceId: res.json.workspaceId });
     }
 
-    // Emails a six-digit code. `mode` is "signin" or "signup".
     async function sendCode(email, mode) {
         const res = await send("POST", "/auth/device/code", { email, mode }, "");
         if (res.status === 202) {
@@ -234,7 +213,6 @@ function create(services, originArg) {
         return failure(res);
     }
 
-    // Checks the emailed code. `profile` carries `mode` and, for a new account, `name`.
     async function verifyCode(email, code, profile) {
         const body = { email, code: digits(code), mode: profile.mode };
         if (profile.name) {
@@ -250,7 +228,6 @@ function create(services, originArg) {
         return res.status === 200 ? accept(res) : failure(res);
     }
 
-    // The second step: a six-digit authenticator code, or one of the account's backup codes.
     async function secondStep(code, isBackup) {
         if (!signInToken) {
             return { ok: false, reason: "start_again" };
@@ -270,15 +247,15 @@ function create(services, originArg) {
         return failed;
     }
 
-    // Who is signed in on this Mac, from the stored device token. A token the server no longer
-    // accepts (expired, or signed out from the web app) is removed.
     async function account() {
+        const active = mcp;
         const token = await readToken();
         if (!token) {
             return { ok: false, reason: "signed_out" };
         }
         const res = await send("GET", "/api/me", null, token);
         if (res.status === 200 && res.json && typeof res.json.email === "string") {
+            if (active && active === mcp && active.userId !== res.json.id) mcp = null;
             const twoStep = res.json.twoStep && typeof res.json.twoStep === "object" ? res.json.twoStep : {};
             return {
                 ok: true,
@@ -295,35 +272,112 @@ function create(services, originArg) {
         return { ok: false, reason: res.status === 0 ? "offline" : "unavailable" };
     }
 
-    // Revokes the device token on the server, then forgets it here whether or not the server
-    // answered.
-    async function signOut() {
-        const token = await readToken();
-        if (token) {
-            await send("POST", "/auth/logout", null, token);
-        }
-        await clearToken();
+    function signOut() {
+        return clearToken(true);
     }
 
     function forgetSignIn() {
         signInToken = "";
     }
 
-    // One signed-in request to S’more, for `workspaceId` when it is given. The device token is
-    // read and sent here and never handed to the caller. The answer is `{ status, json }`;
-    // status 0 means S’more could not be reached or nobody is signed in on this Mac.
+    function devicePath(path) {
+        if (typeof path !== "string" || !path.startsWith("/api/") || /[\x00-\x20\\#\x7f]/.test(path)) return false;
+        const pathname = path.split("?", 1)[0];
+        if (pathname.split("/").slice(1).some(part => !part || part === "." || part === ".." || part.includes("%"))) return false;
+        return pathname !== MCP_TOKEN_PATH && pathname !== MCP_PATH;
+    }
+
+    function exposesCredential(json, device) {
+        const text = JSON.stringify(json ?? null);
+        return text.includes(device) || /smcp_[\w-]{43}/.test(text);
+    }
+
     async function request(method, path, json, workspaceId) {
+        if (!devicePath(path)) return { status: 403, json: null, signedOut: false };
         const token = await readToken();
         if (!token) {
             return { status: 0, json: null, signedOut: true };
         }
         const res = await send(method, path, json || null, token, workspaceId || "");
+        if (exposesCredential(res.json, token)) {
+            return { status: 403, json: null, signedOut: false };
+        }
         return { status: res.status, json: res.json == null ? null : res.json, signedOut: false };
     }
 
-    // Runs commands in `/usr/bin/security`, given on its standard input. Answers whether they
-    // worked and what they printed. The wait is long on purpose: if macOS does ask the person
-    // something (a locked keychain), they get time to answer before the command is stopped.
+    function setMcpWorkspace(workspaceId, userId) {
+        if (origin !== PRODUCTION_ORIGIN || deviceChanges || typeof workspaceId !== "string" || !/^[!-~]+$/.test(workspaceId) ||
+            typeof userId !== "string" || !/^[!-~]+$/.test(userId)) {
+            mcp = null;
+        } else if (mcp?.workspaceId !== workspaceId || mcp.userId !== userId) {
+            mcp = { workspaceId, userId, device: "", audiences: new Map() };
+        }
+    }
+
+    async function mintMcp(active, audience, cache) {
+        const start = Date.now();
+        const res = await send("POST", MCP_TOKEN_PATH, { audience }, active.device, active.workspaceId, {
+            "x-smore-expected-user": active.userId,
+        });
+        if (active !== mcp) return { status: 401 };
+        if (res.status !== 200) return { status: res.status };
+        const body = res.json;
+        if (body?.workspace_id !== active.workspaceId || body.audience !== audience || body.token_type !== "Bearer" ||
+            typeof body.access_token !== "string" || !/^smcp_[A-Za-z0-9_-]{43}$/.test(body.access_token) ||
+            !Number.isInteger(body.expires_in) || body.expires_in <= 0 || body.expires_in > 300) {
+            return { status: 502 };
+        }
+        if (await readToken() !== active.device || active !== mcp) return { status: 401 };
+        const ttl = body.expires_in * 1000;
+        const expires = start + ttl - Math.min(15000, ttl / 10);
+        if (expires <= Date.now()) return { status: 502 };
+        cache.grant = { token: body.access_token, expires };
+        return cache.grant;
+    }
+
+    function mcpRequest(workspaceId, rpc, idempotencyKey, audience = "chat") {
+        if (audience !== "sidebar" && audience !== "chat") return Promise.resolve({ status: 403, json: null });
+        return grantRequest(workspaceId, audience, MCP_PATH, rpc, idempotencyKey);
+    }
+
+    function xRequest(workspaceId, path, body) {
+        const uuid = "[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}";
+        const receipt = "key%3A[1-9][0-9]{0,29}%3A(?:[a-zA-Z0-9_.-]|%3A){8,128}";
+        const get = new RegExp(`^/api/(?:v1/x/accounts\\?view=connections|v1/x/outreach\\?id=(?:${uuid}|${receipt})|v1/drafts/${uuid}|connect/x-replies/${uuid}/status)$`);
+        const ok = body === undefined ? get.test(path) : body && typeof body === "object" && !Array.isArray(body) &&
+            (path === "/api/v1/x/outreach?action=submit" || path === "/api/connect/x-replies" ||
+                path === "/api/v1/drafts" && body.platform === "x" && body.type === "reply");
+        if (typeof path !== "string" || !ok) return Promise.resolve({ status: 403, json: null });
+        return grantRequest(workspaceId, "x", path, body);
+    }
+
+    async function grantRequest(workspaceId, audience, path, body, idempotencyKey) {
+        const active = mcp;
+        const denied = { status: 401, json: null };
+        if (!active || active.workspaceId !== workspaceId) return denied;
+        const device = await readToken();
+        if (!device || active !== mcp) return denied;
+        if (!active.audiences.has(audience)) active.audiences.set(audience, {});
+        const cache = active.audiences.get(audience);
+        let grant = cache.grant;
+        if (!grant || grant.expires <= Date.now()) {
+            if (!cache.pending) cache.pending = mintMcp(active, audience, cache).finally(() => { cache.pending = null; });
+            grant = await cache.pending;
+            if (active !== mcp) return denied;
+            if (!grant.token) return { status: grant.status, json: null };
+            if (cache.grant !== grant || grant.expires <= Date.now()) return denied;
+        }
+        const headers = { accept: audience === "x" ? "application/json" : "application/json, text/event-stream" };
+        if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+        const res = await send(body === undefined ? "GET" : "POST", path, body, grant.token, workspaceId, headers);
+        if (active !== mcp) return denied;
+        if (res.status === 401 && grant === cache.grant) cache.grant = null;
+        if (await readToken() !== device || active !== mcp) return denied;
+        const json = res.json ?? null;
+        if (exposesCredential(json, device)) return { status: 502, json: null };
+        return { status: res.status, json };
+    }
+
     async function security(stdin) {
         if (!Process || typeof Process.RunAsync !== "function") {
             return { ok: false, text: "" };
@@ -336,16 +390,9 @@ function create(services, originArg) {
         }
     }
 
-    // The model runtime gets a separate copy of the device token: in Windows Credential Manager
-    // or the Linux keyring (Secret Service) via Secrets, or in the macOS Keychain via
-    // security's stdin.
-    //
-    // An item that is already right is left alone, and one with another value is deleted and
-    // made again: macOS asks the person before it changes an item in place.
     async function share(name) {
         const account = sharedName(name);
         const token = await readToken();
-        // Only a well-formed token is written into the command.
         if (!account || !/^smd_[A-Za-z0-9_-]{16,256}$/.test(token)) {
             return false;
         }
@@ -364,7 +411,6 @@ function create(services, originArg) {
         return added.ok;
     }
 
-    // Removes the shared keychain item made by `share`.
     async function unshare(name) {
         const account = sharedName(name);
         if (!account) {
@@ -375,11 +421,8 @@ function create(services, originArg) {
         return removed.ok;
     }
 
-    // The command that prints the shared token, for the runtime's `identities` config. It names
-    // the keychain item and has no secret in it.
     function sharedCommand(name) {
         const account = sharedName(name);
-        // The first word stands for this app: `gateway.js` puts the installed app's path there.
         if (viaApp && account) return [windows ? "opencode-desktop.exe" : "smore-camp", "--openwork-model-identity", account];
         return account ? [SECURITY_TOOL, "find-generic-password", "-s", sharedService, "-a", account, "-w"] : null;
     }
@@ -394,13 +437,15 @@ function create(services, originArg) {
         signOut,
         forgetSignIn,
         request,
+        setMcpWorkspace,
+        mcpRequest,
+        xRequest,
         share,
         unshare,
         sharedCommand,
     };
 }
 
-// The line shown under the form for a failed step. No codes or addresses are repeated in it.
 function messageFor(result) {
     const reason = result && result.reason;
     if (reason === "email") return "Enter a valid email address";

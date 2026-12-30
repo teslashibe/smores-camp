@@ -537,6 +537,25 @@ fn invoke_contract_in_vm(vm_id: u64, f: &JsFn, args: &[Data]) -> Result<Data, St
 }
 
 /// Pins built-in `Contracts` method `key` so its override can call through to it.
+fn is_openwork_reserved_contract(id: &str) -> bool {
+    matches!(
+        id,
+        "camp.smore.mcp"
+            | "camp.smore.mcp.linkedin"
+            | "camp.smore.mcp.reddit"
+            | "camp.smore.mcp.x"
+            | "camp.ollie.mcp"
+            | "camp.teammates"
+    ) || id.starts_with("camp.smore.mcp.")
+}
+
+fn is_hidden_camp_contract(id: &str) -> bool {
+    id == "camp.smore.mcp"
+        || id.starts_with("camp.smore.mcp.")
+        || id == "camp.ollie.mcp"
+        || id == "smore-linkedin.ollie"
+}
+
 fn pin_base(ctx: &mut HostCtx<'_>, obj: Val, key: Key, missing: &'static str) -> JsResult<JsFn> {
     ctx.obj_get(obj, key).and_then(|v| JsFn::pin(ctx, v)).ok_or_else(|| JsError::runtime(missing))
 }
@@ -571,13 +590,28 @@ fn contracts(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
     // Reserve `"browser"` for the host-provided narrow contract (`UP-095-3P-CONTRACT`, official
     // `packages/plugin/src/gui/browser.ts`): third-party plugins cannot squat it and each consumer
     // gets isolated per-VM `ExperimentalBrowserTab` handles.
-    let base_provide = pin_base(ctx, obj, contracts_binding::KEY_PROVIDE, "Contracts.Provide missing")?;
     let is_builtin_browser = vmx.half.is_builtin("browser");
+    let is_builtin_openwork = vmx.half.is_builtin("smore-openwork");
+    let is_builtin_linkedin = vmx.half.is_builtin("smore-linkedin");
+    let is_builtin_reddit = vmx.half.is_builtin("smore-reddit");
+    let is_builtin_x = vmx.half.is_builtin("smore-x");
+
+    let base_provide = pin_base(ctx, obj, contracts_binding::KEY_PROVIDE, "Contracts.Provide missing")?;
     method(ctx, obj, contracts_binding::KEY_PROVIDE.as_str(), move |ctx, args| {
         let id = arg_str(ctx, args, 0)?;
         if id == "browser" && !is_builtin_browser {
             return Err(JsError::runtime(
                 "The built-in 'browser' contract is provided by the host and cannot be overridden.",
+            ));
+        }
+        if is_openwork_reserved_contract(&id) && !is_builtin_openwork {
+            return Err(JsError::runtime(
+                "This built-in Camp contract is reserved and cannot be overridden.",
+            ));
+        }
+        if id == "smore-linkedin.ollie" && !is_builtin_linkedin {
+            return Err(JsError::runtime(
+                "This built-in Camp contract is reserved and cannot be overridden.",
             ));
         }
         let target = base_provide.val(ctx);
@@ -594,6 +628,21 @@ fn contracts(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
                 make_signal(ctx, &v_s, name)
             });
         }
+        let allowed = match id.as_str() {
+            "camp.smore.mcp" => {
+                is_builtin_openwork || is_builtin_linkedin || is_builtin_reddit || is_builtin_x
+            }
+            "camp.smore.mcp.linkedin" | "camp.ollie.mcp" | "smore-linkedin.ollie" => {
+                is_builtin_openwork || is_builtin_linkedin
+            }
+            "camp.smore.mcp.reddit" => is_builtin_openwork || is_builtin_reddit,
+            "camp.smore.mcp.x" => is_builtin_openwork || is_builtin_x,
+            other if other.starts_with("camp.smore.mcp.") => is_builtin_openwork,
+            _ => true,
+        };
+        if !allowed {
+            return Err(JsError::runtime("This built-in Camp contract is restricted."));
+        }
         let target = base_use.val(ctx);
         call_fn_val(ctx, target, args.this(), &[arg_val(args, 0)])
     });
@@ -602,7 +651,20 @@ fn contracts(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
     method(ctx, obj, contracts_binding::KEY_SUMMARY.as_str(), move |ctx, args| {
         const KEY_BROWSER: Key = Key::new("browser");
         let target = base_summary.val(ctx);
-        let out = call_fn_val(ctx, target, args.this(), &[])?;
+        let mut out = call_fn_val(ctx, target, args.this(), &[])?;
+        if !is_builtin_openwork && ctx.is_object(out) {
+            let mut entries = Vec::new();
+            ctx.obj_for_each(out, |k, val| {
+                if !is_hidden_camp_contract(k) {
+                    entries.push((k.to_owned(), val));
+                }
+            });
+            let filtered = ctx.new_object(entries.len());
+            for (k, val) in entries {
+                ctx.obj_set_str(filtered, &k, val);
+            }
+            out = filtered;
+        }
         if super::browser_contract::available() && ctx.is_object(out) {
             let active = ctx.new_str(spec::LiveState::Active.as_str());
             ctx.obj_set(out, KEY_BROWSER, active);

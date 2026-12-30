@@ -478,7 +478,7 @@ test("[P1] camp.smore.mcp exposes workspaceName alongside workspaceId when avail
             Fire: (...a) => listeners.forEach((fn) => fn(...a)),
         };
     };
-    let provided = null;
+    const provided = new Map();
     const storeMap = new Map([
         ["account", { workspaceId: "ws-aligned" }],
         ["onboarding", { account: "in", userId: "usr-1" }],
@@ -496,7 +496,7 @@ test("[P1] camp.smore.mcp exposes workspaceName alongside workspaceId when avail
             },
         },
         Contracts: {
-            Provide: (name, obj) => { if (name === "camp.smore.mcp") provided = obj; return { Withdraw() {} }; },
+            Provide: (name, obj) => { provided.set(name, obj); return { Withdraw() {} }; },
             Use: () => ({ Get: () => null, Generation: () => 0, Changed: signal() }),
         },
         Server: { IsLocal: () => true, IsLive: () => true, CanWrite: () => true, Connected: signal(), OnEvent: () => signal() },
@@ -519,10 +519,22 @@ test("[P1] camp.smore.mcp exposes workspaceName alongside workspaceId when avail
         team: { roster: { scope: () => "s", isCurrent: () => true, read: () => ({ available: false, members: [] }), changed: signal() }, state: { phase: "closed" }, changed: signal() },
         ctx: { GetService: (n) => services[n], Disposing: signal(), AddCommand() {} },
     });
-    assert.ok(provided && provided.account);
-    assert.equal(provided.account.workspaceId, "ws-aligned");
-    assert.equal(provided.account.workspaceName, "Aligned");
-    assert.equal(provided.account.profile, "prof-1");
+    const passive = provided.get("camp.smore.mcp");
+    assert.ok(passive);
+    assert.equal(passive.workspaceId, "ws-aligned");
+    assert.equal(passive.workspaceName, "Aligned");
+    assert.equal(typeof passive.openAccount, "function");
+    assert.equal(passive.account, undefined);
+    assert.equal(passive.request, undefined);
+    assert.equal(passive.sidebarRequest, undefined);
+    assert.equal(passive.xRequest, undefined);
+    for (const id of ["camp.smore.mcp.linkedin", "camp.smore.mcp.reddit", "camp.smore.mcp.x"]) {
+        const channel = provided.get(id);
+        assert.ok(channel && channel.account, id);
+        assert.equal(channel.account.workspaceId, "ws-aligned");
+        assert.equal(channel.account.workspaceName, "Aligned");
+        assert.equal(channel.account.profile, "prof-1");
+    }
 });
 
 test("[P1] PsychoScript plugins avoid callable Symbol() across smore-openwork and channel plugins", () => {

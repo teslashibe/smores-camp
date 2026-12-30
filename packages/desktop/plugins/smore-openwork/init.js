@@ -49,6 +49,7 @@ const MODULES = {
     camp_tour: require("./camp_tour"),
     camp_files: require("./camp_files"),
     camp_plugin_teammates: require("./camp_plugin_teammates"),
+    camp_smore_mcp: require("./camp_smore_mcp"),
     camp_ollie_mcp: require("./camp_ollie_mcp"),
     camp_sidebar: require("./camp_sidebar"),
     titlebar_link: require("./titlebar_link"),

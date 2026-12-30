@@ -29,6 +29,8 @@ function load(source, env = {}) {
 }
 const team = load(section(path.join(desktop, "camp_team.js"), "function scopeId(", "function systemPrompt(") +
     "\nreturn { agentId }", { AGENT_PREFIX: "camp-team-" });
+const catalogModule = {};
+compileFunction(read(path.join(desktop, "camp_member_catalog.js")), ["module"])(catalogModule);
 const Wildcard = load(section("util/wildcard.ts", "export function match(") + "\nreturn { match }");
 const PermissionPolicy = load(section("permission/policy.ts", "export const pathActions", "const isMachineName") +
     section("permission/policy.ts", "export function isUniversalPattern", "function liveScoped") +
@@ -150,7 +152,11 @@ const toolCode = [
     section("tool.ts", 'snapshot: Effect.fn("Tool.snapshot")', 'check: Effect.fn("Tool.check")'),
     "}",
 ].join("\n");
-const editorFor = load("return ({" + section("tool.ts", "editor: (editor) => ({", "notify: (value) => {") + "}).editor");
+const editorFor = load(section("tool.ts", "const cloneOptions =", "function* codeModeTools(") +
+    "return ({" + section("tool.ts", "editor: (editor) => ({", "notify: (value) => {") + "}).editor", {
+    effectiveName: runtime.effectiveName, isRecord, Result: { isFailure: () => false },
+    register: (name, tool) => ({ success: { name, inputSchema: tool.input } }),
+});
 const register = load("return (tools, discover) => Effect.gen(function* () {\n" +
     section("tool/mcp.ts", "const transform = tools[Tool.memberMcp]", "for (const tool of discovered)") +
     "\n})\n})", { Effect, Tool });
@@ -252,6 +258,8 @@ function fixture(previous) {
     const services = {
         System: { RandomId: randomUUID }, Servers: { Current: () => f.server },
         Store: { Value(name) {
+            if (name === "camp-smore-chats")
+                return { Get: () => structuredClone(state.chats || {}), Set: (data) => { state.chats = structuredClone(data); } };
             assert.equal(name, "camp-rosters");
             return { Get: () => structuredClone(state.store), Set: (data) => { state.store = structuredClone(data); } };
         } },
@@ -284,8 +292,13 @@ function fixture(previous) {
     };
     const mod = {};
     compileFunction(read(path.join(desktop, "camp_member_access.js")), ["module", "require", "task"])(
-        mod, (name) => { assert.equal(name, "./camp_team"); return team; }, { spawn: (fn) => fn() });
+        mod, (name) => {
+            if (name === "./camp_member_catalog") return catalogModule.exports;
+            assert.equal(name, "./camp_team");
+            return team;
+        }, { spawn: (fn) => fn() });
     const camp = { team: { roster }, ctx: { GetService: (name) => services[name], Disposing: f.disposing } };
+    camp.smoreMcp = { connected: (dir) => dir === f.directory, catalog: (dir) => dir === f.directory && f.catalog };
     f.access = mod.exports.install(camp, { verify: (...args) => f.verify(...args) });
     f.add = (n) => {
         const row = { id: `own-${n}`, scope: f.scope, sessionId: `ses_camp_team_fixture_own-${n}`,
@@ -348,7 +361,7 @@ function fixture(previous) {
             ChildProcess, ChildProcessSpawner: { make: (spawn) => ({ spawn }) }, PlatformError: { badArgument: () => new Error() },
         });
         const root = state.sessions.get(row.sessionId);
-        const data = { tools: new Map(), definitions: new Map(), overridden: new Set() };
+        const data = { tools: new Map(), definitions: new Map(), overridden: new Set(), smore: new Map() };
         const skill = { ...research, name: research.id, autoinvoke: true, content: guide,
             path: path.join(row.dir, ".opencode", "skills", research.id, "SKILL.md") };
         const tools = load(toolCode, {
@@ -386,6 +399,80 @@ function fixture(previous) {
     };
     return f;
 }
+
+test("custom chats bind only the active S’more catalog and retain local access rules", async () => {
+    const f = fixture(), row = f.add(1), a = await f.location(row);
+    const history = "smore_list_linkedin_campaigns", draft = "smore_create_reddit_draft", submit = "smore_submit_reddit_outreach";
+    f.directory = row.dir;
+    f.catalog = { generation: randomUUID(), actions: [history, draft, submit, "shell"] };
+    delete row.setup;
+    row.ready = true;
+    a.root.metadata = { campTeam: row.id };
+    a.root.permissions = [{ ...deny, action: draft }];
+    const calls = [];
+    const tool = (action) => ({
+        name: action.slice(6), options: { namespace: "smore", codemode: false },
+        input: { type: "object", "x-camp-smore": f.catalog.generation },
+        execute: (input, context) => effect(async () => {
+            await a.permission.assert({ action, resources: ["*"], sessionID: context.sessionID }).run();
+            calls.push([action, input, context.sessionID]);
+            return { content: "campaigns" };
+        }),
+    });
+    await a.tools[Tool.memberMcp]((editor) => {
+        for (const action of [history, draft, submit]) editor.add(tool(action));
+    }).run();
+    row.tools = [];
+    assert.equal(await f.access.connectChat(row), undefined);
+    assert.equal(a.root.metadata.campMemberAccess, undefined);
+    row.tools = [{ kind: "mcp", name: "smore" }];
+    assert.equal((await f.access.connectChat(row)).ok, true);
+    const snap = await a.snapshot();
+    assert.deepEqual(snap.definitions.map((item) => item.name), ["question", history]);
+    assert.deepEqual(snap.definitions[1].inputSchema, { type: "object" });
+    assert.equal(a.permission.memberServer(await a.resolve(), "smore"), true);
+    assert.equal(a.permission.memberServer(await a.resolve(), "other"), false);
+    const args = { limit: 5 };
+    assert.equal((await a.call(snap, history, args)).content, "campaigns");
+    for (const name of [draft, submit, "shell"]) await assert.rejects(a.call(snap, name, {}), refused);
+    const blocked = async () => {
+        assert.ok(!(await a.snapshot()).definitions.some((item) => item.name === history));
+        await assert.rejects(a.call(snap, history, args), refused);
+    };
+    row.tools = [];
+    await blocked();
+    delete row.tools;
+    a.root.metadata.campSmore = false;
+    await blocked();
+    delete a.root.metadata.campSmore;
+    const catalog = f.catalog;
+    f.catalog = undefined;
+    await blocked();
+    f.catalog = { ...catalog, generation: randomUUID() };
+    await blocked();
+    f.catalog = catalog;
+    await a.tools.transform((editor) => {
+        assert.equal(editor.addMcp, undefined);
+        editor.add(tool(history));
+    }).run();
+    await blocked();
+    assert.deepEqual(calls, [[history, args, row.sessionId]]);
+});
+
+test("a managed teammate keeps its approved assets and cannot delegate S’more to a child", async () => {
+    const f = fixture(), row = f.add(1), a = await f.location(row);
+    await f.activate(row, ["camp-outline"]);
+    f.directory = row.dir;
+    const name = "smore_stage_reddit_comment";
+    f.catalog = { generation: randomUUID(), actions: [name] };
+    assert.equal(await f.access.connectChat(row), undefined);
+    assert.deepEqual((await a.resolve()).actions.sort(), ["camp_outline", "question", name]);
+    const child = { ...a.root, parentID: a.root.id, id: "ses_child" };
+    f.state.sessions.set(child.id, child);
+    assert.equal(a.permission.memberServer(await a.resolve(child), "smore"), false);
+    row.setup.restricted = ["smore"];
+    assert.deepEqual((await a.resolve()).actions.sort(), ["camp_outline", "question"]);
+});
 
 test("the approved root discovers and calls its private MCP; other roles, children and unscoped calls cannot use it", async () => {
     const f = fixture(), row = f.add(1), other = f.add(2);

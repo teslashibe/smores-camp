@@ -694,10 +694,11 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     const contracts = ctx.GetService("Contracts")
     const camp = contracts.Use<{
       account: (CampAccount & { label?: string; workspace?: { name?: string } }) | null
+      standalone?: boolean
       workspaceName?: string
       workspace?: { name?: string }
       openAccount(): void
-    }>("camp.smore.mcp")
+    }>("camp.smore.mcp.linkedin")
     const roster = contracts.Use<Team>("camp.teammates")
     const team = teammate(roster, blueprint.teammate)
     let integrated = !!roster.Get()
@@ -710,6 +711,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
         }
         integrated = true
         const info = channel.account
+        if (info === null && channel.standalone) return undefined
         if (!info || !text(info.profile) || !text(info.workspaceId)) return null
         const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
           channel.workspaceName ?? channel.workspace?.name)

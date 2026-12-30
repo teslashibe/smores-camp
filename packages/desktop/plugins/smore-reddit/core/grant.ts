@@ -31,7 +31,6 @@ interface Credential {
   scopes: string[]
   workspace: string
   workspaceName?: string
-  camp?: string
 }
 
 export interface CampAccount {
@@ -39,6 +38,9 @@ export interface CampAccount {
   workspaceId: string
   workspaceName?: string
   name?: string
+  generation?: number | string
+  sidebarRequest?(rpcJSON: string, idempotencyKey?: string): string
+  result?(id: string): string | null
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -163,8 +165,8 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   const base = origin(blueprint.developmentOrigin)
   const resource = base + "/api/v1/mcp"
   const key = `smore.oauth.${blueprint.id}`
-  let camp = account()
-  let phase: Phase = "signed_out"
+  let camp = snapshot()
+  let phase: Phase = camp ? "ready" : "signed_out"
   let pending: Pending | undefined
   let listener: Listener | undefined
   let credential: Credential | undefined
@@ -173,27 +175,39 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   let writes = Promise.resolve()
   let message = ""
   let removePending = false
+  let disposed = false
 
-  function binding() {
-    return camp ? `${camp.profile}:${camp.workspaceId}` : undefined
+  function snapshot() {
+    const info = account()
+    return info && { ...info }
+  }
+  function sameAccount(latest: CampAccount | null | undefined) {
+    return camp === latest || (!!camp && !!latest && camp.profile === latest.profile &&
+      camp.workspaceId === latest.workspaceId && camp.generation === latest.generation &&
+      typeof camp.sidebarRequest === typeof latest.sidebarRequest && typeof camp.result === typeof latest.result)
   }
   function aligned() {
-    const latest = account()
-    return camp === latest || (!!camp && !!latest && camp.profile === latest.profile && camp.workspaceId === latest.workspaceId)
+    return !disposed && sameAccount(account())
   }
   function rebind() {
-    if (aligned()) {
-      const latest = account()
-      if (latest && camp && workspaceTitle(latest.workspaceName ?? latest.name) !== workspaceTitle(camp.workspaceName ?? camp.name)) {
-        camp = latest
-        changed()
-      }
+    if (disposed) return
+    const latest = snapshot()
+    if (sameAccount(latest)) {
+      const renamed = latest && camp && workspaceTitle(latest.workspaceName ?? latest.name) !== workspaceTitle(camp.workspaceName ?? camp.name)
+      camp = latest
+      if (renamed) changed()
       return
     }
-    reset()
-    camp = account()
+    const previous = camp?.workspaceId ?? credential?.workspace
+    const attempt = reset()
+    camp = latest
+    if (camp) {
+      if (phase === "ready" && previous === camp.workspaceId) show("signed_out")
+      if (revision === attempt) show("ready")
+      return
+    }
     show(removePending ? "error" : "signed_out", removePending ? "Unlock your keychain to remove the saved sign-in." : "")
-    if (!removePending && camp !== null) void restore()
+    if (!removePending && camp === undefined) void restore()
   }
   function sync() {
     if (!aligned()) rebind()
@@ -230,15 +244,14 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function restore() {
     sync()
-    if (removePending || camp === null) return
+    if (disposed || removePending || camp !== undefined) return
     const attempt = revision
     try {
       if (!secrets.Available()) throw new Error()
       const raw = await secrets.GetAsync(key)
       if (!aligned() || attempt !== revision || !raw) return
       const data: Credential = JSON.parse(raw)
-      if (camp && data.camp && data.camp !== binding()) return
-      if (camp && data.workspace && data.workspace !== camp.workspaceId) return
+      if (Object.hasOwn(data, "camp")) return
       if (data.resource !== resource || !validToken(data.client) || !validToken(data.access) || !validToken(data.refresh) ||
           !Array.isArray(data.scopes) || !data.scopes.every(s => typeof s === "string") ||
           (data.workspaceName !== undefined && typeof data.workspaceName !== "string") ||
@@ -255,7 +268,6 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   async function token(client: string, params: Record<string, string>, workspace = "") {
-    const marker = binding()
     const response = await http.FetchAsync({
       method: "POST", url: base + "/oauth/token", timeout: 20,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -267,10 +279,11 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     const label = workspaceTitle(data.workspace_name ?? data.workspaceName ?? data.workspace?.name)
     return { resource, client, access: data.access_token as string, refresh: data.refresh_token as string,
       scopes: (data.scope as string).split(/\s+/), workspace,
-      ...(label ? { workspaceName: label } : {}), ...(marker ? { camp: marker } : {}) }
+      ...(label ? { workspaceName: label } : {}) }
   }
 
   async function accept(url: string) {
+    sync()
     const request = pending
     if (!request) return
     const attempt = revision
@@ -284,10 +297,10 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     try {
       const grant = await token(request.client, { grant_type: "authorization_code", code,
         redirect_uri: request.redirect, code_verifier: request.verifier })
-      if (attempt !== revision) return
+      if (!aligned() || attempt !== revision) return
       credential = grant
       await save(grant)
-      if (attempt !== revision) return
+      if (!aligned() || attempt !== revision) return
       show("workspace")
     } catch {
       if (attempt !== revision) return
@@ -297,6 +310,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   function reopen() {
+    sync()
     if (pending) {
       try { open(pending.url) } catch { show("waiting", "Choose Open again to continue in your browser.") }
     }
@@ -304,6 +318,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function start() {
     sync()
+    if (disposed || camp) return
     if (camp === null) return openAccount()
     if (credential || removePending) return
     const attempt = reset()
@@ -317,7 +332,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
         }
       })
       const challenge = await listener.ready
-      if (attempt !== revision) return
+      if (!aligned() || attempt !== revision) return
       if (!Number.isInteger(challenge.port) || challenge.port < 1 || challenge.port > 65535 ||
           ![challenge.verifier, challenge.challenge, challenge.state].every(s => random.test(s))) throw new Error()
       const redirect = `http://127.0.0.1:${challenge.port}/callback`
@@ -326,7 +341,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
         json: { client_name: blueprint.name, redirect_uris: [redirect], token_endpoint_auth_method: "none",
           application_type: "native", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
       })
-      if (attempt !== revision) return
+      if (!aligned() || attempt !== revision) return
       const client = result.json?.client_id
       if (!result.ok || !validToken(client)) throw new Error()
       const url = base + "/oauth/authorize?" + form({
@@ -354,11 +369,9 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     if (blueprint.scopes.some(scope => !granted.includes(scope))) {
       return show("workspace", "Some permissions are missing. Sign out and approve the requested access to continue.")
     }
-    if (camp && workspace !== camp.workspaceId) return show("workspace", "Choose the workspace selected in Camp.")
     if (!validWorkspace(workspace)) return show("workspace", "Enter the workspace ID approved in your browser.")
     const attempt = ++revision
-    const label = workspaceTitle(camp?.workspaceName ?? camp?.name) || workspaceTitle(credential.workspaceName)
-    credential = { ...credential, workspace, ...(label ? { workspaceName: label } : {}) }
+    credential = { ...credential, workspace }
     try {
       await verify()
       if (!aligned() || attempt !== revision) return
@@ -402,29 +415,61 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   async function post(request: RpcRequest, idempotency?: string, active = () => true): Promise<Result> {
-    const current = credential
-    if (!active() || !current?.workspace) return { status: 401 }
     const attempt = revision
+    const current = () => active() && attempt === revision && aligned()
+    if (!current()) return { status: 401 }
+    if (camp) {
+      const bridge = camp
+      if (typeof bridge.sidebarRequest !== "function" || typeof bridge.result !== "function") return { status: 503 }
+      if (request.method === "tools/call" && request.params.name === "smore_submit_reddit_outreach") {
+        const args = request.params.arguments as { idempotency_key?: string }
+        if (!idempotency || args?.idempotency_key !== idempotency) return { status: 403 }
+      }
+      const rpc = JSON.stringify(request)
+      if (!current()) return { status: 401 }
+      const id = idempotency ? bridge.sidebarRequest(rpc, idempotency) : bridge.sidebarRequest(rpc)
+      if (typeof id !== "string" || !id) return { status: 403 }
+      for (let poll = 0; poll < 300; poll++) {
+        if (poll) await task.wait(0.2)
+        if (!current()) return { status: 401 }
+        const raw = bridge.result(id)
+        if (raw === null) continue
+        if (!current()) return { status: 401 }
+        try {
+          const result: Result = JSON.parse(raw)
+          if (result?.status === 0 || (Number.isInteger(result?.status) && result.status >= 100 && result.status <= 599)) {
+            return { status: result.status, json: result.json }
+          }
+        } catch {}
+        return { status: 502 }
+      }
+      return { status: 504 }
+    }
+    const previous = credential
+    if (!previous?.workspace) return { status: 401 }
     const send = (grant: Credential) => http.FetchAsync({
       url: resource, method: "POST", timeout: 30, json: request,
       headers: { Authorization: `Bearer ${grant.access}`, "X-Workspace-ID": grant.workspace,
         Accept: "application/json, text/event-stream", ...(idempotency ? { "Idempotency-Key": idempotency } : {}) },
     })
-    let result = await send(current)
-    if (!active() || attempt !== revision) return { status: 401 }
+    let result = await send(previous)
+    if (!current()) return { status: 401 }
     if (result.status === 401 && phase === "ready") {
-      if (current === credential) {
-        refresh ??= renew(current).finally(() => { if (attempt === revision) refresh = undefined })
+      if (previous === credential) {
+        refresh ??= renew(previous).finally(() => { if (attempt === revision) refresh = undefined })
         await refresh
       }
-      if (!active() || !credential || attempt !== revision) return { status: 401 }
+      if (!current() || !credential) return { status: 401 }
       result = await send(credential)
-      if (result.status === 401 && attempt === revision) await expire()
+      if (result.status === 401 && current()) await expire()
     }
-    return attempt === revision ? result : { status: 401 }
+    return current() ? result : { status: 401 }
   }
 
   async function signOut() {
+    sync()
+    if (disposed) return
+    if (camp) return openAccount()
     const previous = credential
     const attempt = reset()
     show("signed_out")
@@ -444,13 +489,14 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     try { open(base + "/app/settings/connections") } catch {}
   }
 
-  return { start, accept, reopen, restore, choose, signOut, post, rebind, aligned, openAccount, dispose: reset,
+  return { start, accept, reopen, restore, choose, signOut, post, rebind, aligned, openAccount,
+    dispose() { disposed = true; reset(); camp = null; phase = "signed_out" },
     cancel() { if (phase === "waiting") return signOut() },
     get removalFailed() { sync(); return removePending && phase === "error" },
     get phase() { sync(); return phase }, get revision() { sync(); return revision }, get message() { sync(); return message },
-    get waiting() { sync(); return !!pending }, get workspace() { sync(); return credential?.workspace ?? "" },
+    get waiting() { sync(); return !!pending }, get workspace() { sync(); return camp?.workspaceId ?? credential?.workspace ?? "" },
     get workspaceName() { sync(); return workspaceTitle(camp?.workspaceName ?? camp?.name) || workspaceTitle(credential?.workspaceName) },
     get camp() { sync(); return camp },
-    get scopes() { sync(); return credential?.scopes.slice() ?? [] },
+    get scopes() { sync(); return camp ? blueprint.scopes.slice() : credential?.scopes.slice() ?? [] },
   }
 }

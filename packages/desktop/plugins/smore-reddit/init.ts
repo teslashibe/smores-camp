@@ -759,10 +759,11 @@ export default plugin.defineWindow(ctx => {
   const roster = contracts.Use<Team>("camp.teammates")
   const camp = contracts.Use<{
     account: (CampAccount & { label?: string; workspace?: { name?: string } }) | null
+    standalone?: boolean
     workspaceName?: string
     workspace?: { name?: string }
     openAccount(): void
-  }>("camp.smore.mcp")
+  }>("camp.smore.mcp.reddit")
   let integrated = !!roster.Get()
   function campAccount(): CampAccount | null | undefined {
     try {
@@ -773,6 +774,7 @@ export default plugin.defineWindow(ctx => {
       }
       integrated = true
       const info = channel.account
+      if (info === null && channel.standalone) return undefined
       if (!info || !info.profile?.trim() || !info.workspaceId?.trim()) return null
       const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
         channel.workspaceName ?? channel.workspace?.name)
