@@ -29,7 +29,7 @@ function fixture(saved = { defaultModel: "provider/model/path", effort: "high" }
     };
     function load(name) {
         if (name === "./providers") return { ALL_ACCOUNTS: [], OPENROUTER_FREE_MODELS: [] };
-        if (!["./squad", "./config", "view_settings_models"].includes(name)) return {};
+        if (!["./squad", "./config", "./model_variants", "view_settings_models"].includes(name)) return {};
         const mod = {};
         const file = path.resolve(__dirname, "../../../../plugins/smore-openwork", name + ".js");
         const extra = name === "view_settings_models" ? "\nmodule.exports.choose = choose;" : "";

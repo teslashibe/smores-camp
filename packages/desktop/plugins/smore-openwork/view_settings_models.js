@@ -64,22 +64,14 @@ function sessionModels(camp) {
     let reconciled = false;
     let reconciling = false;
     async function reconcile() {
-        if (disposed || reconciled || reconciling || !Server.IsLive() || !Models.List().length) return;
+        if (disposed || reconciled || reconciling || !Server.IsLive() || !hasPreference() || !Models.List().length) return;
         reconciling = true;
         try {
-            const [reply, specs] = await Promise.all([readDefault(), readServerModels()]);
+            const reply = await readDefault();
+            const specs = cachedSpecs;
             if (!reply?.ok || disposed || !Server.IsLive()) return;
             const def = reply.json?.data;
             const serverModel = def?.providerID && def.id ? def.providerID + "/" + def.id : null;
-            const parsedServer = modelVariants.parseModelKey(serverModel);
-            const serverVariantInvalid = Boolean(
-                parsedServer && def?.variant &&
-                modelVariants.resolveVariantForModel(specs, parsedServer.providerID, parsedServer.modelID, def.variant) !== def.variant,
-            );
-            if (!hasPreference() && !serverVariantInvalid) {
-                reconciled = true;
-                return;
-            }
             const turn = (saving.defaultModel || Promise.resolve()).then(async () => {
                 if (disposed || !Server.IsLive()) return;
                 const saved = camp.squad.read();
@@ -113,10 +105,8 @@ function sessionModels(camp) {
         try {
             const prefs = camp.squad.read();
             let def = null;
-            const [defReply, specs] = await Promise.all([
-                !prefs.defaultModel && Server.IsLive() ? readDefault() : Promise.resolve(null),
-                readServerModels(),
-            ]);
+            const defReply = !prefs.defaultModel && Server.IsLive() ? await readDefault() : null;
+            const specs = cachedSpecs;
             if (!prefs.defaultModel && !Server.IsLive()) return;
             if (defReply?.ok && defReply.json?.data?.providerID && defReply.json.data.id) def = defReply.json.data;
             if (disposed || seen.has(tab.id) || editing?.id === tab.id || active()?.id !== tab.id

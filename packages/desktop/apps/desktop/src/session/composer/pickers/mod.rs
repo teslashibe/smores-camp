@@ -302,13 +302,28 @@ impl App {
         let Some(preferences) = crate::plugin_host::stores::text(plugin, &ns, "squad") else { return };
         let Ok(prefs) = serde_json::from_str::<Value>(&preferences) else { return };
         let Some((provider, model)) = prefs["defaultModel"].as_str().and_then(|key| key.split_once('/')) else { return };
-        let effort = match prefs["effort"].as_str() {
-            Some(level @ ("low" | "medium" | "high")) => level,
-            _ => "high",
+        let Some(cat_model) = self
+            .pickers()
+            .catalog
+            .models
+            .iter()
+            .find(|m| m.provider() == provider && m.id() == model)
+        else {
+            return;
         };
-        let model = ModelRef { provider: provider.into(), id: model.into(), variant: effort.into() };
-        if !self.pickers().is_model_available(&model) { return; }
-        let selection = Selection { model, agent: self.selection().agent, effort: Effort::Chosen };
+        let requested = match prefs["effort"].as_str() {
+            Some(level @ ("low" | "medium" | "high")) => Some(level),
+            Some("") | Some("default") => None,
+            _ => Some("high"),
+        };
+        let (variant, effort_state) = match requested {
+            Some(level) if cat_model.variants.iter().any(|x| x == level) => {
+                (level.to_owned(), Effort::Chosen)
+            }
+            _ => (String::new(), Effort::Inherited),
+        };
+        let model = ModelRef { provider: provider.into(), id: model.into(), variant };
+        let selection = Selection { model, agent: self.selection().agent, effort: effort_state };
         let scope = id.clone();
         self.composer_ext.pickers.pick(scope.clone(), selection, true);
         saved::save(self, &scope);
