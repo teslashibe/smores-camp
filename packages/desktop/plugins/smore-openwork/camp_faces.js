@@ -48,7 +48,7 @@ function validFace(svg) {
         const token = /^<(\/?)([a-z]+)([^<>]*?)>/.exec(rest);
         if (!token || ++tags > 256 || stack.length > 12) return false;
         const [, close, tag, tail] = token;
-        if (!Object.hasOwn(geometry, tag)) return false;
+        if (!Object.prototype.hasOwnProperty.call(geometry, tag)) return false;
         rest = rest.slice(token[0].length).trimStart();
         if (close) {
             if (tail.trim() || stack.pop() !== tag || (!stack.length && rest)) return false;
@@ -57,19 +57,22 @@ function validFace(svg) {
         if (stack.length === 0 ? tag !== "svg" : tag === "svg" || !["svg", "g"].includes(stack[stack.length - 1])) return false;
         const single = tail.endsWith("/");
         let attrs = single ? tail.slice(0, -1) : tail;
-        const seen = new Set();
+        const seen = Object.create(null);
         while (attrs.trim()) {
             const attr = /^\s+([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attrs);
-            if (!attr || seen.has(attr[1]) || !validAttribute(tag, attr[1], attr[2] ?? attr[3])) return false;
-            seen.add(attr[1]);
+            const value = attr ? (attr[2] !== undefined ? attr[2] : attr[3]) : "";
+            if (!attr || seen[attr[1]] || !validAttribute(tag, attr[1], value)) return false;
+            seen[attr[1]] = true;
             attrs = attrs.slice(attr[0].length);
         }
-        if (tag === "svg" && (single || !seen.has("viewBox"))) return false;
+        if (tag === "svg" && (single || !seen.viewBox)) return false;
         if (tag !== "svg" && tag !== "g") shapes++;
         if (!single) stack.push(tag);
     }
     return stack.length === 0 && shapes > 0;
 }
+
+exports.validFace = validFace;
 
 let revision = 0;
 exports.add = function (id, svg) {

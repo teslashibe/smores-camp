@@ -392,14 +392,17 @@ impl SessionFiles {
         let mut pool: Vec<String> = self.search.found().to_vec();
         let (clean, _) = data::parse_path_and_line(q);
         let local = self.local_files(clean.trim(), 100);
-        let list: std::rc::Rc<[String]> = if pool.is_empty() {
-            std::rc::Rc::from(local)
+        let allow_hidden = data::query_allows_hidden_runtime(&clean);
+        let mut items: Vec<String> = if pool.is_empty() {
+            local
         } else {
             for f in local {
                 if !pool.contains(&f) { pool.push(f); }
             }
-            std::rc::Rc::from(data::rank_file_query(&pool, q))
+            data::rank_file_query(&pool, q)
         };
+        if !allow_hidden { items.retain(|p| !data::is_hidden_runtime_path(p)); }
+        let list: std::rc::Rc<[String]> = std::rc::Rc::from(items);
         let mut kh = DefaultHasher::new();
         list.hash(&mut kh);
         let keys_version = kh.finish();

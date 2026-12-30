@@ -44,7 +44,7 @@ const WORDS = {
     },
     signup: {
         title: "Get started for free",
-        lede: "Create a S'more account to access all of the features of the S'more platform",
+        lede: "Create a S’more account to access all of the features of the S’more platform",
         ask: "Have an account?",
         other: "Sign in",
     },

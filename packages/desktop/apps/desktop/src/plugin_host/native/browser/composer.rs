@@ -202,14 +202,27 @@ impl binding::Service for ComposerServiceHost {
     ) -> JsResult<()> {
         composer_later("Composer.SetModel", move |s, tx| {
             use crate::pickers::{Effort, PickerHost as _};
-            if !s.composer_ext.pickers.catalog.models.iter().any(|m| m.provider() == provider_id && m.id() == model_id) {
+            let Some(cat_model) = s
+                .composer_ext
+                .pickers
+                .catalog
+                .models
+                .iter()
+                .find(|m| m.provider() == provider_id && m.id() == model_id)
+            else {
                 return;
-            }
+            };
             tx.instant();
             let scope = s.picker_scope();
             let mut selection = s.selection();
             let (var, effort) = match variant.as_deref() {
-                Some(v) if !v.is_empty() && v != "default" => (v.to_owned(), Effort::Chosen),
+                Some(v) if !v.is_empty() && v != "default" => {
+                    if cat_model.variants.iter().any(|x| x == v) {
+                        (v.to_owned(), Effort::Chosen)
+                    } else {
+                        (String::new(), Effort::Inherited)
+                    }
+                }
                 Some(_) => (String::new(), Effort::Chosen),
                 None => (String::new(), Effort::Inherited),
             };

@@ -121,12 +121,12 @@ pub fn unwind_check_if_asked() {
     std::process::exit(if caught && alone && dropped == 34 { 0 } else { 1 });
 }
 
-/// Window title (`"OpenCode"` on stable, `"OpenCode Dev"` on dev/local, or `OPENCODE_RUNE_WINDOW_TITLE`).
+/// Window title (`"S’more Camp"` on stable, `"S’more Camp Staging"` on dev, `"S’more Camp Dev"` on local/unset, or `OPENCODE_RUNE_WINDOW_TITLE`).
 pub fn window_title() -> &'static str {
     #[cfg(not(target_arch = "wasm32"))]
     let fallback = win_install::default_name(option_env!("OPENCODE_RUNE_BUILD_CHANNEL"));
     #[cfg(target_arch = "wasm32")]
-    let fallback = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") { Some("stable") => "S’more Camp", Some("beta") => "S’more Camp Beta", _ => "S’more Camp Dev" };
+    let fallback = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") { Some("stable") => "S’more Camp", Some("dev") => "S’more Camp Staging", Some("beta") => "S’more Camp Beta", _ => "S’more Camp Dev" };
     option_env!("OPENCODE_RUNE_WINDOW_TITLE").unwrap_or(fallback)
 }
 

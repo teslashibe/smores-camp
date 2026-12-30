@@ -227,6 +227,14 @@ pub fn make_signal(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult
                     }
                 } else {
                     half.set_contract_signal_listening(vm, &sig_name, active);
+                    crate::plugin_host::bump_signal_epoch();
+                    cx::with_app(|app| {
+                        if active {
+                            watch::baseline(app, &half, &sig_name);
+                        } else {
+                            half.seen.borrow_mut().remove(&sig_name);
+                        }
+                    });
                 }
             }
             Ok(Val::UNDEFINED)
@@ -243,6 +251,9 @@ pub fn make_signal(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str) -> JsResult
     vmx.half.signals.borrow_mut().entry(vm).or_default().insert(name.to_owned(), pin);
     if !is_composer_text {
         vmx.half.note_signal(name);
+        if !is_contract_changed {
+            cx::with_app(|app| watch::baseline(app, &vmx.half, name));
+        }
     }
     crate::plugin_host::bump_signal_epoch();
     Ok(s)

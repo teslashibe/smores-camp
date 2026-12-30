@@ -37,10 +37,11 @@ pub fn side_by_side(channel: Option<&str>) -> Option<&'static str> {
 
 /// The name a build of `channel` shows when its title isn't set.
 pub fn default_name(channel: Option<&str>) -> &'static str {
-    match side_by_side(channel) {
+    match channel {
         Some("stable") => "S’more Camp",
-        Some(_) => "S’more Camp Beta",
-        None => "S’more Camp Dev",
+        Some("dev") => "S’more Camp Staging",
+        Some("beta") => "S’more Camp Beta",
+        _ => "S’more Camp Dev",
     }
 }
 

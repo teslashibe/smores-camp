@@ -132,6 +132,78 @@ function pluginFor(member) {
     return preset && preset.pluginId === member.pluginId ? preset : null;
 }
 
+function isPanelOnlyPlugin(preset) {
+    return Boolean(preset && preset.pluginId && (!Array.isArray(preset.jobs) || preset.jobs.length === 0));
+}
+
+function pendingPluginBadge(preset) {
+    if (!preset || !preset.pluginId) return null;
+    const raw = preset.badge;
+    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+        const n = Math.floor(raw);
+        return {
+            count: n,
+            badge: n > 999 ? "999+" : String(n),
+            title: n === 1 ? "1 item waiting for review" : `${n} items waiting for review`,
+            status: `${n} waiting for review`,
+        };
+    }
+    if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed === "0") return null;
+        const num = Number(trimmed);
+        if (Number.isFinite(num) && num > 0) {
+            const n = Math.floor(num);
+            return {
+                count: n,
+                badge: n > 999 ? "999+" : String(n),
+                title: n === 1 ? "1 item waiting for review" : `${n} items waiting for review`,
+                status: `${n} waiting for review`,
+            };
+        }
+        return { count: 1, badge: trimmed, title: `${trimmed} waiting for review`, status: `${trimmed} waiting for review` };
+    }
+    if (raw && typeof raw === "object") {
+        const rawCount = typeof raw.count === "number" && Number.isFinite(raw.count) ? Math.floor(raw.count) : 0;
+        const rawText = typeof raw.text === "string" ? raw.text.trim() : "";
+        if (rawCount > 0) {
+            const badge = rawText || (rawCount > 999 ? "999+" : String(rawCount));
+            const title = typeof raw.title === "string" && raw.title.trim()
+                ? raw.title.trim()
+                : rawCount === 1 ? "1 item waiting for review" : `${rawCount} items waiting for review`;
+            return { count: rawCount, badge, title, status: `${rawCount} waiting for review` };
+        }
+        if (raw.tone === "wait" || (rawText && rawText !== "0")) {
+            const badge = rawText && rawText !== "0" ? rawText : "1";
+            const title = typeof raw.title === "string" && raw.title.trim()
+                ? raw.title.trim()
+                : rawText && rawText !== "0" ? `${rawText} waiting for review` : "Waiting for review";
+            return { count: 1, badge, title, status: title };
+        }
+    }
+    return null;
+}
+
+function openPluginPanel(preset, services) {
+    if (!preset) return false;
+    if (typeof preset.openPanel === "function") {
+        preset.openPanel();
+        return true;
+    }
+    if (typeof preset.action === "function") {
+        preset.action();
+        return true;
+    }
+    if (preset.panelId && services && services.Layout && typeof services.Layout.OpenPanel === "function") {
+        services.Layout.OpenPanel(preset.panelId);
+        return true;
+    }
+    if (typeof preset.action === "string" && preset.action && services && services.Commands && typeof services.Commands.Run === "function") {
+        return Boolean(services.Commands.Run(preset.action));
+    }
+    return false;
+}
+
 function sidebarMembers(saved) {
     const result = saved.map((member) => {
         const plugin = pluginFor(member);
@@ -582,7 +654,18 @@ function readyStep(state, event) {
     return state;
 }
 
-function addReadyTeam(camp) {
+function starterPresetIds(members) {
+    const ids = [];
+    for (const member of Array.isArray(members) ? members : []) {
+        const presetId = member && !member.pluginId ? (member.preset || member.id) : "";
+        const found = presetId ? presetById(presetId) : null;
+        if (found && !found.pluginId && !ids.includes(found.id)) ids.push(found.id);
+    }
+    return ids.length ? ids : READY_TEAM.slice();
+}
+
+function addReadyTeam(camp, seedIds) {
+    const desired = Array.isArray(seedIds) && seedIds.length ? seedIds.slice() : READY_TEAM.slice();
     if (ready.phase !== "idle") return ready.joined;
     const Store = camp.ctx.GetService("Store");
     const store = Store.Value("camp", DEFAULT_TEAM);
@@ -595,19 +678,22 @@ function addReadyTeam(camp) {
         ready = readyStep(ready, { type: "end" });
         settle(normalize(store.Get()));
     };
-    addReadyTeamAsync(camp, Store, store).then(end, (err) => {
+    addReadyTeamAsync(camp, Store, store, desired).then(end, (err) => {
         console.warn(`camp team: the ready-made team was not added: ${err && err.message ? err.message : err}`);
         end();
     });
     return joined;
 }
 
-async function addReadyTeamAsync(camp, Store, store) {
-    const stored = () => camp.team && camp.team.roster ? camp.team.read() : normalize(store.Get());
+async function addReadyTeamAsync(camp, Store, store, seedIds) {
+    const roster = camp.team && camp.team.roster ? camp.team.roster : null;
+    const targetScope = roster ? roster.scope() : "";
+    const stored = () => roster ? normalize(roster.team()) : normalize(store.Get());
     const settled = () => stored().members.length > 0 || stored().stage === "done";
+    const sameScope = () => !roster || roster.isCurrent(targetScope);
     if (camp.forced || camp.readOnboarding().stage !== "done") return;
     const Server = camp.ctx.GetService("Server");
-    while (!settled() && ready.phase !== "closing") {
+    while (!settled() && sameScope() && ready.phase !== "closing") {
         if (ready.phase === "resting") {
             await task.wait(REST_S);
             ready = readyStep(ready, { type: "rested" });
@@ -621,16 +707,19 @@ async function addReadyTeamAsync(camp, Store, store) {
             continue;
         }
         await withTurn(Store, async () => {
-            if (settled()) return;
+            if (settled() || !sameScope()) return;
             ready = readyStep(ready, { type: "turn" });
-            const team = { stage: "done", members: READY_TEAM.map((id) => memberFromPreset(presetById(id))) };
+            const presetList = (Array.isArray(seedIds) && seedIds.length ? seedIds : READY_TEAM)
+                .map((id) => presetById(id))
+                .filter((preset) => preset && !preset.pluginId);
+            const team = { stage: "done", members: (presetList.length ? presetList : READY_TEAM.map((id) => presetById(id))).map((preset) => memberFromPreset(preset)) };
             const usable = camp.models.usable();
             const env = {
                 Server,
                 Process: camp.ctx.GetService("Process"),
                 I18n: camp.ctx.GetService("I18n"),
                 previous: stored(),
-                scope: camp.team && camp.team.roster ? camp.team.roster.scope() : "",
+                scope: targetScope,
                 model: usable ? Object.assign({ id: usable.modelId, providerID: usable.providerId }, usable.variant ? { variant: usable.variant } : {}) : null,
                 cannotRun: camp.models.cannotRun,
             };
@@ -642,9 +731,9 @@ async function addReadyTeamAsync(camp, Store, store) {
             }
             owners.install(camp.ctx);
             owners.mark(result.team);
-            if (result.ok && !settled()) {
+            if (result.ok && sameScope() && !settled()) {
                 const completed = Object.assign({}, result.team, { stage: "done" });
-                if (camp.team && camp.team.roster) camp.team.roster.save(completed);
+                if (roster) roster.save(completed);
                 else store.Set(completed);
                 return;
             }
@@ -721,6 +810,9 @@ module.exports = {
     addPlugin,
     removePlugin,
     pluginFor,
+    isPanelOnlyPlugin,
+    pendingPluginBadge,
+    openPluginPanel,
     sidebarMembers,
     runRoutineAsync,
     DEFAULT_TEAM,
@@ -752,6 +844,7 @@ module.exports = {
     systemPrompt,
     applyAsync,
     withTurn,
+    starterPresetIds,
     addReadyTeam,
     foldersAsync,
     runJobNowAsync,

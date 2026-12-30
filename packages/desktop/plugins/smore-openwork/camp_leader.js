@@ -51,9 +51,9 @@ const WORDS = {
     dek: "Ask here for anything and your camp leader sends the work out to your camp team",
     scene: "Your camp leader with Scout and Hoot at the campfire",
     connect: "Connect Google",
-    connections: "OpenCode connections",
-    connectionsLine: "Use your OpenCode tools for email and more",
-    connectionsUnavailable: "Open a workspace to manage OpenCode connections",
+    connections: "Camp connections",
+    connectionsLine: "Use your Camp tools for email and more",
+    connectionsUnavailable: "Open a workspace to manage Camp connections",
     waitLine: "Finish in your browser, this page moves on by itself",
     waiting: "Waiting for Google",
     openAgain: "Open again",
@@ -386,7 +386,7 @@ function meetBlock(view, camp, props) {
             // picture says what it shows; with none, the frame says it.
             sceneH === 0
                 ? null
-                : ui.frame(Object.assign({ key: "leader-meet-scene", direction: "box", w: "full", radius: 16, clip: true, fill: kit.color("cream"), shrink: false }, sceneH === null ? { aspect: 820 / 390 } : { h: sceneH }, illustration === null ? { role: "img", label: say("scene") } : {}), illustration === null ? [] : [illustration]),
+                : ui.frame(Object.assign({ key: "leader-meet-scene", direction: "box", w: "full", radius: 16, clip: true, fill: view.dark ? "#1e2420" : kit.color("cream"), shrink: false }, sceneH === null ? { aspect: 820 / 390 } : { h: sceneH }, illustration === null ? { role: "img", label: say("scene") } : {}), illustration === null ? [] : [illustration]),
             ui.col({ key: "leader-meet-head", w: "full", gap: 4, align: "center" }, [
                 kit.text(say("heading"), "welcomeTitle", "text-strong", { role: "heading", textAlign: "center", wrap: true, shrink: true, minW: 0 }),
                 kit.text(say("dek"), "body", "text-muted", { textAlign: "center", wrap: true, shrink: true, minW: 0 }),
@@ -525,7 +525,7 @@ function tipBody(view, camp, which, name) {
         ] });
     }
     return kit.tip({ frame: false, key: "leader-tip-draft-in", title: say("draftTitle", { name }), body: say("draftBody"), actions: [
-        kit.button({ key: "leader-tip-later", variant: "ghost", onDark: true, size: "sm", text: say("later"), onPress: done() }),
+        kit.button({ key: "leader-tip-later", variant: "ghost", onInk: true, size: "sm", text: say("later"), onPress: done() }),
         kit.button({ key: "leader-tip-open-home", variant: "primary", size: "sm", text: say("openHome"), onPress: done(() => camp.pages.openPage("home")) }),
     ] });
 }
@@ -802,18 +802,34 @@ function install(camp) {
         env.epoch += 1;
         if (up && camp.readOnboarding().stage === "done") openLeader(camp, true, true);
     });
+    env.priorPresets = campTeam.starterPresetIds(env.roster.team().members);
+    const ensureStarterTeam = (seed) => {
+        if (camp.readOnboarding().stage !== "done") return;
+        const currentTeam = campTeam.normalize(env.roster.team());
+        if (currentTeam.stage === "new" && currentTeam.members.length === 0) {
+            campTeam.addReadyTeam(camp, seed);
+        }
+    };
     env.roster.changed.Connect(() => {
+        const currentTeam = campTeam.normalize(env.roster.team());
+        if (currentTeam.members.length > 0) {
+            env.priorPresets = campTeam.starterPresetIds(currentTeam.members);
+        }
         const scope = env.roster.scope();
         if (scope === env.scope) return;
         env.scope = scope;
         env.epoch += 1;
-        if (camp.readOnboarding().stage === "done") openLeader(camp, true, true);
+        if (camp.readOnboarding().stage === "done") {
+            openLeader(camp, true, true);
+            ensureStarterTeam(env.priorPresets);
+        }
     });
     env.scope = env.roster.scope();
     ctx.Disposing.Connect(() => { env.disposed = true; env.epoch += 1; });
 
     const onboarding = camp.readOnboarding();
     if (onboarding.stage !== "done") return;
+    task.defer(() => ensureStarterTeam(env.priorPresets));
     if (onboarding.leaderSessionId) {
         mark(camp, onboarding.leaderSessionId);
         task.defer(() => openLeader(camp, true, true));

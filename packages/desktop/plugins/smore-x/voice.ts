@@ -34,7 +34,7 @@ export function prepareSpeech(wav: Uint8Array) {
   if (!wav || wav.length < 44 + 8000) throw new Error("Recording too short. Wait for the meter, speak, then press Stop")
   if (wav[0] !== 82 || wav[8] !== 87 || wav[20] !== 1 || wav[22] !== 1 ||
       wav[24] !== 128 || wav[25] !== 62 || wav[34] !== 16 || wav[36] !== 100 || wav.length % 2)
-    throw new Error("OpenCode returned an unexpected audio format. Try Live preview")
+    throw new Error("S’more Camp returned an unexpected audio format. Try Live preview")
 
   let peak = 0, loudest = 0, quietest = Infinity, total = 0
   for (let start = 44; start < wav.length; start += 640) {
@@ -51,7 +51,7 @@ export function prepareSpeech(wav: Uint8Array) {
     quietest = Math.min(quietest, rms)
     total += energy
   }
-  if (!peak) throw new Error("The mic returned silence. Allow OpenCode in System Settings → Privacy & Security → Microphone, or choose another input")
+  if (!peak) throw new Error("The mic returned silence. Allow S’more Camp in System Settings → Privacy & Security → Microphone, or choose another input")
   const rms = Math.sqrt(total * 2 / (wav.length - 44))
   if (loudest < 12 || (rms < 40 && loudest < 2 * quietest))
     throw new Error("Input was too quiet. Select a microphone and speak closer to it")
@@ -161,7 +161,7 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
 
   function error(r: Recording, e: unknown) {
     if (r !== take) return
-    state.message = String(e).replace(/^Error: /, "").slice(0, 240)
+    state.message = [...String(e).replace(/^Error: /, "")].slice(0, 240).join("")
     cancel()
   }
 
@@ -254,7 +254,7 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
       state.name = input?.name || "System microphone"
       if (!live) {
         const handle = await audio.StartCaptureAsync({ deviceId: input?.id, sampleRate: 16000, channels: 1, format: "wav", maxSeconds: 65 })
-        if (!handle) throw new Error("Allow OpenCode to use the microphone in System Settings → Privacy & Security")
+        if (!handle) throw new Error("Allow S’more Camp to use the microphone in System Settings → Privacy & Security")
         r.handle = handle
       } else {
         const result = await rpc<{ id: string }>(r, "nemotronCaptureStart",

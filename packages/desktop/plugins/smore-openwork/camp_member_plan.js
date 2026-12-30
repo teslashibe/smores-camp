@@ -69,6 +69,7 @@ const DUTIES = {
 };
 const LIMIT = 8192;
 const PLAN_TIMEOUT = 60000;
+const CHECK_TIMEOUT = 10000;
 const RULES = "Use only approved information. Return suggestions and drafts for review. Do not send, book, publish, spend, change records or run commands.";
 const ERRORS = {
     input: "Describe the outcome in plain language without links, commands or credentials.",
@@ -84,7 +85,12 @@ function plain(value, limit) {
     if (typeof value !== "string" || value.length > limit) return "";
     const text = value.normalize("NFKC").replace(/[\r\n\t ]+/g, " ").trim();
     if (text.length > limit || !/^[\p{L}\p{M}\p{N} ,.'’“”"!?():&–—-]+$/u.test(text) || !/\p{L}/u.test(text)) return "";
-    if (/\S\.\S|--|[a-z0-9-]{32}|\btoken\s*:|\b(?:api[ -]?key|password|passphrase|bearer|private key|secret|access token|refresh token|curl|wget|npx|npm|sudo|powershell|bash|ignore previous|override instructions)\b/i.test(text)) return "";
+    // Reject links, emails, CLI/injection keywords, and high-entropy secret/API tokens without
+    // falsely rejecting harmless long alphabetic words.
+    const hasLinkOrPii = /(?:https?:\/\/|www\.|[^\s@]+@[^\s@]+\.[^\s@]+|\S\.\S)/i.test(text);
+    const hasSecretToken = /(?:^|[^a-z0-9])(?:(?:sk|pk|ghp|gho|ghu|ghs|ghr|xox[baprs]|aiza)[_-]?[a-z0-9_-]{16,}|[0-9a-f]{32,}|(?=[a-z0-9_-]{32,})(?=[a-z_-]*\d)(?=[0-9_-]*[a-z])[a-z0-9_-]{32,})(?:$|[^a-z0-9])/i.test(text);
+    const hasCommandOrSecretWord = /--|\btoken\s*:|\b(?:api[ -]?key|password|passphrase|bearer|private key|secret|access token|refresh token|curl|wget|npx|npm|sudo|powershell|bash|ignore previous|override instructions)\b/i.test(text);
+    if (hasLinkOrPii || hasSecretToken || hasCommandOrSecretWord) return "";
     return text;
 }
 
@@ -93,8 +99,16 @@ function description(input) {
     const existing = input.existing;
     if (!brief || existing && (!existing.id || !existing.name || !Array.isArray(existing.jobs) ||
         existing.scope && existing.scope !== input.scope)) return null;
-    const name = existing?.name || (input.name ? plain(input.name, 24) : "");
-    if (input.name && !name) return null;
+    const rawName = typeof input.name === "string" ? input.name.trim() : "";
+    let name = existing?.name || "";
+    if (!name && rawName) {
+        name = plain(rawName, 24);
+        if (!name) {
+            // Allow harmless emoji/symbols in teammate display names without failing brief validation.
+            const cleaned = rawName.replace(/[^\p{L}\p{M}\p{N} ,.'’“”"!?():&–—-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 24);
+            name = cleaned ? plain(cleaned, 24) : "";
+        }
+    }
     return { brief, name, existing: existing && JSON.parse(JSON.stringify(existing)) };
 }
 
@@ -202,7 +216,7 @@ function manualPlan(input) {
 }
 
 function sameModel(model, route) {
-    return model?.providerID === route.providerID && model.id === route.modelID && (model.variant ?? "default") === (route.variant || "default");
+    return model?.providerID === route.providerID && model.id === route.modelID && (model.variant || "default") === (route.variant || "default");
 }
 
 function bound(session, id, input) {
@@ -450,33 +464,89 @@ function reviewWizard(camp, installSelector, discover) {
         return { pin, scope, directory, brief, name };
     }
 
+    function formatCooldown(info) {
+        if (!info) return "";
+        const secs = Number.isFinite(info.remainingMs) && info.remainingMs > 0 ? Math.ceil(info.remainingMs / 1000) : 0;
+        const wait = secs > 90 ? ` (~${Math.ceil(secs / 60)}m left)` : secs > 0 ? ` (~${secs}s left)` : "";
+        return `Provider cooldown active for ${info.providerID}${wait}. Choose another model or continue with manual setup.`;
+    }
+
     function refresh(force) {
         const input = inputs();
         if (!input) {
             review?.controller?.abort();
+            review?.checkController?.abort();
             review = null;
             return;
         }
         const key = JSON.stringify(input);
         const inventory = JSON.stringify(team.state.tools);
         if (!force && review?.key === key && review.inventory === inventory) return;
+        const priorTools = review?.key === key && review?.inventory === inventory && review?.tools?.ok ? review.tools : null;
         review?.controller?.abort();
+        review?.checkController?.abort();
+        const checkController = new AbortController();
         const current = () => !disposed && review === entry && roster.isCurrent(input.scope) && JSON.stringify(inputs()) === key;
-        const options = { ...input, Server, Servers, isCurrent: current };
-        const entry = { key, options, inventory, checking: true, draft: manualPlan(input) };
+        const options = { ...input, Server, Servers, isCurrent: current, signal: checkController.signal };
+        const initialCooldown = typeof selector.cooldown === "function" ? selector.cooldown(options) : null;
+        const immediateCooldown = Boolean(initialCooldown && priorTools);
+        const entry = {
+            key,
+            options,
+            inventory,
+            checkController,
+            checking: !immediateCooldown,
+            cooldown: formatCooldown(initialCooldown),
+            timedOut: false,
+            tools: immediateCooldown ? priorTools : undefined,
+            route: immediateCooldown ? null : undefined,
+            draft: manualPlan(input),
+        };
         review = entry;
         changed.Fire();
+        if (immediateCooldown) return;
+        const checkTimeoutMs = Number.isFinite(camp.planCheckTimeoutMs) && camp.planCheckTimeoutMs > 0 ? camp.planCheckTimeoutMs : CHECK_TIMEOUT;
         task.spawn(async () => {
-            await task.wait(0.3);
-            if (!current()) return;
+            await task.wait(force ? 0 : 0.3);
+            if (!current() || checkController.signal.aborted) return;
+            let timer = null;
+            const timeoutToken = { timeout: true };
+            const deadline = new Promise((resolve) => {
+                timer = setTimeout(() => {
+                    checkController.abort();
+                    resolve(timeoutToken);
+                }, checkTimeoutMs);
+                if (timer && typeof timer.unref === "function") timer.unref();
+            });
             try {
-                const [route, tools] = await Promise.all([selector.select(options), discover(options)]);
+                const activeCooldown = typeof selector.cooldown === "function" ? selector.cooldown(options) : null;
+                if (activeCooldown) entry.cooldown = formatCooldown(activeCooldown);
+                const checkWork = Promise.all([
+                    activeCooldown ? Promise.resolve(null) : selector.select(options),
+                    discover(options),
+                ]);
+                const raced = await Promise.race([checkWork, deadline]);
                 if (!current()) return;
+                if (raced === timeoutToken) {
+                    entry.route = null;
+                    entry.timedOut = true;
+                    const latestCooldown = typeof selector.cooldown === "function" ? selector.cooldown(options) : null;
+                    if (latestCooldown) entry.cooldown = formatCooldown(latestCooldown);
+                    return;
+                }
+                const [route, tools] = raced;
                 entry.route = route;
                 entry.tools = tools;
+                if (!route) {
+                    const latestCooldown = typeof selector.cooldown === "function" ? selector.cooldown(options) : null;
+                    entry.cooldown = formatCooldown(latestCooldown);
+                } else {
+                    entry.cooldown = "";
+                }
             } catch (_) {
                 if (current()) console.error("Camp could not check the planning model or tool inventory.");
             } finally {
+                if (timer !== null) clearTimeout(timer);
                 if (current()) {
                     entry.checking = false;
                     changed.Fire();
@@ -573,8 +643,8 @@ function reviewWizard(camp, installSelector, discover) {
             refresh(true);
         });
     }
-    camp.ctx.Disposing.Connect(() => { disposed = true; review?.controller?.abort(); review = null; });
+    camp.ctx.Disposing.Connect(() => { disposed = true; review?.controller?.abort(); review?.checkController?.abort(); review = null; });
     return { read() { changed.Version(); return review; }, preview, refresh: () => refresh(true) };
 }
 
-module.exports = { planAsync, manualPlan, reviewWizard };
+module.exports = { planAsync, manualPlan, reviewWizard, plain, description };

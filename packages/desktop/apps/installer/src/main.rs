@@ -42,5 +42,5 @@ fn main() {
     #[cfg(target_os = "windows")]
     std::process::exit(install::run());
     #[cfg(not(target_os = "windows"))]
-    eprintln!("opencode-rune-setup installs OpenCode (Rune) on Windows; other systems use their own packages.");
+    eprintln!("smore-camp-setup installs S’more Camp on Windows; other systems use their own packages.");
 }

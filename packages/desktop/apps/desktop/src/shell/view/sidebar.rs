@@ -219,12 +219,23 @@ fn effective_w_untracked(s: &App) -> f32 {
     widest(base)
 }
 
-/// `width`, or less in a window too narrow for it: the sidebar leaves the main pane the room it
-/// has beside a sidebar of the default width in the narrowest window that still shows one. A
-/// wider saved width comes back when the window widens. Unchanged outside a view build.
+/// Maximum share of window width the left sidebar may occupy on compact windows so center chat
+/// and composer controls never collapse to zero width.
+const SIDEBAR_MAX_RATIO: f32 = 0.30;
+/// Narrow-window floor for the responsive sidebar clamp (`SIDEBAR_MIN..=SIDEBAR_W`).
+const SIDEBAR_CLAMP_FLOOR: f32 = 220.0;
+
+/// `width`, or less in a window too narrow for it: caps the rendered sidebar to at most
+/// `SIDEBAR_MAX_RATIO` of the window width (with a `SIDEBAR_CLAMP_FLOOR` floor) while also
+/// leaving the main pane at least `BREAKPOINT - SIDEBAR_W` room. A wider saved width comes back
+/// when the window widens. Unchanged outside a view build.
 pub(super) fn widest(width: f32) -> f32 {
     let pane = crate::narrow::machine::BREAKPOINT - SIDEBAR_W;
-    rune::memo::layout_with("zoom", move |r| width.min((r[2] - pane).max(SIDEBAR_W))).unwrap_or(width)
+    rune::memo::layout_with("zoom", move |r| {
+        let cap = (r[2] * SIDEBAR_MAX_RATIO).min(r[2] - pane).max(SIDEBAR_CLAMP_FLOOR);
+        width.min(cap)
+    })
+    .unwrap_or(width)
 }
 
 /// Effective sidebar width: active interior-mutable drag width while dragging, else `*s.sidebar_w`.

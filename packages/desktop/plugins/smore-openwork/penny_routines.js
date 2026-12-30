@@ -253,7 +253,19 @@ function install(camp, options) {
     }
     const api = { run, settings, access, state, openList, changed };
     camp.pennyRoutines = api;
-    ctx.AddSlot({ id: "penny-checks", at: "session.header", render(view, props) { const owner = member(); if (!owner || owner.sessionId !== props.sessionId || owner.directory !== props.directory) return null; changed.Version(); kit.begin(view); return kit.button({ text: "Penny checks", variant: "ghost", onPress: view.Handler(() => settings()) }); } });
+    ctx.AddSlot({ id: "penny-checks", at: "session.header", render(view, props) {
+        const owner = member();
+        if (!owner || !props || owner.sessionId !== props.sessionId || owner.directory !== props.directory) return null;
+        changed.Version();
+        kit.begin(view);
+        const onPress = view.Handler(() => settings());
+        if (props.compact) {
+            return kit.iconButton
+                ? kit.iconButton({ key: "penny-checks-button", icon: "sliders", size: 28, label: "Penny checks", help: "Penny checks", onPress })
+                : kit.button({ key: "penny-checks-button", icon: "sliders", label: "Penny checks", help: "Penny checks", variant: "ghost", size: "sm", onPress });
+        }
+        return kit.button({ key: "penny-checks-button", text: "Penny checks", label: "Penny checks", help: "Penny checks", variant: "ghost", size: "sm", onPress });
+    } });
     camp.team.changed.Connect(() => task.defer(setup));
     camp.pennyBooks.changed.Connect(() => task.defer(() => { setup(); Promise.resolve(camp.routines.reconcile()).catch(() => null); }));
     if (camp.googleAccess) camp.googleAccess.changed.Connect(() => task.defer(() => camp.routines.reconcile()));

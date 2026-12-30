@@ -1,4 +1,4 @@
-// The S’more account's dialogs over Settings › S’mores account: Switch workspace (board
+// The S’more account's dialogs over Settings › S’more account: Switch workspace (board
 // DesktopWorkspaces) and the plans and credits dialog (DesktopPlans, DesktopCredits,
 // DesktopCreditsWaiting, DesktopCreditsDone), built from the design parts (kit.js).
 //
@@ -99,9 +99,9 @@ function workspaces(view, account) {
                 onPress: view.Handler(() => account.chooseWorkspace(workspace.id)),
             }, credits == null ? "" : credits === 0 ? t("workspaces.credits.none") : t("credits.count", { n: account.num(credits) }));
         });
-        return shell("smore-workspaces", [
+        return ui.col({ key: "smore-workspaces", w: "full", maxH: 520 }, [
             kit.dialogHeader({ key: "smore-workspaces-header", title: t("workspaces.title"), description: t("workspaces.line"), onClose: close }),
-            kit.dialogBody({}, [
+            kit.dialogBody({ shrink: true, minH: 0, maxH: 360, scrollY: true }, [
                 kit.list({ key: "smore-workspaces-list", inDialog: true }, rows.length ? rows : [kit.empty(t("workspaces.none"))]),
             ]),
             kit.dialogFooter({ small: true },
@@ -167,7 +167,7 @@ function picking(account, buying, data, workspace, send) {
             description: t(plans ? "buy.plan.line" : "buy.credits.line", { workspace }),
             onClose: send({ type: "close" }),
         }),
-        kit.dialogBody({}, [
+        kit.dialogBody({ shrink: true, minH: 0, maxH: 420, scrollY: true }, [
             kit.list({ key: "smore-buy-list", inDialog: true }, rows),
             buying.phase === "pick" && buying.error
                 ? kit.text(errorLine(account, buying.error), "body", "status-danger", { key: "smore-buy-error", role: "alert", wrap: true })

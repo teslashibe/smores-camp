@@ -1,9 +1,9 @@
-// The link at the end of the top row: `Log in` signed out (`DesktopFirstAsk`), `S’mores cloud` with
+// The link at the end of the top row: `Log in` signed out (`DesktopFirstAsk`), `S’more Cloud` with
 // its arrow signed in (`DesktopHome`), and nothing while the welcome page or set-up is open
 // (`DesktopBring`).
 // Exports `draw(view, screen, camp)` (`screen.hook` is "link") and `install(camp)`.
 // From `camp` (init.js lists all of it where `shared` is built): `link()` says which it is, "none",
-// "login" or "cloud", and `actions.link.press` opens the S’mores cloud page signed in and the Sign in
+// "login" or "cloud", and `actions.link.press` opens the S’more Cloud page signed in and the Sign in
 // dialog signed out. The words are the catalog's `titlebar.cloud` and `titlebar.signIn`.
 
 const kit = require("./kit");

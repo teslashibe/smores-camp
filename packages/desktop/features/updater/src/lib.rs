@@ -115,9 +115,10 @@ const DEFAULT_BUILD: BuildInfo = BuildInfo {
     version: "0.0.0",
     commit: None,
     product_name: match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some(ch) if matches!(ch.as_bytes(), b"stable") => "OpenCode",
-        Some(ch) if matches!(ch.as_bytes(), b"beta") => "OpenCode (Rune) Beta",
-        _ => "OpenCode Dev",
+        Some(ch) if matches!(ch.as_bytes(), b"stable") => "S’more Camp",
+        Some(ch) if matches!(ch.as_bytes(), b"dev") => "S’more Camp Staging",
+        Some(ch) if matches!(ch.as_bytes(), b"beta") => "S’more Camp Beta",
+        _ => "S’more Camp Dev",
     },
 };
 

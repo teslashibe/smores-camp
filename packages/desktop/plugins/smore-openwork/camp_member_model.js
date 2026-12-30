@@ -7,6 +7,12 @@ const subscriptionModels = new Set([
     "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
     "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra",
 ]);
+function isGoogleAgyModel(providerID, modelID) {
+    if (!providerID || !modelID) return false;
+    return providerID === "google-agy-acp" || providerID === "google-agy" ||
+        (providerID === "google" && /^gemini-/i.test(modelID));
+}
+
 const structuredFreeModels = {
     opencode: ["big-pickle", "deepseek-v4.1-flash-free", "nemotron-3.5-lightning-free", "muse-ember-1.1-free", "subq-savant-1.4-free"],
     "opencode-go": ["beam-contributor", "muse-ember-1.1-free", "subq-savant-1.4-free"],
@@ -22,7 +28,8 @@ function install(camp) {
     const Composer = ctx.GetService("Composer");
     const roster = camp.team.roster;
     const issued = new WeakMap();
-    const available = observeUsage(Server, roster);
+    const usage = observeUsage(Server, roster);
+    const available = usage.available;
     let revision = 0;
     let disposed = false;
     for (const kind of ["credential.", "integration.updated", "provider.updated", "model.updated"]) {
@@ -73,7 +80,7 @@ function install(camp) {
         const key = JSON.stringify(settings);
         if (previous && previous.key !== key) return null;
         const version = revision;
-        const current = () => version === revision && key === JSON.stringify(policy(input));
+        const current = () => !input.signal?.aborted && version === revision && key === JSON.stringify(policy(input));
         const wanted = previous?.route || settings.pin;
         if (wanted && (!settings.allowed.includes(wanted.providerID) || settings.localOnly && !local.includes(wanted.providerID))) return null;
         const inventory = await readCatalog(Server, settings.directory, current);
@@ -85,7 +92,8 @@ function install(camp) {
             if (!settings.allowed.includes(id) || settings.localOnly && !local.includes(id)) continue;
             if (wanted && (id !== wanted.providerID || model.id !== wanted.modelID)) continue;
             const entry = entries.find((m) => m.providerId === id && m.modelId === model.id);
-            if (!entry || entry.paid !== false || camp.models.cannotRun(id, model.id)) continue;
+            const googleAgy = isGoogleAgyModel(id, model.id);
+            if (!entry || (googleAgy ? entry.paid === true : entry.paid !== false) || camp.models.cannotRun(id, model.id)) continue;
             const candidate = eligible(inventory, model, entry, settings);
             if (candidate && available(settings.scope, candidate)) candidates.push(candidate);
         }
@@ -140,7 +148,7 @@ function install(camp) {
             typeof plan.messageId !== "string" || !/^msg_[\w-]{1,160}$/.test(plan.messageId)) return false;
         const { sessionId, messageId } = plan;
         const matches = (model) => model?.providerID === route.providerID && model.id === route.modelID &&
-            (model.variant ?? "default") === (route.variant ?? "default");
+            (model.variant || "default") === (route.variant || "default");
         const current = () => held.current() && available(held.input.scope, held);
         async function read(path) {
             if (!current()) return null;
@@ -162,7 +170,18 @@ function install(camp) {
             (answer.cost === undefined || answer.cost === 0) && matches(answer.model) && answer.credentialID === held.credentialID;
     }
 
-    camp.memberModel = { select, recheck, verifyAnswer };
+    function cooldown(input) {
+        if (disposed) return null;
+        const choice = Composer?.Model?.();
+        const saved = camp.squad?.read();
+        const pin = input?.pin ?? (choice ? { providerID: choice.providerId, modelID: choice.modelId, variant: choice.variant } :
+            saved?.defaultModel ? savedModel(saved.defaultModel) : null);
+        const scope = input?.scope ?? roster?.scope?.();
+        if (!scope || !pin?.providerID) return null;
+        return usage.cooldown(scope, pin.providerID, pin.modelID);
+    }
+
+    camp.memberModel = { select, recheck, verifyAnswer, cooldown };
     return camp.memberModel;
 }
 
@@ -203,24 +222,32 @@ async function readCatalog(Server, directory, current) {
 function eligible(inventory, model, entry, settings) {
     const providerID = model.providerID;
     const modelID = model.id;
+    const googleAgy = isGoogleAgyModel(providerID, modelID);
     const provider = inventory.catalog.find((p) => p.id === providerID);
     if (!["auto", "enabled"].includes(provider?.activation) || provider.experimental?.identity || !validID(modelID)) return null;
     const login = provider.integrationID ?? providerID;
-    if (login !== (providerID === "opencode-go" ? "opencode" : providerID) || entry.integration && entry.integration !== login) return null;
+    const expectedLogin = providerID === "opencode-go" ? "opencode" : providerID;
+    const loginAllowed = login === expectedLogin ||
+        (googleAgy && ["google-agy-acp", "google-agy", "google"].includes(login));
+    if (!loginAllowed || (entry.integration && entry.integration !== login && !(googleAgy && ["google-agy-acp", "google-agy", "google"].includes(entry.integration)))) return null;
     const account = inventory.integrations.find((i) => i.id === login);
     const active = account?.connections?.[0];
     if (account?.problem || account?.experimental?.status || active?.status || active?.experimental?.identity) return null;
     if (active && (active.type !== "credential" || !validID(active.id))) return null;
     const caps = model.capabilities;
+    const rawVariants = Array.isArray(model.variants) ? model.variants : [];
+    const rawCost = Array.isArray(model.cost) ? model.cost : [];
     if (model.enabled !== true || (model.type ?? "chat") !== "chat" || !["active", "beta"].includes(model.status) ||
         caps?.tools !== true || !Array.isArray(caps.input) || !caps.input.includes("text") ||
         !Array.isArray(caps.output) || !caps.output.includes("text") || caps.structured_output === false ||
-        caps.structuredOutput === false || !Array.isArray(model.variants) || !Array.isArray(model.cost)) return null;
-    const variants = model.variants.map((v) => v.id);
-    const variant = settings.pin ? settings.pin.variant ?? (variants.includes(settings.effort) ? settings.effort : null) :
+        caps.structuredOutput === false || (!googleAgy && (!Array.isArray(model.variants) || !Array.isArray(model.cost)))) return null;
+    const variants = rawVariants.map((v) => (typeof v === "string" ? v : v && v.id)).filter(Boolean);
+    const requestedVariant = settings.pin ? settings.pin.variant ?? (variants.includes(settings.effort) ? settings.effort : null) :
         efforts.find((level) => variants.includes(level)) ?? null;
-    if (variant && !variants.includes(variant)) return null;
-    const overlay = model.variants.find((v) => v.id === variant);
+    // Strip unsupported variants (e.g., `high` on variantless `google-agy-acp/gemini-4-neon-high`)
+    // instead of rejecting the model or sending an invalid variant to isolated planning.
+    const variant = requestedVariant && variants.includes(requestedVariant) ? requestedVariant : null;
+    const overlay = rawVariants.find((v) => (typeof v === "string" ? v : v && v.id) === variant);
     const endpoint = model.settings?.baseURL ?? provider.settings?.baseURL;
     const accountID = provider.headers?.["chatgpt-account-id"];
     const anonymous = providerID === "opencode" && account?.connections?.length === 0 &&
@@ -230,15 +257,18 @@ function eligible(inventory, model, entry, settings) {
         layers.some((item) => overridesRoute(item, anonymous, accountID)) ||
         providerID !== "openai" && layers.some((item) => item?.body?.service_tier !== undefined)) return null;
     const pkg = model.package ?? provider.package;
-    const wire = model.modelID;
-    if (!validID(wire) || !model.cost.every((c) => c.input === 0 && c.output === 0 && c.cache?.read === 0 && c.cache.write === 0)) return null;
+    const wire = model.modelID ?? modelID;
+    if (!validID(wire) || !rawCost.every((c) => c.input === 0 && c.output === 0 && (c.cache?.read ?? 0) === 0 && (c.cache?.write ?? 0) === 0)) return null;
     const onDevice = local.includes(providerID);
     const subscription = providerID === "openai" || providerID === "opencode-go";
     if (subscription && settings.freeOnly) return null;
-    if (!anonymous && !inventory.connected.includes(providerID)) return null;
+    const agyAcpReady = providerID === "google-agy-acp" && ["auto", "enabled"].includes(provider.activation);
+    if (!anonymous && !agyAcpReady && !inventory.connected.includes(providerID)) return null;
     if (onDevice) {
         if (provider.activation !== "enabled" || wire !== modelID || active || provider.integrationID || pkg !== chat + "openai-compatible" ||
             provider.settings?.baseURL !== endpoint || /(?:-|:)cloud(?:$|:)/i.test(wire)) return null;
+    } else if (googleAgy) {
+        if (providerID !== "google-agy-acp" && !inventory.connected.includes(providerID) && !active) return null;
     } else if (providerID === "openai") {
         const packages = [chat + "openai", chat + "openai/responses"];
         if (active?.method !== "oauth" || model.cost.length || !subscriptionModels.has(wire) ||
@@ -260,6 +290,7 @@ function eligible(inventory, model, entry, settings) {
         }
     }
     const reason = settings.pin ? "Your selected model and effort" : onDevice ? "Local model with tools and structured output" :
+        googleAgy ? "Connected Antigravity model with tools and structured output" :
         subscription ? "Connected subscription with tools and structured output" : "Verified free model with tools and structured output";
     return {
         route: { providerID, modelID, variant, reason },
@@ -394,10 +425,32 @@ function observeUsage(Server, roster) {
             "provider.free-limit", "provider.go-limit", "provider.rate-limit", "provider.budget-limit", "provider.model-budget-limit"].includes(error?.type)) return;
         if (limits.size >= 64) limits.delete(limits.keys().next().value);
         const until = error.retryAfterMs > 0 ? Date.now() + error.retryAfterMs : Infinity;
-        limits.set(error.type === "provider.model-budget-limit" ? step.model : step.account, { until });
+        limits.set(error.type === "provider.model-budget-limit" ? step.model : step.account, { until, type: error.type });
     });
-    return (scope, { route, credentialID }) => [undefined, route.modelID].every((id) =>
+    const available = (scope, { route, credentialID }) => [undefined, route.modelID].every((id) =>
         !(limits.get(key(scope, route.providerID, credentialID, id))?.until > Date.now()));
+    function cooldown(scope, providerID, modelID) {
+        const now = Date.now();
+        let found = null;
+        for (const [entryKey, value] of limits.entries()) {
+            if (!(value?.until > now)) continue;
+            let parsed;
+            try { parsed = JSON.parse(entryKey); } catch (_) { continue; }
+            if (!Array.isArray(parsed) || parsed[0] !== scope || parsed[1] !== providerID) continue;
+            if (parsed[3] !== undefined && parsed[3] !== modelID) continue;
+            if (!found || value.until > found.until) {
+                found = {
+                    providerID,
+                    modelID: parsed[3] ?? modelID ?? null,
+                    until: value.until,
+                    remainingMs: Number.isFinite(value.until) ? Math.max(0, value.until - now) : null,
+                    type: value.type || "provider.rate-limit",
+                };
+            }
+        }
+        return found;
+    }
+    return { available, cooldown };
 }
 
-module.exports = { install };
+module.exports = { install, eligible, isGoogleAgyModel };

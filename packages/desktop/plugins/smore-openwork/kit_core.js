@@ -11,17 +11,24 @@ const kitIcons = require("./kit_icons");
 //                 light        dark
 const COLORS = {
     tint: ["#2f382e0f", "#ffffff0f"], // neutral button, badge, segment track, progress track, code
-    ink: ["#2f382e", "#ededed"], // dark button, switch that is on, tick box, tour tip, picked card edge
+    ink: ["#2f382e", "#ededed"], // dark button, switch that is on, tick box, host tip, picked card edge
     paper: ["#fbfaf6", "#161616"], // what sits on ink: switch knob, half-tick bar, dark button text
-    onInk: ["#ffffff", "#161616"], // tour tip title, the tick box's tick
-    onInkSoft: ["#ffffffc7", "#161616c7"], // tour tip body and its ghost button
-    onInkFaint: ["#ffffff99", "#16161699"], // tour tip step count
+    onInk: ["#ffffff", "#161616"], // host tip title, the tick box's tick
+    onInkSoft: ["#ffffffd9", "#161616d9"], // host tip body and its ghost button
+    onInkFaint: ["#ffffffa6", "#161616a6"], // host tip step count
+    onInkHover: ["#ffffff14", "#16161612"], // ghost button hover on host ink surface
+    tipSurface: ["#2f382e", "#242424"], // standalone kit.tip card surface
+    tipBorder: ["#2f382e", "#3d3d3d"], // standalone kit.tip card border
+    tipInk: ["#ffffff", "#f5f5f5"], // standalone kit.tip title
+    tipInkSoft: ["#ffffffd9", "#d4d4d4"], // standalone kit.tip body and its ghost button
+    tipInkFaint: ["#ffffffa6", "#9e9e9e"], // standalone kit.tip step count
+    tipHover: ["#ffffff14", "#ffffff14"], // ghost button hover on standalone kit.tip
     selected: ["#eaeee7", "#3a3a3a"], // selected row, tab, chip and review button
     inkHalf: ["#2f382e80", "#ffffff4d"], // switch that is off
     control: ["#767676", "#8a8a8a"], // edge of an empty tick box or radio button
     mist: ["#dce4da", "#1e2a22"], // the green plate
     mistLine: ["#2f382e33", "#ffffff29"], // the plate's inner hairline
-    pine: ["#2c3c31", "#2c3c31"], // letter tile
+    pine: ["#2c3c31", "#3a5242"], // letter tile
     cream: ["#f5f4ee", "#f5f4ee"], // letter tile initials
     onLead: ["#f5f4ee", "#161616"], // initials on the lead (ink) tile
     graham: ["#d29a62", "#d29a62"], // warning dot
@@ -87,7 +94,11 @@ const TYPE = {
 const SHADOWS = {
     dialog: { preset: "overlay", layers: [{ x: 0, y: 24, blur: 60, spread: 0, color: "#1e2a2229" }] },
     popover: { preset: "floating", layers: [{ x: 0, y: 16, blur: 40, spread: 0, color: "#1e2a2224" }] },
-    tip: { preset: "floating", layers: [{ x: 0, y: 16, blur: 40, spread: 0, color: "#1e2a223d" }] },
+    tip: {
+        preset: "floating",
+        layers: [{ x: 0, y: 16, blur: 40, spread: 0, color: "#1e2a223d" }],
+        darkLayers: [{ x: 0, y: 16, blur: 40, spread: 0, color: "#0000007a" }],
+    },
     toast: { preset: "floating", layers: [{ x: 0, y: 8, blur: 24, spread: 0, color: "#1e2a2229" }] },
     speech: { preset: "floating", layers: [{ x: 0, y: 6, blur: 18, spread: 0, color: "#1e2a2224" }] },
 };
@@ -241,9 +252,14 @@ function needKey(o, part) {
     return `kit-${part}`;
 }
 
+function isDark() {
+    return dark;
+}
+
 exports.COLORS = COLORS;
 exports.TYPE = TYPE;
 exports.SHADOWS = SHADOWS;
+exports.isDark = isDark;
 exports.warn = warn;
 exports.t = t;
 exports.color = color;

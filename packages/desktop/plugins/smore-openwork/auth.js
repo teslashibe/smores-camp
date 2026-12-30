@@ -28,7 +28,7 @@ const TOKEN_SECRET = "smore.session";
 // answers only to the app. A development server gets an item of its own.
 const SHARED_SERVICE = "smore-openwork.model-gateway";
 const SHARED_SERVICE_DEV = "smore-openwork.model-gateway.dev";
-const SHARED_LABEL = "OpenWork model access";
+const SHARED_LABEL = "S’more Camp model access";
 const SECURITY_TOOL = "/usr/bin/security";
 // A scratch run (`RUNE_DIRS_ROOT`) never touches the login keychain.
 const SECURITY_SHELL = 'if [ -n "$RUNE_DIRS_ROOT" ]; then exit 0; fi; exec /usr/bin/security -i';

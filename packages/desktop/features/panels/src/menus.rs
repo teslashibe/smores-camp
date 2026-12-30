@@ -167,15 +167,11 @@ pub(crate) fn add_menu_anchor(pane: SessionPane) -> &'static str {
         .unwrap_or(pane_add_key(pane))
 }
 
-/// Launchers shown in the `+` dropdown: hides items already opened (e.g. Review), falling back to
-/// every registered launcher if all are opened.
+/// Launchers shown in the `+` dropdown: keeps every registered launcher (including launcher-enabled
+/// plugin panels that are already open as singleton tabs) so plugin panels remain reachable from `+`
+/// in both Sidebar and Top-Tab modes.
 pub(crate) fn add_menu_entries(reg: &ResolvedRegion) -> Vec<(&'static str, PanelLauncherDesc, Launch)> {
-    let available: Vec<_> = reg.launchers.iter().filter(|(_, d, _)| !d.opened).cloned().collect();
-    if available.is_empty() {
-        reg.launchers.clone()
-    } else {
-        available
-    }
+    reg.launchers.clone()
 }
 
 /// Keyboard navigation for `SideMenu::Add` (runs directly on the focused `side-add-menu` surface

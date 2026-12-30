@@ -234,7 +234,7 @@ export function submission(item: OutreachItem, sender: ConnectedSender, key: str
     rows: [{ row_id: id, action: mode, handle: item.handle.slice(1), message, ...(mode === "reply" ? { reply_url: item.postUrl } : {}) }],
     ...(voice ? { voice_confirmation: voice } : {}),
   }
-  const detail = voice ? "Next, approve in your browser. After delivery, save this reply, the post, thread and notes for prose-1."
+  const detail = voice ? "Next, approve in your browser. After delivery, save this reply, the post, thread and notes for voice learning."
     : mode === "dm" ? "Send a private message only if they asked for one." : "Learning is off."
   return { send, body, modal: {
     title: `Send ${mode === "reply" ? "public reply" : "DM"} to ${item.handle}?`,

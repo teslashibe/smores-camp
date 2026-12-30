@@ -180,7 +180,7 @@ export async function collect(list: XList, maxPosts: number,
       const { text, ...source } = post
       const thread = relatedPosts(row, id)
       posts.set(id, {
-        id, listId, ...source, originalPost: text, topic: text.replace(/\s+/g, " ").trim().slice(0, 120),
+        id, listId, ...source, originalPost: text, topic: [...text.replace(/\s+/g, " ").trim()].slice(0, 120).join(""),
         matchReason: `${name} · ${query}`, ...(thread.length ? { thread } : {}),
         mode: "reply", status: "pending", originalReply: "", replyText: "", originalDm: "", dmText: "", notes: "",
       })

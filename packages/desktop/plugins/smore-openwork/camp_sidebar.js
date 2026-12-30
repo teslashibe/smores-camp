@@ -283,15 +283,15 @@ async function pluginMenu(member, current) {
     if (!current()) return;
     const preset = member.plugin;
     const options = [{ value: "panel", label: word("member.panel") }];
-    if (member.sessionId) options.push({ value: "chat", label: word("member.chat") });
+    if (member.sessionId && !campTeam.isPanelOnlyPlugin(preset)) options.push({ value: "chat", label: word("member.chat") });
     const choice = await env.Dialog.SelectAsync({
         title: word("member.settings", { name: member.name }),
         body: [preset.role, preset.line, preset.slash, preset.requiresSmoreAuth ? word("member.signIn") : ""].filter(Boolean).join("\n"),
         options,
     });
     if (!choice || !current()) return;
-    if (choice === "panel") return env.Layout.OpenPanel(preset.panelId);
-    if (choice !== "chat" || !member.sessionId) return;
+    if (choice === "panel") return campTeam.openPluginPanel(preset, env);
+    if (choice !== "chat" || !member.sessionId || campTeam.isPanelOnlyPlugin(preset)) return;
     const saved = readTeam().find((m) => m.id === member.id);
     if (!saved || saved.sessionId !== member.sessionId || campTeam.pluginFor(saved) !== preset) return env.Toast.Info(word("member.changed"));
     return openMember(saved, current);
@@ -299,8 +299,8 @@ async function pluginMenu(member, current) {
 
 function pluginRow(view, member, current) {
     const preset = member.plugin;
-    const count = preset.badge;
-    const status = count > 0 ? word("member.pending", { n: count }) : "";
+    const pending = campTeam.pendingPluginBadge(preset);
+    const status = pending ? (typeof preset.badge === "number" ? word("member.pending", { n: preset.badge }) : pending.status) : "";
     const menu = view.Handler(() => task.spawn(() => pluginMenu(member, current)));
     return ui.row({ key: `side-member-${member.id}`, w: "full", align: "center", gap: 2 }, [
         ui.col({ grow: 1, minW: 0 }, [
@@ -310,9 +310,9 @@ function pluginRow(view, member, current) {
                 label: [member.name, member.role, status].filter(Boolean).join(", "),
                 lead: kit.face({ name: member.face, label: member.name, size: 20 }),
                 help: [member.role, preset.line, whenOf(member), status].filter(Boolean).join(" · "),
-                on: env.Layout.PanelState(preset.panelId) === "visible",
-                trail: count > 0 ? kit.badge(count > 999 ? "999+" : String(count), "wait") : null,
-                onPress: view.Handler(() => { if (current()) env.Layout.OpenPanel(preset.panelId); }),
+                on: Boolean(preset.panelId && env.Layout.PanelState(preset.panelId) === "visible"),
+                trail: pending ? kit.badge(pending.badge, "wait") : null,
+                onPress: view.Handler(() => { if (current()) campTeam.openPluginPanel(preset, env); }),
                 onContextMenu: menu,
             }),
         ]),

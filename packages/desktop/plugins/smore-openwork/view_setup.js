@@ -253,9 +253,9 @@ function back(view, camp) {
 }
 
 function option(o, marks, button) {
-    return kit.card({ key: o.key, kind: "option", main: o.main, grow: 1, w: 0, minW: 0, role: "group", label: o.title }, [
-        ui.row({ gap: 6 }, marks),
-        ui.col({ gap: 4, grow: 1 }, [
+    return kit.card({ key: o.key, kind: "option", main: o.main, grow: 1, w: 180, minW: 180, role: "group", label: o.title }, [
+        ui.row({ gap: 6, wrap: true }, marks),
+        ui.col({ gap: 4, grow: 1, minW: 0 }, [
             kit.text(o.title, "dialogTitle", "text-strong", { role: "heading", wrap: true }),
             kit.text(o.line, "body", "text-muted", { wrap: true }),
         ]),
@@ -268,7 +268,7 @@ function ask(view, camp) {
     return [
         kit.dialogHeader(Object.assign({ key: "setup-head", title: t("setup.ask.title") }, closeButton(view, camp))),
         kit.dialogBody({ key: "setup-body", gap: 20 }, [
-            ui.row({ w: "full", gap: 12, align: "stretch" }, [
+            ui.row({ w: "full", gap: 12, align: "stretch", wrap: true }, [
                 option({ key: "setup-fresh", main: true, title: t("setup.ask.fresh.title"), line: t("setup.ask.fresh.line") },
                     [kit.tile({ size: "l", own: true })],
                     kit.button({ key: "setup-open-camp", variant: "primary", text: t("setup.ask.fresh.button"), full: true, onPress: view.Handler(actions.setup.fresh) })),

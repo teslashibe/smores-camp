@@ -103,7 +103,7 @@ add("member-scout", "DesktopTeamMember", "page", "view_member", "member-scout", 
 // docks: the app's own checks that the question and permission docks keep their layout; no board
 ["session-question-many", "session-question-one", "session-permission-long"].forEach((name) => add(name, "", "native", "", "app", "", "cloud", false));
 
-// Settings, page by page. The app draws all but Models and the S’mores account
+// Settings, page by page. The app draws all but Models and the S’more account
 add("settings-providers", "DesktopSettings", "native", "", "settings", "", "cloud", true, { page: "providers" });
 // account: the plugin's own Models page (view_settings_models.js) is `smore-openwork.models`; "models" alone opens the app's model list.
 add("settings-models", "DesktopSettingsModels", "settings", "view_settings_models", "settings", "", "cloud", true, { page: "smore-openwork.models" });

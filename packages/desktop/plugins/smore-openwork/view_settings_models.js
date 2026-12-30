@@ -2,6 +2,7 @@ const ui = require("@opencode/ui");
 const kit = require("./kit");
 const squad = require("./squad");
 const config = require("./config");
+const modelVariants = require("./model_variants");
 
 const BOARD_MODELS = [
     "S’more Max", "S’more Flash", "Grok 4.7 (Venice)", "DeepSeek V4 Pro 0813 (Venice)", "Kimi K3 (Venice)",
@@ -38,37 +39,54 @@ function sessionModels(camp) {
     const key = (model) => model && model.providerId + "/" + model.modelId;
     const pending = new Set();
     const store = service(camp, "Store").Value("squad", null);
-    const validEffort = (value) => squad.EFFORT_OPTIONS.some((item) => item.value === value);
+    const validEffort = (value) => value === "" || squad.EFFORT_OPTIONS.some((item) => item.value === value);
     const hasPreference = () => {
         const stored = store.Get();
-        return stored?.defaultModel || validEffort(stored?.effort);
+        return Boolean(stored?.defaultModel || validEffort(stored?.effort));
     };
     const readDefault = () => Server.RequestAsync("GET", "/api/model/default", null, { timeout: 5 }).catch(() => null);
+    let cachedSpecs = null;
+    let cachedSig = "";
+    const catalogSig = () => Models.List().map((m) => `${m.providerId}/${m.modelId}`).join(" ");
+    async function readServerModels() {
+        const sig = catalogSig();
+        if (cachedSpecs && cachedSig === sig) return cachedSpecs;
+        if (!Server.IsLive()) return cachedSpecs;
+        const reply = await Server.RequestAsync("GET", "/api/model", null, { timeout: 5 }).catch(() => null);
+        if (reply?.ok && Array.isArray(reply.json?.data)) {
+            cachedSpecs = reply.json.data;
+            cachedSig = sig;
+        }
+        return cachedSpecs;
+    }
     let editing = null;
     let disposed = false;
     let reconciled = false;
     let reconciling = false;
     async function reconcile() {
-        if (disposed || reconciled || reconciling || !Server.IsLive() || !Models.List().length) return;
-        if (!hasPreference()) return;
+        if (disposed || reconciled || reconciling || !Server.IsLive() || !hasPreference() || !Models.List().length) return;
         reconciling = true;
         try {
             const reply = await readDefault();
+            const specs = cachedSpecs;
             if (!reply?.ok || disposed || !Server.IsLive()) return;
             const def = reply.json?.data;
             const serverModel = def?.providerID && def.id ? def.providerID + "/" + def.id : null;
             const turn = (saving.defaultModel || Promise.resolve()).then(async () => {
-                if (disposed || !Server.IsLive() || !hasPreference()) return;
+                if (disposed || !Server.IsLive()) return;
                 const saved = camp.squad.read();
                 const target = saved.defaultModel || serverModel;
-                if (!target || !Models.List().some((row) => key(row) === target)) return;
-                const effort = validEffort(saved.effort) ? saved.effort : "high";
-                if (target === serverModel && effort === def?.variant) {
+                const parsed = modelVariants.parseModelKey(target);
+                if (!target || !parsed || !Models.List().some((row) => key(row) === target)) return;
+                const requested = hasPreference() ? (validEffort(saved.effort) ? saved.effort : "") : (def?.variant || "");
+                const effort = modelVariants.resolveVariantForModel(specs, parsed.providerID, parsed.modelID, requested);
+                if (target === serverModel && effort === (def?.variant || "")) {
                     reconciled = true;
                     return;
                 }
-                const result = await saveDefault(service(camp, "Process"), { defaultModel: target, effort }, words(camp));
+                const result = await saveDefault(service(camp, "Process"), { defaultModel: target, effort }, words(camp), specs);
                 reconciled = result.ok;
+                if (result.ok && saved.effort && !effort) camp.squad.update({ effort: "" });
                 if (result.ok && result.changed && !disposed) refresh?.Fire();
             });
             saving.defaultModel = turn.catch(() => {});
@@ -87,11 +105,10 @@ function sessionModels(camp) {
         try {
             const prefs = camp.squad.read();
             let def = null;
-            if (!prefs.defaultModel) {
-                if (!Server.IsLive()) return;
-                const reply = await readDefault();
-                if (reply?.ok && reply.json?.data?.providerID && reply.json.data.id) def = reply.json.data;
-            }
+            const defReply = !prefs.defaultModel && Server.IsLive() ? await readDefault() : null;
+            const specs = cachedSpecs;
+            if (!prefs.defaultModel && !Server.IsLive()) return;
+            if (defReply?.ok && defReply.json?.data?.providerID && defReply.json.data.id) def = defReply.json.data;
             if (disposed || seen.has(tab.id) || editing?.id === tab.id || active()?.id !== tab.id
                 || !Composer.Active() || App.Route()?.kind !== "draft") return;
             const current = Composer.Model();
@@ -99,9 +116,10 @@ function sessionModels(camp) {
             const target = saved.defaultModel || (def && def.providerID + "/" + def.id);
             const model = Models.List().find((row) => key(row) === target);
             if (!model) return;
-            const effort = validEffort(saved.effort) ? saved.effort : "high";
-            if (key(current) !== target || current.variant !== effort) {
-                Composer.SetModel(model.providerId, model.modelId, effort);
+            const requested = validEffort(saved.effort) ? saved.effort : "";
+            const effort = modelVariants.resolveVariantForModel(specs, model.providerId, model.modelId, requested, model);
+            if (key(current) !== target || (current?.variant || "") !== effort) {
+                modelVariants.applyComposerModel(Composer, model.providerId, model.modelId, effort);
             }
             seen.add(tab.id);
         } finally {
@@ -132,8 +150,8 @@ function sessionModels(camp) {
     camp.ctx.Disposing.Connect(() => { disposed = true; });
 
     function alternatives(failed) {
-        const available = new Set(Models.List().map(key));
-        return liveChoices(camp, null).options.filter((row) => row.value && row.value !== key(failed) && available.has(row.value))
+        const available = new Set(Models.List().filter((m) => !modelVariants.isOpenRouterProvider(m.providerId)).map(key));
+        return liveChoices(camp, null, cachedSpecs).options.filter((row) => row.value && row.value !== key(failed) && available.has(row.value))
             .sort((a, b) => Number(a.value.startsWith(failed.providerId + "/")) - Number(b.value.startsWith(failed.providerId + "/")));
     }
     let showing = false;
@@ -207,9 +225,10 @@ function page(view, camp) {
     const models = service(camp, "Models").List();
     const ids = models.map((m) => `${m.providerId}/${m.modelId}${m.free ? "*" : ""}`).join(" ");
     const def = serverDefault(camp, ids);
+    const catalog = serverCatalog(camp, ids);
     const prefs = camp.squad.read();
-    const version = `${camp.changed.Version()}:${prefs.defaultModel}:${prefs.effort}:${ids}:${def ? def.generation : ""}:${look}`;
-    return view.Memo("camp-models-page", version, () => body(view, camp, liveChoices(camp, def && def.model), false));
+    const version = `${camp.changed.Version()}:${prefs.defaultModel}:${prefs.effort}:${prefs.lead}:${prefs.crew}:${ids}:${def ? def.generation : ""}:${catalog ? catalog.generation : ""}:${look}`;
+    return view.Memo("camp-models-page", version, () => body(view, camp, liveChoices(camp, def && def.model, catalog && catalog.models), false));
 }
 
 function serverDefault(camp, ids) {
@@ -220,47 +239,106 @@ function serverDefault(camp, ids) {
     return { generation: res ? res.generation : 0, model: data && data.providerID && data.id ? data : null };
 }
 
-function liveChoices(camp, def) {
+function serverCatalog(camp, ids) {
+    const Server = service(camp, "Server");
+    if (!refresh || !Server.IsLive()) return null;
+    const res = Server.Resource("/api/model", `${refresh.Version()}:${ids}`);
+    const data = res && res.json && Array.isArray(res.json.data) ? res.json.data : null;
+    return { generation: res ? res.generation : 0, models: data };
+}
+
+function ensureOption(camp, options, value, def) {
+    if (!value || modelVariants.isOpenRouterProvider(value.split("/")[0])) return;
+    if (options.some((o) => o.value === value)) return;
+    const entry = service(camp, "Models").List().find((m) => m.providerId + "/" + m.modelId === value);
+    const info = def && def.providerID + "/" + def.id === value ? def : null;
+    const slash = value.indexOf("/");
+    const name = entry?.name || info?.name || value.slice(slash + 1);
+    const provider = entry?.providerName || value.slice(0, slash);
+    if (options[0] && !options[0].value) options.shift();
+    options.unshift({ value, label: `${name} (${provider})` });
+}
+
+function liveChoices(camp, def, serverModels) {
     const st = camp.readOnboarding();
     const acct = camp.account;
     const options = squad.buildModelOptions(st, service(camp, "Models"), acct ? acct.models() : [], words(camp));
     const saved = camp.squad.read();
     const defaultModel = startsOn(camp, saved, options, def);
-    const values = squad.resolveSquadValues(saved, st, options);
+    ensureOption(camp, options, saved.lead, def);
+    ensureOption(camp, options, saved.crew, def);
+    const values = squad.resolveSquadValues(saved, st, options, defaultModel);
     values.defaultModel = defaultModel;
-    return { options, values, def };
+    const parsed = modelVariants.parseModelKey(defaultModel);
+    const supportedVariants = parsed
+        ? modelVariants.supportedVariantsFor(serverModels || null, parsed.providerID, parsed.modelID)
+        : null;
+    values.effort = parsed
+        ? modelVariants.resolveVariantForModel(serverModels || null, parsed.providerID, parsed.modelID, values.effort)
+        : "";
+    return { options, values, def, serverModels: serverModels || null, supportedVariants };
 }
 
 function startsOn(camp, saved, options, def) {
     const value = saved.defaultModel || (def && def.providerID + "/" + def.id);
     if (!value) return options[0].value;
-    if (!options.some((o) => o.value === value)) {
-        const entry = service(camp, "Models").List().find((m) => m.providerId + "/" + m.modelId === value);
-        const info = def && def.providerID + "/" + def.id === value ? def : null;
-        const slash = value.indexOf("/");
-        const name = entry?.name || info?.name || value.slice(slash + 1);
-        const provider = entry?.providerName || value.slice(0, slash);
-        if (!options[0].value) options.shift();
-        options.unshift({ value, label: `${name} (${provider})` });
-    }
+    ensureOption(camp, options, value, def);
     return value;
+}
+
+function effortOptionsFor(choices, forced, t) {
+    if (forced) {
+        return {
+            disabled: false,
+            options: squad.EFFORT_OPTIONS.map((o) => ({ value: o.value, label: t(`models.page.effort.${o.value}`) })),
+        };
+    }
+    const parsed = modelVariants.parseModelKey(choices.values.defaultModel);
+    const supported = choices.supportedVariants;
+    const variantless = supported !== null
+        ? supported.length === 0
+        : Boolean(parsed && modelVariants.likelyVariantless(parsed.providerID, parsed.modelID));
+    if (variantless) {
+        return {
+            disabled: true,
+            options: [{ value: "", label: "Default" }],
+        };
+    }
+    const allowed = supported && supported.length
+        ? squad.EFFORT_OPTIONS.filter((o) => supported.includes(o.value))
+        : squad.EFFORT_OPTIONS;
+    return {
+        disabled: false,
+        options: [{ value: "", label: "Default" }].concat(allowed.map((o) => ({ value: o.value, label: t(`models.page.effort.${o.value}`) }))),
+    };
 }
 
 function body(view, camp, choices, forced) {
     const t = words(camp);
     const I18n = service(camp, "I18n");
     const sizes = squad.SQUAD_SIZES.map((n) => ({ value: n, label: I18n.Number(Number(n)) }));
-    const efforts = squad.EFFORT_OPTIONS.map((o) => ({ value: o.value, label: t(`models.page.effort.${o.value}`) }));
+    const effortSpec = effortOptionsFor(choices, forced, t);
     const rtl = I18n.Direction() === "rtl";
-    const control = (key, title, options, field) => {
+    const control = (key, title, options, field, disabled) => {
         const current = choices.values[field];
         const shown = options.find((o) => o.value === current) || options[0] || { label: "" };
+        if (disabled) {
+            return ui.frame({
+                key,
+                direction: "row",
+                align: "center",
+                shrink: true,
+                h: 32,
+                px: 10,
+                radius: 6,
+            }, [kit.text(shown.label || "Default", "bodyMedium", "text-muted", { noWrap: true })]);
+        }
         return select({
             key,
             options,
             text: rtl && shown.label ? `\u2068${shown.label}\u2069` : shown.label,
             label: `${title}, ${shown.label}`,
-            onPress: view.Handler(() => task.spawn(() => choose(camp, { key, title, options, field, current, forced, def: choices.def }))),
+            onPress: view.Handler(() => task.spawn(() => choose(camp, { key, title, options, field, current, forced, def: choices.def, serverModels: choices.serverModels }))),
         });
     };
     const modelTitle = t("models.page.model");
@@ -271,47 +349,57 @@ function body(view, camp, choices, forced) {
     return ui.col({ key: "camp-models-page", w: "full", gap: 16 }, [
         kit.section({ key: "camp-models-new", title: t("models.page.newSessions") }, [
             kit.list({ key: "camp-models-new-list" }, [
-                row("camp-models-model", true, modelTitle, forced ? t("models.page.model.line") : "Changes in the chat picker apply only to that chat.", control("camp-models-model-select", modelTitle, choices.options, "defaultModel")),
-                row("camp-models-effort", false, effortTitle, t("models.page.effort.line"), control("camp-models-effort-select", effortTitle, efforts, "effort")),
+                row("camp-models-model", true, modelTitle, forced ? t("models.page.model.line") : "Changes in the chat picker apply only to that chat.", control("camp-models-model-select", modelTitle, choices.options, "defaultModel", false)),
+                row("camp-models-effort", false, effortTitle, effortSpec.disabled ? "This model uses its built-in effort." : t("models.page.effort.line"), control("camp-models-effort-select", effortTitle, effortSpec.options, "effort", effortSpec.disabled)),
             ]),
         ]),
         kit.section({ key: "camp-models-squad", title: t("models.page.squad") }, [
             kit.list({ key: "camp-models-squad-list" }, [
-                row("camp-models-lead", true, leadTitle, t("models.page.lead.line"), control("camp-models-lead-select", leadTitle, choices.options, "lead")),
-                row("camp-models-helpers", false, helpersTitle, t("models.page.helpers.line"), control("camp-models-helpers-select", helpersTitle, sizes, "count")),
-                row("camp-models-helper", false, helperTitle, t("models.page.helper.line"), control("camp-models-helper-select", helperTitle, choices.options, "crew")),
+                row("camp-models-lead", true, leadTitle, t("models.page.lead.line"), control("camp-models-lead-select", leadTitle, choices.options, "lead", false)),
+                row("camp-models-helpers", false, helpersTitle, t("models.page.helpers.line"), control("camp-models-helpers-select", helpersTitle, sizes, "count", false)),
+                row("camp-models-helper", false, helperTitle, t("models.page.helper.line"), control("camp-models-helper-select", helperTitle, choices.options, "crew", false)),
             ]),
         ]),
     ]);
 }
 
 async function choose(camp, o) {
-    const items = o.options.filter((x) => x.value).map((x) => ({ id: x.value, title: x.label, checked: x.value === o.current }));
+    const items = o.options
+        .filter((x) => o.field === "effort" || x.value)
+        .map((x) => ({ id: x.value === "" ? "__default__" : x.value, title: x.label, checked: x.value === o.current }));
     if (items.length === 0) {
         service(camp, "Toast").Info(words(camp)("squad.model.none"));
         return;
     }
-    const picked = await service(camp, "Menu").OpenAsync({ anchorKey: o.key, label: o.title, align: "end", items });
-    if (o.forced || !picked || (picked === o.current && o.field !== "defaultModel")) return;
+    const rawPicked = await service(camp, "Menu").OpenAsync({ anchorKey: o.key, label: o.title, align: "end", items });
+    if (o.forced || !rawPicked) return;
+    const picked = rawPicked === "__default__" ? "" : rawPicked;
+    if (picked === o.current && o.field !== "defaultModel") return;
     const before = camp.squad.read()[o.field];
     const lane = o.field === "effort" ? "defaultModel" : o.field;
-    if (lane !== "defaultModel") camp.squad.update(kept(camp, o.field, picked, o.def));
-    const turn = (saving[lane] || Promise.resolve()).then(() => save(camp, o.field, picked, before, o.def));
+    if (lane !== "defaultModel") camp.squad.update(kept(camp, o.field, picked, o.def, o.serverModels));
+    const turn = (saving[lane] || Promise.resolve()).then(() => save(camp, o.field, picked, before, o.def, o.serverModels));
     saving[lane] = turn.catch(() => {});
     await turn;
 }
 
-function kept(camp, field, picked, def) {
-    const values = Object.assign({}, liveChoices(camp, def).values, { [field]: picked });
+function kept(camp, field, picked, def, serverModels) {
+    const values = Object.assign({}, liveChoices(camp, def, serverModels).values, { [field]: picked });
     return { lead: values.lead, count: values.count, crew: values.crew };
 }
 
-async function save(camp, field, picked, before, def) {
+async function save(camp, field, picked, before, def, serverModels) {
     const t = words(camp);
-    const values = Object.assign({}, liveChoices(camp, def).values, { [field]: picked });
+    const values = Object.assign({}, liveChoices(camp, def, serverModels).values, { [field]: picked });
     const defaults = field === "defaultModel" || field === "effort";
+    if (defaults) {
+        const parsed = modelVariants.parseModelKey(values.defaultModel);
+        values.effort = parsed
+            ? modelVariants.resolveVariantForModel(serverModels || null, parsed.providerID, parsed.modelID, values.effort)
+            : "";
+    }
     const Process = service(camp, "Process");
-    const saved = defaults ? await saveDefault(Process, values, t) : await squad.saveChoiceAsync(Process, field, values);
+    const saved = defaults ? await saveDefault(Process, values, t, serverModels) : await squad.saveChoiceAsync(Process, field, values);
     if (saved.ok && defaults) camp.squad.update({ defaultModel: values.defaultModel, effort: values.effort });
     if (!saved.ok) {
         if (!defaults && camp.squad.read()[field] === picked) camp.squad.update({ [field]: before });
@@ -321,20 +409,22 @@ async function save(camp, field, picked, before, def) {
     camp.actions.bump();
 }
 
-function saveDefault(Process, values, t) {
-    const slash = values.defaultModel.indexOf("/");
-    if (slash < 1 || slash === values.defaultModel.length - 1 || values.defaultModel.includes("#")) {
+function saveDefault(Process, values, t, serverModels) {
+    const parsed = modelVariants.parseModelKey(values.defaultModel);
+    if (!parsed) {
         return { ok: false, error: t("squad.model.none") };
     }
-    return config.write(Process, 'data["model"] = payload', {
-        providerID: values.defaultModel.slice(0, slash),
-        model: values.defaultModel.slice(slash + 1),
-        variant: values.effort,
-    });
+    const variant = modelVariants.resolveVariantForModel(serverModels || null, parsed.providerID, parsed.modelID, values.effort);
+    const payload = {
+        providerID: parsed.providerID,
+        model: parsed.modelID,
+    };
+    if (variant) payload.variant = variant;
+    return config.write(Process, 'data["model"] = payload', payload);
 }
 
 function row(key, first, title, sub, control) {
-    return kit.row({ key, first }, [kit.rowMain(title, sub), control]);
+    return kit.row({ key, first, wrap: true }, [ui.col({ grow: 1, shrink: true, minW: 120 }, [kit.rowMain(title, sub)]), control]);
 }
 
 function select(o) {
@@ -348,7 +438,8 @@ function select(o) {
         cursor: "pointer",
         direction: "row",
         align: "center",
-        shrink: false,
+        shrink: true,
+        minW: 140,
         maxW: SELECT_MAX,
         h: 32,
         pl: 8,
@@ -358,8 +449,8 @@ function select(o) {
         hover: "surface-hover",
         onPress: o.onPress,
     }, [
-        ui.col({ shrink: true, minW: 0 }, [sizer, kit.text(o.text, "bodyMedium", "text-strong", { truncate: true })]),
-        kit.icon("chevron-down", 14, "icon-weak"),
+        ui.col({ grow: 1, shrink: true, minW: 0 }, [sizer, kit.text(o.text, "bodyMedium", "text-strong", { truncate: true })]),
+        kit.icon("chevron-down", 14, "icon-weak", { shrink: false }),
     ]);
 }
 
@@ -376,4 +467,4 @@ function service(camp, name) {
     return camp.ctx.GetService(name);
 }
 
-module.exports = { draw, install, sessionModels };
+module.exports = { draw, install, sessionModels, saveDefault, liveChoices, effortOptionsFor };

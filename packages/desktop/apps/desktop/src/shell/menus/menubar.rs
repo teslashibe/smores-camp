@@ -270,7 +270,7 @@ fn file() -> Vec<MenuItem<App>> {
         ),
         fixed(act_item(m, "File/NewWindow", t!("desktop.menu.newWindow"), Act::NewWindow), "mod+shift+n"),
         MenuItem::separator().menu("File"),
-        keyed(act_item(m, "File/CloseTab", t!("command.tab.close"), Act::CloseTab), Bind::TabClose).keys_first(),
+        keyed(act_item(m, "File/CloseTab", t!("rune.menu.file.closeTab"), Act::CloseTab), Bind::TabClose).keys_first(),
         fixed(act_item(m, "File/CloseWindow", t!("desktop.menu.closeWindow"), Act::CloseWindow), "mod+shift+w"),
         fixed(act_item(m, "File/CloseAll", t!("rune.menu.file.closeAll"), Act::CloseAll).alternate(), "mod+alt+shift+w"),
     ]
@@ -309,8 +309,8 @@ fn go() -> Vec<MenuItem<App>> {
 fn help() -> Vec<MenuItem<App>> {
     let m = Some("Help");
     vec![
-        act_item(m, "Help/Documentation", t!("desktop.menu.documentation"), Act::Open("https://opencode.ai/docs")),
-        act_item(m, "Help/SupportForum", t!("desktop.menu.supportForum"), Act::Open("https://discord.com/invite/opencode")),
+        act_item(m, "Help/Documentation", t!("desktop.menu.documentation"), Act::Open("https://makesmores.com/camp")),
+        act_item(m, "Help/SupportForum", t!("desktop.menu.supportForum"), Act::Open("https://app.makesmores.com")),
         act_item(m, "Help/ExportLogs", t!("desktop.menu.exportLogs"), Act::ExportLogs),
         MenuItem::separator().menu("Help"),
         act_item(m, "Help/ShareFeedback", t!("desktop.menu.shareFeedback"), Act::Open(FEEDBACK_URL)),

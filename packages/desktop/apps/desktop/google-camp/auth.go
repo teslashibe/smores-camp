@@ -202,7 +202,7 @@ func connect(ctx context.Context, dir string) error {
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(w, "Authorization received. Return to S'more Camp for the result.")
+		_, _ = io.WriteString(w, "Authorization received. Return to S’more Camp for the result.")
 	})
 	authURL := cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.SetAuthURLParam("prompt", "select_account consent"), oauth2.SetAuthURLParam("include_granted_scopes", "false"), oauth2.S256ChallengeOption(verifier))
 	if os.Getenv("CAMP_GOOGLE_REVIEW") == "1" {

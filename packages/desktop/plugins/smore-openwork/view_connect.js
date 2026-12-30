@@ -92,29 +92,37 @@ function sample(screen) {
 
 /** The first row of a list: the platform's mark in a 28 tile, its name over one line, then `right`. `oneLine` ends words that do not fit in an ellipsis, for a line that holds what someone typed. */
 function top(o) {
-    return kit.row({ key: o.key, first: true }, [kit.tile({ size: "l", own: true, mark: o.mark }), kit.rowMain(o.title, o.sub, o.oneLine ? { truncate: true } : undefined)].concat(o.right || []));
+    return kit.row({ key: o.key, first: true, wrap: true }, [
+        kit.tile({ size: "l", own: true, mark: o.mark }),
+        ui.col({ grow: 1, shrink: true, minW: 120 }, [kit.rowMain(o.title, o.sub, o.oneLine ? { truncate: true } : undefined)]),
+    ].concat(o.right || []));
 }
 
 /** Any later row: a title over one line, then `right`. */
 function line(key, title, sub, right) {
-    return kit.row({ key }, [kit.rowMain(title, sub)].concat(right || []));
+    return kit.row({ key, wrap: true }, [
+        ui.col({ grow: 1, shrink: true, minW: 120 }, [kit.rowMain(title, sub)]),
+    ].concat(right || []));
 }
 
 /**
- * A field at a row's right end, 331 wide. A forced screen draws the board's words in the box and
- * takes no typing; a live window draws the editor. `secret` hides what is typed.
+ * A field at a row's right end, up to 331 wide and shrinking gracefully down to 160 before wrapping.
+ * A forced screen draws the board's words in the box and takes no typing; a live window draws the editor.
  */
 function field(screen, o) {
-    if (screen.forced) return kit.field({ key: o.key, label: o.label, value: o.editor.Text(), placeholder: o.placeholder, w: 331 });
-    if (o.secret) return secretField(o);
-    return kit.field({ key: o.key, label: o.label, editor: o.editor, placeholder: o.placeholder, w: 331, onSubmit: o.onSubmit });
+    const inner = screen.forced
+        ? kit.field({ key: o.key, label: o.label, value: o.editor.Text(), placeholder: o.placeholder, w: "full" })
+        : o.secret
+            ? secretField(o)
+            : kit.field({ key: o.key, label: o.label, editor: o.editor, placeholder: o.placeholder, w: "full", onSubmit: o.onSubmit });
+    return ui.frame({ direction: "row", grow: 2, shrink: true, minW: 160, maxW: 331 }, [inner]);
 }
 
 // STAND-IN (connect): `kit.field` cannot hide what is typed: it draws the host's bare field, and
 // the bare field does not take `secure`. A key must not show, so a live key field is the host's
 // own field, the only one that hides its text. It goes when `kit.field` takes `secure: true`.
 function secretField(o) {
-    return ui.field({ key: o.key, label: o.label, editor: o.editor, placeholder: o.placeholder || "", secure: true, w: 331, onSubmit: o.onSubmit });
+    return ui.field({ key: o.key, label: o.label, editor: o.editor, placeholder: o.placeholder || "", secure: true, w: "full", grow: 1, shrink: true, minW: 0, onSubmit: o.onSubmit });
 }
 
 /**
@@ -454,10 +462,12 @@ function install(camp) {
         if (camp.state.step === "connect-free" && Dialog.IsOpen("setup")) camp.actions.bump();
     });
     for (const name of data.COMMANDS) {
+        const hidden = name === "or" || name === "free" ? () => true : undefined;
         camp.ctx.AddCommand({
             id: `connect-${name}`,
             title: t(`command.connect.${name}`),
             section: "model",
+            hidden,
             run() {
                 open(camp, name);
             },
@@ -466,6 +476,7 @@ function install(camp) {
             id: `disconnect-${name}`,
             title: t(`command.disconnect.${name}`),
             section: "model",
+            hidden,
             run() {
                 task.spawn(() => disconnect(camp, name));
             },

@@ -77,7 +77,7 @@ function partsPage(view, env) {
             B("button full width", { variant: "primary", full: true }, 200),
             B("button disabled", { variant: "primary", disabled: true }),
             B("button busy", { busy: true, text: "Waiting for your browser" }),
-            cell("button ghost on tip", ui.frame({ pad: 8, radius: 10, fill: kit.color("ink") }, [kit.button({ key: slug("button ghost on tip"), variant: "ghost", size: "sm", onDark: true, text: "Skip", onPress: on("button ghost on tip") })])),
+            cell("button ghost on tip", ui.frame({ pad: 8, radius: 10, fill: kit.color("tipSurface") }, [kit.button({ key: slug("button ghost on tip"), variant: "ghost", size: "sm", onDark: true, text: "Skip", onPress: on("button ghost on tip") })])),
             P("top link", kit.topLink, { text: "S’more Cloud" }),
             P("web button go", kit.webButton, { text: "Continue" }),
             P("web button line", kit.webButton, { variant: "line", text: "Use a passkey" }),

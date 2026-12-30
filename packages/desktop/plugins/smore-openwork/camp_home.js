@@ -74,22 +74,33 @@ let env = null;
 // This window's services and what Home remembers between renders. Made on first use, so the two
 // exported facts answer before `install` has run.
 function setup(camp) {
-    if (env && env.ctx === camp.ctx) return env;
+    if (env && env.ctx === camp.ctx) {
+        env.camp = camp;
+        return env;
+    }
     const ctx = camp.ctx;
+    const safeService = (name) => {
+        try { return ctx.GetService(name); } catch (_) { return null; }
+    };
     const sample = camp.forced ? SAMPLE[camp.forced.name] || null : null;
     env = {
         ctx,
         camp,
         sample,
-        Tabs: ctx.GetService("Tabs"),
-        Dialog: ctx.GetService("Dialog"),
-        I18n: ctx.GetService("I18n"),
+        Tabs: safeService("Tabs"),
+        Dialog: safeService("Dialog"),
+        I18n: safeService("I18n"),
+        Layout: safeService("Layout"),
+        Commands: safeService("Commands"),
         team: ctx.GetService("Store").Value("camp", campTeam.DEFAULT_TEAM),
         home: ctx.GetService("Store").Value("home", DEFAULT_HOME),
         changed: ctx.CreateSignal(),
     };
     // A forced screen's store is in memory only: it starts on the board's own view.
     if (sample) env.home.Set({ view: sample.view, doneOpen: sample.doneOpen });
+    else if (camp.changed && typeof camp.changed.Connect === "function") {
+        camp.changed.Connect(() => env.changed.Fire());
+    }
     return env;
 }
 
@@ -114,7 +125,40 @@ function writeHome(e, patch) {
 }
 
 function members(e) {
-    return campTeam.normalize(e.team.Get()).members;
+    const raw = e.team.Get();
+    const roster = e.camp && e.camp.team && e.camp.team.roster;
+    if (raw && raw.rosterScope && roster && typeof roster.isCurrent === "function" && !roster.isCurrent(raw.rosterScope)) {
+        return [];
+    }
+    return campTeam.normalize(raw).members;
+}
+
+function pluginNeeds(e) {
+    const saved = members(e);
+    const teammates = e.camp && e.camp.teammates;
+    const list = teammates && typeof teammates.members === "function"
+        ? teammates.members(saved)
+        : Array.isArray(teammates)
+            ? teammates
+            : campTeam.sidebarMembers(saved);
+    const pending = [];
+    for (const item of list) {
+        if (!item) continue;
+        const preset = item.plugin || campTeam.pluginFor(item) || (item.pluginId ? item : null);
+        const badge = campTeam.pendingPluginBadge(preset);
+        if (!badge) continue;
+        pending.push({
+            preset,
+            badge,
+            member: {
+                id: item.id || preset.id,
+                name: item.name || preset.name,
+                face: item.face || preset.face,
+                role: item.role || preset.role || "",
+            },
+        });
+    }
+    return pending;
 }
 
 /** The number of things that need the person: the count of Home's Needs you cards. */
@@ -123,7 +167,9 @@ function needsYou(camp) {
     if (e.sample) return e.sample.cards.needs.length;
     // Read so a render that asks draws again when Home learns more.
     e.changed.Version();
-    return camp.work ? camp.work.read().items.filter((work) => work.state === "needs-user").length : 0;
+    if (camp.changed && typeof camp.changed.Version === "function") camp.changed.Version();
+    const workNeeds = camp.work ? camp.work.read().items.filter((work) => work.state === "needs-user").length : 0;
+    return workNeeds + pluginNeeds(e).length;
 }
 
 /** "needs", "working" or "idle" for one team member, by its id in the saved team. */
@@ -131,6 +177,8 @@ function memberState(camp, memberId) {
     const e = setup(camp);
     if (e.sample) return e.sample.states[memberId] || "idle";
     e.changed.Version();
+    if (camp.changed && typeof camp.changed.Version === "function") camp.changed.Version();
+    if (pluginNeeds(e).some((entry) => entry.member.id === memberId)) return "needs";
     const work = camp.work ? camp.work.read().items.filter((item) => item.memberId === memberId) : [];
     return work.some((item) => item.state === "needs-user") ? "needs" : work.some((item) => ["queued", "running", "verifying"].indexOf(item.state) >= 0) ? "working" : "idle";
 }
@@ -192,6 +240,18 @@ function sampleCards(e, view) {
 function liveCards(e, view) {
     const team = members(e);
     const cards = { needs: [], working: [], done: [], history: [] };
+    for (const entry of pluginNeeds(e)) {
+        const open = view.Handler(() => campTeam.openPluginPanel(entry.preset, e));
+        cards.needs.push({
+            key: `teammate-${entry.preset.id}`,
+            member: entry.member,
+            title: entry.badge.title,
+            badge: entry.badge.badge,
+            action: "review",
+            pressRow: true,
+            open,
+        });
+    }
     const work = e.camp.work ? e.camp.work.read() : { items: [] };
     for (const item of work.items) {
         const member = team.find((m) => m.id === item.memberId) || { id: item.memberId, name: "Former teammate", face: "deer" };
@@ -225,6 +285,7 @@ function actionButton(card, size) {
 // `.oc-kcard`: a board card. Needs you cards carry a button; the others are pressed whole.
 function boardCard(view, kind, card) {
     const foot = [kit.face({ name: card.member.face, size: 20 }), kit.text(memberLabel(card.member), "body", "text-muted", { wrap: true, maxLines: 2, grow: 1, minW: 0 })];
+    if (card.badge) foot.push(kit.badge(card.badge, "wait"));
     if (kind === "needs") foot.push(actionButton(card, "sm"));
     if (kind === "working") foot.push(kit.text(card.status || say("working"), "meta", "text-faint", { noWrap: true }));
     if (kind === "done") foot.push(kit.text(card.time, "meta", "text-faint", { noWrap: true }));
@@ -241,6 +302,7 @@ function boardCard(view, kind, card) {
         ui.row({ w: "full", minH: 28, gap: 8, align: "center" }, foot),
     ];
     const props = { key: `home-${kind}-${card.key}`, kind: "board", w: "full" };
+    if (card.pressRow) return kit.card(Object.assign(props, { role: "button", label: `${card.title}, ${memberLabel(card.member)}`, focusable: true, cursor: "pointer", onPress: card.open }), kids);
     if (kind === "needs" || card.details) return kit.card(props, kids);
     const said = kind === "working" ? say("working") : card.time;
     return kit.card(Object.assign(props, { role: "button", label: `${card.title}, ${memberLabel(card.member)}, ${said}`, focusable: true, cursor: "pointer", onPress: card.open }), kids);
@@ -274,6 +336,7 @@ function board(view, cards, room) {
 // `.oc-row` of the list: the 28 face, the title over the member's name, then what the kind ends on.
 function listRow(view, kind, card, first) {
     const kids = [kit.face({ name: card.member.face, size: 28 }), kit.rowMain(card.title, memberLabel(card.member) + (card.details ? " · " + card.details : ""), { truncate: true })];
+    if (card.badge) kids.push(kit.badge(card.badge, "wait"));
     if (kind === "needs") kids.push(actionButton(card));
     if (card.status) kids.push(kit.text(card.status, "meta", "text-muted", { noWrap: true }));
     if (card.output) kids.push(kit.button({ text: card.reply ? "Reply" : "Result", variant: "outline", size: "sm", onPress: card.output }));
@@ -285,6 +348,7 @@ function listRow(view, kind, card, first) {
         if (card.parent) kids.push(kit.button({ text: "Parent", variant: "ghost", size: "sm", onPress: card.parent }));
         return kit.row({ key, first }, kids);
     }
+    if (card.pressRow) return kit.row({ key, first, label: `${card.title}, ${memberLabel(card.member)}`, onPress: card.open }, kids);
     if (kind === "needs") return kit.row({ key, first }, kids);
     const said = kind === "working" ? say("working") : card.time;
     return kit.row({ key, first, label: `${card.title}, ${memberLabel(card.member)}, ${said}`, onPress: card.open }, kids);
@@ -318,6 +382,7 @@ function draw(view, screen, camp) {
     if (screen.forced && !e.sample) return camp.notBuilt(view, screen.name);
     // Read in the render, so the page draws again when a card's words arrive or the view changes.
     e.changed.Version();
+    if (camp.changed && typeof camp.changed.Version === "function") camp.changed.Version();
     const home = readHome(e);
     const asList = home.view === "list";
     const cards = screen.forced ? sampleCards(e, view) : liveCards(e, view);

@@ -115,6 +115,82 @@ function loginLine(camp, login) {
     });
 }
 
+const RETURN_TARGETS = new WeakMap();
+
+function captureReturnTarget(camp) {
+    const service = (name) => {
+        try { return camp.ctx.GetService(name); } catch (_) { return null; }
+    };
+    const Tabs = service("Tabs");
+    const App = service("App");
+    const Sessions = service("Sessions");
+    const currentPage = camp.pages && typeof camp.pages.currentPage === "function" ? camp.pages.currentPage() : "";
+    if (currentPage && currentPage !== "camp-welcome") {
+        const pageData = typeof camp.pages.pageData === "function" ? camp.pages.pageData() : null;
+        RETURN_TARGETS.set(camp, { kind: "page", page: currentPage, pageData });
+        return;
+    }
+    const tabs = (Tabs && typeof Tabs.List === "function" && Tabs.List()) || [];
+    const activeTab = tabs.find((tab) => tab && tab.active);
+    const route = App && typeof App.Route === "function" ? App.Route() : null;
+    const routed = Sessions && typeof Sessions.Routed === "function" ? Sessions.Routed() : null;
+    if (activeTab && activeTab.kind === "session") {
+        RETURN_TARGETS.set(camp, { kind: "tab", tabId: activeTab.id, sessionId: activeTab.sessionId, server: activeTab.server });
+        return;
+    }
+    const sessionId = (route && route.kind === "session" && route.sessionId) || (routed && routed.id) || "";
+    if (sessionId) {
+        const matching = tabs.find((tab) => tab && tab.sessionId === sessionId);
+        RETURN_TARGETS.set(camp, {
+            kind: "session",
+            tabId: matching ? matching.id : "",
+            sessionId,
+            server: (route && route.server) || (matching && matching.server) || "",
+        });
+        return;
+    }
+    if (activeTab) {
+        RETURN_TARGETS.set(camp, { kind: "tab", tabId: activeTab.id, sessionId: activeTab.sessionId || "", server: activeTab.server || "" });
+    }
+}
+
+function returnToCamp(camp) {
+    const target = RETURN_TARGETS.get(camp) || null;
+    RETURN_TARGETS.delete(camp);
+    const service = (name) => {
+        try { return camp.ctx.GetService(name); } catch (_) { return null; }
+    };
+    const Tabs = service("Tabs");
+    if (target && target.kind === "page" && target.page && camp.pages && typeof camp.pages.openPage === "function") {
+        if (target.pageData !== null && target.pageData !== undefined) camp.pages.openPage(target.page, target.pageData);
+        else camp.pages.openPage(target.page);
+        return;
+    }
+    if (camp.pages && typeof camp.pages.closePage === "function") camp.pages.closePage();
+    const tabs = (Tabs && typeof Tabs.List === "function" && Tabs.List()) || [];
+    if (target && (target.kind === "tab" || target.kind === "session")) {
+        const found = target.tabId ? tabs.find((tab) => tab && tab.id === target.tabId) : null;
+        if (found && typeof Tabs.Focus === "function") {
+            Tabs.Focus(found.id);
+            return;
+        }
+        if (target.sessionId && typeof Tabs.Open === "function") {
+            Tabs.Open(Object.assign({ sessionId: target.sessionId }, target.server ? { server: target.server } : {}));
+            return;
+        }
+    }
+    // Fallback if camp-welcome was reached without an explicit capture and a conversation tab exists
+    // while closePage left focus on a blank draft tab.
+    const activeAfter = tabs.find((tab) => tab && tab.active);
+    if ((!activeAfter || activeAfter.kind === "draft") && tabs.some((tab) => tab && tab.kind === "session")) {
+        const lastSession = [...tabs].reverse().find((tab) => tab && tab.kind === "session");
+        if (lastSession && typeof Tabs.Focus === "function") Tabs.Focus(lastSession.id);
+        else if (lastSession && lastSession.sessionId && typeof Tabs.Open === "function") {
+            Tabs.Open(Object.assign({ sessionId: lastSession.sessionId }, lastSession.server ? { server: lastSession.server } : {}));
+        }
+    }
+}
+
 function welcomePage(view, camp, insets, revisit = false) {
     const text = wordsOf(camp, "welcome");
     const login = loginOf(camp);
@@ -127,7 +203,7 @@ function welcomePage(view, camp, insets, revisit = false) {
                 plate("smore-welcome-card", text.title, "center", [
                     words(text.title, text.lede, "center"),
                     revisit ? kit.webButton({ key: "welcome-return", text: "Return to Camp", variant: "go", full: true,
-                        onPress: view.Handler(() => camp.pages.closePage()) }) : ui.col({ w: "full", gap: 8 }, [
+                        onPress: view.Handler(() => returnToCamp(camp)) }) : ui.col({ w: "full", gap: 8 }, [
                         kit.webButton({ key: "welcome-start-free", text: text.free, variant: "go", full: true, onPress: view.Handler(() => pressFree(camp)) }),
                         kit.webButton({ key: "welcome-sign-in", text: text.login, variant: "line", full: true, onPress: view.Handler(() => pressLogin(camp)) }),
                     ]),
@@ -186,7 +262,10 @@ function install(camp) {
         section: "general",
         enabled: () => camp.readOnboarding().stage === "done",
         run() {
-            if (camp.readOnboarding().stage === "done") camp.pages.openPage("camp-welcome");
+            if (camp.readOnboarding().stage === "done") {
+                captureReturnTarget(camp);
+                camp.pages.openPage("camp-welcome");
+            }
         },
     });
 }

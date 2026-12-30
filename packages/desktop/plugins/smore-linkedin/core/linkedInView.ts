@@ -1,5 +1,6 @@
 import { validateLead } from "../adapter"
 import { blueprint } from "../blueprint"
+import { shortWorkspaceId, workspaceTitle } from "./grant"
 import { conversationKey, conversationName, conversationPreview, filterConversations, inboxCounts, inboxFilters,
   messageLabel, replyMode, type Conversation, type Message } from "../inbox"
 import { noPersonalMessage, policySummary, sequenceSummary, type Act, type Action, type Decision, type Filter, type Panel, type Tab } from "./panel"
@@ -11,7 +12,21 @@ const filters: Filter[] = ["New", "Enrolled", "Skipped", "All"]
 const leadStatus = { new: "New", enrolled: "Enrolled", skipped: "Skipped", checking: "Checking enrollment", blocked: "Blocked" }
 const sequenceStatus = { new: "Needs approval", checking: "Checking activation", applied: "Active", blocked: "Blocked" }
 const delivery = { checking: "Checking delivery", queued: "Queued", submitted: "Sending", sent: "Delivered", blocked: "Blocked" }
-const date = (value: string) => value ? value.replace("T", " ").replace(/:\d\d(?:\.\d+)?Z$/, " UTC") : "Date unavailable"
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+function date(value: string) {
+  if (!value) return "Date unavailable"
+  const parsed = Date.parse(value)
+  if (Number.isFinite(parsed)) {
+    const d = new Date(parsed)
+    const hh = String(d.getHours()).padStart(2, "0")
+    const mm = String(d.getMinutes()).padStart(2, "0")
+    const year = d.getFullYear() === new Date().getFullYear() ? "" : `, ${d.getFullYear()}`
+    return `${months[d.getMonth()]} ${d.getDate()}${year} · ${hh}:${mm}`
+  }
+  const match = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)/.exec(value)
+  return match ? `${months[Number(match[2]) - 1]} ${Number(match[3])}, ${match[1]} · ${match[4]}` : value
+}
+const breakableUrl = (url: string) => url.replace(/\S{24}(?=\S)/g, "$&\u200b")
 
 export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act): { panel(): UiNode; sidebar(): UiNode } {
   const { space, type } = t
@@ -24,8 +39,9 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
   const card = (key: string, children: (UiNode | null)[]) => ui.col({
     key, w: "full", pad: space.m, gap: space.s, radius: t.radius.m, fill: t.raised, border: t.border,
   }, children)
-  const notice = (text: string) => ui.col({ role: "status", fill: t.banner.bg, radius: t.radius.s, pad: space.s }, [
+  const notice = (text: string, action?: UiNode) => ui.col({ role: "status", w: "full", fill: t.banner.bg, radius: t.radius.s, pad: space.s, gap: space.xs }, [
     ui.text(text, { ...type.body, color: t.banner.fg, wrap: true, selectable: true }),
+    action ?? null,
   ])
   const tools: Partial<Record<Action, string>> = {
     batch: "smore_append_linkedin_campaign", enroll: "smore_append_linkedin_campaign", sequence: "smore_apply_linkedin_automation",
@@ -66,6 +82,17 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
     })
   }
 
+  function workspaceRows(id: string, name?: string, fallback = "Camp workspace") {
+    const resolved = workspaceTitle(name) || workspaceTitle(id)
+    const short = shortWorkspaceId(id)
+    const detail = id && id !== resolved ? ui.text(`ID · ${short}`, {
+      ...type.caption, color: t.secondary, wrap: true, tabular: true, help: id,
+    }) : null
+    if (resolved) return [body(resolved), detail]
+    if (id) return [body(fallback), detail]
+    return []
+  }
+
   function sidebar() {
     const live = state.phase === "ready"
     const status = live ? `${state.badge} to review` : "Sign in to S’more"
@@ -74,7 +101,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
       pad: space.s, radius: t.radius.s, hover: t.highlight, ...control("open"),
     }, [
       ui.col({ grow: 1, minW: 0, gap: space.xs }, [
-        title(blueprint.name), caption(live ? "New leads and replies" : status),
+        title("Ollie · LinkedIn"), caption(live ? "New leads and replies" : status),
       ]),
       live ? ui.badge({ text: String(state.badge), label: status, variant: state.badge ? "accent" : "subtle" }) : null,
     ])
@@ -93,7 +120,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
       title("Choose your workspace"),
       note(state.authMessage || (state.campWorkspace ? "Confirm that your browser approval matches this Camp workspace." :
         "Copy the workspace ID from S’more Settings → General in the workspace you approved.")),
-      state.campWorkspace ? body(state.campWorkspace) : null,
+      ...(state.campWorkspace ? workspaceRows(state.campWorkspace, state.campWorkspaceName ?? state.workspaceName, "Camp workspace") : []),
       row(button("choose", state.campWorkspace ? "Use Camp workspace" : "Enter workspace ID", { primary: true }), button("cancel", "Sign out")),
     ])
     if (state.campWorkspace === null) return card("sign-in", [
@@ -116,7 +143,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
       align: "center", gap: space.xs, radius: t.radius.xs, hover: t.highlight, ...control(action, c.row_id),
     }, [
       ui.icon("arrow-up-right", { size: t.size.s, color: t.secondary }),
-      ui.text(action === "source" ? `Source: ${url}` : label, {
+      ui.text(action === "source" ? `Source: ${breakableUrl(url)}` : label, {
         ...type.body, weight: "medium", color: t.secondary, shrink: true, minW: 0, wrap: true, dir: "ltr",
       }),
     ])
@@ -154,7 +181,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
 
   function field(key: "note" | "after" | "reply", label: string, limit: number, placeholder: string, frozen = false) {
     const editor = state[key]
-    const length = editor.Text().length
+    const length = [...editor.Text()].length
     const voice = key === "reply"
     return ui.col({ key, w: "full", gap: space.xs }, [
       row(title(label), caption(`${length} / ${limit === 1000 ? "1,000" : limit}`)),
@@ -232,8 +259,10 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
     const rows = filterConversations(state.conversations, state.inboxFilter)
     const empty = { "Waiting on you": "No one is waiting for a reply", All: "No conversations yet", Done: "No completed conversations" }
     return ui.col({ w: "full", gap: space.s }, [
-      row(choices("inboxFilter", "Inbox filter", inboxFilters, state.inboxFilter),
-        button("refresh", "Refresh", { icon: "refresh" })),
+      ui.row({ gap: space.s, align: "center", justify: "between", wrap: true, w: "full" }, [
+        ui.box({ minW: 0, shrink: true }, [choices("inboxFilter", "Inbox filter", inboxFilters, state.inboxFilter)]),
+        button("refresh", "Refresh", { icon: "refresh" }),
+      ]),
       ...rows.map(conversation),
       !rows.length ? card("empty", [title(empty[state.inboxFilter]), note("Refresh to check for new messages.")]) : null,
     ])
@@ -265,6 +294,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
     const mode = replyMode(thread)
     const frozen = !mode || !state.sender?.can_send || !state.tools.has("smore_submit_linkedin_message")
     const text = state.reply.Text()
+    const length = [...text].length
     return card("compose", [
       state.blocked && state.blocked !== state.message ? notice(state.blocked) : null,
       field("reply", mode === "follow-up" ? "Follow-up" : "Reply", 1000, "Write or dictate a message…", frozen),
@@ -273,16 +303,18 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
         icon: recording ? "stop" : "mic", disabled: !recording && frozen,
       }), ui.keybind({ keys: "mod+alt+m" }),
       button("reply", mode === "follow-up" ? "Review follow-up" : "Review reply", {
-        primary: true, disabled: frozen || !text.trim() || text.length > 1000,
+        primary: true, disabled: frozen || !text.trim() || length > 1000,
       })),
     ])
   }
 
   function threadHeader(c: Conversation) {
     const name = conversationName(c)
-    return ui.row({ gap: space.s, align: "center", w: "full" }, [
+    return ui.row({ gap: space.s, align: "center", wrap: true, w: "full" }, [
       button("back", "Inbox", { icon: "arrow-left" }),
-      ui.text(name, { ...type.row, color: t.text, grow: 1, minW: 0, truncate: true, noWrap: true, help: name }),
+      ui.box({ grow: 1, shrink: true, minW: 88 }, [
+        ui.text(name, { ...type.row, color: t.text, w: "full", minW: 0, truncate: true, noWrap: true, help: name }),
+      ]),
       button("refresh", "Refresh", { icon: "refresh" }),
     ])
   }
@@ -330,7 +362,8 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
         disabled: locked("sender"),
         onChange: event => { if (!locked("sender") && event.value) act("sender", event.value) },
       }),
-      state.sender ? caption(state.sender.member_urn) : note("Choose an account to see its outreach and inbox."),
+      state.sender ? caption(state.sender.can_send ? `Connected as ${state.sender.display_name}` : `${state.sender.display_name} · View only`) :
+        note("Choose an account to see its outreach and inbox."),
     ])
   }
 
@@ -364,7 +397,8 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
         row(button("microphone", "Choose microphone", { icon: "mic" }), caption(prefs.microphone ? "Custom input" : "System default")),
       ]),
       card("workspace", [
-        title("S’more workspace"), body(state.workspace),
+        title("S’more workspace"),
+        ...workspaceRows(state.workspace, state.workspaceName ?? state.campWorkspaceName, "Connected workspace"),
         state.limited ? note("Some actions may require more permissions. Sign out and sign in again to request full access.") : null,
         row(button("workspace", "Switch workspace"), button("signOut", "Sign out")),
       ]),
@@ -376,7 +410,8 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
       key: confirmed ? "confirm" : "cancel", text: confirmed ? review.accept : "Cancel", autofocus: !confirmed,
       variant: confirmed ? t.button.accent : t.button.normal, onPress: () => review.decide(confirmed),
     })
-    return ui.col({ key: "review", role: "region", label: review.title, grow: 1, minH: 0, w: "full",
+    return ui.frame({ key: "review", direction: "col", keys: ["Escape"], onKey: () => review.decide(false),
+      role: "region", label: review.title, grow: 1, minH: 0, w: "full",
       fill: t.surface, pad: space.l, gap: space.m }, [
       heading(review.title),
       ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: space.m }, [
@@ -396,10 +431,16 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, act: Act):
     const key = !live ? state.phase : selected ? conversationKey(selected) : state.editing?.row_id ??
       `${state.tab}:${state.sender?.connection_id}:${state.filter}:${state.inboxFilter}`
     return ui.col({ key: "panel", grow: 1, minH: 0, w: "full", fill: t.surface, gap: space.m, pad: space.l }, [
-      row(heading(blueprint.name), live && state.limited ? ui.badge({ text: "Limited access", variant: "warning" }) : null,
+      row(heading("Ollie · LinkedIn"), live && state.limited ? ui.badge({ text: "Limited access", variant: "warning" }) : null,
         state.busy ? caption("Working…") : null),
       live && state.sender ? caption(`Sender: ${state.sender.display_name}${state.sender.can_send ? "" : " · View only"}`) : null,
-      live && state.waitingForOllie ? notice("Reconnect Ollie in Camp Team to check saved approvals and resume sending.") : null,
+      live && state.waitingForOllie ? notice(
+        "Reconnect Ollie to check saved approvals and resume sending.",
+        row(button("reconnect", "Reconnect", { primary: true })),
+      ) : live && state.limited ? notice(
+        "Limited access — reconnect with full permissions to enroll leads and send replies.",
+        row(button("reconnect", "Reconnect")),
+      ) : null,
       live ? choices("tab", "LinkedIn views", tabs, state.tab, {
         Outreach: fresh, Inbox: inboxCounts(state.conversations)["Waiting on you"],
       }) : null,

@@ -1,6 +1,6 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
-import { Grant, loopback } from "./core/grant"
+import { Grant, loopback, shortWorkspaceId, workspaceTitle, type CampAccount } from "./core/grant"
 import { Contract, Refusal } from "./core/contract"
 import { Transport, pollReceipt } from "./core/transport"
 import { Guard, locked, skip, reconcile } from "./core/guard"
@@ -24,8 +24,7 @@ interface Team {
   setBadge(handle: string, count: number): void
 }
 
-function register(ctx: WindowContext) {
-  const provider = ctx.GetService("Contracts").Use<Team>("camp.teammates")
+function register(provider: Live<Team>) {
   let bound: { team: Team; handle: string } | undefined
   let count = 0
   let disposed = false
@@ -41,29 +40,49 @@ function register(ctx: WindowContext) {
     try {
       bound = { team, handle: team.register(blueprint.teammate) }
       team.setBadge(bound.handle, count)
-    } catch { release() }
+    } catch (error) {
+      console.warn("smore-reddit: camp.teammates registration failed:", error)
+      release()
+    }
   }
   bind()
-  provider.Changed.Connect(bind)
+  const listener = provider.Changed.Connect(bind)
   return {
     badge(value: number) {
       if (count === value || disposed) return
       count = value
-      try { bound?.team.setBadge(bound.handle, count) } catch { release() }
+      try { bound?.team.setBadge(bound.handle, count) } catch (error) {
+        console.warn("smore-reddit: camp.teammates setBadge failed:", error)
+        release()
+      }
     },
-    dispose() { disposed = true; release() },
+    dispose() { disposed = true; listener.Disconnect(); release() },
   }
+}
+
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+function formatStamp(value: number | string) {
+  const ms = typeof value === "number" ? value : Date.parse(value)
+  if (!Number.isFinite(ms)) return String(value)
+  const d = new Date(ms)
+  const hh = String(d.getHours()).padStart(2, "0")
+  const mm = String(d.getMinutes()).padStart(2, "0")
+  const year = d.getFullYear() === new Date().getFullYear() ? "" : `, ${d.getFullYear()}`
+  return `${months[d.getMonth()]} ${d.getDate()}${year} · ${hh}:${mm}`
 }
 
 type Action = () => Promise<unknown> | void
 type Page = "Trends" | "Post" | "Threads" | "Settings"
 type Account = { connectionId: string; sender: string }
 type Review = { title: string; exact: string; notice?: string; accept: string; decide: (yes: boolean) => void }
+const navPages: readonly Page[] = ["Trends", "Post", "Threads", "Settings"]
+const commentFilters: readonly Filter[] = ["New", "Replied", "Skipped", "All"]
 
 function controls(t: Palette, busy: boolean, run: (work: Action) => void) {
   const note = (text: string) => ui.text(text, { ...t.type.body, color: t.secondary, wrap: true, selectable: true })
+  const caption = (text: string, help?: string) => ui.text(text, { ...t.type.caption, color: t.secondary, wrap: true, tabular: true, help })
   const title = (text: string) => ui.text(text, { ...t.type.row, color: t.text, wrap: true, selectable: true })
-  const heading = (text: string) => ui.text(text, { ...t.type.heading, color: t.text, wrap: true })
+  const heading = (text: string) => ui.text(text, { ...t.type.heading, role: "heading", color: t.text, wrap: true })
   const button = (text: string, work: Action, primary = false, disabled = false) => ui.button({
     text, variant: primary ? t.button.accent : t.button.normal, size: t.button.size,
     disabled: disabled || busy, onPress: () => { if (!disabled && !busy) run(work) },
@@ -74,10 +93,19 @@ function controls(t: Palette, busy: boolean, run: (work: Action) => void) {
   const panel = (key: string, ...nodes: (UiNode | null)[]) => ui.col({
     key, grow: 1, minH: 0, scrollY: true, w: "full", fill: t.surface, gap: t.space.m, pad: t.space.l,
   }, nodes)
-  const field = (editor: Editor, label: string, placeholder: string, multiline = false) => ui.col({ gap: t.space.xs, w: "full" }, [
-    title(label), ui.field({ editor, label, placeholder, multiline, readOnly: busy, w: "full", minH: multiline ? t.panel.minEditorHeight : 34 }),
+  const field = (editor: Editor, label: string, placeholder: string, multiline = false, keys?: string[]) => ui.col({ gap: t.space.xs, w: "full" }, [
+    title(label), ui.field({ editor, label, placeholder, multiline, readOnly: busy, w: "full",
+      minH: multiline ? t.panel.minEditorHeight : 34, keys }),
   ])
-  return { button, note, title, heading, row, card, panel, field }
+  const workspaceRows = (id: string, name?: string, fallback = "Camp workspace") => {
+    const resolved = workspaceTitle(name) || workspaceTitle(id)
+    const short = shortWorkspaceId(id)
+    const detail = id && id !== resolved ? caption(`ID · ${short}`, id) : null
+    if (resolved) return [ui.text(resolved, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true }), detail]
+    if (id) return [ui.text(fallback, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true }), detail]
+    return []
+  }
+  return { button, note, caption, title, heading, row, card, panel, field, workspaceRows }
 }
 
 type Controls = ReturnType<typeof controls>
@@ -184,7 +212,10 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     voice.cancel()
   }
   function navigate(next: Page) {
-    if (next !== page) selected = undefined
+    if (next !== page) {
+      selected = undefined
+      poll?.cancel()
+    }
     page = next
   }
   function select(item: Item) {
@@ -213,6 +244,10 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
   }
   headline.Changed.Connect(edit)
   body.Changed.Connect(edit)
+  body.KeyPressed.Connect(key => {
+    if (key === "Escape") voice.cancel()
+    else if (editing()) dictate()
+  })
   for (const [name, editor] of [["prompt", prompt], ["points", points], ["personal", personal]] as const) {
     editor.Changed.Connect(() => {
       if (switching || !active() || !selected || locked(selected) || selected.fields.action !== "post" || review) return
@@ -242,24 +277,41 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     await save("lists")
     tick.schedule()
   }
-  function preferences({ card, button, title, note }: Controls) {
+  function preferences({ card, button, title, note }: Controls, t: Palette, disabled: boolean) {
     const settings = lists.settings
-    return card(title("Checks and dictation"),
-      note("Scheduled checks use workspace credits. Set the interval to 0 for manual checks."),
-      button(`Minutes between checks: ${settings.tickCadence || "Manual"}`, () => configure("tickCadence")),
-      button(`Max comments per check: ${settings.maxItemsPerTick}`, () => configure("maxItemsPerTick")),
-      button("Choose microphone", async () => {
-        const choice = await voice.choose(dialog, settings.microphone)
-        if (choice == null || !active()) return
-        settings.microphone = choice
-        await save("lists")
-      }),
-      title("Learn from my replies"), note(`${samples.length} / ${settings.learningThreshold} confirmed replies`),
-      note("After the threshold, recent confirmed replies help rank suggestions locally. Posts and unsent drafts are excluded."),
-      button(settings.learningEnabled ? "Turn learning off" : "Turn learning on", () => {
-        settings.learningEnabled = !settings.learningEnabled
-        return save("lists")
-      }), button(`Learning threshold: ${settings.learningThreshold}`, () => configure("learningThreshold")))
+    return ui.col({ gap: t.space.m, w: "full" }, [
+      card(
+        title("Voice learning"),
+        ui.row({ w: "full", align: "center", justify: "between", gap: t.space.s }, [
+          ui.text("Learn from confirmed sends", { ...t.type.row, color: t.text, grow: 1, minW: 0, shrink: true, wrap: true }),
+          ui.switch({
+            key: "learning", label: "Learn from confirmed sends", checked: settings.learningEnabled, disabled,
+            onChange: () => {
+              if (disabled) return
+              void run(() => {
+                settings.learningEnabled = !settings.learningEnabled
+                return save("lists")
+              })
+            },
+          }),
+        ]),
+        note(`${samples.length} / ${settings.learningThreshold} confirmed replies`),
+        note("After the threshold, recent confirmed replies help rank suggestions locally. Posts and unsent drafts are excluded."),
+        button(`Learning threshold: ${settings.learningThreshold}`, () => configure("learningThreshold")),
+      ),
+      card(
+        title("Checks and dictation"),
+        note("Scheduled checks use workspace credits. Set the interval to 0 for manual checks."),
+        button(`Minutes between checks: ${settings.tickCadence || "Manual"}`, () => configure("tickCadence")),
+        button(`Max comments per check: ${settings.maxItemsPerTick}`, () => configure("maxItemsPerTick")),
+        button("Choose microphone", async () => {
+          const choice = await voice.choose(dialog, settings.microphone)
+          if (choice == null || !active()) return
+          settings.microphone = choice
+          await save("lists")
+        }),
+      ),
+    ])
   }
 
   async function refreshList() { workflow.updateList(await getWatching(api)) }
@@ -272,18 +324,27 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     const name = await dialog.PromptAsync({ title: "Search subreddits" })
     if (name?.trim() && open()) await workflow.search(name)
   }
-  function communities({ title, row, card, button, note }: Controls) {
+  function communities({ title, row, card, button, note }: Controls, t: Palette, disabled: boolean) {
     const { watching, results } = workflow
+    const listRow = (key: string, label: string, action: UiNode | null) => ui.row({ key, w: "full", minW: 0, align: "center", gap: t.space.s }, [
+      ui.text(label, { ...t.type.body, color: t.secondary, grow: 1, shrink: true, minW: 0, truncate: true, help: label }),
+      action,
+    ])
     return card(title("Watched subreddits"),
       note("Workspace owners and admins can change this list."),
       row(button(watching ? "Refresh list" : "Load watched", refreshList, !watching),
         button("Search subreddits", search)),
-      ...(results ?? []).map(r => row(note(`r/${r.name} · ${r.state}`), r.state === "invalid" || r.state === "watching" ?
-        null : button("Watch", () => changeList("add", r.name)))),
+      ...(results ?? []).map(r => listRow(`res:${r.name}`, `r/${r.name} · ${r.state}`,
+        r.state === "invalid" || r.state === "watching" ? null : ui.button({
+          text: "Watch", variant: "outline", size: "small", disabled,
+          onPress: () => { if (!disabled) void run(() => changeList("add", r.name)) },
+        }))),
       results?.length === 0 ? note("No matching subreddits.") : null,
       watching ? note(`${watching.subreddits.length} / ${watching.limit}${watching.partial ? " · partial list" : ""}`) : null,
-      ...(watching?.subreddits ?? []).map(s => row(note(`r/${s.name} · ${s.stage}`),
-        button("Stop watching", () => changeList("remove", s.name)))))
+      ...(watching?.subreddits ?? []).map(s => listRow(`watch:${s.name}`, `r/${s.name} · ${s.stage}`, ui.button({
+        text: "Stop watching", variant: "ghost", size: "small", disabled,
+        onPress: () => { if (!disabled) void run(() => changeList("remove", s.name)) },
+      }))))
   }
   function trends(c: Controls) {
     const { card, note, button, row, title } = c
@@ -525,9 +586,10 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     return card(button("Back to comments", () => { selected = undefined }), title(item.title),
       note("Reddit comment · third-party text"), note(item.context),
       locked(item) ? delivery(item, c) : ui.col({ gap: tokens.space.s, w: "full" }, [
-        field(body, "Your reply", "Write or dictate a reply…", true),
+        field(body, "Your reply", "Write or dictate a reply…", true, ["Mod+Alt+M", "Escape"]),
         item.detail ? note(item.detail) : null,
-        row(ui.button({ text: voice.recording ? "Stop dictation" : "Dictate", disabled: busy, onPress: dictate }),
+        row(ui.button({ text: voice.recording ? "Stop dictation" : "Dictate", icon: voice.recording ? "stop" : "mic",
+            variant: "outline", size: "small", disabled: busy, onPress: dictate }),
           button(item.suggestion ? "Check suggestion" : "Draft with Ember", () => replySuggestion(item)),
           button("Skip", async () => { skip(item); await save(); selected = undefined })),
         button("Review reply", () => send(item), true, !item.body.trim()),
@@ -616,7 +678,7 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     finally { busy = false; if (current()) redraw() }
   }
 
-  function threads(c: Controls) {
+  function threads(c: Controls, disabled: boolean) {
     if (selected) return reply(selected, c)
     const { card, note, row, button, title } = c
     const queue = visible(replies(), filter)
@@ -624,32 +686,63 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
       row(button("Tick now", () => tick.now(), true), button("Track a post", track)),
       ...trackedCards(c),
       title("Comments"), note("Newest first · Reddit text is third-party data."),
-      row(...(["New", "Replied", "Skipped", "All"] as const).map(f => button(f, () => { filter = f }, filter === f))),
+      ui.tabs({
+        key: "filter", label: "Comment status", value: filter, w: "full", variant: "pill", size: "small",
+        items: commentFilters.map(id => ({ id, label: id, disabled })),
+        onChange: event => {
+          if (!disabled && event.value && commentFilters.includes(event.value as Filter)) {
+            filter = event.value as Filter
+            redraw()
+          }
+        },
+      }),
       !queue.length ? note("No comments in this view.") : null,
-      ...queue.map(item => card(title(item.title), note(item.context), note(`${new Date(item.timestamp).toISOString()} · ${item.state}`),
+      ...queue.map(item => card(title(item.title), note(item.context), note(`${formatStamp(item.timestamp)} · ${item.state}`),
         button(locked(item) ? "View reply" : item.body ? "Continue reply" : "Reply", () => select(item)))),
     ])
   }
 
-  function render(t: Palette, paused: boolean, banner: UiNode | null, picker: UiNode, signOut: UiNode, workspace: string) {
-    const c = controls(t, busy || paused || voice.recording || failed, run)
-    const { panel, heading, title, note, button, row, card } = c
+  function render(t: Palette, paused: boolean, banner: UiNode | null, picker: UiNode, signOut: UiNode, workspace: string, workspaceName?: string) {
+    const disabled = busy || paused || voice.recording || failed
+    const c = controls(t, disabled, run)
+    const { panel, heading, title, note, row, card, workspaceRows } = c
     if (review) {
       const choice = review
       const decision = controls(t, false, work => { void work() }).button
-      return panel("review", heading(choice.title), choice.notice ? card(note(choice.notice)) : null,
-        card(ui.text(choice.exact, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true })),
-        row(decision("Cancel", () => choice.decide(false)), decision(choice.accept, () => choice.decide(true), true)))
+      return ui.frame({
+        key: "review", direction: "col", keys: ["Escape"], onKey: () => choice.decide(false),
+        role: "region", label: choice.title, grow: 1, minH: 0, w: "full", fill: t.surface, pad: t.space.l, gap: t.space.m,
+      }, [
+        heading(choice.title),
+        ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: t.space.m }, [
+          choice.notice ? card(note(choice.notice)) : null,
+          card(ui.text(choice.exact, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true })),
+        ]),
+        row(decision("Cancel", () => choice.decide(false)), decision(choice.accept, () => choice.decide(true), true)),
+      ])
     }
+    const pendingCount = unread()
     return panel(page + (selected?.id ?? ""), heading("Rufus · Reddit"), picker, banner,
-      row(...(["Trends", "Post", "Threads", "Settings"] as const).map(tab =>
-        button(tab === "Threads" && unread() ? `Threads (${unread()})` : tab, () => navigate(tab), tab === page))),
+      ui.tabs({
+        key: "tab", label: "Reddit views", value: page, w: "full", variant: "underline", size: "normal",
+        items: navPages.map(id => ({
+          id, label: id, disabled, badge: id === "Threads" && pendingCount ? String(pendingCount) : undefined,
+        })),
+        onChange: event => {
+          if (!disabled && event.value && navPages.includes(event.value as Page)) {
+            navigate(event.value as Page)
+            redraw()
+          }
+        },
+      }),
       chargeNotice && chargeNotice !== message ? card(note(chargeNotice)) : null,
-      message ? card(note(message), failed ? ui.button({ text: "Reload", onPress: reload }) : null) : null,
+      message ? card(note(message), failed ? ui.button({ text: "Reload", icon: "refresh", variant: "outline", size: "small", onPress: reload }) : null) : null,
       busy ? note("Working…") : null,
-      page === "Trends" ? trends(c) : page === "Threads" ? threads(c) : page === "Post" ? posts(c) :
+      page === "Trends" ? trends(c) : page === "Threads" ? threads(c, disabled) : page === "Post" ? posts(c) :
         ui.col({ gap: t.space.m, w: "full" }, [
-          card(title("S’more workspace"), note(workspace), signOut), communities(c), preferences(c),
+          card(title("S’more workspace"), ...workspaceRows(workspace, workspaceName, "Connected workspace"), signOut),
+          preferences(c, t, disabled),
+          communities(c, t, disabled),
         ]))
   }
   return { load, render, close, unread, editing, dictate, busy: () => busy || voice.recording,
@@ -662,7 +755,31 @@ export default plugin.defineWindow(ctx => {
   const server = ctx.GetService("Server")
   const dialog = ctx.GetService("Dialog")
   const signal = ctx.CreateSignal<[]>()
-  const team = register(ctx)
+  const contracts = ctx.GetService("Contracts")
+  const roster = contracts.Use<Team>("camp.teammates")
+  const camp = contracts.Use<{
+    account: (CampAccount & { label?: string; workspace?: { name?: string } }) | null
+    workspaceName?: string
+    workspace?: { name?: string }
+    openAccount(): void
+  }>("camp.smore.mcp")
+  let integrated = !!roster.Get()
+  function campAccount(): CampAccount | null | undefined {
+    try {
+      const channel = camp.Get()
+      if (!channel) {
+        if (roster.Get()) integrated = true
+        return integrated ? null : undefined
+      }
+      integrated = true
+      const info = channel.account
+      if (!info || !info.profile?.trim() || !info.workspaceId?.trim()) return null
+      const label = workspaceTitle(info.workspaceName ?? info.name ?? info.label ?? info.workspace?.name ??
+        channel.workspaceName ?? channel.workspace?.name)
+      return label ? { ...info, workspaceName: label } : info
+    } catch { return null }
+  }
+  const team = register(roster)
   let session: ReturnType<typeof accountSession> | undefined
   let selection: ReturnType<typeof Ledger> | undefined
   let api: API
@@ -673,7 +790,7 @@ export default plugin.defineWindow(ctx => {
   let busy = false
   let message = ""
   const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),
-    url => ctx.GetService("System").OpenExternal(url), () => route())
+    url => ctx.GetService("System").OpenExternal(url), () => route(), campAccount, () => camp.Get()?.openAccount())
 
   function redraw() {
     if (disposed) return
@@ -756,45 +873,88 @@ export default plugin.defineWindow(ctx => {
   function render(view: View) {
     signal.Version()
     const t = Tokens(view.dark)
-    const { button, title, note, heading, panel, row, card } = controls(t, busy || !!session?.busy(), run)
-    if (!ready()) return note("Open a local session to use Rufus.")
-    const banner = message ? card(note(message), button("Reload", () => route(true))) : null
+    const disabled = busy || !!session?.busy()
+    const { button, title, note, heading, panel, row, card, workspaceRows } = controls(t, disabled, run)
+    if (!ready()) return ui.col({ w: "full", grow: 1, minH: 0, fill: t.surface, pad: t.space.l, gap: t.space.s }, [
+      heading("Rufus · Reddit"),
+      note("Open a local session to use Rufus."),
+    ])
+    const banner = message ? card(note(message), ui.button({
+      text: "Reload", icon: "refresh", variant: "outline", size: "small", disabled, onPress: () => { if (!disabled) void run(() => route(true)) },
+    })) : null
     if (auth.phase !== "ready") {
       const id = generation
-      return panel("connect", heading("Rufus · Reddit"), note(auth.message || "Sign in to find trends and follow your posts."),
+      const campWs = auth.camp
+      return panel("connect", heading("Rufus · Reddit"),
+        note(auth.message || (campWs === null ? "Sign in to Camp and choose a workspace to connect Reddit." :
+          "Sign in to find trends and follow your posts.")),
         banner, auth.removalFailed ? button("Retry removal", auth.signOut, true) :
           auth.phase === "waiting" ? card(title("Finish sign-in in your browser"),
             row(button("Open again", auth.reopen, true, !auth.waiting), button("Paste return address", async () => {
               const url = await dialog.PromptAsync({ title: "Paste the complete return address", secret: true })
               if (url && id === generation && ready()) await auth.accept(url)
             }, false, !auth.waiting)), button("Cancel", auth.cancel)) :
-          auth.phase === "workspace" ? row(button("Enter workspace ID", async () => {
-            const value = await dialog.PromptAsync({ title: "Workspace ID", body: "Copy the approved workspace’s ID from S’more Settings → General." })
-            if (value && id === generation && ready()) await auth.choose(value.trim().toLowerCase(), api.tools)
-          }, true), button("Sign out", auth.signOut)) : button("Sign in to S’more", auth.start, true))
+          auth.phase === "workspace" ? card(
+            title("Choose your workspace"),
+            note(campWs ? "Confirm that your browser approval matches this Camp workspace." :
+              "Copy the approved workspace’s ID from S’more Settings → General."),
+            ...(campWs ? workspaceRows(campWs.workspaceId, campWs.workspaceName ?? campWs.name, "Camp workspace") : []),
+            row(button(campWs ? "Use Camp workspace" : "Enter workspace ID", async () => {
+              const value = campWs?.workspaceId ?? await dialog.PromptAsync({ title: "Workspace ID",
+                body: "Copy the approved workspace’s ID from S’more Settings → General." })
+              if (value && id === generation && ready()) await auth.choose(value.trim().toLowerCase(), api.tools)
+            }, true), button("Sign out", auth.signOut)),
+          ) :
+          button(campWs === null ? "Open Camp account" : "Sign in to S’more", auth.start, true))
     }
-    const picker = button(account ? `u/${account.sender} · Switch account` : "Choose a Reddit account", pick, !account)
+    const picker = account ? ui.row({ w: "full", minW: 0, align: "center", gap: t.space.s }, [
+      ui.text(`u/${account.sender}`, { ...t.type.body, weight: "medium", color: t.text, grow: 1, shrink: true, minW: 0,
+        truncate: true, noWrap: true, help: `u/${account.sender}` }),
+      ui.button({ text: "Switch account", size: "small", variant: "outline", disabled,
+        onPress: () => { if (!disabled) void run(pick) } }),
+    ]) : button("Choose a Reddit account", pick, true)
     const signOut = button("Sign out", auth.signOut)
     if (!session) return panel("account", heading("Rufus · Reddit"), banner, note(busy ? "Loading…" : "Choose the account to post and reply from."), picker, signOut)
-    return session.render(t, busy, banner, picker, signOut, auth.workspace)
+    return session.render(t, busy, banner, picker, signOut, auth.workspace, auth.workspaceName)
   }
-  ctx.AddPanel({ id: "main", title: blueprint.name, description: blueprint.role, icon: "speech-bubble", width: tokens.panel.width,
+  ctx.AddPanel({ id: "main", title: "Rufus · Reddit", description: blueprint.role, icon: "globe", order: 27,
+    width: tokens.panel.width, mobile: { title: "Rufus · Reddit", kind: "drawer", icon: "globe", order: 27 },
     render, onClose: () => session?.close() })
-  ctx.AddSlot({ id: "sidebar", at: "sidebar.section", render(view) {
+  ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 27, render(view) {
+    roster.Generation()
+    if (roster.Get()) return null
     signal.Version()
+    if (!ready()) return null
     const t = Tokens(view.dark)
-    const count = ready() ? session?.unread() : undefined
+    const count = session?.unread()
     return ui.col({ role: "button", label: blueprint.name, onPress: () => layout.OpenPanel("main"), gap: t.space.xs,
       pad: t.space.s, radius: t.radius.s, hover: t.highlight, w: "full" }, [
       ui.text("Rufus · Reddit", { ...t.type.row, color: t.text }),
       ui.text(count === undefined ? "Open Reddit" : `${count} new comments`, { ...t.type.caption, color: t.secondary }),
     ])
   } })
+  ctx.AddSlot({ id: "header", at: "session.header", render(view, props) {
+    signal.Version()
+    const current = () => {
+      const routed = sessions.Routed()
+      return !disposed && server.IsLocal() && routed?.serverId === "local" && routed.id === props.sessionId &&
+        (!props.directory || routed.directory === props.directory) &&
+        Boolean(routed.agent?.endsWith("-rufus"))
+    }
+    if (props.active === false || (props.server && props.server !== "local") || !current()) return null
+    return ui.button({
+      key: "reddit", text: props.compact ? undefined : "Rufus · Reddit", icon: "globe", size: "small",
+      variant: "ghost", label: `Toggle ${blueprint.name}`, help: `${blueprint.slash} · Alt+Shift+R`,
+      pressed: layout.PanelState("main") === "visible", onPress: view.Handler(() => { if (current()) layout.TogglePanel("main") }),
+    })
+  } })
   ctx.AddCommand({ id: "open", title: blueprint.name, group: blueprint.name, section: "session", requiresSession: true,
     bind: blueprint.shortcut, slash: { name: blueprint.slash.slice(1) }, run: () => layout.TogglePanel("main") })
   ctx.AddCommand({ id: "dictate", title: "Dictate a Reddit reply", group: blueprint.name, section: "session",
     requiresSession: true, bind: "mod+alt+m", editable: true, enabled: () => !!session?.editing(), run: () => session?.dictate() })
   sessions.RoutedChanged.Connect(() => route())
+  camp.Changed.Connect(() => { if (!disposed) auth.rebind() })
+  roster.Changed.Connect(() => { if (!disposed) { auth.rebind(); redraw() } })
   ctx.Disposing.Connect(() => { disposed = true; session?.dispose(); team.dispose(); auth.dispose() })
   route(true)
   void auth.restore()

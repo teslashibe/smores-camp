@@ -43,9 +43,11 @@ const SAMPLES = {
 const TIP_GAP = 8;
 const TIP_WIDTH = 264;
 // While the tip should show and does not (its row is off screen, or the sidebar is hidden), it is
-// asked for again after RETRY_S, twice as long each time after that, and at most RETRY_MAX_S apart.
+// asked for again after RETRY_S, twice as long each time after that, up to MAX_TRIES bounded attempts
+// so Top-Tab mode or a collapsed sidebar never loops forever.
 const RETRY_S = 1;
 const RETRY_MAX_S = 8;
+const MAX_TRIES = 4;
 // After the route changes, the add flow may set `justAdded` a moment later.
 const LATE_S = 0.5;
 
@@ -53,8 +55,7 @@ const LATE_S = 0.5;
 //   phase "none"     no tip to show
 //   phase "waiting"  `member` was just added and has not seen the tip. `held` is true once another
 //                    tip of the plugin took its place, until the member's chat is opened again.
-//                    `tries` counts the times it was asked for since its chat was opened or its row
-//                    left the screen
+//                    `tries` counts bounded attempts since its chat was opened
 const NO_TIP = Object.freeze({ phase: "none", member: "", held: false, tries: 0 });
 
 function tipStep(state, event) {
@@ -63,8 +64,8 @@ function tipStep(state, event) {
     if (event.type === "seen") return NO_TIP;
     if (event.type === "replaced") return { ...state, held: true };
     if (event.type === "visited" && event.member === state.member) return { ...state, held: false, tries: 0 };
-    if (event.type === "lost") return { ...state, tries: 0 };
-    if (event.type === "retry") return { ...state, tries: state.tries + 1 };
+    if (event.type === "lost") return { ...state, tries: Math.min(MAX_TRIES, state.tries + 1) };
+    if (event.type === "retry") return { ...state, tries: Math.min(MAX_TRIES, state.tries + 1) };
     return state;
 }
 
@@ -124,7 +125,7 @@ function install(camp) {
         render(view, props) {
             if (!camp.scoutRoutines || !props || !props.sessionId) return null;
             const member = camp.team.roster.read().members.find((item) => item.preset === "scout" && item.sessionId === props.sessionId);
-            return member ? camp.scoutRoutines.draw(view, member) : null;
+            return member ? camp.scoutRoutines.draw(view, member, props) : null;
         },
     });
     env.known = memberIds();
@@ -142,6 +143,7 @@ function install(camp) {
         task.delay(LATE_S, () => take());
     });
     camp.changed.Connect(() => take());
+    ctx.Disposing?.Connect?.(() => later(0));
 }
 
 function dispatch(event) {
@@ -161,13 +163,20 @@ function take() {
 // is not open, it is asked for again later.
 function sync() {
     const state = env.state;
-    const member = state.phase === "waiting" && !state.held ? memberOnPage(state.member) : null;
+    const sidebarHidden = Boolean(env.camp && env.camp.pages && typeof env.camp.pages.sidebarHidden === "function" && env.camp.pages.sidebarHidden());
+    const member = state.phase === "waiting" && !state.held && !sidebarHidden ? memberOnPage(state.member) : null;
     const open = env.Popover.IsOpen(TIP);
-    if (member && !open) {
-        env.Popover.Open({ id: TIP, surface: "tip", anchorKey: `side-member-${member.id}`, side: "right", align: "center", gap: TIP_GAP, data: { name: member.name } });
+    const exhausted = state.tries >= MAX_TRIES;
+    if (member && !open && !exhausted) {
+        const opened = env.Popover.Open({ id: TIP, surface: "tip", anchorKey: `side-member-${member.id}`, side: "right", align: "center", gap: TIP_GAP, data: { name: member.name } });
+        if (opened === false && state.tries + 1 >= MAX_TRIES) {
+            env.state = { ...state, tries: MAX_TRIES };
+            later(0);
+            return;
+        }
     }
     if (!member && open) env.Popover.Close(TIP);
-    later(member && !open ? Math.min(RETRY_S * 2 ** state.tries, RETRY_MAX_S) : 0);
+    later(member && !open && env.state.tries < MAX_TRIES ? Math.min(RETRY_S * 2 ** env.state.tries, RETRY_MAX_S) : 0);
 }
 
 // Asks for the tip again in `seconds`, or not at all for 0, and cancels an ask made earlier. The
@@ -222,4 +231,4 @@ function fill(text, args) {
     return text.replace(/\{\{(\w+)\}\}/g, (_all, name) => (args && args[name] !== undefined ? String(args[name]) : ""));
 }
 
-module.exports = { draw, install };
+module.exports = { draw, install, tipStep, MAX_TRIES };
