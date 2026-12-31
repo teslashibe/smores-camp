@@ -524,9 +524,7 @@ test("[P1] camp.smore.mcp exposes workspaceName alongside workspaceId when avail
     assert.equal(passive.workspaceId, "ws-aligned");
     assert.equal(passive.workspaceName, "Aligned");
     assert.equal(typeof passive.openAccount, "function");
-    assert.equal(passive.account.profile, "prof-1");
-    assert.equal(passive.account.workspaceId, "ws-aligned");
-    assert.equal(passive.account.workspaceName, "Aligned");
+    assert.equal(passive.account, undefined);
     assert.equal(passive.request, undefined);
     assert.equal(passive.sidebarRequest, undefined);
     assert.equal(passive.xRequest, undefined);

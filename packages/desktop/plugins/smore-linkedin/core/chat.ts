@@ -190,7 +190,7 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     target: (directory: string, sessionId: string, valid: () => boolean, discovery: boolean) => Promise<Target | undefined>,
     detached: () => void, research: boolean, campProfile?: string) {
   const contracts = ctx.GetService("Contracts")
-  const camp = contracts.Use<Channel>("camp.smore.mcp")
+  const camp = contracts.Use<Channel>("camp.ollie.mcp")
   const system = ctx.GetService("System")
   const sessions = ctx.GetService("Sessions")
   const pending = new Map<string, { generation: number; answer?: string; expiry: TaskHandle }>()

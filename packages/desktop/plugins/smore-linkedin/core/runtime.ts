@@ -26,16 +26,20 @@ import { accountFor, citedSignal, profile, rank, senderPeople, temporaryRefusal,
 import { classifyRefusal, conversationKey, conversationName, filterConversations, inboxCounts, listConversations, markConversation, readThread,
   refreshInbox, replyMode, sameAnchor, sameMessage, searchConversations, type Conversation, type InboxFilter, type Message } from "../inbox"
 
+type Setup = { state: "needs_setup" | "checking" | "ready"; code: "signed_out" | "checking" | "connected" | "no_sender"; summary: string; workspaceId?: string }
+
 interface Team {
   register(teammate: Teammate): string
   unregister(handle: string): void
   setBadge(handle: string, count: number): void
+  setSetup?(handle: string, status: Setup): boolean
 }
 
 function teammate(ctx: WindowContext, descriptor: Teammate) {
   const live = ctx.GetService("Contracts").Use<Team>("camp.teammates")
   let bound: { team: Team; handle: string } | undefined
   let count = 0
+  let setup: Setup | undefined
   let disposed = false
   function unbind() {
     try { if (bound) bound.team.unregister(bound.handle) } catch {}
@@ -49,11 +53,16 @@ function teammate(ctx: WindowContext, descriptor: Teammate) {
     try {
       bound = { team, handle: team.register(descriptor) }
       team.setBadge(bound.handle, count)
+      if (setup) team.setSetup?.(bound.handle, setup)
     } catch { unbind() }
   }
   bind()
   const listener = live.Changed.Connect(bind)
-  return { dispose() { disposed = true; listener.Disconnect(); unbind() }, badge(next: number) {
+  return { dispose() { disposed = true; listener.Disconnect(); unbind() }, setup(next: Setup) {
+    if (next.code === setup?.code && next.workspaceId === setup.workspaceId) return
+    setup = next
+    if (bound) bound.team.setSetup?.(bound.handle, next)
+  }, badge(next: number) {
     if (count === next) return
     count = next
     try { if (bound) bound.team.setBadge(bound.handle, count) } catch { unbind() }
@@ -80,7 +89,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
   const validate = (value: Files[keyof Files], kind: keyof Files) => validFile(value, kind, citedSignal)
   const member = location.member ? OllieFolder(ctx.GetService("Process"), directory, key, ready, validate, legacy) : undefined
   const app = ctx.GetService("App")
-  const standalone = !member && !auth.camp ? Folder<Files>(privateDisk(app), blueprint.id, key, ready, validate,
+  const standalone = !member && auth.camp === undefined ? Folder<Files>(privateDisk(app), blueprint.id, key, ready, validate,
     file => ctx.GetService("Store").Memory(JSON.stringify([blueprint.id, file]), false)) : undefined
   let cache: ReturnType<typeof InboxCache> | undefined
   let dashboardCache: ReturnType<typeof DashboardCache> | undefined
@@ -1198,14 +1207,16 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
           if (current() && !disposed && visible() && first === firstConversation()) void act("thread", conversationKey(first))
         })
       }
+      const label = auth.camp?.workspaceName?.trim()
       Object.assign(state, { phase: auth.phase, authMessage: auth.message, limited: auth.limited, readOnly: auth.readOnly, waiting: auth.waiting,
-        removalFailed: auth.removalFailed, campWorkspace: auth.camp === null ? null : auth.camp?.workspaceId })
+        removalFailed: auth.removalFailed, campWorkspace: auth.camp ? label && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(label)
+          ? label : "Current Camp workspace" : auth.camp })
       const palette = Tokens(view.dark)
       const inspector = props && debug.view(view, palette, props, state.tab, state.review ? "Review" : state.authorizingCampaign ?
         "Campaign access" : state.phase !== "ready" ? "Sign in" : undefined, state.recording)
       return LinkedInView(ui, palette, state, act, props, url => {
         if (current() && !disposed && !debug.active()) system.OpenExternal(url)
-      }, signIn.render, inspector)
+      }, auth.camp === undefined ? signIn.render : undefined, inspector)
     },
     dispose() { disposed = true; tick.dispose(); close() },
   }
@@ -1219,7 +1230,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     const signal = ctx.CreateSignal<[]>()
     const team = teammate(ctx, blueprint.teammate)
     const contracts = ctx.GetService("Contracts")
-    const camp = contracts.Use<{ account: CampAccount | null; openAccount(): void }>("camp.smore.mcp")
+    const camp = contracts.Use<{ account: CampAccount | null; standalone?: boolean; openAccount(): void }>("camp.smore.mcp.linkedin")
     const roster = contracts.Use("camp.teammates")
     let integrated = !!roster.Get()
     function account() {
@@ -1231,6 +1242,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
         }
         integrated = true
         const info = channel.account
+        if (info === null && channel.standalone) return undefined
         return info && text(info.profile) && text(info.workspaceId) ? info : null
       } catch { return null }
     }
@@ -1246,6 +1258,15 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     function redraw() {
       if (disposed) return
       team.badge(active?.state.badge ?? 0)
+      if (auth.phase !== "ready" || !server.IsLocal()) {
+        team.setup({ state: "needs_setup", code: "signed_out", summary: "Sign in to S’more and choose a workspace in Settings → S’more account." })
+      } else if (active?.state.senders.length) {
+        team.setup({ state: "ready", code: "connected", summary: "LinkedIn sender connected.", workspaceId: auth.workspace })
+      } else if (active?.state.busy) {
+        team.setup({ state: "checking", code: "checking", summary: "Checking connected LinkedIn sender.", workspaceId: auth.workspace })
+      } else {
+        team.setup({ state: "needs_setup", code: "no_sender", summary: "Connect a LinkedIn sender in Ollie · LinkedIn (/smore-linkedin).", workspaceId: auth.workspace })
+      }
       signal.Fire()
     }
     const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),

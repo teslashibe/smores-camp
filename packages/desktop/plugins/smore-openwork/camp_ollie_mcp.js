@@ -514,14 +514,10 @@ function install(camp) {
             ...(standalone ? { standalone: true } : {}),
             openAccount,
         });
-        const passiveAccount = info
-            ? { profile: info.profile, workspaceId: info.workspaceId, ...(info.workspaceName ? { workspaceName: info.workspaceName } : {}) }
-            : null;
         for (const item of contributions.splice(0)) item.Withdraw();
         contributions = [
             Contracts.Provide("camp.smore.mcp", {
                 ...(info ? { workspaceId: info.workspaceId, ...(info.workspaceName ? { workspaceName: info.workspaceName } : {}) } : {}),
-                account: passiveAccount,
                 ...(standalone ? { standalone: true } : {}),
                 openAccount,
             }),

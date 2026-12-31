@@ -881,7 +881,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
         state.dataDirectory ? body(state.dataDirectory) : null,
       ]),
       card("workspace", [
-        title("S’more workspace"), body(state.workspace),
+        title("S’more workspace"), body(state.campWorkspace || "Approved workspace"),
         state.readOnly ? note("This session is read-only. To send replies or approve outreach, sign out and sign in again.") :
           state.limited ? note("Some actions may require more permissions. Sign out and sign in again to request full access.") : null,
         row(button("workspace", "Switch workspace"), button("signOut", "Sign out")),
