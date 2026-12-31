@@ -19,7 +19,34 @@ interface Files {
 }
 
 export type Disk = Pick<WorkspaceService, "ReadFileAsync" | "WriteFileAsync" | "StatAsync">
+type Storage = Pick<AppService, "ReadDataFileAsync" | "WriteDataFileAsync" | "ListDataDirAsync">
 const writes = new WeakMap<Disk, Promise<void>>()
+const privateDisks = new WeakMap<Storage, Disk>()
+
+export function privateDisk(app: Storage): Disk {
+  const existing = privateDisks.get(app)
+  if (existing) return existing
+  const file = (path: string) => {
+    if (!/^\.opencode\/smore-linkedin-(settings|icp|queue)\.json$/.test(path)) throw new Error("Unknown plugin file")
+    return path.slice(".opencode/".length)
+  }
+  const disk: Disk = {
+    async StatAsync(path) {
+      const entries = await app.ListDataDirAsync()
+      if (!entries) throw new Error("Couldn’t inspect plugin storage.")
+      const item = entries.find(entry => entry.name === file(path))
+      return { exists: !!item, isDir: !!item?.isDir, size: item?.size ?? 0, modified: item?.modified ?? 0 }
+    },
+    async ReadFileAsync(path) {
+      const text = await app.ReadDataFileAsync(file(path))
+      if (text === null) throw new Error("Couldn’t read plugin storage.")
+      return { text }
+    },
+    WriteFileAsync: (path, data) => app.WriteDataFileAsync(file(path), data),
+  }
+  privateDisks.set(app, disk)
+  return disk
+}
 
 function valid(value: Files[keyof Files], kind: keyof Files) {
   const text = (s: unknown) => typeof s === "string"
@@ -127,5 +154,42 @@ export function Folder<F extends object>(disk: Disk, plugin: string, session: st
     writes.set(disk, result.catch(() => {}))
     return result
   }
-  return { read, write }
+  async function migrate(source: Pick<WorkspaceService, "StatAsync" | "ReadFileAsync" | "DeleteFileAsync">, kinds: (keyof F)[]) {
+    for (const kind of kinds) {
+      check()
+      const file = path(kind)
+      const stat = await source.StatAsync(file)
+      check()
+      if (!stat.exists) continue
+      if (stat.isDir) throw new Error("Invalid saved data")
+      const original = await source.ReadFileAsync(file)
+      check()
+      if (original.error || !original.text) throw new Error("Couldn’t read saved data.")
+      const data = JSON.parse(original.text)
+      if (data?.version !== 1 || !data.sessions || typeof data.sessions !== "object" || Array.isArray(data.sessions)) {
+        throw new Error("Invalid saved data")
+      }
+      if (!Object.hasOwn(data.sessions, session)) continue
+      const value = data.sessions[session]
+      if (!validate(value, kind)) throw new Error("Invalid saved data")
+      const existing = await snapshot(kind)
+      if (!existing.version) {
+        versions.set(kind, "")
+        await write(kind, value)
+      }
+      const copy = await snapshot(kind)
+      if (copy.version !== JSON.stringify(value)) {
+        if (!existing.version) throw new Error("Couldn’t verify the copy of your saved data.")
+        continue
+      }
+      if (Object.keys(data).length !== 2 || !Object.keys(data.sessions).every(k => Object.hasOwn(copy.sessions, k) &&
+          JSON.stringify(copy.sessions[k]) === JSON.stringify(data.sessions[k]))) continue
+      const latest = await source.ReadFileAsync(file)
+      check()
+      if (latest.error || latest.text !== original.text) throw new Error("Saved data changed. Reload before continuing.")
+      const removed = await source.DeleteFileAsync(file)
+      if (!removed.ok) throw new Error("Couldn’t remove the old copy of your saved data.")
+    }
+  }
+  return { read, write, migrate }
 }

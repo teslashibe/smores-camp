@@ -1,4 +1,5 @@
 import type { BeforeSend, Contract, Dispatch, Writing } from "./core/types"
+import type { Person } from "./core/dashboard"
 
 type Data = Record<string, unknown>
 export type Persist = (key: string, exactRequest: Data) => Promise<void>
@@ -33,6 +34,7 @@ export type Policy = {
 
 type Campaign = { id: string; name: string; revision: number; follow_up_delay_seconds: number }
 type Batch = { id: string; name: string }
+export type CampaignChoice = { id: string; name: string }
 export type EnrollmentReview = {
   sender: Sender
   policy: Policy
@@ -43,6 +45,7 @@ export type EnrollmentReview = {
   learning: boolean
   learningRowIds?: string[]
   existingBatch?: Batch
+  workspaceCampaign?: CampaignChoice
 }
 
 type Outcome = { detail: string; restage?: true }
@@ -222,7 +225,72 @@ async function policyFor(api: Contract, sender: Sender): Promise<Policy> {
     time_zone: p.time_zone, weekly_invitation_limit: p.weekly_invitation_limit, daily_limit: p.daily_limit, windows }
 }
 
-async function campaignFor(api: Contract, sender: Sender): Promise<Campaign> {
+export async function workspaceCampaigns(api: Contract) {
+  const result: CampaignChoice[] = []
+  const seen = new Set<string>()
+  for await (const page of pages(api, "smore_list_workspace_campaigns", { status: "active" })) {
+    for (const row of records(page.items)) {
+      if (!text(row.id) || !text(row.name) || seen.has(row.id) || row.status !== "active") throw new Error("Check your workspace campaigns.")
+      seen.add(row.id)
+      result.push({ id: row.id, name: row.name })
+    }
+  }
+  return result
+}
+
+export async function senderPeople(api: Contract, sender: Sender, verify: () => void) {
+  const contacts = new Map<string, Person>()
+  const stamp = (value: unknown) => {
+    if (value == null || value === "") return ""
+    if (!timestamp(value)) throw new Error("Check the LinkedIn activity dates.")
+    return String(value)
+  }
+  verify()
+  for await (const page of pages(api, "smore_list_linkedin_people", { connection_id: sender.connection_id })) {
+    verify()
+    for (const p of records(page.items)) {
+      const c = p.workspace_campaign
+      if (!text(p.contact_id) || !text(p.state) || (p.connection_id && p.connection_id !== sender.connection_id) ||
+          (p.sender_urn && p.sender_urn !== sender.member_urn)) throw new Error("Check the LinkedIn contact.")
+      let campaign: CampaignChoice | undefined
+      if (c != null) {
+        if (!record(c) || !text(c.id) || !text(c.name)) throw new Error("Check the workspace campaign.")
+        campaign = { id: c.id, name: c.name }
+      }
+      contacts.set(p.contact_id, { id: p.contact_id, name: text(p.name) ? p.name : "LinkedIn member",
+        title: text(p.title) ? p.title : "", company: text(p.company) ? p.company : "", state: p.state,
+        url: text(p.linkedin_url) && profile(p.linkedin_url, true) ? p.linkedin_url : "",
+        invited: stamp(p.invited_at), accepted: stamp(p.accepted_at), replied: stamp(p.first_replied_at ?? p.replied_at), campaign })
+    }
+    if (contacts.size > 25000) throw new Error("Check this large contact list in S’more.")
+  }
+  return [...contacts.values()]
+}
+
+async function verifyCampaign(api: Contract, choice: CampaignChoice) {
+  if (!(await workspaceCampaigns(api)).some(c => c.id === choice.id && c.name === choice.name)) {
+    throw new Error("The workspace campaign changed. Choose it again in Lists.")
+  }
+}
+
+export async function writingMinimum(api: Contract, sender: Sender) {
+  const invitations = new Set<string>()
+  const messages = new Set<string>()
+  const campaign = await accountFor(api, sender)
+  for await (const page of pages(api, "smore_list_linkedin_campaign_recipients", { account_campaign_id: campaign.id })) {
+    for (const row of records(page.items)) {
+      const key = record(row.person) && profile(row.person.linkedin_url, true) || row.member_urn
+      if (!text(key) || !timestamp(row.invitation_sent_at) || Date.parse(row.invitation_sent_at) > Date.now()) continue
+      if (text(row.invitation_note)) invitations.add(key)
+      if (text(row.first_message) && timestamp(row.message_sent_at) && Date.parse(row.message_sent_at) <= Date.now() &&
+          Date.parse(row.message_sent_at) >= Date.parse(row.invitation_sent_at)) messages.add(key)
+    }
+    if (invitations.size >= 100 && messages.size >= 100) return true
+  }
+  return false
+}
+
+export async function accountFor(api: Contract, sender: Sender) {
   const matches: Data[] = []
   for await (const page of pages(api, "smore_list_linkedin_account_campaigns", { sender_urn: sender.member_urn })) {
     for (const row of records(page.items)) {
@@ -230,11 +298,17 @@ async function campaignFor(api: Contract, sender: Sender): Promise<Campaign> {
     }
   }
   const c = matches[0]
-  if (matches.length !== 1 || c.status !== "active" || !text(c.id) || !text(c.name) ||
+  if (matches.length !== 1 || !text(c.status) || !text(c.id) || !text(c.name) ||
       !integer(c.revision) || !integer(c.follow_up_delay_seconds, 0)) {
     throw new Error("Check the active account campaign for this sender in S’more.")
   }
-  return { id: c.id, name: c.name, revision: c.revision, follow_up_delay_seconds: c.follow_up_delay_seconds }
+  return { id: c.id, name: c.name, revision: c.revision, follow_up_delay_seconds: c.follow_up_delay_seconds, status: c.status }
+}
+
+async function campaignFor(api: Contract, sender: Sender): Promise<Campaign> {
+  const { status, ...campaign } = await accountFor(api, sender)
+  if (status !== "active") throw new Error("Check the active account campaign for this sender in S’more.")
+  return campaign
 }
 
 async function checkBatch(api: Contract, sender: Sender, batch: Batch, rows: EnrollmentRow[]) {
@@ -281,7 +355,10 @@ function checkTracking(until: string) {
 }
 
 export async function reviewEnrollment(api: Contract, connectionId: string, rows: readonly EnrollmentRow[],
-    options: { learning?: boolean; learningRowIds?: readonly string[]; track_until?: string; existingBatch?: Batch } = {}): Promise<EnrollmentReview> {
+    options: { learning?: boolean; learningRowIds?: readonly string[]; track_until?: string; existingBatch?: Batch; workspaceCampaign?: CampaignChoice } = {}): Promise<EnrollmentReview> {
+  const workspaceCampaign = options.workspaceCampaign && { ...options.workspaceCampaign }
+  if (workspaceCampaign && options.existingBatch) throw new Error("Choose a workspace campaign only for new invitations.")
+  if (workspaceCampaign) await verifyCampaign(api, workspaceCampaign)
   const track_until = options.track_until ?? new Date(Date.now() + 30 * day).toISOString()
   checkTracking(track_until)
   const existingBatch = options.existingBatch && { id: options.existingBatch.id, name: options.existingBatch.name }
@@ -313,7 +390,7 @@ export async function reviewEnrollment(api: Contract, connectionId: string, rows
   const learningRowIds = selected && selection.rows.map(row => row.row_id).filter(id => selected.has(id))
   const learning = optIn && learningAvailable && (!learningRowIds || learningRowIds.length > 0)
   return remember(api, { sender, policy, campaign, ...selection, track_until, learning,
-    ...(learningRowIds && { learningRowIds }), ...(existingBatch && { existingBatch }) })
+    ...(learningRowIds && { learningRowIds }), ...(existingBatch && { existingBatch }), ...(workspaceCampaign && { workspaceCampaign }) })
 }
 
 function checkKey(key: string) {
@@ -343,6 +420,7 @@ function enrollmentChunks(review: EnrollmentReview, baseKey: string) {
     const rows: Data[] = []
     const exactRequest = {
       connection_id: sender.connection_id, policy_revision: policy.revision, track_until, idempotency_key: key,
+      ...(review.workspaceCampaign && { workspace_campaign_id: review.workspaceCampaign.id }),
       ...(existingBatch ? { existing_batch_id: existingBatch.id, name: existingBatch.name, skip_active: true } :
         { account_campaign_id: campaign.id, expected_revision: revision }), rows,
     }
@@ -367,6 +445,7 @@ function enrollmentChunks(review: EnrollmentReview, baseKey: string) {
 }
 
 async function recheckEnrollment(api: Contract, review: EnrollmentReview, revision: number, rows: EnrollmentRow[], first: boolean) {
+  if (review.workspaceCampaign) await verifyCampaign(api, review.workspaceCampaign)
   const { sender, learningAvailable } = await readSender(api, review.sender.connection_id)
   const [policy, campaign] = await Promise.all([policyFor(api, sender), campaignFor(api, sender)])
   if (JSON.stringify(sender) !== JSON.stringify(review.sender) || JSON.stringify(policy) !== JSON.stringify(review.policy) ||
@@ -394,9 +473,9 @@ const temporaryRefusals = new Map([
   ["revision_conflict", "The saved settings changed."],
   ["rate_limited", "S’more is limiting requests. Please wait."],
 ])
-const newReview = (detail: string) => `${detail} Ask Ollie to prepare a new review when ready.`
+const newReview = (detail: string) => `${detail} Prepare a new review when ready.`
 const savedRefusals = new Set(["The LinkedIn approval ended. Review it in S’more.",
-  ...[...temporaryRefusals.values()].flatMap(detail => [detail, newReview(detail)])])
+  ...[...temporaryRefusals.values()].flatMap(detail => [detail, newReview(detail), `${detail} Ask Ollie to prepare a new review when ready.`])])
 
 export function temporaryRefusal(row: { state: string; detail: string; restage?: true }) {
   return row.state === "blocked" && (row.restage === true || savedRefusals.has(row.detail))
@@ -440,6 +519,8 @@ function enrollmentResult(review: EnrollmentReview, rows: EnrollmentRow[], revis
     }
     add(answer.skipped_row_ids ?? [], "skipped", "Already active for this sender.")
   } else {
+    if (review.workspaceCampaign && (!record(answer.workspace_campaign) ||
+        answer.workspace_campaign.id !== review.workspaceCampaign.id || answer.workspace_campaign.name !== review.workspaceCampaign.name)) throw new Error()
     if (answer.campaign_id !== review.campaign.id || !integer(answer.revision, revision + 1) ||
         !Array.isArray(answer.added_row_ids) ||
         (answer.added_row_ids.length && (!text(answer.batch_id) || !text(answer.batch_enrollment_id)))) throw new Error()
@@ -609,7 +690,7 @@ async function accountSequence(api: Contract, sender: Sender, revision: number, 
       account.inherits !== true || account.exceptions !== null) return uncertainSequence()
   if (conflictRevision === 0 && account.status === "off" && account.revision === 0 &&
       account.defaults_revision === null && account.defaults_current_revision === revision) {
-    return { state: "blocked", restage: true, detail: "This account has no sequence. Ask Ollie to prepare a new sequence review." }
+    return { state: "blocked", restage: true, detail: "This account has no sequence. Prepare a new sequence review." }
   }
   if (account.defaults_revision !== revision ||
       (conflictRevision !== undefined && !integer(account.revision, Math.max(1, conflictRevision)))) return uncertainSequence()

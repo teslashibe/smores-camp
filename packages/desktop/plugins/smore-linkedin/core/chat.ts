@@ -1,7 +1,7 @@
 import { chatTools, Evidence } from "./evidence"
 import { Refusal } from "./contract"
 import { activationBlocked, activationFor, record, sameSender, steps, text, validICP, type Activation, type ICP, type Input, type QueueStore } from "./queue"
-import { citedSignal, dedupe, profile, reviewSequence, temporaryRefusal, type Lead, type Sender, type Sequence, type SequenceReview, type Step } from "../adapter"
+import { citedSignal, dedupe, profile, reviewSequence, temporaryRefusal, writingMinimum, type Lead, type Sender, type Sequence, type SequenceReview, type Step } from "../adapter"
 import type { BeforeSend, Contract, Dispatch, Settings, Writing } from "./types"
 
 interface Call {
@@ -146,6 +146,8 @@ async function draft(api: Contract, args: Input, local: Target, resume: boolean)
   }
   if (!text(input.idempotency_key) || (input.type !== "invite" && input.type !== "message")) throw new Refusal("invalid_request")
   const drafts = local.drafts
+  if (!sender || !await writingMinimum(api, sender) || sender.revision !== local.sender()?.revision ||
+      !sameSender(sender, local.sender()) || drafts !== local.drafts) throw new Refusal("account_forbidden")
   const threshold = local.settings.learningThreshold
   const eligibility = local.eligibility()
   if (local.settings.learningEnabled && sender) {
@@ -188,7 +190,7 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     target: (directory: string, sessionId: string, valid: () => boolean, discovery: boolean) => Promise<Target | undefined>,
     detached: () => void, research: boolean, campProfile?: string) {
   const contracts = ctx.GetService("Contracts")
-  const camp = contracts.Use<Channel>("camp.ollie.mcp")
+  const camp = contracts.Use<Channel>("camp.smore.mcp")
   const system = ctx.GetService("System")
   const sessions = ctx.GetService("Sessions")
   const pending = new Map<string, { generation: number; answer?: string; expiry: TaskHandle }>()
@@ -310,6 +312,10 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
         return { profile_url, name, headline, company, ...(first_name && { first_name }),
           signal_type, signal_summary, source_url, observed_at, invitation_note, first_message }
       })
+      if (leads.some(row => row.invitation_note || row.first_message) && !await writingMinimum(api, selected)) {
+        throw new Refusal("account_forbidden")
+      }
+      verify()
       const { rows } = await dedupe(api, leads)
       let staged = 0
       await local.queue.update(q => {
