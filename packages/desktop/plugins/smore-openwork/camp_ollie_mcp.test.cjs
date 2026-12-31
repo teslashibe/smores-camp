@@ -313,8 +313,8 @@ function fixture(t) {
 test("signed-out, mismatched and remote contexts leave all four built-in sessions alone", async (t) => {
     const f = fixture(t);
     assert.deepEqual(Object.keys(f.bridge), ["take", "session"]);
-    assert.deepEqual(Object.keys(f.passiveBridge), ["workspaceId", "openAccount"]);
-    assert.equal(f.passiveBridge.account, undefined);
+    assert.deepEqual(Object.keys(f.passiveBridge), ["workspaceId", "account", "openAccount"]);
+    assert.equal(f.passiveBridge.account.workspaceId, "work");
     assert.deepEqual(Object.keys(f.channelBridge), ["account", "openAccount"]);
     assert.equal(f.bridge.session(), null);
     assert.equal(f.bridge.take("unknown"), null);
@@ -342,7 +342,7 @@ test("the sidebar follows verified Camp sign-in and cannot carry a grant across 
     assert.deepEqual(Object.keys(original), ["workspaceId", "profile"]);
     assert.equal(original.workspaceId, "work");
     assert.equal(f.passiveBridge.workspaceId, "work");
-    assert.equal(f.passiveBridge.account, undefined);
+    assert.deepEqual(f.passiveBridge.account, original);
     assert.match(original.profile, /^[a-f0-9-]{36}$/);
     f.channelBridge.openAccount();
     assert.equal(f.state.dialog, "workspaces");
