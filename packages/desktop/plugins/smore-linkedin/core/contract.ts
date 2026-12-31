@@ -141,6 +141,16 @@ function unpack(result: unknown) {
   try { return JSON.parse(text) } catch { throw refusal(text) }
 }
 
+export function linkedInWorkspace(result: unknown, base: string) {
+  const listing = unpack(result)
+  if (!record(listing) || !Array.isArray(listing.connections) || typeof listing.connect_url !== "string") return ""
+  const prefix = base + "/app/settings?"
+  if (!listing.connect_url.startsWith(prefix)) return ""
+  const parts = listing.connect_url.slice(prefix.length).split("&")
+  if (parts.length !== 2 || !parts.includes("platform=linkedin")) return ""
+  return parts.find(part => part.startsWith("workspace_id="))?.slice("workspace_id=".length) ?? ""
+}
+
 function snapshot(args: Record<string, unknown>) {
   let input: unknown
   try { input = JSON.parse(JSON.stringify(args)) } catch { throw new Refusal("invalid_request") }

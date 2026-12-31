@@ -11,7 +11,9 @@ export const tokens = {
   type: {
     body: { size: 13, lineHeight: 20 }, caption: { size: 12, lineHeight: 16 },
     row: { size: 14, lineHeight: 20, weight: "medium" },
-    heading: { size: 20, lineHeight: 28, weight: "medium" },
+    heading: { size: 30, lineHeight: 36, weight: "medium" },
+    name: { size: 16, lineHeight: 24, weight: "medium" },
+    message: { size: 14, lineHeight: 20 },
   },
   space: { xs: 4, s: 8, m: 12, l: 16, xl: 24 },
   radius: { xs: 4, s: 6, m: 10, l: 14 },
@@ -20,19 +22,21 @@ export const tokens = {
     popover: { preset: "floating", x: 0, y: 16, blur: 40, color: "#1E2A2224" },
   },
   button: { normal: "outline", accent: "primary", size: "small" },
-  panel: { width: 460, minEditorHeight: 112 },
+  panel: { width: 460, minEditorHeight: 112, splitWidth: 864, splitAt: 704, listWidth: 272, searchWidth: 264 },
 } as const
 
-export function Tokens(_dark: boolean) {
+export function Tokens(dark: boolean) {
   return {
     ...tokens,
-    surface: "bg-base" as const,
-    raised: "surface-1" as const,
-    text: "text-strong" as const,
-    secondary: "text-muted" as const,
-    border: "border-weak" as const,
-    highlight: "surface-hover" as const,
-    banner: { bg: "status-warning-bg", fg: "status-warning" } as const,
+    surface: dark ? "#161616" as const : tokens.cream,
+    raised: dark ? "#242424" as const : tokens.paper,
+    sheet: dark ? "#303030" as const : tokens.white,
+    active: dark ? "#34483B" as const : tokens.mist,
+    text: dark ? "#EDEDED" as const : tokens.ink,
+    secondary: dark ? "#A3C7AC" as const : tokens.moss,
+    border: dark ? "#FFFFFF29" as const : tokens.line,
+    highlight: dark ? "#3A3A3A" as const : tokens.selected,
+    banner: dark ? { bg: "#4B4025", fg: "#F2CF76" } as const : tokens.wait,
   }
 }
 

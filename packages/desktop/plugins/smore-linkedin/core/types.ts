@@ -12,6 +12,12 @@ export interface Teammate {
   jobs: { id: string; title: string; line: string; choices: string[]; prompt: string }[]
 }
 
+export interface WorkspaceDiscovery {
+  tool: string
+  scope: string
+  arguments?: Record<string, string>
+}
+
 export interface Blueprint {
   id: string
   name: string
@@ -21,6 +27,7 @@ export interface Blueprint {
   scopes: string[]
   optionalScopes?: string[]
   requiredTools: string[]
+  workspaceDiscovery?: WorkspaceDiscovery
   toolScopes?: Record<string, string[]>
   permits?(name: string, scopes: readonly string[]): boolean
   listHelp?: string
