@@ -209,10 +209,9 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     if (disposed) return
     if (aligned()) {
       const next = account()
-      if (next?.workspaceName !== camp?.workspaceName) {
-        camp = next
-        changed()
-      }
+      const renamed = next?.workspaceName !== camp?.workspaceName
+      camp = next
+      if (renamed) changed()
       return
     }
     reset()
@@ -486,14 +485,15 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   async function post(request: RpcRequest, idempotency?: string, active = () => true, beforeSend?: BeforeSend, dispatch?: Dispatch): Promise<Result> {
     if (!active() || !aligned() || (phase !== "ready" && request.method !== "tools/list")) return { status: 401 }
     const attempt = revision
-    const channel = camp
+    const channel = account() ?? camp
     if (channel?.sidebarRequest && channel.result) {
       try { await beforeSend?.(false) } catch (withheld) { return { status: 0, withheld } }
       if (!active() || !current(attempt)) return { status: 401 }
       try { dispatch?.start() } catch (withheld) { return { status: 0, withheld } }
       try {
         const body = JSON.stringify(request)
-        const id = idempotency === undefined ? channel.sidebarRequest(body) : channel.sidebarRequest(body, idempotency)
+        const live = () => account() ?? channel
+        const id = idempotency === undefined ? live().sidebarRequest!(body) : live().sidebarRequest!(body, idempotency)
         if (!id) {
           dispatch?.unauthorized?.()
           return { status: 401 }
@@ -502,7 +502,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
         for (let poll = 0; poll <= 600; poll++) {
           if (poll) await task.wait(0.1)
           if (!active() || !current(attempt)) return { status: 401 }
-          const raw = channel.result(id)
+          const raw = live().result!(id)
           if (raw === null) continue
           if (!active() || !current(attempt)) return { status: 401 }
           const answer = JSON.parse(raw)

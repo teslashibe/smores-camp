@@ -2,9 +2,16 @@ import type { BeforeSend, Dispatch, Receipt, RpcRequest, Session } from "./types
 
 export function Transport(grant: Session, current = () => true) {
   let next = 0
+  let logged = false
 
   async function rpc(method: RpcRequest["method"], params: RpcRequest["params"], key?: string, beforeSend?: BeforeSend, dispatch?: Dispatch) {
-    if (!current() || !grant.workspace) throw { status: 401 }
+    if (!current() || !grant.workspace) {
+      if (!logged) {
+        logged = true;
+        console.warn("smore-linkedin: S’more request refused before sending: " + (!current() ? "session changed" : "no workspace"));
+      }
+      throw { status: 401 }
+    }
     if (key !== undefined && (typeof key !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(key))) throw { code: "invalid_key" }
     const revision = grant.revision
     const workspace = grant.workspace

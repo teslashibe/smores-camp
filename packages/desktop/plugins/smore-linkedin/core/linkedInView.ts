@@ -120,11 +120,6 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
   }
 
   function gate() {
-    if (state.campSharedLogin) return ui.col({ key: "camp-login", w: "full", gap: space.m, pad: space.l }, [
-      title("Connect through Camp"),
-      note("LinkedIn opens automatically when your S’more workspace is ready."),
-      button("signIn", "Open Camp account", { primary: true }),
-    ])
     const action = (key: Action, text: string, primary = false, disabled = false) => {
       const props = control(key, undefined, disabled)
       return guide.authButton(key, text, props.onPress, primary, props.disabled)
