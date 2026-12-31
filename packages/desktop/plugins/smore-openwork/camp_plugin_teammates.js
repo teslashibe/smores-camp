@@ -116,7 +116,8 @@ function channelServer(Server, member, current, ollie) {
     const permissions = ollie ? ollie.permissions : [
         { action: "*", resource: "*", effect: "deny" },
         { action: "question", resource: "*", effect: "allow" },
-        ...(require("./camp_smore_mcp").channelActions(member.id) || []).map(action => ({ action, resource: "*", effect: "allow" })),
+        { action: "smore_*", resource: "*", effect: "allow" },
+        { action: "smore-*", resource: "*", effect: "allow" },
     ];
     function baseMatches(info) {
         return info?.id === member.sessionId && !info.parentID && !info.fork && !info.time?.archived &&
@@ -133,8 +134,7 @@ function channelServer(Server, member, current, ollie) {
         if (!rule || typeof rule !== "object" || rule.resource !== "*") return false;
         if (rule.effect === "deny" && rule.action === "*") return true;
         if (rule.effect === "ask" && (rule.action === "edit" || rule.action === "shell")) return true;
-        return rule.effect === "allow" && (rule.action === "question" || rule.action === "smore_*" ||
-            permissions.some((p) => p.effect === "allow" && p.action === rule.action));
+        return rule.effect === "allow" && (rule.action === "question" || /^smore[-_][A-Za-z0-9_*-]+$/.test(rule.action));
     }
     function upgradeable(rules) {
         if (samePermissions(rules, legacyChannelWildcard) || Boolean(ollie?.upgradeable?.(rules))) return true;

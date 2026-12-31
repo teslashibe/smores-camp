@@ -254,19 +254,9 @@ async function provisionChannels(f) {
         assert.equal(session.title, name);
         assert.equal(session.metadata.campTeam, id);
         assert.equal(session.agent, f.team.agentId(member));
-        const shared = session.permissions.filter(rule => rule.action.startsWith("smore_") && rule.effect === "allow")
-            .map(rule => rule.action);
-        const expected = {
-            ollie: ["smore_list_linkedin_campaigns", "smore_draft_linkedin_message"],
-            rufus: ["smore_get_reddit_campaign", "smore_draft_reddit_reply", "smore_get_research_evidence"],
-            tweety: ["smore_list_x_campaigns", "smore_draft_x_reply", "smore_get_research_evidence"],
-        };
-        assert.ok(shared.every(action => /^smore_[a-z0-9_]+$/.test(action)));
-        assert.ok(expected[id].every(action => shared.includes(action)));
-        for (const [other, actions] of Object.entries(expected)) {
-            if (other !== id) assert.ok(actions.slice(0, 2).every(action => !shared.includes(action)));
-        }
-        assert.ok(!shared.some(action => /_(submit|send|approve|enroll|apply|set|save|cancel)_/.test(action)));
+        const shared = session.permissions.filter(rule => rule.effect === "allow" && /^(smore_|smore-)/.test(rule.action))
+            .map(rule => rule.action).sort();
+        assert.deepEqual(shared, id === "ollie" ? ["smore-linkedin_*", "smore_*"] : ["smore-*", "smore_*"]);
         assert.ok(session.permissions.some((rule) => rule.action === "*" && rule.effect === "deny"));
         const { system } = agents.get(session.agent);
         assert.match(system, new RegExp(`\\b${network}\\b`));
@@ -470,7 +460,7 @@ test("custom teammate prompts honor the saved S’more MCP choice and distinguis
     const make = (tools) => team.customMember({ members: [] }, { name: "Analyst", does: "Review campaigns", tools });
     const selected = make([{ kind: "mcp", name: "S’more MCP" }]);
     assert.deepEqual(clone(selected.tools), [{ kind: "mcp", name: "smore" }]);
-    assert.match(team.systemPrompt(selected), /Never send outreach from chat/);
+    assert.match(team.systemPrompt(selected), /Send outreach from chat only when the user asks/);
     assert.match(team.systemPrompt(make()), /Use S’more MCP/);
     assert.doesNotMatch(team.systemPrompt(make([])), /Use S’more MCP/);
     assert.doesNotMatch(team.systemPrompt(make([{ kind: "plugin", name: "S’more MCP" }])), /Use S’more MCP/);
@@ -859,8 +849,8 @@ test("unready or previously removed Ollie entries recover cleanly and legacy wil
     assert.equal(recoveredOllie.ready, true);
     assert.equal(recoveredRufus.ready, true);
     const rufusPerms = sessions.get(readyRufus.sessionId).permissions;
-    assert.equal(rufusPerms.some((r) => r.action === "smore_*"), false);
-    assert.equal(rufusPerms.some((r) => r.action === "smore_get_reddit_campaign" && r.effect === "allow"), true);
+    assert.equal(rufusPerms.some((r) => r.action === "smore-*" && r.effect === "allow"), true);
+    assert.equal(rufusPerms.some((r) => r.action === "smore_get_reddit_campaign" && r.effect === "allow"), false);
     assert.equal(f.load("./camp_smore_mcp").channelActions("unknown-channel"), undefined);
 });
 

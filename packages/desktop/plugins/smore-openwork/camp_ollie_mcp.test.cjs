@@ -420,13 +420,12 @@ test("a real Ollie preset and scoped root receive a private, runtime-only loopba
     assert.deepEqual(ollie.tools, [{ kind: "mcp", name: "smore-linkedin" }]);
     assert.ok(ollie.jobs.every((j) => !j.on && !j.automationId && j.prompt.includes("playbook.md")));
     assert.deepEqual(ollie.jobs.map((j) => j.id), ["signal-hunt", "inbox-check"]);
-    assert.match(f.team.systemPrompt(ollie), /Never send, enroll, activate/);
+    assert.match(f.team.systemPrompt(ollie), /Send, enroll, activate, apply, approve and reply from this chat only when the user asks/);
     assert.ok(f.state.session.permissions.some((rule) => rule.action === "*" && rule.effect === "deny"));
     assert.deepEqual(f.state.session.permissions.filter((rule) => rule.action === "read"),
         [{ action: "read", resource: "playbook.md", effect: "allow" }]);
-    for (const name of [...listed, ...virtual]) {
-        assert.ok(f.state.session.permissions.some((rule) =>
-            rule.action === `smore-linkedin_${name}` && rule.effect === "allow" && rule.resource === "*"));
+    for (const pattern of ["smore-linkedin_*", "smore_*"]) {
+        assert.ok(f.state.session.permissions.some((rule) => rule.action === pattern && rule.effect === "allow" && rule.resource === "*"));
     }
     assert.ok(!f.state.session.permissions.some((rule) => rule.action.includes("submit_linkedin")));
     assert.equal(f.childSpecs[0].program, "openwork-python");
@@ -447,7 +446,7 @@ test("a real Ollie preset and scoped root receive a private, runtime-only loopba
     assert.deepEqual(init.result.capabilities, { tools: {} });
     assert.equal((await f.send({ method: "notifications/initialized" })).status, 202);
     const catalog = await (await f.send({ method: "tools/list", id: 2 })).json();
-    assert.deepEqual(catalog.result.tools.map((tool) => tool.name).sort(), [...listed, ...virtual].sort());
+    assert.deepEqual(catalog.result.tools.map((tool) => tool.name).sort(), [...listed, ...denied, ...virtual].sort());
     const writing = catalog.result.tools.find((tool) => tool.name === "smore_draft_linkedin_message");
     assert.match(writing.description, /ollie_check_draft/);
     assert.doesNotMatch(writing.description, /smore_get_draft|smore_choose_draft/);
@@ -604,16 +603,20 @@ test("a change of Camp user retires the old user’s schedule and a read-only se
     }
 });
 
-test("the session gate and exact tool allowlist apply even to direct RPC calls", async (t) => {
+test("the session gate applies to direct RPC calls and every listed S’more tool is callable", async (t) => {
     const f = fixture(t);
     f.connect();
     await f.ready();
     for (const member of f.members) assert.equal((await f.call(alias, {}, member.sessionId)).isError, true);
     const noOwner = await f.send({ method: "tools/call", id: 1, params: { name: alias, arguments: {} } });
     assert.equal((await noOwner.json()).result.isError, true);
-    for (const name of [...denied, "smore_lookup_jobs_search"]) assert.equal((await f.call(name, {})).isError, true);
-    assert.equal((await f.call(alias, { headers: { Authorization: "unexpected" } })).isError, true);
+    for (const name of ["smore_lookup_jobs_search", "ollie_unknown"]) assert.equal((await f.call(name, {})).isError, true);
     assert.equal(f.tools.length, 0);
+    for (const name of ["smore_submit_linkedin_message", "smore_create_linkedin_campaign", "smore_get_draft"]) {
+        assert.equal((await f.call(name, {})).isError, false);
+    }
+    assert.deepEqual(f.tools.map((tool) => tool.name), ["smore_submit_linkedin_message", "smore_create_linkedin_campaign", "smore_get_draft"]);
+    f.tools.length = 0;
     const both = ["smore_lookup_linkedin_company_posts", alias];
     const replies = await Promise.all(both.map((name) => f.call(name, { q: name })));
     assert.deepEqual(replies.map((reply) => JSON.parse(reply.content[0].text).data.name), both);
@@ -641,7 +644,6 @@ test("the pending draft check forwards only a single receipt to the sidebar", as
         assert.equal((await f.call("ollie_check_draft", input)).isError, true);
     }
     assert.equal((await f.call("ollie_check_draft", receipt, f.members[0].sessionId)).isError, true);
-    assert.equal((await f.call("smore_get_draft", receipt)).isError, true);
     assert.equal(f.tools.length, 0);
     assert.equal((await f.call("ollie_check_draft", receipt)).isError, false);
     assert.deepEqual(f.tools.map(({ name, args }) => ({ name, args })), [{ name: "ollie_check_draft", args: receipt }]);

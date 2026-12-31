@@ -275,13 +275,14 @@ test("the generic request API cannot return a grant or send the device token to 
     assert.equal(requests.length, 5);
 });
 
-test("Ollie has explicit LinkedIn campaign, drafting and lookup actions only on the shared server", () => {
+test("every teammate chat may call any S’more tool on the shared server", () => {
+    const { channelActions } = plugins().require("./camp_smore_mcp");
     const { permissions } = plugins().require("./camp_ollie_mcp");
-    const shared = permissions.filter(rule => rule.action.startsWith("smore_") && rule.effect === "allow").map(rule => rule.action);
-    for (const action of ["smore_list_linkedin_campaigns", "smore_lookup_people_search", "smore_draft_linkedin_message"]) {
-        assert.ok(shared.includes(action));
+    for (const id of ["ollie", "rufus", "tweety", "scout"]) assert.equal(channelActions(id), undefined);
+    for (const pattern of ["smore_*", "smore-linkedin_*"]) {
+        assert.ok(permissions.some(rule => rule.action === pattern && rule.effect === "allow" && rule.resource === "*"));
     }
-    assert.ok(shared.every(name => /^smore_(?:lookup_|(?:list|get|draft|preview)_linkedin_)\w+$/.test(name)));
+    assert.deepEqual(permissions.filter(rule => rule.effect === "allow" && !/^smore/.test(rule.action)).map(rule => rule.action), ["read", "question"]);
 });
 
 test("concurrent requests share one exchange and both stop if the keychain identity changes during minting", async () => {
@@ -862,10 +863,10 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     assert.equal((await send(first, list, {})).status, 403);
     assert.equal((await send(first, list, { ...first.headers, Origin: "https://example.org" })).status, 403);
     const catalog = await (await send(first, list)).json();
-    assert.deepEqual(catalog.result.tools.map(tool => tool.name), ["lookup_people_search", "list_linkedin_campaigns"]);
+    assert.deepEqual(catalog.result.tools.map(tool => tool.name), ["lookup_people_search", "list_linkedin_campaigns", "submit_reddit_outreach"]);
     const generation = catalog.result.tools[0].inputSchema["x-camp-smore"];
     assert.match(generation, /^[a-f0-9]{32}$/);
-    assert.deepEqual(bridge.catalog("/own-2"), { generation, actions: [lookup.params.name, history.params.name] });
+    assert.deepEqual(bridge.catalog("/own-2"), { generation, actions: [lookup.params.name, history.params.name, "smore_submit_reddit_outreach"] });
     assert.ok(bridge.catalog("/occupied"));
     const routed = (name, id) => {
         const rpc = call(name);
@@ -882,17 +883,16 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         const request = call("smore_" + name);
         assert.deepEqual(result, reply(request).json);
         assert.deepEqual(calls.at(-1), [workspace, request]);
-        assert.ok((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error);
-        assert.ok((await (await send(first, routed(name, "ses_ollie"))).json()).error);
+        assert.deepEqual((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error, undefined);
+        assert.deepEqual((await (await send(first, routed(name, "ses_ollie"))).json()).error, undefined);
     }
     for (const id of [null, 1, {}, [], "", "ses_own-1", "ses_camp_team_legacy", "ses_hidden", "ses_child", "ses_grandchild",
         "ses_ownchild", "ses_unrelated", "ses_camp_attempt", "ses_camp_team_stale", "ses_remote", "ses_orphan", "ses_cycle", "ses_missing"]) {
         assert.ok((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error);
     }
-    for (const rpc of [call("list_linkedin_campaigns"), routed("submit_reddit_outreach", "ses_new")]) {
-        assert.ok((await (await send(first, rpc)).json()).error);
-    }
-    assert.equal(calls.length, 8);
+    assert.ok((await (await send(first, call("list_linkedin_campaigns"))).json()).error);
+    assert.deepEqual((await (await send(first, routed("submit_reddit_outreach", "ses_new"))).json()).error, undefined);
+    assert.equal(calls.length, 13);
     const enabled = members.find(m => m.id === "own-2");
     enabled.campSmore = false;
     camp.team.roster.changed.fire();
@@ -900,7 +900,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     await next();
     assert.equal(registrations.has("/own-2"), false);
     assert.ok((await (await send(first, routed("list_linkedin_campaigns", "ses_own-2"))).json()).error);
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 13);
     enabled.campSmore = true;
     camp.team.roster.changed.fire();
     await next();

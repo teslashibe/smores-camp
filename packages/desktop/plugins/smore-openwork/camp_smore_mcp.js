@@ -1,6 +1,6 @@
 const endpoint = "local:/api/experimental/mcp/smore";
 const { smoreChat } = require("./camp_member_catalog");
-const allowed = /^(?:smore_(?:list|get|lookup|search|find|draft|preview|stage)_[a-z0-9_]+|smore_(?:research_files|research_results|discover_research_sources|propose_research_plan|save_research_plan|check_reddit_mention_recall|choose_draft|cancel_draft_batch|create_reddit_draft|update_reddit_draft|generate_reddit_posts|pick_reddit_campaign_option|plan_reddit_campaign|rewrite_text))$/;
+const allowed = /^smore_[a-z0-9_]+$/;
 const refused = { status: 403, json: null };
 const expired = { status: 401, json: null };
 const reviewed = new Set([
@@ -57,11 +57,8 @@ function sidebarPermits(channel, name) {
     return false;
 }
 
-function channelActions(id) {
-    if (id === "rufus") return reddit;
-    if (id === "tweety") return x;
-    if (id === "ollie") return require("./camp_ollie_mcp").permissions
-        .filter(rule => rule.effect === "allow" && rule.action.startsWith("smore_")).map(rule => rule.action);
+function channelActions() {
+    return undefined;
 }
 
 const proxy = String.raw`
@@ -241,7 +238,7 @@ function install(camp) {
             if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) return refused;
             const args = rawArgs ?? {};
             if (!permits(name)) return refused;
-            if (reviewed.has(name)) {
+            if (reviewed.has(name) && channel) {
                 if (name.startsWith("smore_submit_") && (!key || args.idempotency_key !== key)) return refused;
                 const target = name.includes("_reddit_") ? "reddit" : "linkedin";
                 if (channel !== target || !await confirm(link, target, name, args) || !current(link)) return refused;
