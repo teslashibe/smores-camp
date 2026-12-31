@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { connectedAccounts } from "../../packages/desktop/plugins/smore-reddit/adapter"
+import { connectedAccounts, restoreAccount } from "../../packages/desktop/plugins/smore-reddit/adapter"
 import { Refusal } from "../../packages/desktop/plugins/smore-reddit/core/contract"
 import type { Contract } from "../../packages/desktop/plugins/smore-reddit/core/types"
 
@@ -57,4 +57,26 @@ test("Rufus ignores successful and failed reads from an earlier workspace", asyn
     expect(f.waits).toEqual([])
     expect(f.calls.length).toBe(1)
   }
+})
+
+test("Rufus reuses the saved Reddit account and selects the only connected one when none is saved", async () => {
+  let calls = 0
+  const api: Contract = {
+    async tools() { return [] },
+    async call<T>() { calls++; return { connections: [connected] } as T },
+  }
+  expect(await restoreAccount(api, { connectionId: "saved", sender: "saved_user" }, () => true)).toEqual({
+    connectionId: "saved", sender: "saved_user",
+  })
+  expect(calls).toBe(0)
+  expect(await restoreAccount(api, undefined, () => true)).toEqual({ connectionId: "fixture", sender: "example", karma: null, ageDays: null })
+  expect(calls).toBe(1)
+  let active = true
+  const multiple: Contract = {
+    async tools() { return [] },
+    async call<T>() { return { connections: [connected, { ...connected, connection_id: "other", username: "second" }] } as T },
+  }
+  expect(await restoreAccount(multiple, undefined, () => active)).toBeUndefined()
+  active = false
+  expect(await restoreAccount(api, { connectionId: "saved", sender: "saved_user" }, () => active)).toBeUndefined()
 })

@@ -12,7 +12,7 @@ import { visible } from "./core/surface"
 import { Tokens, tokens, type Palette } from "./core/tokens"
 import type { Contract as API, Filter, Item, Lists, Sample, Teammate } from "./core/types"
 import { blueprint } from "./blueprint"
-import { accounts, connectedAccounts, draftPost, existingPost, liveRules, redditAdapter, ReviewError, trackedPosts, type LiveRules } from "./adapter"
+import { accounts, connectedAccounts, draftPost, existingPost, liveRules, redditAdapter, restoreAccount, ReviewError, trackedPosts, type LiveRules } from "./adapter"
 import {
   choosePostDraft, factsText, FlowError, getTopPosts, getWatching, postWorkflow, sendTime,
   setWatching, startPostDraft, subredditName, type RankedDraft, type Trend,
@@ -898,15 +898,21 @@ export default plugin.defineWindow(ctx => {
         const pref = Ledger(ctx.GetService("Workspace"), blueprint.id, next, current)
         selection = pref
         busy = true
-        void pref.read("lists", { settings: Settings(blueprint), sources: [] }).then(saved => {
+        void pref.read("lists", { settings: Settings(blueprint), sources: [] }).then(async saved => {
           if (!current()) return
-          const { connectionId, sender } = Settings(blueprint, saved.settings).channel
-          if (connectionId && sender) {
-            account = { connectionId, sender }
-            session = accountSession(ctx, api, sessions.Routed()!.directory, JSON.stringify([next, connectionId, sender]),
-              account, current, redraw, () => route(true))
-            void session.load()
+          const settings = Settings(blueprint, saved.settings)
+          let restored: Account | undefined
+          try { restored = await restoreAccount(api, settings.channel, current) } catch { restored = undefined }
+          if (!current() || !restored) return
+          if (settings.channel.connectionId !== restored.connectionId || settings.channel.sender !== restored.sender) {
+            settings.channel = { sender: restored.sender, connectionId: restored.connectionId }
+            await pref.write("lists", { settings, sources: saved.sources })
+            if (!current()) return
           }
+          account = { connectionId: restored.connectionId, sender: restored.sender }
+          session = accountSession(ctx, api, sessions.Routed()!.directory, JSON.stringify([next, restored.connectionId, restored.sender]),
+            account, current, redraw, () => route(true))
+          void session.load()
         }).catch(() => { if (current()) message = "Couldn’t read this session’s account. Reload to try again." })
           .finally(() => { if (current()) { busy = false; redraw() } })
       }

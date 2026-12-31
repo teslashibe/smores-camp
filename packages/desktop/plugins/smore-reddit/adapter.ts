@@ -76,6 +76,16 @@ export async function connectedAccounts(api: Contract, current: () => boolean, w
   }
 }
 
+export async function restoreAccount(api: Contract, saved: Record<string, string> | undefined, current: () => boolean): Promise<Account | undefined> {
+  if (!current()) return
+  const connectionId = saved?.connectionId
+  const sender = saved?.sender
+  if (connectionId && sender) return { connectionId, sender }
+  const choices = await accounts(api)
+  if (!current()) return
+  return choices.length === 1 ? choices[0] : undefined
+}
+
 export function draftPost(api: Contract, args: {
   subreddit: string; idempotency_key: string; count: number; plan: object; confirm_rules_allow_ai?: true
 }) {

@@ -61,6 +61,9 @@ test('Home Board and List share durable IDs and group two questions on one job',
     function nodes(value, out = []) { if (!value || typeof value !== 'object') return out; if (value.type) out.push(value); for (const item of Object.values(value)) if (Array.isArray(item)) item.forEach(child => nodes(child, out)); else if (item && typeof item === 'object') nodes(item, out); return out; }
     const board = nodes(module.exports.draw(view, { props: { width: 320 } }, camp));
     assert.equal(board.filter(node => node.type === 'text' && String(node.args[0]).startsWith('Delivered · ')).length, 1);
+    const detail = board.find(node => node.type === 'text' && String(node.args[0]).startsWith('Delivered · '));
+    assert.equal(detail.args[0], 'Delivered · Direct · Local');
+    assert.ok(!JSON.stringify(detail.args).includes('job-1'));
     const keys = board.filter(node => node.type === 'card').map(node => node.args[0].key);
     assert.deepEqual(keys.sort(), ['home-needs-job-1', 'home-working-job-2']);
     assert.equal(module.exports.needsYou(camp), 1); assert.equal(module.exports.memberState(camp, 'scout'), 'needs');
