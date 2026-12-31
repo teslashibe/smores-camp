@@ -34,8 +34,10 @@ export function pickAction(pick: PickControl, action: Action) {
 }
 
 export function Debug(ctx: WindowContext, ui: UiLibrary, location: { directory: string; id: string },
-                      current: () => boolean, refresh: () => void, describe: (nx: number, ny: number, pick: PickControl) => Promise<void>) {
+                      current: () => boolean, refresh: () => void, describe: (nx: number, ny: number, pick: PickControl) => Promise<void>,
+                      editor: Editor = ctx.CreateEditor()) {
   let draft: Draft | undefined
+  let disconnect: (() => void) | undefined
   let enabled = false
   let generation = 0
   let frame = 0
@@ -50,7 +52,12 @@ export function Debug(ctx: WindowContext, ui: UiLibrary, location: { directory: 
     if (close) enabled = false
     const old = draft
     draft = undefined
-    old?.editor.SetText("")
+    disconnect?.()
+    disconnect = undefined
+    if (old) {
+      old.editor.Blur()
+      old.editor.SetText("")
+    }
   }
   function finish() {
     clear(false)
@@ -135,10 +142,11 @@ export function Debug(ctx: WindowContext, ui: UiLibrary, location: { directory: 
         if (recording || !live() || !visible()) return
         generation++
         const section = page === "Sign in" ? "gate" : page === "Review" ? "confirmation" : page ? "content" : sections[tab]
-        const next: Draft = { screen, editor: ctx.CreateEditor(""), page: { name: screen, anchor: `function ${section}(`, file: "linkedInView" } }
+        const next: Draft = { screen, editor, page: { name: screen, anchor: `function ${section}(`, file: "linkedInView" } }
         draft = next
-        next.editor.KeyPressed.Connect(key => { if (draft === next && key === "Escape") finish() })
-        next.editor.Changed.Connect(() => { if (draft === next) refresh() })
+        const pressed = next.editor.KeyPressed.Connect(key => { if (draft === next && key === "Escape") finish() })
+        const changed = next.editor.Changed.Connect(() => { if (draft === next) refresh() })
+        disconnect = () => { pressed.Disconnect(); changed.Disconnect() }
         refresh()
       }),
     ])

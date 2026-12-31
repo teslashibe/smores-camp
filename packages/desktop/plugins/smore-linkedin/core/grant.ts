@@ -35,7 +35,18 @@ interface Credential {
   generation?: number
 }
 
-export interface CampAccount { profile: string; workspaceId: string }
+export interface CampAccount {
+  profile: string
+  workspaceId: string
+  workspaceName?: string
+  generation?: string | number
+  sidebarRequest?(rpc: string, key?: string): string
+  result?(id: string): string | null
+}
+
+function shared(account: CampAccount | null | undefined) {
+  return typeof account?.sidebarRequest === "function" && typeof account.result === "function"
+}
 
 interface Listener {
   ready: Promise<Challenge>
@@ -152,7 +163,8 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   const version = () => session?.Get().generation ?? 0
   const full = [...new Set(blueprint.scopes)]
   const required = full.filter(scope => !blueprint.optionalScopes?.includes(scope))
-  let phase: Phase = "signed_out"
+  let camp = account()
+  let phase: Phase = shared(camp) ? "ready" : "signed_out"
   let pending: Pending | undefined
   let listener: Listener | undefined
   let credential: Credential | undefined
@@ -163,7 +175,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   let message = ""
   let removePending = false
   let discovering = false
-  let camp = account()
+  let disposed = false
 
   function publish(signedOut: boolean) {
     if (session) session.Set({ generation: ++generation, signedOut })
@@ -175,13 +187,14 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     generation = next
     removePending = false
     reset()
-    show("signed_out")
+    show(shared(camp) ? "ready" : "signed_out")
   }
 
   function aligned() {
     sync()
     const now = account()
-    return now && camp ? now.workspaceId === camp.workspaceId && now.profile === camp.profile : now === camp
+    return !disposed && (now && camp ? now.workspaceId === camp.workspaceId && now.profile === camp.profile &&
+      now.generation === camp.generation && shared(now) === shared(camp) : now === camp)
   }
 
   function current(attempt: number) {
@@ -193,9 +206,18 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   function rebind() {
-    if (aligned()) return
+    if (disposed) return
+    if (aligned()) {
+      const next = account()
+      if (next?.workspaceName !== camp?.workspaceName) {
+        camp = next
+        changed()
+      }
+      return
+    }
     reset()
     camp = account()
+    if (shared(camp)) return show("ready")
     show(removePending ? "error" : "signed_out", removePending ? "Unlock your keychain to remove the saved sign-in." : "")
     if (camp !== null) void restore()
   }
@@ -246,7 +268,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   async function restore() {
-    if (camp === null || !aligned() || session?.Get().signedOut || removePending || credential || phase === "waiting") return
+    if (camp === null || shared(camp) || !aligned() || session?.Get().signedOut || removePending || credential || phase === "waiting") return
     const attempt = revision
     try {
       if (!secrets.Available()) throw new Error()
@@ -327,7 +349,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function start() {
     if (!aligned()) return rebind()
-    if (credential || removePending) return
+    if (shared(camp) || credential || removePending) return
     if (camp === null) return openAccount()
     const attempt = reset()
     if (!full.length || full.some(scope => !scope || /\s/.test(scope))) {
@@ -462,8 +484,36 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   }
 
   async function post(request: RpcRequest, idempotency?: string, active = () => true, beforeSend?: BeforeSend, dispatch?: Dispatch): Promise<Result> {
-    if (!active() || !aligned() || !credential?.workspace || (phase !== "ready" && request.method !== "tools/list")) return { status: 401 }
+    if (!active() || !aligned() || (phase !== "ready" && request.method !== "tools/list")) return { status: 401 }
     const attempt = revision
+    const channel = camp
+    if (channel?.sidebarRequest && channel.result) {
+      try { await beforeSend?.(false) } catch (withheld) { return { status: 0, withheld } }
+      if (!active() || !current(attempt)) return { status: 401 }
+      try { dispatch?.start() } catch (withheld) { return { status: 0, withheld } }
+      try {
+        const body = JSON.stringify(request)
+        const id = idempotency === undefined ? channel.sidebarRequest(body) : channel.sidebarRequest(body, idempotency)
+        if (!id) {
+          dispatch?.unauthorized?.()
+          return { status: 401 }
+        }
+        if (typeof id !== "string") return { status: 0 }
+        for (let poll = 0; poll <= 600; poll++) {
+          if (poll) await task.wait(0.1)
+          if (!active() || !current(attempt)) return { status: 401 }
+          const raw = channel.result(id)
+          if (raw === null) continue
+          if (!active() || !current(attempt)) return { status: 401 }
+          const answer = JSON.parse(raw)
+          if (!Number.isInteger(answer?.status)) return { status: 0 }
+          if (answer.status === 401) dispatch?.unauthorized?.()
+          return { status: answer.status, json: answer.json }
+        }
+      } catch {}
+      return { status: 0 }
+    }
+    if (!credential?.workspace) return { status: 401 }
     let used = credential
     async function send(retry: boolean): Promise<Result> {
       if (beforeSend) {
@@ -497,6 +547,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
 
   async function signOut() {
     sync()
+    if (shared(camp)) return openAccount()
     const previous = credential
     const attempt = reset()
     if (previous || removePending) await forget(attempt, "signed_out")
@@ -519,13 +570,13 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   const subscription = session?.Changed?.Connect(sync)
   return { start, accept, reopen, restore, choose, discover, signOut, post, rebind, aligned, openAccount,
     get canDiscover() { sync(); return !!camp || !!lookup() },
-    dispose() { subscription?.Disconnect(); return reset() },
+    dispose() { disposed = shared(camp); subscription?.Disconnect(); return reset() },
     get camp() { return camp },
     cancel() { sync(); if (phase === "waiting") return signOut() },
     get removalFailed() { sync(); return removePending && phase === "error" },
     get phase() { sync(); return phase }, get revision() { sync(); return revision }, get message() { sync(); return message },
-    get waiting() { sync(); return !!pending }, get workspace() { sync(); return credential?.workspace ?? "" },
-    get scopes() { sync(); return credential?.scopes.slice() ?? [] },
+    get waiting() { sync(); return !!pending }, get workspace() { sync(); return shared(camp) ? camp!.workspaceId : credential?.workspace ?? "" },
+    get scopes() { sync(); return shared(camp) ? full.slice() : credential?.scopes.slice() ?? [] },
     get readOnly() { sync(); return !!credential && credential.scopes.every(scope => scope.endsWith(":read")) },
     get limited() {
       sync()

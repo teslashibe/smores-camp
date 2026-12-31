@@ -9,7 +9,7 @@ export type Tab = "Dashboard" | "Leads" | "Lists" | "Outreach" | "Inbox" | "Sett
 export type Filter = "New" | "Enrolled" | "Skipped" | "All"
 export type Action = "open" | "signIn" | "paste" | "reopen" | "cancel" | "choose" | "reload" |
   "tab" | "filter" | "inboxFilter" | "tick" | "source" | "profile" | "edit" | "save" | "back" | "skip" | "import" |
-  "period" | "overview" | "campaignLeads" | "person" | "personProfile" | "personThread" | "personFilter" | "morePeople" | "needsReply" |
+  "period" | "overview" | "campaignLeads" | "person" | "personProfile" | "personThread" | "personFilter" | "needsReply" |
   "crm" | "localCampaign" | "queueLeads" |
   "list" | "showList" | "showLead" | "listFilter" | "defaults" | "renameList" | "campaign" | "campaignName" | "refreshLists" |
   "enroll" | "batch" | "sequence" | "thread" | "refresh" | "reply" | "dictate" | "mark" | "check" |
@@ -33,7 +33,6 @@ export interface Panel {
   directory?: Directory
   personId?: string
   personFilter?: string
-  peopleLimit?: number
   campaignFilter?: CampaignChoice
   localCampaigns?: CampaignChoice[]
   contactCrm?: Record<string, CrmStatus>
