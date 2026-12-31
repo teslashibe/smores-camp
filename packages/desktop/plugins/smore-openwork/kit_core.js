@@ -45,9 +45,9 @@ const COLORS = {
 
 // Text styles of the design: size, line height, weight, family, letter spacing, tabular figures.
 const TYPE = {
-    body: [13, 20, 400],
-    bodyMedium: [13, 20, 500],
-    bodyTabular: [13, 20, 400, null, 0, true],
+    body: [14, 20, 400],
+    bodyMedium: [14, 20, 500],
+    bodyTabular: [14, 20, 400, null, 0, true],
     label: [12, 16, 500],
     meta: [12, 20, 400],
     metaMedium: [12, 20, 500],

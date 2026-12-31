@@ -20,6 +20,7 @@ interface Team {
   unregister(handle: string): void
   setBadge(handle: string, count: number): void
   setSetup?(handle: string, status: SetupStatus): boolean
+  Generation(): void
 }
 
 function teammate(ctx: WindowContext, descriptor?: Teammate) {
@@ -391,6 +392,8 @@ export function mountPlugin(blueprint: Blueprint, adapter: Adapter) {
     const disk = ctx.GetService("Workspace")
     const signal = ctx.CreateSignal<[]>()
     const team = teammate(ctx, blueprint.teammate)
+    const roster = ctx.GetService("Contracts").Use<Team>("camp.teammates")
+    const integrated = ctx.GetService("App").PluginOptions?.().campSharedLogin === true || !!roster.Get()
     let active: ReturnType<typeof session> | undefined
     let accountState: "checking" | "ready" | "needs_setup" = "checking"
     let checkedRevision = -1
@@ -478,7 +481,8 @@ export function mountPlugin(blueprint: Blueprint, adapter: Adapter) {
       width: tokens.panel.width, mobile: { title: "Rufus · Reddit", kind: "drawer", icon: "globe", order: 27 },
       render: view => render(view, "panel"), onClose: () => active?.close() })
     ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 27, render: view => {
-      if (ctx.GetService("Contracts").Use("camp.teammates").Get() || !active?.current()) return null
+      roster.Generation()
+      if (integrated || roster.Get() || !active?.current()) return null
       return render(view, "sidebar")
     } })
     ctx.AddCommand({ id: "open", title: blueprint.name, group: blueprint.name, section: "session", requiresSession: true,
