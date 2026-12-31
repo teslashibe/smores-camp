@@ -139,7 +139,7 @@ function create(services, originArg) {
         const pending = reading;
         const token = await pending;
         if (reading === pending) reading = null;
-        if (active && active === mcp) {
+        if (active && active === mcp && token !== null) {
             if (!token || (active.device && active.device !== token)) mcp = null;
             else active.device = token;
         }
@@ -334,7 +334,9 @@ function create(services, originArg) {
             !Number.isInteger(body.expires_in) || body.expires_in <= 0 || body.expires_in > 300) {
             return { status: 502 };
         }
-        if (await readToken() !== active.device || active !== mcp) return { status: 401 };
+        const latest = await readToken();
+        if (latest === null) return { status: 503 };
+        if (latest !== active.device || active !== mcp) return { status: 401 };
         const ttl = body.expires_in * 1000;
         const expires = start + ttl - Math.min(15000, ttl / 10);
         if (expires <= Date.now()) return { status: 502 };
@@ -363,6 +365,7 @@ function create(services, originArg) {
         const denied = { status: 401, json: null };
         if (!active || active.workspaceId !== workspaceId) return denied;
         const device = await readToken();
+        if (device === null) return { status: 503, json: null };
         if (!device || active !== mcp) return denied;
         if (!active.audiences.has(audience)) active.audiences.set(audience, {});
         const cache = active.audiences.get(audience);
@@ -379,7 +382,9 @@ function create(services, originArg) {
         const res = await send(body === undefined ? "GET" : "POST", path, body, grant.token, workspaceId, headers);
         if (active !== mcp) return denied;
         if (res.status === 401 && grant === cache.grant) cache.grant = null;
-        if (await readToken() !== device || active !== mcp) return denied;
+        const latest = await readToken();
+        if (latest === null) return { status: 503, json: null };
+        if (latest !== device || active !== mcp) return denied;
         const json = res.json ?? null;
         if (exposesCredential(json, device)) return { status: 502, json: null };
         return { status: res.status, json };

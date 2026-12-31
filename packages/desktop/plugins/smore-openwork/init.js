@@ -647,6 +647,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             await smoreAccount.signedIn(false);
             if (disposed || auth.attempt !== attempt) return;
             if (who.ok && smoreAccount.state().phase === "ready") {
+                if (!forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN && who.id) shared.ollieUser = who.id;
                 updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
                 verifiedAccount(who.id);
                 if (readOnboarding().stage === "welcome") sendAuth({ type: "found" });
@@ -1288,6 +1289,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             tickLater();
         } else if (effect.type === "save") {
             if (identity) {
+                if (!forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN && identity.userId) shared.ollieUser = identity.userId;
                 updateOnboarding(identity);
                 verifiedAccount(identity.userId);
             }

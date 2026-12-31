@@ -1077,7 +1077,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   })
   ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 25, render: view => {
     roster.Generation()
-    if (roster.Get()) return null
+    if (ctx.GetService("App").PluginOptions?.().campSharedLogin === true || roster.Get()) return null
     return renderSidebar(view, env)
   } })
   ctx.AddSlot({ id: "header", at: "session.header", render(view, props) {

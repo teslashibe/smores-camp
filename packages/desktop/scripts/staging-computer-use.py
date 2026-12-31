@@ -74,21 +74,26 @@ def stage(candidate, config, running=False):
 def install(app, candidate, team):
     subprocess.run(["swift", "-e", """
 import AppKit
-let expected = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
-let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.makesmores.openwork.dev").filter { $0.bundleURL?.standardizedFileURL.path == expected.path }
-guard apps.count <= 1 else { exit(2) }
-if let running = apps.first {
-    guard running.terminate() else { exit(3) }
-    let deadline = Date().addingTimeInterval(15)
-    while !running.isTerminated && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
-    guard running.isTerminated else { exit(4) }
+let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.makesmores.openwork.dev")
+for running in apps {
+    _ = running.terminate()
 }
-""", str(app)], check=True, timeout=40)
+let deadline = Date().addingTimeInterval(15)
+while apps.contains(where: { !$0.isTerminated }) && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+}
+for running in apps where !running.isTerminated {
+    _ = running.forceTerminate()
+}
+"""], check=True, timeout=40)
     if app != candidate:
         app.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["rsync", "-a", "--delete", str(candidate) + "/", str(app) + "/"], check=True)
         verify(app, team)
-    subprocess.run(["open", "-n", app], check=True)
+    lsreg = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    if Path(lsreg).is_file():
+        subprocess.run([lsreg, "-f", str(app)], check=False)
+    subprocess.run(["open", app], check=True)
     subprocess.run(["swift", "-e", """
 import AppKit
 let deadline = Date().addingTimeInterval(30)
@@ -131,7 +136,7 @@ print("PID", target.processIdentifier, "window IDs", ids)
             "If no dialog is shown, report that explicitly.",
             "--feature", "In Settings → Extensions verify all listed bundled plugins and versions. Enable an off switch only for a verified built-in "
             "match. Report each resulting state and every click that changed installation or enablement. Leave Staging running.",
-            "--feature", "Check whether Camp account settings are responsive. Open Ollie if available, verify the Connect through Camp panel when signed out, or Dashboard and the workspace name when connected. Do not start login or switch workspaces.",
+            "--feature", "Check whether Camp account settings are responsive. Open Ollie if available, verify the Sign in to S’more panel when signed out, or Dashboard and the workspace name when connected. Do not start login or switch workspaces.",
         ], check=True, stdout=subprocess.DEVNULL)
         result = json.loads(report.read_text())
         print(result["overall_verdict"], result["summary"])

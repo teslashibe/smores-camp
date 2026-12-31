@@ -58,7 +58,7 @@ fn run_secret_op<R: EncodeData + Send + 'static>(
         return;
     }
     let Some(guard) = try_acquire_secret_slot() else {
-        done.resolve(fallback);
+        done.reject("Secret store busy");
         return;
     };
     let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(done)));
@@ -78,7 +78,7 @@ fn run_secret_op<R: EncodeData + Send + 'static>(
     if spawned.is_err()
         && let Some(done) = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     {
-        done.resolve(fallback);
+        done.reject("Secret store unavailable");
     }
 }
 

@@ -1006,7 +1006,7 @@ export default plugin.defineWindow(ctx => {
     render, onClose: ({ sessionId }) => { if (sessionId === sessions.Routed()?.id) session?.close() } })
   ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 27, render(view) {
     roster.Generation()
-    if (roster.Get()) return null
+    if (integrated || roster.Get()) return null
     signal.Version()
     if (!ready()) return null
     const t = Tokens(view.dark)

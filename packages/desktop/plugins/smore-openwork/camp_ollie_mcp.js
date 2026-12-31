@@ -478,9 +478,29 @@ function install(camp) {
         ]);
     }
 
+    const gaps = new Set();
+    function identityGap(who, stored) {
+        const state = camp.account.state();
+        if (disposed) return "disposed";
+        if (who.account !== "in" || !who.userId) return "onboarding-account";
+        if (who.userId !== camp.ollieUser) return "ollie-user-mismatch";
+        if (stored.userId !== who.userId || !stored.profile) return "login-store";
+        if (state.phase !== "ready") return "account-phase:" + state.phase;
+        if (!state.workspace?.id) return "workspace-missing";
+        if (state.workspace.id !== account.Get().workspaceId) return "workspace-mismatch";
+        return "";
+    }
+
     function publish() {
         const who = camp.readOnboarding();
         const stored = login.Get();
+        if (who.account === "in" && !identity()) {
+            const gap = identityGap(who, stored);
+            if (!gaps.has(gap)) {
+                gaps.add(gap);
+                console.warn("smore-openwork: Ollie has no Camp identity: " + gap);
+            }
+        }
         if (who.account !== "in" || !who.userId) {
             if (stored.profile) login.Set({});
         } else if (who.userId === camp.ollieUser && (stored.userId !== who.userId || !stored.profile)) {
@@ -790,13 +810,29 @@ function install(camp) {
     function change(link, method, config) {
         const update = changes.then(async () => {
             if (method === "PUT") {
-                if (!current(link) || await status(link) !== "absent" || !current(link)) return;
-                link.registered = true;
+                if (!current(link)) return;
+                const found = await status(link);
+                if (!current(link)) return;
+                if (found === "disabled") return;
+                if (found !== "absent") {
+                    console.warn("smore-openwork: retiring an expired Ollie relay entry (" + found + ")");
+                    await Server.RequestAsync("DELETE", endpoint, null, { directory: link.directory, timeout: 20 });
+                    if (await status(link) !== "absent") return;
+                }
             }
-            return Server.RequestAsync(method, endpoint, config ? { config } : null, { directory: link.directory, timeout: 20 });
+            const res = await Server.RequestAsync(method, endpoint, config ? { config } : null, { directory: link.directory, timeout: 20 });
+            if (method === "PUT" && res?.ok) link.registered = true;
+            if (method === "PUT" && !res?.ok && current(link)) {
+                console.warn("smore-openwork: Ollie relay registration refused: " + res?.status + " " + String(res?.json?.error ?? res?.text ?? "").slice(0, 160));
+            }
+            return res;
         });
         changes = update.catch(() => null);
         return update;
+    }
+
+    function attemptOf(link) {
+        return link ? `${link.generation}\0${link.authKey}\0${link.scope}` : "";
     }
 
     function why(link) {
@@ -815,9 +851,18 @@ function install(camp) {
         return reasons.join(",") || "session-unverified";
     }
 
+    const backoff = { key: "", failures: 0, until: 0 };
+
     function stop(link, reason) {
         if (active !== link) return;
         console.warn("smore-openwork: Ollie relay stopped: " + (reason || why(link)));
+        if (!link.command) {
+            const key = attemptOf(link);
+            backoff.failures = backoff.key === key ? backoff.failures + 1 : 1;
+            backoff.key = key;
+            backoff.until = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(4, backoff.failures - 1));
+            task.delay(Math.max(0.05, (backoff.until - Date.now()) / 1000), () => { if (!disposed && !active) refresh(); });
+        }
         active = null;
         waiting.clear();
         if (link.generation === sidebar.Generation()) {
@@ -839,16 +884,16 @@ function install(camp) {
     async function register(link, { port, pid, key }) {
         if (!Number.isSafeInteger(pid) || pid <= 0 ||
             !Number.isInteger(port) || port < 1 || port > 65535 || typeof key !== "string" || !/^[\w-]{43}$/.test(key) ||
-            !await verified(link)) return stop(link);
+            !await verified(link)) return stop(link, "register:unverified");
         const config = {
             type: "remote", protocol: "legacy", pool: false, oauth: false, codemode: false,
             url: `http://127.0.0.1:${port}/mcp`, headers: { "X-Camp-Ollie": key, "X-Camp-Relay-Pid": String(pid) }, timeout: { execution: 150000 },
         };
         const res = await team.withTurn(Store, () => change(link, "PUT", config));
-        if (!current(link) || !res?.ok) return stop(link);
+        if (!current(link) || !res?.ok) return stop(link, "register:put");
         while (current(link)) {
             const state = await status(link);
-            if (!current(link)) return stop(link);
+            if (!current(link)) return stop(link, "register:stale");
             if (state === "connected") {
                 task.cancel(link.timer);
                 link.timer = null;
@@ -859,10 +904,10 @@ function install(camp) {
                 });
                 return;
             }
-            if (state !== "pending" && state !== "absent") return stop(link);
+            if (state !== "pending" && state !== "absent") return stop(link, "register:state:" + state);
             await task.wait(0.25);
         }
-        stop(link);
+        stop(link, "register:ended");
     }
 
     async function dispatch(link, { ticket, name, args }) {
@@ -888,9 +933,9 @@ function install(camp) {
     }
 
     async function mount(link) {
-        if (!await verified(link, true)) return stop(link);
+        if (!await verified(link, true)) return stop(link, "mount:unverified");
         const response = await relay(link, "tools/list", {});
-        if (!response.ok || !current(link)) return stop(link);
+        if (!response.ok || !current(link)) return stop(link, "mount:relay:" + (response.error || "stale"));
         link.catalog = catalog(response.value);
         const { directory, sessionId, workspaceId } = link;
         const spec = { directory, sessionId, workspaceId, instructions, workflow, tools: Array.from(link.catalog.values()) };
@@ -922,7 +967,11 @@ function install(camp) {
         if (disposed) return;
         publish();
         if (active && !current(active)) stop(active, "refresh:" + why(active));
-        if (active || !context()) return;
+        const next = context();
+        if (active || !next) return;
+        if (attemptOf(next) === backoff.key && Date.now() < backoff.until) return;
+        backoff.key = "";
+        backoff.failures = 0;
         dirty = true;
         if (busy) return;
         busy = true;
