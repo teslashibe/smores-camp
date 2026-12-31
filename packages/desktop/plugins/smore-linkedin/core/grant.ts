@@ -570,7 +570,7 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
   const subscription = session?.Changed?.Connect(sync)
   return { start, accept, reopen, restore, choose, discover, signOut, post, rebind, aligned, openAccount,
     get canDiscover() { sync(); return !!camp || !!lookup() },
-    dispose() { disposed = true; subscription?.Disconnect(); return reset() },
+    dispose() { disposed = shared(camp); subscription?.Disconnect(); return reset() },
     get camp() { return camp },
     cancel() { sync(); if (phase === "waiting") return signOut() },
     get removalFailed() { sync(); return removePending && phase === "error" },
