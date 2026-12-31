@@ -26,6 +26,18 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_TRACK_GIT_HEAD");
     #[allow(clippy::disallowed_methods)]
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    println!("cargo:rustc-check-cfg=cfg(camp_login)");
+    if env("CARGO_CFG_TARGET_OS").as_deref() == Some("macos")
+        && env("OPENCODE_RUNE_BUNDLE_ID").as_deref() == Some("com.makesmores.openwork.dev")
+        && env("OPENCODE_RUNE_BUILD_CHANNEL").as_deref() == Some("dev")
+    {
+        println!("cargo:rustc-cfg=camp_login");
+        println!("cargo:rerun-if-changed=camp-login/login.h");
+        println!("cargo:rerun-if-changed=camp-login/client.m");
+        cc::Build::new().file("camp-login/client.m").flag("-fobjc-arc").compile("camp_login");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=Security");
+    }
     // A build recording the profile-guided optimisation profile (`apps/desktop/scripts/pgo.ps1`) writes it
     // before the fast exit (`launch::write_profile`).
     println!("cargo:rustc-check-cfg=cfg(pgo_generate)");

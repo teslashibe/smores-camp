@@ -15,5 +15,6 @@ if ! diff -qr "$source_dir/gui" "$target" >/dev/null && [ -n "$(git -C "$camp" s
   exit 1
 fi
 bun --cwd "$source_dir" run sync-camp -- "$camp" "$sources/smore-plugin-template"
+bun --cwd "$source_dir" test test/rules.test.ts -t 'Bundled LinkedIn waits for Camp|LinkedIn shows the current shared Camp workspace'
 cd "$desktop/plugins/smore-openwork"
 node --test account_restore.test.cjs camp_ollie_mcp.test.cjs camp_smore_mcp.test.cjs camp_plugin_teammates.test.cjs camp_p0_p1_fixes.test.cjs

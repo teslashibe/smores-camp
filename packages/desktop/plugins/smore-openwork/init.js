@@ -611,7 +611,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     }
 
     const session = smoreAuth.create(
-        { Http, Secrets, Process, App },
+        { Http, Secrets, Process, App, Toast },
         App && typeof App.Arg === "function" ? App.Arg("openwork-auth-origin") : "",
     );
     const smoreAccount = accountUi.install(ctx, {
@@ -641,6 +641,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         const attempt = auth.attempt;
         const who = await session.account();
         if (disposed || auth.attempt !== attempt) return;
+        if (who.reason === "storage") throw new Error(smoreAuth.messageFor(who));
         const st = readOnboarding();
         if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
             await smoreAccount.signedIn(false);

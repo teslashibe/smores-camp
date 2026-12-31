@@ -1061,6 +1061,7 @@ test("Ollie, Rufus and Tweety report live setup status and replay badge and setu
             const routedChanged = disconnectableSignal();
             let routed = { id: "ses_leader", serverId: "local", directory: "/one" };
             const services = {
+                App: { PluginOptions: () => ({ campSharedLogin: true }) },
                 Layout: { OpenPanel() {}, TogglePanel() {}, PanelState: () => "hidden" },
                 Server: { IsLocal: () => true, IsLive: () => true, Connected: disconnectableSignal() },
                 Sessions: { Routed: () => routed, RoutedChanged: routedChanged },

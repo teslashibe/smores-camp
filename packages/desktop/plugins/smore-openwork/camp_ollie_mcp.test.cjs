@@ -363,7 +363,14 @@ test("the sidebar follows verified Camp sign-in and cannot carry a grant across 
     f.state.account = "none";
     f.camp.changed.Fire();
     assert.equal(f.channelBridge.account, null);
-    assert.equal(f.passiveBridge.standalone, true);
+    assert.equal(f.passiveBridge.standalone, undefined);
+    for (const id of ["linkedin", "reddit", "x"]) {
+        const channel = f.services.Contracts.Use(`camp.smore.mcp.${id}`).Get();
+        assert.equal(channel.standalone, undefined);
+        assert.equal(channel.account, null);
+        channel.openAccount();
+        assert.equal(f.state.dialog, "sign-in");
+    }
     f.passiveBridge.openAccount();
     assert.equal(f.state.dialog, "sign-in");
     f.state.account = "in";

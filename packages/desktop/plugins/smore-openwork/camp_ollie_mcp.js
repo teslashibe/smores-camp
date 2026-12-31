@@ -471,11 +471,10 @@ function install(camp) {
     }
 
     function authFingerprint(info, who) {
-        const standalone = who.account !== "in";
         return JSON.stringify([
             info ? { workspaceId: info.workspaceId, profile: info.profile } : null,
-            standalone ? "" : (who.userId || ""),
-            standalone,
+            who.account === "in" ? who.userId || "" : "",
+            who.account === "in",
         ]);
     }
 
@@ -488,7 +487,6 @@ function install(camp) {
             login.Set({ userId: who.userId, profile: System.RandomId() });
         }
         const info = identity();
-        const standalone = who.account !== "in";
         const authKey = authFingerprint(info, who);
         const key = JSON.stringify([authKey, info?.workspaceName || ""]);
         if (key === published) return;
@@ -507,18 +505,17 @@ function install(camp) {
         function openAccount() {
             if (disposed) return;
             if (camp.readOnboarding().account !== "in") camp.actions.auth.openDialog();
+            else if (!identity()) camp.ctx.GetService("Layout").OpenSettings("account");
             else camp.account.openWorkspaces();
         }
         const channel = name => ({
             account: shared ? { ...shared[name], ...(info?.workspaceName ? { workspaceName: info.workspaceName } : {}), generation: sharedGeneration } : info,
-            ...(standalone ? { standalone: true } : {}),
             openAccount,
         });
         for (const item of contributions.splice(0)) item.Withdraw();
         contributions = [
             Contracts.Provide("camp.smore.mcp", {
                 ...(info ? { workspaceId: info.workspaceId, ...(info.workspaceName ? { workspaceName: info.workspaceName } : {}) } : {}),
-                ...(standalone ? { standalone: true } : {}),
                 openAccount,
             }),
             Contracts.Provide("camp.smore.mcp.linkedin", channel("linkedin")),

@@ -46,6 +46,7 @@ function create(services, originArg) {
 
     let signInToken = "";
     let tokenInMemory = "";
+    let reading = null;
     let mcp = null;
     let deviceChanges = 0;
     let deviceName = "";
@@ -124,18 +125,20 @@ function create(services, originArg) {
         try {
             stored = (await Secrets.GetAsync(TOKEN_SECRET)) || "";
         } catch (_err) {
-            return "";
+            return null;
         }
         if (stored && !isDeviceToken(stored)) {
-            await forgetStored();
-            return "";
+            return null;
         }
         return stored;
     }
 
     async function readToken() {
         const active = mcp;
-        const token = await storedToken();
+        if (!reading) reading = storedToken();
+        const pending = reading;
+        const token = await pending;
+        if (reading === pending) reading = null;
         if (active && active === mcp) {
             if (!token || (active.device && active.device !== token)) mcp = null;
             else active.device = token;
@@ -145,6 +148,7 @@ function create(services, originArg) {
 
     async function writeToken(token) {
         mcp = null;
+        reading = null;
         deviceChanges++;
         tokenInMemory = "";
         try {
@@ -154,6 +158,7 @@ function create(services, originArg) {
                 } catch (_err) {}
             }
             tokenInMemory = token;
+            if (Secrets && services.Toast) services.Toast.Info("Camp couldn’t save your login", "You’ll need to sign in again after quitting");
         } finally {
             deviceChanges--;
         }
@@ -161,6 +166,7 @@ function create(services, originArg) {
 
     async function clearToken(revoke = false) {
         mcp = null;
+        reading = null;
         deviceChanges++;
         try {
             if (revoke) {
@@ -250,6 +256,7 @@ function create(services, originArg) {
     async function account() {
         const active = mcp;
         const token = await readToken();
+        if (token === null) return { ok: false, reason: "storage" };
         if (!token) {
             return { ok: false, reason: "signed_out" };
         }
@@ -296,7 +303,7 @@ function create(services, originArg) {
         if (!devicePath(path)) return { status: 403, json: null, signedOut: false };
         const token = await readToken();
         if (!token) {
-            return { status: 0, json: null, signedOut: true };
+            return { status: 0, json: null, signedOut: token !== null };
         }
         const res = await send(method, path, json || null, token, workspaceId || "");
         if (exposesCredential(res.json, token)) {
@@ -448,6 +455,7 @@ function create(services, originArg) {
 
 function messageFor(result) {
     const reason = result && result.reason;
+    if (reason === "storage") return "Camp couldn’t reach your saved login. Unlock your Mac and try again";
     if (reason === "email") return "Enter a valid email address";
     if (reason === "email_not_sent") return "We couldn’t send the email, try again in a minute";
     if (reason === "code_wrong") {

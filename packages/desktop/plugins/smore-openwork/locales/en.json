@@ -142,7 +142,7 @@
   "account.signedOut.line": "This Mac no longer has your sign-in",
   "account.signedOut.line.other": "This computer no longer has your sign-in",
   "account.readingWorkspaces": "Reading your workspaces",
-  "account.restoreDelayed": "Still checking your account. Check for a Keychain prompt or a connection issue",
+  "account.restoreDelayed": "Camp couldn’t load your account. Check that your Mac is unlocked and you’re online",
   "account.restorePending": "Camp is still waiting for the first request. Your workspace will open when it finishes",
   "account.notReady": "Not ready in this build",
   "command.signOut": "S’more Camp: Sign out of S’more",

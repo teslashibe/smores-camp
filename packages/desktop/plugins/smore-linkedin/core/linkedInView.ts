@@ -120,6 +120,11 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
   }
 
   function gate() {
+    if (state.campSharedLogin) return ui.col({ key: "camp-login", w: "full", gap: space.m, pad: space.l }, [
+      title("Connect through Camp"),
+      note("LinkedIn opens automatically when your S’more workspace is ready."),
+      button("signIn", "Open Camp account", { primary: true }),
+    ])
     const action = (key: Action, text: string, primary = false, disabled = false) => {
       const props = control(key, undefined, disabled)
       return guide.authButton(key, text, props.onPress, primary, props.disabled)
@@ -623,7 +628,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
             notice("The campaign changed. Choose it again before enrolling.") : null,
           row(button("list", "Open in Outbox", { id, primary: true }),
             disabled ? null : button("localCampaign", "Set campaign", { id }),
-            disabled ? null : button("campaignName", "Create campaign", { id }),
+            disabled ? null : state.campWorkspace !== undefined ? caption("Create new campaigns in S’more, then refresh Lists") : button("campaignName", "Create campaign", { id }),
             disabled || !requested ? null : nativeButton({ key: `accountOnly:${id}`, text: "Use account only", size: t.button.size,
               ...control("campaign", JSON.stringify([id, "default"])) })),
           divider(),
@@ -894,7 +899,7 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
         title("S’more workspace"), body(state.campWorkspace || "Approved workspace"),
         state.readOnly ? note("This session is read-only. To send replies or approve outreach, sign out and sign in again.") :
           state.limited ? note("Some actions may require more permissions. Sign out and sign in again to request full access.") : null,
-        row(button("workspace", "Switch workspace"), button("signOut", "Sign out")),
+        row(button("workspace", "Switch workspace"), state.campSharedLogin ? null : button("signOut", "Sign out")),
       ]),
     ])
   }

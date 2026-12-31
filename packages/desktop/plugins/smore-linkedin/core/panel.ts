@@ -21,6 +21,7 @@ export interface Panel {
   authMessage: string
   waiting: boolean
   campWorkspace?: string | null
+  campSharedLogin?: boolean
   waitingForOllie: boolean
   cachedInbox?: boolean
   cachedThread?: boolean

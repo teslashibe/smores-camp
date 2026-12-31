@@ -61,15 +61,14 @@ function hold() {
     return { pending, release };
 }
 
-function authFixture() {
+function authFixture(secrets = new Map([["smore.session", device]])) {
     const { require, advance } = plugins();
-    const secrets = new Map([["smore.session", device]]);
     const requests = [], grants = [];
     const hooks = {};
     const session = require("./auth").create({
         Secrets: {
             Available: () => true,
-            GetAsync: async (key) => secrets.get(key),
+            GetAsync: async (key) => hooks.read ? hooks.read(key) : secrets.get(key),
             async SetAsync(key, value) { secrets.set(key, value); return true; },
             DeleteAsync: async (key) => secrets.delete(key),
         },
@@ -89,7 +88,7 @@ function authFixture() {
                 if (url === origin + xConnections) return xAccounts(headers["x-workspace-id"]);
                 if (url === origin + xSubmit) return xReceipt;
                 if (url === logout) return hooks.logout ? hooks.logout() : { status: 204 };
-                if (hooks.generic) return hooks.generic();
+                if (hooks.generic) return hooks.generic(request);
                 return { status: 404 };
             },
         },
@@ -102,6 +101,62 @@ function refused(response) {
     assert.ok(response.status === 0 || response.status >= 400);
     assert.doesNotMatch(JSON.stringify(response), /smd_|smcp_|workspace data/);
 }
+
+test("the isolated Camp QA workspace restores after restart and renews sidebar and X grants without another login", async () => {
+    const vault = new Map();
+    const first = authFixture(vault);
+    first.hooks.generic = ({ url }) => url === origin + "/auth/device/exchange"
+        ? { status: 200, json: { next: "done", token: device, workspaceId: workspace } }
+        : { status: 403 };
+    const login = await first.session.exchange({ code: "fixture" }, () => true);
+    assert.equal(login.ok, true);
+    assert.equal(vault.size, 1);
+    const { session, hooks, advance, requests } = authFixture(vault);
+    session.setMcpWorkspace("", "");
+    hooks.generic = ({ url }) => {
+        if (url === origin + "/api/me") return { status: 200, json: { id: user, email: "qa@example.invalid" } };
+        if (url === origin + "/api/workspaces") return { status: 200, json: { items: [{ id: workspace, name: "Camp QA" }] } };
+        return { status: 403 };
+    };
+    const who = await session.account();
+    const modules = plugins();
+    const rows = await modules.require("./cloud").create(session).workspaces();
+    const account = modules.require("./account");
+    const [loading] = account.step(account.start(), { type: "signed_in", saved: login.workspaceId });
+    const [ready] = account.step(loading, { type: "loaded", attempt: loading.attempt, workspaces: rows.items });
+    assert.equal(ready.workspace.name, "Camp QA");
+    assert.equal(who.id, user);
+    session.setMcpWorkspace(ready.workspace.id, who.id);
+    for (const elapsed of [0, 301000]) {
+        advance(elapsed);
+        assert.deepEqual(await session.mcpRequest(workspace, list, undefined, "sidebar"), reply(list));
+        assert.deepEqual(await session.xRequest(workspace, xConnections), xAccounts(workspace));
+    }
+    assert.deepEqual(requests.filter(r => r.url === mint).map(r => r.json.audience), ["sidebar", "x", "sidebar", "x"]);
+    assert.equal(requests.some(r => r.url.includes("/auth/") || r.url.includes("/oauth/")), false);
+});
+
+test("simultaneous account and workspace checks share one read, and a locked store keeps the saved login", async () => {
+    const { session, hooks, requests, secrets } = authFixture();
+    let reads = 0;
+    const gate = hold();
+    hooks.read = async () => {
+        reads++;
+        await gate.pending;
+        throw new Error("Locked");
+    };
+    const account = session.account();
+    const workspaces = session.request("GET", "/api/workspaces");
+    gate.release();
+    assert.deepEqual(await account, { ok: false, reason: "storage" });
+    assert.deepEqual(await workspaces, { status: 0, json: null, signedOut: false });
+    assert.equal(reads, 1);
+    assert.equal(requests.length, 0);
+    assert.equal(secrets.get("smore.session"), device);
+    delete hooks.read;
+    hooks.generic = () => ({ status: 200, json: { id: user, email: "qa@example.invalid" } });
+    assert.equal((await session.account()).id, user);
+});
 
 test("only the token exchange uses the device bearer; MCP gets a cached workspace grant and the call's idempotency key", async () => {
     const { session, requests, grants, secrets, advance } = authFixture();

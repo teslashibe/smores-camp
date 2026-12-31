@@ -107,6 +107,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
   const api = watch(Contract(blueprint, Transport(auth, current)))
   const settings = Settings(blueprint)
   const state: Panel = {
+    campSharedLogin: app.PluginOptions?.().campSharedLogin === true,
     phase: auth.phase, authMessage: "", waiting: false, waitingForOllie: !disk, limited: false, removalFailed: false,
     workspace, settings, senders: [], canConnect: false, tools: new Set<string>(), message: "", busy: true, recording: false,
     dataDirectory: standalone && !auth.readOnly ? app.PluginDataDir() : undefined,
@@ -902,6 +903,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
       state.filter = "All"
       return
     }
+    if (action === "campaignName" && auth.camp !== undefined) return
     if ((action === "campaign" || action === "renameList" || action === "campaignName") && state.sender && !auth.readOnly) {
       const sender = state.sender
       const before = version
@@ -1256,9 +1258,10 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
     const signal = ctx.CreateSignal<[]>()
     const team = teammate(ctx, blueprint.teammate)
     const contracts = ctx.GetService("Contracts")
-    const camp = contracts.Use<{ account: CampAccount | null; standalone?: boolean; openAccount(): void }>("camp.smore.mcp.linkedin")
+    const camp = contracts.Use<{ account: CampAccount | null; openAccount(): void }>("camp.smore.mcp.linkedin")
     const roster = contracts.Use("camp.teammates")
-    let integrated = !!roster.Get()
+    const bundled = ctx.GetService("App").PluginOptions?.().campSharedLogin === true
+    let integrated = bundled || !!roster.Get()
     function account() {
       try {
         const channel = camp.Get()
@@ -1268,7 +1271,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
         }
         integrated = true
         const info = channel.account
-        if (info === null && channel.standalone) return undefined
+        if (bundled && (typeof info?.sidebarRequest !== "function" || typeof info.result !== "function")) return null
         return info && text(info.profile) && text(info.workspaceId) ? info : null
       } catch { return null }
     }
