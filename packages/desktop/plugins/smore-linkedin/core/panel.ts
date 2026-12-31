@@ -24,6 +24,8 @@ export interface Panel {
   waitingForOllie: boolean
   cachedInbox?: boolean
   cachedThread?: boolean
+  cachedOverview?: boolean
+  cachedDirectory?: boolean
   partialInbox?: boolean
   dataDirectory?: string
   period?: Period

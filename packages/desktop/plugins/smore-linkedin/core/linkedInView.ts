@@ -920,6 +920,8 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
         ]),
       ]) : row(heading(state.tab === "Outreach" ? "Outbox" : state.tab), state.busy ? caption("Working…") : null, debug?.toggle ?? null),
       paired && state.tab === "Dashboard" && width < 704 ? periodPicker() : null,
+      paired && (state.tab === "Dashboard" || state.tab === "Leads") && (state.cachedDirectory || state.cachedOverview) ?
+        caption("Showing saved activity · Refresh for updates") : null,
       home && (state.cachedInbox || state.cachedThread) ? caption(state.busy ? "Showing saved messages · Checking for updates" :
         "Saved messages · Refresh before replying") : home && state.partialInbox ? caption("Older conversations from cache · Refresh to check all") : null,
       live && state.sender && (!paired || state.limited || !state.sender.can_send) ?

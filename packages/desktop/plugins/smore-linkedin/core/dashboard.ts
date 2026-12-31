@@ -143,5 +143,6 @@ export function campaignRows(directory: Directory, cards: readonly Card[] = [], 
     }
     if (card.state === "new" && card.crm !== "Unqualified") row.outbox++
   }
-  return [...byId.values()].sort((a, b) => b.invited - a.invited || b.outbox - a.outbox || b.people - a.people || a.name.localeCompare(b.name))
+  return [...byId.values()].sort((a, b) => Number(Boolean(b.outbox)) - Number(Boolean(a.outbox)) ||
+    b.invited - a.invited || b.outbox - a.outbox || b.people - a.people || a.name.localeCompare(b.name))
 }

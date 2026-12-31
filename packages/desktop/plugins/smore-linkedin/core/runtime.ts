@@ -6,6 +6,7 @@ import { Transport } from "./transport"
 import { Contract, linkedInWorkspace, Refusal } from "./contract"
 import { Folder, privateDisk } from "./ledger"
 import { InboxCache } from "./inboxCache"
+import { DashboardCache } from "./dashboardCache"
 import { importDrafts, listKey } from "./outbox"
 import { campaignAccess, createCampaign } from "./campaign"
 import { campaignRows, matchesLead, overview, type Directory, type Overview, type Period } from "./dashboard"
@@ -82,6 +83,9 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
   const standalone = !member && !auth.camp ? Folder<Files>(privateDisk(app), blueprint.id, key, ready, validate,
     file => ctx.GetService("Store").Memory(JSON.stringify([blueprint.id, file]), false)) : undefined
   let cache: ReturnType<typeof InboxCache> | undefined
+  let dashboardCache: ReturnType<typeof DashboardCache> | undefined
+  let dashboardHydrated = false
+  let dashboardLoading: Promise<void> | undefined
   const local = standalone && localQueues(key, ready, () => standalone.read("queue", blank()),
     (q, verify, merge) => standalone.write("queue", q, verify, merge))
   const disk = member ?? standalone
@@ -294,7 +298,12 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
       state.listId = state.campaigns = state.account = state.defaults = undefined
       state.cachedInbox = false
       state.partialInbox = false
+      state.cachedOverview = state.cachedDirectory = false
+      dashboardHydrated = false
+      dashboardLoading = undefined
       cache = standalone && chosen && !auth.readOnly ? InboxCache(app, ctx.GetService("Store").Memory("inbox-saving", false),
+        key, chosen.connection_id, chosen.member_urn) : undefined
+      dashboardCache = chosen ? DashboardCache(app, ctx.GetService("Store").Memory("dashboard-saving", false),
         key, chosen.connection_id, chosen.member_urn) : undefined
       state.policy = undefined
     }
@@ -364,22 +373,82 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     if (!sender || !visible() || !connected(sender) || (state.tab !== "Dashboard" && state.tab !== "Leads")) return
     const revision = senderRevision
     const active = () => ready() && !disposed && revision === senderRevision && !!connected(sender)
+    if (dashboardLoading) {
+      if (refreshing) void dashboardLoading.then(() => { if (active()) loadOverview(true) })
+      return
+    }
+    if (!refreshing && !dashboardHydrated) {
+      dashboardHydrated = true
+      const cache = dashboardCache
+      if (cache) {
+        dashboardLoading = cache.load().then(saved => {
+          if (!active() || cache !== dashboardCache || !saved) return
+          if (saved.directory) {
+            state.directory = { people: saved.directory.people, campaigns: saved.directory.campaigns, loading: false }
+            state.campaigns = saved.directory.campaigns
+            state.cachedDirectory = true
+          }
+          if (saved.account) {
+            state.account = saved.account.value
+            state.cachedDirectory = true
+          }
+          for (const period of [7, 30, 90] as Period[]) {
+            const entry = saved.overviews[period]
+            if (entry) overviews.set(period, entry.value)
+          }
+          const first = overviews.get(state.period ?? 30)
+          if (first) {
+            state.overview = first
+            state.cachedOverview = true
+          }
+          redraw()
+        }).catch(() => {}).finally(() => {
+          dashboardLoading = undefined
+          if (active() && cache === dashboardCache) loadOverview()
+        })
+        return
+      }
+    }
     if (!state.directory || refreshing) {
       const directory: Directory = { people: state.directory?.people, campaigns: state.directory?.campaigns ?? state.campaigns, loading: true }
       state.directory = directory
+      const fresh = { account: false, campaigns: false, people: false }
+      const readyDirectory = () => {
+        if (fresh.account && fresh.campaigns && fresh.people && state.directory === directory) {
+          state.cachedDirectory = false
+          redraw()
+        }
+      }
+      const saveDirectory = () => {
+        if (directory.people && directory.campaigns && active()) void dashboardCache?.directory({ people: directory.people, campaigns: directory.campaigns }, active)
+      }
       const verify = () => {
         if (!active() || state.directory !== directory) throw new Refusal("connection_required")
       }
       void Promise.allSettled([accountFor(api, sender), workspaceCampaigns(api)]).then(([account, campaigns]) => {
         if (!active() || state.directory !== directory) return
-        state.account = account.status === "fulfilled" ? account.value : undefined
-        state.campaigns = campaigns.status === "fulfilled" ? campaigns.value : state.campaigns
-        directory.campaigns = campaigns.status === "fulfilled" ? campaigns.value : undefined
+        if (account.status === "fulfilled") {
+          state.account = account.value
+          fresh.account = true
+          void dashboardCache?.account(account.value, active)
+        }
+        if (campaigns.status === "fulfilled") {
+          state.campaigns = campaigns.value
+          directory.campaigns = campaigns.value
+          fresh.campaigns = true
+          saveDirectory()
+          readyDirectory()
+        }
         redraw()
       })
       void senderPeople(api, sender, verify).then(rows => {
-        if (active() && state.directory === directory) directory.people = rows
-      }, () => { directory.people = undefined }).finally(() => {
+        if (active() && state.directory === directory) {
+          directory.people = rows
+          fresh.people = true
+          saveDirectory()
+          readyDirectory()
+        }
+      }, () => {}).finally(() => {
         if (active() && state.directory === directory) {
           directory.loading = false
           redraw()
@@ -400,14 +469,27 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
       void overview(api, sender.member_urn, period, pending.zone).then(result => {
         if (!active() || state.overview !== pending) return
         const next: Overview = { ...result, loaded: true }
-        if (result.current) overviews.set(period, next)
-        else overviews.delete(period)
+        if (result.current) {
+          overviews.set(period, next)
+          void dashboardCache?.overview(period, next, active)
+          state.cachedOverview = false
+        } else {
+          overviews.delete(period)
+          state.cachedOverview = false
+        }
         state.overview = next
         redraw()
       }).catch(() => {
         if (!active() || state.overview !== pending) return
-        overviews.delete(period)
-        state.overview = { period, zone: pending.zone, loaded: true }
+        if (pending.current) {
+          const retained = { period, zone: pending.zone, current: pending.current, prior: pending.prior, loaded: true }
+          overviews.set(period, retained)
+          state.overview = retained
+          state.cachedOverview = true
+        } else {
+          overviews.delete(period)
+          state.overview = { period, zone: pending.zone, loaded: true }
+        }
         redraw()
       })
     }
