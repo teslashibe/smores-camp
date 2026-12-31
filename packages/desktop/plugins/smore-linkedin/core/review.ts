@@ -1,4 +1,4 @@
-import { applySequence, readSender, reconcileEnrollment, reconcileSequence, reviewEnrollment, reviewSequence, submitEnrollment, temporaryRefusal, type Sender } from "../adapter"
+import { applySequence, readSender, reconcileEnrollment, reconcileSequence, reviewEnrollment, reviewSequence, submitEnrollment, temporaryRefusal, workspaceCampaigns, type Sender } from "../adapter"
 import { classifyRefusal, conversationName, dispatchReply, listConversations, pollReply, reviewReply, sameMessage } from "../inbox"
 import { Refusal } from "./contract"
 import type { Contract, Dispatch, Receipt } from "./types"
@@ -81,10 +81,21 @@ export function Approvals(api: Contract, panel: Panel, store: ReturnType<typeof 
 
   async function enroll(cards: Card[]) {
     const sender = panel.sender
-    if (!sender || !cards.length || cards.some(c => c.state !== "new" || c.connection_id !== sender.connection_id)) throw updated()
+    if (!sender || !cards.length || cards.some(c => c.state !== "new" || c.crm === "Unqualified" || c.connection_id !== sender.connection_id)) throw updated()
     const { active, beforeSend, enabled, eligible, start } = approval(sender)
     const id = sender.connection_id
-    const review = await reviewEnrollment(api, id, cards, { learning: enabled })
+    const first = cards[0]
+    if (cards.some(c => c.list?.id !== first.list?.id || (c.list && c.list.member !== sender.member_urn) ||
+        c.campaign?.id !== first.campaign?.id || c.campaign?.name !== first.campaign?.name ||
+        c.pendingCampaign !== first.pendingCampaign)) {
+      throw new Error("Choose one lead list and campaign before reviewing.")
+    }
+    if (cards.some(c => c.creationKey)) throw new Error("Check the pending workspace campaign in Lists before enrolling.")
+    const matches = first.pendingCampaign ? (await workspaceCampaigns(api)).filter(c => c.name === first.pendingCampaign) : []
+    if (matches.length > 1) throw new Error("Choose a specific campaign in Lists. Several campaigns have this name.")
+    const workspaceCampaign = first.campaign ?? matches[0]
+    active()
+    const review = await reviewEnrollment(api, id, cards, { learning: enabled, workspaceCampaign })
     active(review.sender)
     if (!review.rows.length) {
       await store.update(q => {
@@ -99,6 +110,9 @@ export function Approvals(api: Contract, panel: Panel, store: ReturnType<typeof 
     }
     const exact = [
       `From ${review.sender.display_name} · ${review.sender.member_urn}`,
+      ...(first.list ? [`List: ${first.list.name}`] : []),
+      ...(review.workspaceCampaign ? [`Workspace campaign: ${review.workspaceCampaign.name} · ${review.workspaceCampaign.id}`] :
+        first.pendingCampaign ? [`Local campaign: ${first.pendingCampaign}\nAccount campaign only. No workspace campaign will be created.`] : ["Account campaign only"]),
       `${review.rows.length} ${review.rows.length === 1 ? "recipient" : "recipients"} · ${review.campaign.name}\n${policySummary(review.policy)}`,
       `Track until ${review.track_until}. Personal message delay: ${review.campaign.follow_up_delay_seconds} seconds after acceptance.`,
       ...review.rows.map(c => [
@@ -118,6 +132,15 @@ export function Approvals(api: Contract, panel: Panel, store: ReturnType<typeof 
       await lock(key, q => {
         active()
         if (personal && !eligible()) throw updated()
+        const expected = new Map(cards.map(c => [c.row_id, c]))
+        const ids = new Set(Array.isArray(request.rows) ? request.rows.map(row => row.row_id) : [])
+        for (const saved of q.cards) if (ids.has(saved.row_id)) {
+          if (JSON.stringify(saved) !== JSON.stringify(expected.get(saved.row_id))) throw updated()
+          if (saved.pendingCampaign) {
+            saved.campaign = review.workspaceCampaign
+            delete saved.pendingCampaign
+          }
+        }
         lockRows(q, key, request, review.sender.member_urn)
       })
     }, (key, rows) => save(q => settleRows(q, key, rows)), eligible, (_, _retry, personal) => beforeSend(personal), dispatch))

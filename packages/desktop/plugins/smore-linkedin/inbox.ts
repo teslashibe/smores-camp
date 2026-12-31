@@ -1,6 +1,6 @@
 import type { BeforeSend, Contract, Dispatch, Receipt } from "./core/types"
 
-export const inboxFilters = ["Waiting on you", "All", "Done"] as const
+export const inboxFilters = ["Needs reply", "Waiting on them", "Meeting booked", "All"] as const
 export type InboxFilter = typeof inboxFilters[number]
 export type InboxSender = { connection_id: string; member_urn?: string; can_send?: boolean }
 type InboxGuard = { start(): void; beforeSend: BeforeSend }
@@ -71,10 +71,8 @@ export function conversationKey(row: Conversation) {
   return JSON.stringify([row.sender_urn, row.urn, row.urn ? "" : row.recipient_urn])
 }
 
-const readableUrn = (value?: string) => value && !value.trim().startsWith("urn:li:") ? value.trim() : ""
-
 export function conversationName(row: Conversation) {
-  return row.person?.name?.trim() || row.person?.first_name?.trim() || readableUrn(row.recipient_urn) || "LinkedIn member"
+  return row.person?.name?.trim() || row.person?.first_name?.trim() || row.recipient_urn || "LinkedIn member"
 }
 
 function sameObservation(a?: Message, b?: Message) {
@@ -114,23 +112,46 @@ export function conversationPreview(row: Conversation) {
   return `${messageLabel(message)}: ${text}`
 }
 
-function category(row: Conversation): InboxFilter {
+export function inboxStage(row: Conversation): Exclude<InboxFilter, "All"> | "Done" | undefined {
+  if (row.conversation_state === "meeting_booked") return "Meeting booked"
   if (row.conversation_state === "done") return "Done"
-  if (row.conversation_state === "waiting_on_us" || row.needs_reply) return "Waiting on you"
-  return "All"
+  if (row.conversation_state === "waiting_on_us" || row.needs_reply) return "Needs reply"
+  const last = row.last_message
+  if (last?.direction === "outbound" && last.kind === "human" && last.provenance !== "invitation" &&
+      last.urn !== row.invitation_context?.provider_message_urn) return "Waiting on them"
+}
+
+export function searchConversations(rows: readonly Conversation[], query: string) {
+  const term = query.trim().toLowerCase()
+  return term ? rows.filter(row => [row.person?.name, row.person?.first_name, row.person?.company]
+    .some(field => field?.toLowerCase().includes(term))) : rows
 }
 
 export function filterConversations(rows: readonly Conversation[], filter: InboxFilter) {
-  return rows.filter(row => filter === "All" || category(row) === filter)
+  return rows.filter(row => filter === "All" || inboxStage(row) === filter)
 }
 
 export function inboxCounts(rows: readonly Conversation[]): Record<InboxFilter, number> {
-  const counts = { "Waiting on you": 0, All: rows.length, Done: 0 }
+  const counts = { "Needs reply": 0, "Waiting on them": 0, "Meeting booked": 0, All: rows.length }
   for (const row of rows) {
-    const filter = category(row)
-    if (filter !== "All") counts[filter]++
+    const filter = inboxStage(row)
+    if (filter && filter !== "Done") counts[filter]++
   }
   return counts
+}
+
+export function inboxTime(value: string, thread = false, now = new Date()) {
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ""
+  const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())
+  const age = (day(now) - day(date)) / 86400000
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()]
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()]
+  const calendar = `${month} ${date.getDate()}`
+  const hour = date.getHours()
+  const time = `${hour % 12 || 12}:${String(date.getMinutes()).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`
+  if (thread) return `${weekday}, ${calendar}, ${time}`
+  return age < 1 ? time : age < 7 ? `${weekday} ${time}` : calendar
 }
 
 type Page<T> = {
@@ -157,7 +178,17 @@ async function* pages<T>(api: Contract, name: string, args: Record<string, strin
   } while (cursor)
 }
 
-export async function listConversations(api: Contract, senderUrn: string | undefined, dispatch?: Dispatch): Promise<Conversation[]> {
+function overlap<T>(page: T[], prior: readonly T[], same: (a: T, b: T) => boolean) {
+  if (page.length < 5) return -1
+  const suffix = page.slice(-5)
+  const at = prior.findIndex(item => same(item, suffix[0]))
+  return at >= 0 && at + 5 < prior.length && suffix.every((item, index) => same(item, prior[at + index])) ? at + 5 : -1
+}
+
+export type Previous<T> = { items: T[]; reused: boolean }
+
+export async function listConversations(api: Contract, senderUrn: string | undefined, dispatch?: Dispatch,
+                                        prior?: Previous<Conversation>): Promise<Conversation[]> {
   if (!nonblank(senderUrn)) throw new Error(selectSender)
   const rows = new Map<string, Conversation>()
   for await (const page of pages<Conversation>(api, "smore_list_linkedin_conversations", { sender_urn: senderUrn }, dispatch)) {
@@ -170,11 +201,19 @@ export async function listConversations(api: Contract, senderUrn: string | undef
       if (prior && !sameAnchor(prior, row)) throw new Error(refreshThread)
       if (!prior || row.pending?.some(message => message.state === "send_unknown")) rows.set(key, row)
     }
+    if (page.next_cursor && prior) {
+      const start = overlap(page.items, prior.items, (a, b) => a.latest_at === b.latest_at && sameAnchor(a, b))
+      if (start < 0) continue
+      const tail = prior.items.slice(start)
+      if (tail.some(row => row.sender_urn !== senderUrn || !row.urn || row.pending?.length || rows.has(conversationKey(row)))) continue
+      prior.reused = true
+      return [...rows.values(), ...tail]
+    }
   }
   return [...rows.values()]
 }
 
-export async function readThread(api: Contract, row: Conversation, dispatch?: Dispatch): Promise<Thread> {
+export async function readThread(api: Contract, row: Conversation, dispatch?: Dispatch, prior?: Previous<Message>): Promise<Thread> {
   if (!nonblank(row.sender_urn)) throw new Error(selectSender)
   const args = { sender_urn: row.sender_urn, conversation_urn: row.urn }
   const thread: Thread = { ...args, newest_urn: "", messages: [], inbox_complete: false, checked_at: null,
@@ -207,6 +246,16 @@ export async function readThread(api: Contract, row: Conversation, dispatch?: Di
       }
       thread.messages.push(message)
     }
+    if (page.next_cursor && prior) {
+      const start = overlap(page.items, prior.items, sameMessage)
+      if (start < 0) continue
+      const tail = prior.items.slice(start)
+      if (tail.some(m => m.conversation_urn !== row.urn || m.recipient_urn !== row.recipient_urn ||
+          seen.has(m.urn) || m.urn === thread.invitation_context?.provider_message_urn || m.provenance === "invitation")) continue
+      prior.reused = true
+      thread.messages.push(...tail)
+      break
+    }
   }
   thread.messages.reverse()
   return thread
@@ -224,7 +273,7 @@ export function replyMode(thread: Thread): "reply" | "follow-up" | undefined {
 
 function checkBody(body: string) {
   if (!nonblank(body)) throw new Error("Write a message first.")
-  if ([...body].length > 1000) throw new Error("Shorten your LinkedIn message to 1,000 characters or fewer.")
+  if (body.length > 1000) throw new Error("Shorten your LinkedIn message to 1,000 characters or fewer.")
 }
 
 export function reviewReply(sender: InboxSender, thread: Thread, body: string, voiceConfirmation = false): ReplyArgs {

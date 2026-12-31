@@ -1,17 +1,21 @@
-import type { EnrollmentRow, RowResult, Sender, SequenceReview, SequenceResult } from "../adapter"
+import type { CampaignChoice, EnrollmentRow, RowResult, Sender, SequenceReview, SequenceResult } from "../adapter"
 import type { ReplyArgs } from "../inbox"
 import type { Receipt, Settings } from "./types"
 
 export type Input = Record<string, unknown>
 export type ICP = { connection_id: string; icp: string; signals: string[]; sequence_preferences: string; threshold?: number }
-export type Card = EnrollmentRow & { connection_id: string; state: RowResult["state"] | "new"; detail: string; key?: string; restage?: true }
+export const crmStatuses = ["New", "Open", "Working", "Qualified", "Unqualified"] as const
+export type CrmStatus = typeof crmStatuses[number]
+export type Card = EnrollmentRow & { connection_id: string; state: RowResult["state"] | "new"; detail: string; key?: string; restage?: true
+  list?: { id: string; name: string; member: string }; campaign?: CampaignChoice; pendingCampaign?: string; creationKey?: string; crm?: CrmStatus }
 type Enrollment = { key: string; sender_urn: string; request: Input; ids: string[] }
 export type Activation = {
   revision: number; sender: string; review: SequenceReview; state: "new" | SequenceResult["state"]
   detail: string; key?: string; request?: Input; restage?: true; conflictRevision?: number; offConnection?: string
 }
 export type Reply = { key: string; args: ReplyArgs; receipt: Receipt; sender_urn?: string }
-export type Queue = { cards: Card[]; activations: Activation[]; replies: Reply[]; enrollments: Enrollment[] }
+type ContactStatus = { connection: string; member: string; contact: string; status: CrmStatus }
+export type Queue = { cards: Card[]; activations: Activation[]; replies: Reply[]; enrollments: Enrollment[]; statuses?: ContactStatus[] }
 export interface ProfileLocks {
   reply(member: string, conversation: string, anchor: string): boolean
   sequence(member: string, revision: number): boolean
@@ -33,6 +37,7 @@ export function validICP(value: unknown): value is ICP {
 }
 
 function exactRow(c: Card, request: Input, row: Input) {
+  if (c.pendingCampaign || c.campaign?.id !== request.workspace_campaign_id) return false
   if (request.connection_id !== c.connection_id || c.first_message !== row.first_message || row.row_id !== c.row_id) return false
   if (text(request.existing_batch_id)) {
     return request.skip_active === true && text(request.name) && request.account_campaign_id === undefined &&
@@ -58,6 +63,8 @@ export function validFile(value: Files[keyof Files], kind: keyof Files, cited: (
   if (kind === "settings") return !!value && "channel" in value && record(value.channel) && typeof value.learningEnabled === "boolean"
   const q = value as Queue
   if (!q || ![q.cards, q.activations, q.replies, q.enrollments].every(Array.isArray)) return false
+  if (q.statuses !== undefined && (!Array.isArray(q.statuses) || q.statuses.some(s =>
+    !s || !text(s.connection) || !text(s.member) || !text(s.contact) || !crmStatuses.includes(s.status)))) return false
   const keys = new Set<string>()
   const ids = new Set<string>()
   function unique(key: string) {
@@ -78,6 +85,11 @@ export function validFile(value: Files[keyof Files], kind: keyof Files, cited: (
   for (const c of q.cards) {
     const saved = linked.get(c?.row_id)
     if (!cited(c) || !text(c.row_id) || ids.has(c.row_id) || !text(c.connection_id) || typeof c.detail !== "string" ||
+        (c.list !== undefined && (!text(c.list?.id) || !text(c.list.name) || !text(c.list.member))) ||
+        (c.campaign !== undefined && (!text(c.campaign?.id) || !text(c.campaign.name))) ||
+        (c.pendingCampaign !== undefined && (!text(c.pendingCampaign) || !!c.campaign || c.pendingCampaign.length > 200)) ||
+        (c.creationKey !== undefined && (!c.pendingCampaign || !text(c.creationKey) || !/^li:[a-zA-Z0-9_-]{1,120}$/.test(c.creationKey))) ||
+        (c.crm !== undefined && !crmStatuses.includes(c.crm)) ||
         !["new", "enrolled", "skipped", "blocked", "checking"].includes(c.state) || c.key !== saved?.key ||
         (c.restage !== undefined && (c.restage !== true || c.state !== "blocked")) ||
         (saved && !exactRow(c, saved.request, saved.row)) ||
@@ -135,7 +147,8 @@ export function activationFor(a: Activation, sender: Sender) {
 }
 
 export function needsAccountCheck(a: Activation, sender: Sender) {
-  return a.state === "blocked" && a.restage && a.detail === "This account has no sequence. Ask Ollie to prepare a new sequence review." &&
+  return a.state === "blocked" && a.restage && (a.detail === "This account has no sequence. Prepare a new sequence review." ||
+    a.detail === "This account has no sequence. Ask Ollie to prepare a new sequence review.") &&
     (a.offConnection ?? a.sender) !== sender.connection_id
 }
 
@@ -237,6 +250,23 @@ export type Settle = (edit: Edit) => Promise<void>
 
 type LocalWrite = (q: Queue, verify?: () => void, merge?: (latest: Queue) => Queue) => ReturnType<SaveQueue>
 
+function copyQueue(queue: Queue): Queue {
+  const { cards, ...other } = queue
+  const copy: Queue = JSON.parse(JSON.stringify(other))
+  copy.cards = cards.map(card => {
+    const next = { ...card }
+    if (card.list) next.list = { ...card.list }
+    if (card.campaign) next.campaign = { ...card.campaign }
+    return next
+  })
+  return copy
+}
+
+function settlementSnapshot(queue: Queue) {
+  return JSON.stringify({ replies: queue.replies, activations: queue.activations, enrollments: queue.enrollments,
+    cards: queue.cards.filter(c => c.state === "checking") })
+}
+
 function deferredEdits(before: Queue, after: Queue) {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
   const edits: Edit[] = []
@@ -315,27 +345,27 @@ export function LocalQueues() {
     async function load() {
       await saving.get(key)
       const value = await read()
-      version = JSON.stringify(value)
+      version = settlementSnapshot(value)
       const edits = pending.get(key)
       if (!edits) return value
       const merge = (latest: Queue) => {
         for (const edit of edits) edit(latest)
         return latest
       }
-      const next = merge(JSON.parse(version))
-      if (JSON.stringify(next) !== version) await save(next, undefined, merge)
+      const next = merge(copyQueue(value))
+      if (settlementSnapshot(next) !== version) await save(next, undefined, merge)
       if (current() && pending.get(key) === edits) pending.delete(key)
       return next
     }
     async function save(q: Queue, verify?: () => void, merge?: (latest: Queue) => Queue) {
-      const expected = JSON.stringify(q)
+      const expected = settlementSnapshot(q)
       let attempted = false
       try {
         await write(q, () => { verify?.(); attempted = true }, merge)
       } catch (error) {
         if (!attempted) throw error
         if (current()) {
-          try { if (JSON.stringify(await read()) !== expected) throw error }
+          try { if (JSON.stringify(await read()) !== JSON.stringify(q)) throw error }
           catch (failure) { if (current()) throw failure }
         }
         version = expected
@@ -355,8 +385,8 @@ export function LocalQueues() {
           }
           catch (error) { failure = error }
         }
-        version = JSON.stringify(q)
-        const edits = deferredEdits(JSON.parse(before), JSON.parse(version))
+        version = settlementSnapshot(q)
+        const edits = deferredEdits(JSON.parse(before), q)
         if (edits.length) pending.set(key, [...(pending.get(key) ?? []), ...edits])
         if (failure && current()) throw failure
       })
@@ -382,7 +412,7 @@ export function QueueStore(write: SaveQueue, current: () => boolean, changed: ()
     const result = writing.then(async () => {
       ready(!!reserved)
       verify?.()
-      const copy: Queue = JSON.parse(JSON.stringify(queue))
+      const copy = copyQueue(queue)
       edit(copy)
       let outcome
       try {
