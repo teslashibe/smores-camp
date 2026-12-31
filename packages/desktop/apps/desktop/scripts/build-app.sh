@@ -20,6 +20,9 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   dev)
+    if [ -z "${CI:-}" ]; then
+      bash "$ROOT/scripts/sync-staging-plugins.sh"
+    fi
     export OPENCODE_BROWSER_ENGINE_SOURCE="${OPENCODE_BROWSER_ENGINE_SOURCE-https://opencode.ai/update/api/latest/browser-engine/opencode}"
     PRODUCT_NAME="S'more Camp Staging"
     BUNDLE_NAME="S'more Camp Staging"
