@@ -65,6 +65,7 @@ function install(ctx, deps) {
     let state = account.start();
     const restore = require("./account_restore").create(deps.restore, changed, task);
     function retry() {
+        if (restore.waiting()) return Toast.Info(env.t("account.restorePending"));
         if (restore.state(state).reason === "restore_delayed" || (state.phase === "failed" && deps.restore)) return restore.start();
         return send({ type: "retry" });
     }

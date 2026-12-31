@@ -143,6 +143,7 @@
   "account.signedOut.line.other": "This computer no longer has your sign-in",
   "account.readingWorkspaces": "Reading your workspaces",
   "account.restoreDelayed": "Still checking your account. Check for a Keychain prompt or a connection issue",
+  "account.restorePending": "Camp is still waiting for the first request. Your workspace will open when it finishes",
   "account.notReady": "Not ready in this build",
   "command.signOut": "S’more Camp: Sign out of S’more",
   "command.account": "S’more Camp: S’more account",

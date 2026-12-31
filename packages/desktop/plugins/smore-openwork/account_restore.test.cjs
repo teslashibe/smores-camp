@@ -42,11 +42,13 @@ test("slow restoration offers retry without starting a second Keychain read and 
     assert.equal(f.restore.state(loading).phase, "failed");
     assert.equal(f.restore.state(ready), ready);
     assert.equal(f.restore.start(), pending);
-    assert.equal(f.restore.state(loading), loading);
-    f.elapse();
+    assert.equal(f.restore.waiting(), true);
+    assert.equal(f.restore.state(loading).reason, "restore_delayed");
+    assert.equal(f.timers.size, 0);
     gate.resolve();
     await pending;
     assert.equal(calls, 1);
+    assert.equal(f.restore.waiting(), false);
     assert.equal(f.restore.state(out), out);
     assert.equal(f.timers.size, 0);
 });
