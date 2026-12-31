@@ -419,20 +419,21 @@ export function Grant(blueprint: Blueprint, secrets: SecretsService, http: HttpS
     const current = () => active() && attempt === revision && aligned()
     if (!current()) return { status: 401 }
     if (camp) {
-      const bridge = camp
-      if (typeof bridge.sidebarRequest !== "function" || typeof bridge.result !== "function") return { status: 503 }
+      const bridge = account() ?? camp
+      if (typeof bridge?.sidebarRequest !== "function" || typeof bridge.result !== "function") return { status: 503 }
       if (request.method === "tools/call" && request.params.name === "smore_submit_reddit_outreach") {
         const args = request.params.arguments as { idempotency_key?: string }
         if (!idempotency || args?.idempotency_key !== idempotency) return { status: 403 }
       }
       const rpc = JSON.stringify(request)
       if (!current()) return { status: 401 }
-      const id = idempotency ? bridge.sidebarRequest(rpc, idempotency) : bridge.sidebarRequest(rpc)
+      const live = () => account() ?? bridge
+      const id = idempotency ? live().sidebarRequest!(rpc, idempotency) : live().sidebarRequest!(rpc)
       if (typeof id !== "string" || !id) return { status: 403 }
       for (let poll = 0; poll < 300; poll++) {
         if (poll) await task.wait(0.2)
         if (!current()) return { status: 401 }
-        const raw = bridge.result(id)
+        const raw = live().result!(id)
         if (raw === null) continue
         if (!current()) return { status: 401 }
         try {

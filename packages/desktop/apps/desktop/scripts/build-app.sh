@@ -20,6 +20,10 @@ case "$OPENCODE_RUNE_BUILD_CHANNEL" in
     DEFAULT_LEGACY_MACOS_TRAMPOLINE=0
     ;;
   dev)
+    if [ -z "${CI:-}" ]; then
+      bash "$ROOT/scripts/sync-staging-plugins.sh"
+    fi
+    export OPENCODE_BROWSER_ENGINE_SOURCE="${OPENCODE_BROWSER_ENGINE_SOURCE-https://opencode.ai/update/api/latest/browser-engine/opencode}"
     PRODUCT_NAME="S'more Camp Staging"
     BUNDLE_NAME="S'more Camp Staging"
     DEFAULT_EXE_NAME="OpenWork Dev"
@@ -63,6 +67,14 @@ LEGACY_MACOS_TRAMPOLINE=${OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE:-$DEFAULT_LEGACY
 if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ] && [ "$BUNDLE_ID" != com.makesmores.openwork.dev ]; then
   echo "Camp staging requires its own development bundle ID." >&2
   exit 1
+fi
+signing_identity=-
+if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ] && [ -z "${CI:-}" ]; then
+  signing_identity=${CAMP_STAGING_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/"Apple Development:/ {print $2}')}
+  if [ -z "$signing_identity" ] || [ "$signing_identity" = - ] || [[ "$signing_identity" == *$'\n'* ]]; then
+    echo "Set CAMP_STAGING_SIGN_IDENTITY to one Apple Development identity for Camp and its login service." >&2
+    exit 1
+  fi
 fi
 case "$EXE_NAME" in
   ""|*/*|*\"*|*\\*) echo "Invalid OPENCODE_RUNE_EXECUTABLE: '$EXE_NAME'" >&2; exit 1 ;;
@@ -446,6 +458,16 @@ xml_escape() {
 
 mkdir -p "$OUT"
 APP="$OUT/$APP_NAME.app"
+qa_config=
+if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ] && [ -z "${CI:-}" ] && [ -f "$HOME/.config/opencode/camp-staging-qa.json" ] &&
+   [ "$(cd "$OUT" && pwd -P)" = "$(cd "$ROOT/../.." && pwd -P)/dist/camp-staging" ]; then
+  qa_config="$HOME/.config/opencode/camp-staging-qa.json"
+  if [ "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)" = "$(cd "$ROOT/../.." && pwd -P)/.git" ]; then
+    qa_build=$(mktemp -d "$OUT/.candidate.XXXXXXXX")
+    trap 'rm -rf "$qa_build"' EXIT
+    APP="$qa_build/$APP_NAME.app"
+  fi
+fi
 APP_EXE="$APP/Contents/MacOS/$EXE_NAME"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -644,6 +666,7 @@ fi
 
 if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = dev ]; then
   google_arch=$([ "$target_triple" = "x86_64-apple-darwin" ] && echo amd64 || echo arm64)
+  bash "$ROOT/apps/desktop/camp-login/package.sh" "$APP" "$signing_identity" "$([ "$google_arch" = amd64 ] && echo x86_64 || echo arm64)"
   resources="$APP/Contents/Resources/openwork-bundled"
   mkdir -p "$resources"
   resources=$(cd "$resources" && pwd)
@@ -697,7 +720,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-codesign --force --sign - "$APP"
+codesign --force --sign "$signing_identity" "$APP"
 codesign --verify --deep --strict "$APP"
 if [ "$LAYERS" = 1 ] && [ "$cross" = "0" ]; then
   if [ "$pgo_mode" = train ]; then
@@ -711,5 +734,9 @@ if [ "$LAYERS" = 1 ] && [ "$cross" = "0" ]; then
     echo "the packaged $EXE_NAME does not run with its libraries in Contents/Frameworks" >&2
     exit 1
   }
+fi
+if [ -n "$qa_config" ]; then
+  python3 "$ROOT/scripts/staging-computer-use.py" "$APP" "$qa_config"
+  APP="$OUT/$APP_NAME.app"
 fi
 echo "$APP"

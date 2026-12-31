@@ -22,15 +22,42 @@ function initials(name, email) {
     return initial(email);
 }
 
-// "Admin, 4 people", "Member, 1 person", "Personal, only you".
+// "Admin, 4 people, free trial", "Member, 1 person", "Personal, only you".
 function workspaceLine(env, workspace) {
-    if (workspace.personal) return env.t("workspace.personal");
-    const role = env.t(workspace.admin ? "workspace.role.admin" : "workspace.role.member");
-    if (workspace.people <= 0) return role;
-    return env.t(workspace.people === 1 ? "workspace.line.one" : "workspace.line.other", {
-        role,
-        n: env.num(workspace.people),
-    });
+    const own = workspace.personal && workspace.admin;
+    const parts = [];
+    if (own && workspace.people <= 1) {
+        parts.push(env.t("workspace.personal"));
+    } else {
+        const role = env.t(own ? "workspace.personalRole" : workspace.admin ? "workspace.role.admin" : "workspace.role.member");
+        if (workspace.people <= 0) parts.push(role);
+        else parts.push(env.t(workspace.people === 1 ? "workspace.line.one" : "workspace.line.other", { role, n: env.num(workspace.people) }));
+    }
+    if (workspace.plan === "trial") parts.push(env.t("workspace.plan.trial"));
+    if (workspace.plan === "paused") parts.push(env.t("workspace.plan.paused"));
+    return parts.join(", ");
+}
+
+function workspaceRowName(env, workspace, first) {
+    if (workspace.personal && workspace.admin && first) return env.t("workspace.own", { name: first });
+    return String(workspace.name || "").trim() || env.t("workspace.role.member");
+}
+
+function foldWorkspace(text) {
+    return String(text || "").normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").toLocaleLowerCase("en");
+}
+
+function orderWorkspaces(env, list, savedId, first) {
+    const named = list.map((w) => ({ w, name: workspaceRowName(env, w, first) }));
+    const saved = savedId ? named.find(({ w }) => w.id === savedId) : undefined;
+    const rest = named.filter((row) => row !== saved).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+    return (saved ? [saved, ...rest] : rest).map(({ w }) => w);
+}
+
+function matchWorkspaces(env, list, text, first) {
+    const wanted = foldWorkspace(String(text || "").trim());
+    if (!wanted) return [...list];
+    return list.filter((w) => foldWorkspace(workspaceRowName(env, w, first)).includes(wanted));
 }
 
 function workspaceTile(workspace) {
@@ -82,7 +109,7 @@ function accountPage(env, model, on) {
                 parts.listCard("smore-account-unreachable", [
                     parts.listRow({
                         key: "smore-account-unreachable-row",
-                        title: t("account.unreachable"),
+                        title: t(account.reason === "restore_delayed" ? "account.restoreDelayed" : "account.unreachable"),
                         right: outlineButton("smore-account-retry", t("account.retry"), on.retry),
                     }),
                 ]),
@@ -240,4 +267,4 @@ function workspacePicker(env, workspaces, onPick) {
     );
 }
 
-module.exports = { initial, initials, accountPage, workspacePicker, workspaceLine };
+module.exports = { initial, initials, accountPage, workspacePicker, workspaceLine, workspaceRowName, orderWorkspaces, matchWorkspaces };

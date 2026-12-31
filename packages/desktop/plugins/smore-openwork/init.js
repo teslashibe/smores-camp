@@ -186,6 +186,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     const ownModelEditor = ctx.CreateEditor("");
     const repoUrlEditor = ctx.CreateEditor("");
     const authSecondEditor = ctx.CreateEditor("");
+    const authFindEditor = ctx.CreateEditor("");
     const review = memories.create(ctx, changed);
 
     const uiState = {
@@ -271,6 +272,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             authEmail: authEmailEditor,
             authCode: authCodeEditor,
             authSecond: authSecondEditor,
+            authFind: authFindEditor,
             veniceKey: veniceKeyEditor,
             connectKey: connectKeyEditor,
             localAddr: localAddrEditor,
@@ -609,7 +611,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     }
 
     const session = smoreAuth.create(
-        { Http, Secrets, Process, App },
+        { Http, Secrets, Process, App, Toast },
         App && typeof App.Arg === "function" ? App.Arg("openwork-auth-origin") : "",
     );
     const smoreAccount = accountUi.install(ctx, {
@@ -620,6 +622,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
         readOnboarding,
         updateOnboarding,
         signIn: openSignIn,
+        restore: restoreAccount,
     });
     shared.session = session;
     shared.account = smoreAccount;
@@ -634,32 +637,33 @@ module.exports = plugin.defineWindow((hostCtx) => {
             bump();
         }
     }
-    if (!forcedScreen) {
-        task.spawn(async () => {
-            const attempt = auth.attempt;
-            const who = await session.account();
-            if (disposed) return;
-            const st = readOnboarding();
-            if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
-                await smoreAccount.signedIn(false);
-                if (disposed) return;
-                if (who.ok && smoreAccount.state().phase === "ready") {
-                    updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
-                    if (auth.attempt === attempt) verifiedAccount(who.id);
-                    if (readOnboarding().stage === "welcome") sendAuth({ type: "found" });
-                } else if (smoreAccount.state().phase === "choosing") {
-                    identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
-                    updateOnboarding({ account: "none", email: "" });
-                    const from = st.stage === "welcome" ? "welcome" : "dialog";
-                    sendAuth({ type: "resume", from, workspaces: smoreAccount.state().workspaces.length });
-                    if (from === "dialog") Dialog.Open("signin");
-                }
-            } else if (who.reason === "signed_out" && st.account === "in") {
-                updateOnboarding({ account: "none", email: "", name: "", userId: "" });
-                await smoreAccount.signedOut();
+    async function restoreAccount() {
+        const attempt = auth.attempt;
+        const who = await session.account();
+        if (disposed || auth.attempt !== attempt) return;
+        if (who.reason === "storage") throw new Error(smoreAuth.messageFor(who));
+        const st = readOnboarding();
+        if (who.ok || (who.reason !== "signed_out" && st.account === "in")) {
+            await smoreAccount.signedIn(false);
+            if (disposed || auth.attempt !== attempt) return;
+            if (who.ok && smoreAccount.state().phase === "ready") {
+                if (!forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN && who.id) shared.ollieUser = who.id;
+                updateOnboarding({ account: "in", userId: who.id, email: who.email, name: who.name || "" });
+                verifiedAccount(who.id);
+                if (readOnboarding().stage === "welcome") sendAuth({ type: "found" });
+            } else if (who.ok && smoreAccount.state().phase === "choosing") {
+                identity = { account: "in", userId: who.id, email: who.email, name: who.name || "" };
+                updateOnboarding({ account: "none", email: "" });
+                const from = st.stage === "welcome" ? "welcome" : "dialog";
+                sendAuth({ type: "resume", from, workspaces: smoreAccount.state().workspaces.length });
+                if (from === "dialog") Dialog.Open("signin");
             }
-        });
+        } else if (who.reason === "signed_out" && st.account === "in") {
+            updateOnboarding({ account: "none", email: "", name: "", userId: "" });
+            await smoreAccount.signedOut();
+        }
     }
+    if (!forcedScreen) task.spawn(smoreAccount.restore);
     function openSample() {
         const open = (sample && sample.open) || {};
         if (disposed) return;
@@ -1285,6 +1289,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             tickLater();
         } else if (effect.type === "save") {
             if (identity) {
+                if (!forcedScreen && session.origin === smoreAuth.PRODUCTION_ORIGIN && identity.userId) shared.ollieUser = identity.userId;
                 updateOnboarding(identity);
                 verifiedAccount(identity.userId);
             }

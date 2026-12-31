@@ -478,12 +478,36 @@ function install(camp) {
             return task.spawn(() => openMember(member, (provisioned) => guard(member, provisioned)));
         };
         let bound = null;
+        let redirect = null;
+        function followWorkspace(sessionId, members) {
+            const match = /^ses_camp_team_[a-f0-9]+_([a-z]+)$/.exec(sessionId);
+            if (!match || !env.Server.IsLocal() || !env.account.Get().workspaceId) return;
+            const preset = campTeam.presetById(match[1]);
+            const scope = env.roster.scope();
+            const target = campTeam.channelMember(members, preset, scope);
+            if (!target?.ready || target.sessionId === sessionId || redirect?.target === target.sessionId) return;
+            const pending = { target: target.sessionId, navigation: env.navigation };
+            redirect = pending;
+            task.spawn(async () => {
+                try {
+                    await Promise.resolve();
+                    if (env !== installed || installed.disposed || redirect !== pending || env.navigation !== pending.navigation ||
+                        !env.roster.isCurrent(scope) || env.App.Route()?.sessionId !== sessionId) return;
+                    const guard = guardRows();
+                    const member = { ...target, plugin: preset };
+                    await openMember(member, () => guard(member));
+                } finally {
+                    if (redirect === pending) redirect = null;
+                }
+            });
+        }
         function restore() {
             if (env !== installed || installed.disposed) return;
             const route = env.App.Route();
             const sessionId = route?.kind === "session" ? route.sessionId : "";
             const members = sessionId && sessionId !== camp.readOnboarding().leaderSessionId ? readTeam() : [];
             const member = members.find((m) => m.sessionId === sessionId);
+            if (!member && sessionId) followWorkspace(sessionId, members);
             const preset = member?.ready && campTeam.pluginFor(member);
             if (!preset || !campTeam.channelMember(members, preset, env.roster.scope())) {
                 bound = null;

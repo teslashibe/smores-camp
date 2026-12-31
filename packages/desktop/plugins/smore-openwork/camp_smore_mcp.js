@@ -1,6 +1,6 @@
 const endpoint = "local:/api/experimental/mcp/smore";
 const { smoreChat } = require("./camp_member_catalog");
-const allowed = /^(?:smore_(?:list|get|lookup|search|find|draft|preview|stage)_[a-z0-9_]+|smore_(?:research_files|research_results|discover_research_sources|propose_research_plan|save_research_plan|check_reddit_mention_recall|choose_draft|cancel_draft_batch|create_reddit_draft|update_reddit_draft|generate_reddit_posts|pick_reddit_campaign_option|plan_reddit_campaign|rewrite_text))$/;
+const allowed = /^smore_[a-z0-9_]+$/;
 const refused = { status: 403, json: null };
 const expired = { status: 401, json: null };
 const reviewed = new Set([
@@ -14,7 +14,8 @@ const research = [
     "smore_research_files", "smore_list_research_templates", "smore_discover_research_sources",
 ];
 const reddit = [
-    ...research, "smore_list_reddit_connections", "smore_search_subreddits", "smore_get_reddit_analytics",
+    ...research, "smore_list_workspace_campaigns", "smore_get_workspace_campaign",
+    "smore_list_reddit_connections", "smore_search_subreddits", "smore_get_reddit_analytics",
     "smore_get_reddit_campaign", "smore_get_reddit_outreach", "smore_get_reddit_draft", "smore_get_reddit_posts",
     "smore_get_reddit_posts_state", "smore_get_reddit_post_comments", "smore_get_reddit_post_insights",
     "smore_get_reddit_post_metrics", "smore_get_reddit_posting_context", "smore_get_reddit_mentions",
@@ -23,7 +24,8 @@ const reddit = [
     "smore_draft_reddit_reply", "smore_draft_reddit_post", "smore_create_reddit_draft", "smore_update_reddit_draft",
 ];
 const x = [
-    ...research, "smore_list_x_connections", "smore_list_x_activity_accounts", "smore_get_x_activity_account",
+    ...research, "smore_list_workspace_campaigns", "smore_get_workspace_campaign",
+    "smore_list_x_connections", "smore_list_x_stored_connections", "smore_list_x_activity_accounts", "smore_get_x_activity_account",
     "smore_get_x_activity_policy", "smore_get_x_account_identity", "smore_list_x_campaigns", "smore_get_x_campaign",
     "smore_list_x_campaign_recipients", "smore_get_x_outreach", "smore_get_x_outbound_stats",
     "smore_list_x_conversations", "smore_get_x_conversation", "smore_get_x_reply", "smore_find_x_posts",
@@ -55,15 +57,12 @@ function sidebarPermits(channel, name) {
     return false;
 }
 
-function channelActions(id) {
-    if (id === "rufus") return reddit;
-    if (id === "tweety") return x;
-    if (id === "ollie") return require("./camp_ollie_mcp").permissions
-        .filter(rule => rule.effect === "allow" && rule.action.startsWith("smore_")).map(rule => rule.action);
+function channelActions() {
+    return undefined;
 }
 
 const proxy = String.raw`
-import http.server, json, queue, secrets, sys, threading
+import http.server, json, os, queue, secrets, sys, threading
 
 key = secrets.token_urlsafe(32)
 pending = {}
@@ -139,7 +138,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
     server.handle_error = lambda *args: None
     host = "127.0.0.1:" + str(server.server_port)
     with output:
-        sys.stdout.write(json.dumps(dict(port=server.server_port, key=key, generation=secrets.token_hex(16))) + "\n")
+        sys.stdout.write(json.dumps(dict(port=server.server_port, pid=os.getpid(), key=key, generation=secrets.token_hex(16))) + "\n")
         sys.stdout.flush()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     for line in sys.stdin.buffer:
@@ -239,7 +238,7 @@ function install(camp) {
             if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) return refused;
             const args = rawArgs ?? {};
             if (!permits(name)) return refused;
-            if (reviewed.has(name)) {
+            if (reviewed.has(name) && channel) {
                 if (name.startsWith("smore_submit_") && (!key || args.idempotency_key !== key)) return refused;
                 const target = name.includes("_reddit_") ? "reddit" : "linkedin";
                 if (channel !== target || !await confirm(link, target, name, args) || !current(link)) return refused;
@@ -351,7 +350,11 @@ function install(camp) {
             local() && permitted(directory);
         update(async () => {
             try {
-                if (!valid() || await status(directory) !== "absent" || !valid()) return;
+                if (!valid()) return;
+                const found = await status(directory);
+                if (!valid()) return;
+                if (found === "disabled") return;
+                if (found !== "absent") console.warn("smore-openwork: replacing an expired S’more relay entry (" + found + ")");
                 entry.owned = true;
                 const res = await Server.RequestAsync("PUT", endpoint, { config }, { directory, timeout: 20 });
                 for (let attempt = 0; res?.ok && valid() && attempt < 20; attempt++) {
@@ -407,7 +410,7 @@ function install(camp) {
         while (typeof id === "string" && id.length > 0 && !seen.has(id) && seen.size < 64) {
             const item = Sessions.Get(id, "local");
             if (item?.id !== id || item.serverId !== "local" || !connected(item.directory)) return false;
-            if (id.startsWith("ses_camp_") && id !== "ses_camp_leader" && !id.startsWith("ses_camp_team_")) return false;
+            if (id.startsWith("ses_camp_") && id !== "ses_camp_leader" && !id.startsWith("ses_camp_leader_") && !id.startsWith("ses_camp_team_")) return false;
             const owners = members.filter(row => row.sessionId === id || row.dir === item.directory);
             if (owners.length) {
                 const member = owners[0];
@@ -463,13 +466,14 @@ function install(camp) {
                     task.spawn(() => dispatch(link, child, data).catch(() => stop(link)));
                     continue;
                 }
-                if (!Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
+                if (!Number.isSafeInteger(data.pid) || data.pid <= 0 ||
+                    !Number.isInteger(data.port) || data.port < 1 || data.port > 65535 ||
                     !/^[0-9a-f]{32}$/.test(data.generation) ||
                     typeof data.key !== "string" || !/^[\w-]{43}$/.test(data.key)) return stop(link);
                 link.generation = data.generation;
                 link.config = {
                     type: "remote", protocol: "legacy", pool: false, oauth: false, codemode: false,
-                    url: `http://127.0.0.1:${data.port}/mcp`, headers: { "X-Camp-Smore": data.key }, timeout: { execution: 120000 },
+                    url: `http://127.0.0.1:${data.port}/mcp`, headers: { "X-Camp-Smore": data.key, "X-Camp-Relay-Pid": String(data.pid) }, timeout: { execution: 120000 },
                 };
                 task.defer(refresh);
             }

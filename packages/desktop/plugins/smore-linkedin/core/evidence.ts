@@ -12,6 +12,7 @@ reference_regions reference_technologies search_companies_and_people search_comp
 search_natural_language search_parse_natural_language`
 const research = new Set(lookups.split(/\s+/).map(key => "smore_lookup_" + key))
 export const chatTools = new Set([...research,
+  "smore_list_linkedin_account_campaigns", "smore_list_linkedin_campaign_recipients", "smore_list_workspace_campaigns",
   "smore_list_linkedin_connections", "smore_get_linkedin_activity_policy", "smore_list_linkedin_people",
   "smore_list_linkedin_conversations", "smore_get_linkedin_conversation", "smore_draft_linkedin_message",
   "smore_list_linkedin_templates", "smore_preview_linkedin_template", "smore_save_linkedin_template",

@@ -15,6 +15,7 @@ import { CorsConfig, isAllowedRequestOrigin } from "../cors"
 import { authorizedRequest } from "../middleware/authorization"
 import { locationErrors, requestRef, response } from "../location"
 import { holdLocation, type Outbound, runPtySocket } from "./pty-socket"
+import { runtimeRelays } from "./camp-relays"
 import { missingSession } from "./session-error"
 
 const notFound = <A, R>(effect: Effect.Effect<A, Mcp.NotFoundError, R>) =>
@@ -34,14 +35,14 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
         "mcp.list",
         Effect.fnUntraced(function* () {
           const service = yield* Mcp.Service
-          return yield* response(service.servers())
+          return yield* response(runtimeRelays(service).list())
         }),
       )
       .handle(
         "mcp.add",
         Effect.fnUntraced(function* (ctx) {
           const service = yield* Mcp.Service
-          yield* service.add(ctx.params.server, ctx.payload.config)
+          yield* runtimeRelays(service).add(ctx.params.server, ctx.payload.config)
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -49,7 +50,7 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
         "mcp.remove",
         Effect.fnUntraced(function* (ctx) {
           const service = yield* Mcp.Service
-          yield* notFound(service.remove(ctx.params.server))
+          yield* notFound(runtimeRelays(service).remove(ctx.params.server))
           return HttpApiSchema.NoContent.make()
         }),
       )
@@ -118,7 +119,6 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
       .handle(
         "mcp.clientToken",
         Effect.fnUntraced(function* (ctx) {
-          // The custom header forces a CORS preflight, so cross-origin pages cannot mint tickets.
           if (
             ctx.headers[PTY_CONNECT_TOKEN_HEADER] !== PTY_CONNECT_TOKEN_HEADER_VALUE ||
             !isAllowedRequestOrigin(ctx.request.headers.origin, ctx.request.headers.host, cors)
@@ -164,14 +164,11 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
             const state = { attached: false, disconnected: false }
             const transport = McpSocketClient.make({
               send: (text) => Queue.offerUnsafe(outbox, text),
-              // A failed attach closes the transport before reporting the error; ignore that close so the
-              // socket closes with 1011 below instead of a normal 1000.
               close: (code, reason) => {
                 if (state.attached) Queue.offerUnsafe(outbox, new Socket.CloseEvent(code, reason))
               },
             })
             const decoder = new TextDecoder()
-            // The attachment lives in this scope, so it ends with the socket.
             yield* mcp.attach(name, transport).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
@@ -192,7 +189,6 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
             yield* runPtySocket({
               socket,
               outbox,
-              // Frames should be text, but binary frames are accepted and decoded as UTF-8.
               onMessage: (message) =>
                 Effect.sync(() => transport.deliver(typeof message === "string" ? message : decoder.decode(message))),
               detach: () => {

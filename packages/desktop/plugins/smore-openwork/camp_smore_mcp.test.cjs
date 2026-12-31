@@ -61,15 +61,14 @@ function hold() {
     return { pending, release };
 }
 
-function authFixture() {
+function authFixture(secrets = new Map([["smore.session", device]])) {
     const { require, advance } = plugins();
-    const secrets = new Map([["smore.session", device]]);
     const requests = [], grants = [];
     const hooks = {};
     const session = require("./auth").create({
         Secrets: {
             Available: () => true,
-            GetAsync: async (key) => secrets.get(key),
+            GetAsync: async (key) => hooks.read ? hooks.read(key) : secrets.get(key),
             async SetAsync(key, value) { secrets.set(key, value); return true; },
             DeleteAsync: async (key) => secrets.delete(key),
         },
@@ -89,7 +88,7 @@ function authFixture() {
                 if (url === origin + xConnections) return xAccounts(headers["x-workspace-id"]);
                 if (url === origin + xSubmit) return xReceipt;
                 if (url === logout) return hooks.logout ? hooks.logout() : { status: 204 };
-                if (hooks.generic) return hooks.generic();
+                if (hooks.generic) return hooks.generic(request);
                 return { status: 404 };
             },
         },
@@ -102,6 +101,62 @@ function refused(response) {
     assert.ok(response.status === 0 || response.status >= 400);
     assert.doesNotMatch(JSON.stringify(response), /smd_|smcp_|workspace data/);
 }
+
+test("the isolated Camp QA workspace restores after restart and renews sidebar and X grants without another login", async () => {
+    const vault = new Map();
+    const first = authFixture(vault);
+    first.hooks.generic = ({ url }) => url === origin + "/auth/device/exchange"
+        ? { status: 200, json: { next: "done", token: device, workspaceId: workspace } }
+        : { status: 403 };
+    const login = await first.session.exchange({ code: "fixture" }, () => true);
+    assert.equal(login.ok, true);
+    assert.equal(vault.size, 1);
+    const { session, hooks, advance, requests } = authFixture(vault);
+    session.setMcpWorkspace("", "");
+    hooks.generic = ({ url }) => {
+        if (url === origin + "/api/me") return { status: 200, json: { id: user, email: "qa@example.invalid" } };
+        if (url === origin + "/api/workspaces") return { status: 200, json: { items: [{ id: workspace, name: "Camp QA" }] } };
+        return { status: 403 };
+    };
+    const who = await session.account();
+    const modules = plugins();
+    const rows = await modules.require("./cloud").create(session).workspaces();
+    const account = modules.require("./account");
+    const [loading] = account.step(account.start(), { type: "signed_in", saved: login.workspaceId });
+    const [ready] = account.step(loading, { type: "loaded", attempt: loading.attempt, workspaces: rows.items });
+    assert.equal(ready.workspace.name, "Camp QA");
+    assert.equal(who.id, user);
+    session.setMcpWorkspace(ready.workspace.id, who.id);
+    for (const elapsed of [0, 301000]) {
+        advance(elapsed);
+        assert.deepEqual(await session.mcpRequest(workspace, list, undefined, "sidebar"), reply(list));
+        assert.deepEqual(await session.xRequest(workspace, xConnections), xAccounts(workspace));
+    }
+    assert.deepEqual(requests.filter(r => r.url === mint).map(r => r.json.audience), ["sidebar", "x", "sidebar", "x"]);
+    assert.equal(requests.some(r => r.url.includes("/auth/") || r.url.includes("/oauth/")), false);
+});
+
+test("simultaneous account and workspace checks share one read, and a locked store keeps the saved login", async () => {
+    const { session, hooks, requests, secrets } = authFixture();
+    let reads = 0;
+    const gate = hold();
+    hooks.read = async () => {
+        reads++;
+        await gate.pending;
+        throw new Error("Locked");
+    };
+    const account = session.account();
+    const workspaces = session.request("GET", "/api/workspaces");
+    gate.release();
+    assert.deepEqual(await account, { ok: false, reason: "storage" });
+    assert.deepEqual(await workspaces, { status: 0, json: null, signedOut: false });
+    assert.equal(reads, 1);
+    assert.equal(requests.length, 0);
+    assert.equal(secrets.get("smore.session"), device);
+    delete hooks.read;
+    hooks.generic = () => ({ status: 200, json: { id: user, email: "qa@example.invalid" } });
+    assert.equal((await session.account()).id, user);
+});
 
 test("only the token exchange uses the device bearer; MCP gets a cached workspace grant and the call's idempotency key", async () => {
     const { session, requests, grants, secrets, advance } = authFixture();
@@ -220,13 +275,14 @@ test("the generic request API cannot return a grant or send the device token to 
     assert.equal(requests.length, 5);
 });
 
-test("Ollie has explicit LinkedIn campaign, drafting and lookup actions only on the shared server", () => {
+test("every teammate chat may call any S’more tool on the shared server", () => {
+    const { channelActions } = plugins().require("./camp_smore_mcp");
     const { permissions } = plugins().require("./camp_ollie_mcp");
-    const shared = permissions.filter(rule => rule.action.startsWith("smore_") && rule.effect === "allow").map(rule => rule.action);
-    for (const action of ["smore_list_linkedin_campaigns", "smore_lookup_people_search", "smore_draft_linkedin_message"]) {
-        assert.ok(shared.includes(action));
+    for (const id of ["ollie", "rufus", "tweety", "scout"]) assert.equal(channelActions(id), undefined);
+    for (const pattern of ["smore_*", "smore-linkedin_*"]) {
+        assert.ok(permissions.some(rule => rule.action === pattern && rule.effect === "allow" && rule.resource === "*"));
     }
-    assert.ok(shared.every(name => /^smore_(?:lookup_|(?:list|get|draft|preview)_linkedin_)\w+$/.test(name)));
+    assert.deepEqual(permissions.filter(rule => rule.effect === "allow" && !/^smore/.test(rule.action)).map(rule => rule.action), ["read", "question"]);
 });
 
 test("concurrent requests share one exchange and both stop if the keychain identity changes during minting", async () => {
@@ -779,13 +835,14 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         await next();
         await once(children.at(-1).stdout, "data", { signal: AbortSignal.timeout(5000) });
         await next();
-        const dirs = ["/leader", "/new", "/existing", ...members.filter(m => !["legacy", "own-1"].includes(m.id)).map(m => m.dir)];
+        const dirs = ["/leader", "/new", "/existing", "/occupied", ...members.filter(m => !["legacy", "own-1"].includes(m.id)).map(m => m.dir)];
         assert.deepEqual([...registrations.keys()].sort(), dirs.sort());
         const config = registrations.get("/new");
         assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
         assert.doesNotMatch(JSON.stringify(config), /smd_|smcp_/);
         assert.equal(config.oauth, false);
         assert.equal(config.codemode, false);
+        assert.equal(config.headers["X-Camp-Relay-Pid"], String(children.at(-1).pid));
         return config;
     }
     const first = await connect(workspace);
@@ -806,11 +863,11 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     assert.equal((await send(first, list, {})).status, 403);
     assert.equal((await send(first, list, { ...first.headers, Origin: "https://example.org" })).status, 403);
     const catalog = await (await send(first, list)).json();
-    assert.deepEqual(catalog.result.tools.map(tool => tool.name), ["lookup_people_search", "list_linkedin_campaigns"]);
+    assert.deepEqual(catalog.result.tools.map(tool => tool.name), ["lookup_people_search", "list_linkedin_campaigns", "submit_reddit_outreach"]);
     const generation = catalog.result.tools[0].inputSchema["x-camp-smore"];
     assert.match(generation, /^[a-f0-9]{32}$/);
-    assert.deepEqual(bridge.catalog("/own-2"), { generation, actions: [lookup.params.name, history.params.name] });
-    assert.equal(bridge.catalog("/occupied"), undefined);
+    assert.deepEqual(bridge.catalog("/own-2"), { generation, actions: [lookup.params.name, history.params.name, "smore_submit_reddit_outreach"] });
+    assert.ok(bridge.catalog("/occupied"));
     const routed = (name, id) => {
         const rpc = call(name);
         rpc.params._meta = { "ai.opencode/sessionID": id };
@@ -826,17 +883,16 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         const request = call("smore_" + name);
         assert.deepEqual(result, reply(request).json);
         assert.deepEqual(calls.at(-1), [workspace, request]);
-        assert.ok((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error);
-        assert.ok((await (await send(first, routed(name, "ses_ollie"))).json()).error);
+        assert.deepEqual((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error, undefined);
+        assert.deepEqual((await (await send(first, routed(name, "ses_ollie"))).json()).error, undefined);
     }
     for (const id of [null, 1, {}, [], "", "ses_own-1", "ses_camp_team_legacy", "ses_hidden", "ses_child", "ses_grandchild",
         "ses_ownchild", "ses_unrelated", "ses_camp_attempt", "ses_camp_team_stale", "ses_remote", "ses_orphan", "ses_cycle", "ses_missing"]) {
         assert.ok((await (await send(first, routed("list_linkedin_campaigns", id))).json()).error);
     }
-    for (const rpc of [call("list_linkedin_campaigns"), routed("submit_reddit_outreach", "ses_new")]) {
-        assert.ok((await (await send(first, rpc)).json()).error);
-    }
-    assert.equal(calls.length, 8);
+    assert.ok((await (await send(first, call("list_linkedin_campaigns"))).json()).error);
+    assert.deepEqual((await (await send(first, routed("submit_reddit_outreach", "ses_new"))).json()).error, undefined);
+    assert.equal(calls.length, 13);
     const enabled = members.find(m => m.id === "own-2");
     enabled.campSmore = false;
     camp.team.roster.changed.fire();
@@ -844,7 +900,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     await next();
     assert.equal(registrations.has("/own-2"), false);
     assert.ok((await (await send(first, routed("list_linkedin_campaigns", "ses_own-2"))).json()).error);
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 13);
     enabled.campSmore = true;
     camp.team.roster.changed.fire();
     await next();
@@ -867,5 +923,6 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     await next();
     assert.equal(registrations.size, 0);
     assert.ok(children.every(child => child.killed));
-    assert.ok(writes.every(([, path, dir]) => path === endpoint && dir !== "/occupied" && dir !== "/remote"));
+    assert.ok(writes.every(([, path, dir]) => path === endpoint && dir !== "/remote"));
+    assert.ok(writes.some(([method,, dir]) => method === "PUT" && dir === "/occupied"));
 });

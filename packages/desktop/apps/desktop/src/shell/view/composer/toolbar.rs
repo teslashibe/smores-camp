@@ -26,6 +26,7 @@ struct ToolbarMeasured {
     model_name: String,
     provider: Option<String>,
     model_w: f32,
+    name_w: f32,
     badge: Option<(String, bool)>,
     speed: Option<(String, u8)>,
     agent_w: Option<f32>,
@@ -137,7 +138,8 @@ impl ToolbarModelMeta {
             let speed_w = speed.as_ref().map_or(0.0, |(_, bolts)| {
                 chips::CHIP_GAP + chips::SPEED + if *bolts > 1 { chips::BOLT_STEP } else { 0.0 }
             });
-            let model_w = lead_w + narrow::text_w(&model_name, chips::WORD) + speed_w;
+            let name_w = narrow::text_w(&model_name, chips::WORD) + speed_w;
+            let model_w = lead_w + name_w;
             let badge = resolve_badge(s, model, self.badge_stamp);
             let agent_w = agent.as_deref().map(|name| narrow::text_w(name, chips::WORD));
             let badge_w = badge.as_ref().map_or(0.0, |(b, _)| {
@@ -149,6 +151,7 @@ impl ToolbarModelMeta {
                 model_name,
                 provider,
                 model_w,
+                name_w,
                 badge,
                 speed,
                 agent_w,
@@ -400,7 +403,13 @@ fn folds(s: &App, scope: &str, m: &ToolbarMeasured, look: &Look, effort_w: Optio
             push(chip(w));
         }
         let whole = chip(model_w);
-        push(if t.model_whole { whole } else { whole.min(narrow::MODEL_FLOOR) });
+        push(if t.model_whole {
+            whole
+        } else if k < narrow::Toolbar::FOLDS {
+            chip(m.name_w + m.badge_w)
+        } else {
+            whole.min(narrow::MODEL_FLOOR)
+        });
         if let Some(w) = effort_w.filter(|_| t.effort) {
             push(w);
         }

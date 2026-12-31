@@ -92,7 +92,7 @@ function readModel(camp, st) {
     if (st.account !== "in") return { person: null };
     const person = { name: st.name || "", email: st.email || "" };
     const state = camp.account ? camp.account.state() : { phase: "loading" };
-    if (state.phase !== "ready") return { person, phase: state.phase === "out" ? "loading" : state.phase };
+    if (state.phase !== "ready") return { person, phase: state.phase === "out" ? "loading" : state.phase, reason: state.reason };
     const b = state.billing;
     const billing = b.phase !== "ready" ? { phase: b.phase } : b.data.available ? Object.assign({}, b.data, { phase: "ready" }) : { phase: "none" };
     return { person, phase: "ready", workspace: state.workspace, billing };
@@ -123,7 +123,7 @@ function page(m, t, on) {
 
 function workspaceRow(m, t, on) {
     if (m.phase === "loading") return row("smore-account-loading", true, null, t("account.readingWorkspaces"), "", null);
-    if (m.phase === "failed") return row("smore-account-unreachable-row", true, null, t("account.unreachable"), "", button("smore-account-retry", t("account.retry"), on.retry));
+    if (m.phase === "failed") return row("smore-account-unreachable-row", true, null, t(m.reason === "restore_delayed" ? "account.restoreDelayed" : "account.unreachable"), "", button("smore-account-retry", t("account.retry"), on.retry));
     if (m.phase === "choosing") return row("smore-account-choose-row", true, null, t("workspaces.title"), t("workspaces.line"), button("smore-account-switch", t("account.switch"), on.switchWorkspace));
     const workspace = m.workspace;
     const tile = kit.tile({ key: "smore-account-workspace-tile", text: views.initial(workspace.name), size: "l" });

@@ -33,6 +33,7 @@ function workspaceOf(raw) {
         personal: item.kind === "personal",
         admin: item.role === "admin",
         people: count(item.people),
+        plan: ["trial", "paying", "paused"].includes(item.plan) ? item.plan : undefined,
     };
 }
 

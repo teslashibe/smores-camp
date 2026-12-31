@@ -244,9 +244,9 @@ function eligible(inventory, model, entry, settings) {
     const variants = rawVariants.map((v) => (typeof v === "string" ? v : v && v.id)).filter(Boolean);
     const requestedVariant = settings.pin ? settings.pin.variant ?? (variants.includes(settings.effort) ? settings.effort : null) :
         efforts.find((level) => variants.includes(level)) ?? null;
-    // Strip unsupported variants (e.g., `high` on variantless `google-agy-acp/gemini-4-neon-high`)
-    // instead of rejecting the model or sending an invalid variant to isolated planning.
     const variant = requestedVariant && variants.includes(requestedVariant) ? requestedVariant : null;
+    const builtInEffort = googleAgy && !variants.length && modelID.endsWith("-" + requestedVariant);
+    if (requestedVariant && !variant && !builtInEffort) return null;
     const overlay = rawVariants.find((v) => (typeof v === "string" ? v : v && v.id) === variant);
     const endpoint = model.settings?.baseURL ?? provider.settings?.baseURL;
     const accountID = provider.headers?.["chatgpt-account-id"];

@@ -141,7 +141,7 @@ type CampAccount = {
   xRequest(path: string, jsonString: string): string
   result(id: string): string | null
 }
-type CampChannel = { account: CampAccount | null; standalone?: boolean; openAccount?(): void }
+type CampChannel = { account: CampAccount | null; openAccount?(): void }
 type StillValid = () => boolean | Promise<boolean>
 
 function validate(grant: Grant, audience: Audience) {
@@ -228,7 +228,6 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
       if (!channel) return usesCamp ? null : undefined
       usesCamp = true
       const account = channel.account
-      if (account === null && channel.standalone) return undefined
       if (!account?.profile?.trim() || !account.workspaceId?.trim()) return null
       const version = camp.Generation?.() ?? generation.Get()
       const binding = "camp:" + JSON.stringify([account.profile, account.workspaceId, version, account.generation])

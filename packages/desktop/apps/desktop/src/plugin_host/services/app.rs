@@ -260,10 +260,16 @@ impl app_binding::Service for AppHost {
         &self,
         _ctx: &mut HostCtx<'_>,
     ) -> JsResult<Encoded<BTreeMap<String, serde_json::Value>>> {
-        let map: BTreeMap<String, serde_json::Value> = match self.vmx.half.resolved_options() {
+        let mut map: BTreeMap<String, serde_json::Value> = match self.vmx.half.resolved_options() {
             serde_json::Value::Object(m) => m.into_iter().collect(),
             _ => BTreeMap::new(),
         };
+        if ["smore-linkedin", "smore-reddit", "smore-x"]
+            .iter()
+            .any(|id| self.vmx.half.is_builtin(id))
+        {
+            map.insert("campSharedLogin".into(), serde_json::Value::Bool(true));
+        }
         Ok(Encoded::Value(map))
     }
 

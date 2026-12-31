@@ -1,13 +1,17 @@
-import type { Card, Activation, Reply } from "./queue"
-import type { Policy, Sender } from "../adapter"
+import type { Card, Activation, Reply, CrmStatus } from "./queue"
+import type { CampaignChoice, Policy, Sender } from "../adapter"
 import type { Conversation, InboxFilter, Thread } from "../inbox"
 import type { Settings, Phase } from "./types"
+import type { Directory, Overview, Period } from "./dashboard"
 
 export type SenderChoice = Sender & { can_send: boolean; status: string; confirmed_linkedin_sends_count?: number }
-export type Tab = "Outreach" | "Inbox" | "Settings"
+export type Tab = "Dashboard" | "Leads" | "Lists" | "Outreach" | "Inbox" | "Settings"
 export type Filter = "New" | "Enrolled" | "Skipped" | "All"
-export type Action = "open" | "signIn" | "limited" | "paste" | "reopen" | "cancel" | "choose" | "reload" | "reconnect" |
-  "tab" | "filter" | "inboxFilter" | "tick" | "source" | "profile" | "edit" | "save" | "back" | "skip" |
+export type Action = "open" | "signIn" | "paste" | "reopen" | "cancel" | "choose" | "reload" |
+  "tab" | "filter" | "inboxFilter" | "tick" | "source" | "profile" | "edit" | "save" | "back" | "skip" | "import" |
+  "period" | "overview" | "campaignLeads" | "person" | "personProfile" | "personThread" | "personFilter" | "needsReply" |
+  "crm" | "localCampaign" | "queueLeads" |
+  "list" | "showList" | "showLead" | "listFilter" | "defaults" | "renameList" | "campaign" | "campaignName" | "refreshLists" |
   "enroll" | "batch" | "sequence" | "thread" | "refresh" | "reply" | "dictate" | "mark" | "check" |
   "settings" | "connect" | "sender" | "workspace" | "signOut" | "learning" | "threshold" | "cadence" | "microphone"
 export type Act = (action: Action, id?: string) => void
@@ -17,12 +21,38 @@ export interface Panel {
   authMessage: string
   waiting: boolean
   campWorkspace?: string | null
-  campWorkspaceName?: string
+  campSharedLogin?: boolean
   waitingForOllie: boolean
+  cachedInbox?: boolean
+  cachedThread?: boolean
+  cachedOverview?: boolean
+  cachedDirectory?: boolean
+  partialInbox?: boolean
+  dataDirectory?: string
+  period?: Period
+  overview?: Overview
+  directory?: Directory
+  personId?: string
+  personFilter?: string
+  campaignFilter?: CampaignChoice
+  localCampaigns?: CampaignChoice[]
+  contactCrm?: Record<string, CrmStatus>
+  inboxLoaded?: boolean
+  listId?: string
+  selectedList?: string
+  selectedLead?: string
+  listFilter?: string
+  showDefaults?: boolean
+  manualRevoke?: boolean
+  leadSearch?: Editor
+  campaigns?: CampaignChoice[]
+  authorizingCampaign?: { name: string; readonly waiting: boolean; cancel(): void; reopen(): void; paste(): void }
+  account?: { status: string; name: string; follow_up_delay_seconds: number }
+  defaults?: { steps: string[]; after_accept_delay_seconds: number; follow_up_delay_seconds: number }
   removalFailed: boolean
   limited: boolean
+  readOnly?: boolean
   workspace: string
-  workspaceName?: string
   settings: Settings
   senders: SenderChoice[]
   sender?: SenderChoice
@@ -36,6 +66,7 @@ export interface Panel {
   tab: Tab
   filter: Filter
   inboxFilter: InboxFilter
+  search: Editor
   cards: Card[]
   activations: Activation[]
   conversations: Conversation[]

@@ -20,10 +20,15 @@ function fixture() {
     const kit = { init() {}, begin() {}, navRow: opts => opts, sideHeading() {}, iconButton() {},
         face: opts => opts.name, icon: name => name, flame: () => "flame" }
     const home = { state: "idle", memberState: () => home.state }
-    const deps = { "./kit": kit, "./camp_home": home, "./camp_team": { normalize: team => team },
+    const root = path.join(__dirname, "../../packages/desktop/plugins/smore-openwork")
+    const team = { exports: {} }
+    vm.runInNewContext(fs.readFileSync(path.join(root, "camp_team.js"), "utf8"), {
+        module: team, require: name => name === "./camp_rivet" ? { preset: item } : {}
+    })
+    const deps = { "./kit": kit, "./camp_home": home, "./camp_team": team.exports,
         "@opencode/ui": { col: (_, children) => children, frame: (props, children) => ({ props, children }) } }
     const mod = { exports: {} }
-    const file = path.join(__dirname, "../../packages/desktop/plugins/smore-openwork/camp_sidebar.js")
+    const file = path.join(root, "camp_sidebar.js")
     vm.runInNewContext(fs.readFileSync(file,"utf8"), { module: mod, require: id => deps[id] || {} })
     mod.exports.install(camp)
     function row(reducedMotion = false, key = "side-member-rivet") {

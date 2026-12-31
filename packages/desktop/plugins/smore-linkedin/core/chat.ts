@@ -1,7 +1,7 @@
 import { chatTools, Evidence } from "./evidence"
 import { Refusal } from "./contract"
 import { activationBlocked, activationFor, record, sameSender, steps, text, validICP, type Activation, type ICP, type Input, type QueueStore } from "./queue"
-import { citedSignal, dedupe, profile, reviewSequence, temporaryRefusal, type Lead, type Sender, type Sequence, type SequenceReview, type Step } from "../adapter"
+import { citedSignal, dedupe, profile, reviewSequence, temporaryRefusal, writingMinimum, type Lead, type Sender, type Sequence, type SequenceReview, type Step } from "../adapter"
 import type { BeforeSend, Contract, Dispatch, Settings, Writing } from "./types"
 
 interface Call {
@@ -146,6 +146,8 @@ async function draft(api: Contract, args: Input, local: Target, resume: boolean)
   }
   if (!text(input.idempotency_key) || (input.type !== "invite" && input.type !== "message")) throw new Refusal("invalid_request")
   const drafts = local.drafts
+  if (!sender || !await writingMinimum(api, sender) || sender.revision !== local.sender()?.revision ||
+      !sameSender(sender, local.sender()) || drafts !== local.drafts) throw new Refusal("account_forbidden")
   const threshold = local.settings.learningThreshold
   const eligibility = local.eligibility()
   if (local.settings.learningEnabled && sender) {
@@ -191,6 +193,12 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
   const camp = contracts.Use<Channel>("camp.ollie.mcp")
   const system = ctx.GetService("System")
   const sessions = ctx.GetService("Sessions")
+  const sites = new Set<string>();
+  const refuse = (site: string) => {
+    if (!sites.has(site)) console.warn("smore-linkedin: Ollie chat relay signed out at " + site);
+    sites.add(site);
+    return new Refusal("signed_out");
+  };
   const pending = new Map<string, { generation: number; answer?: string; expiry: TaskHandle }>()
   let binding = ""
   let epoch = 0
@@ -201,21 +209,23 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
   async function handle(request: Call, live: () => boolean, deadline: number) {
     const { directory, sessionId, method, params } = request
     if (request.workspaceId !== workspaceId || !live() || !text(directory) || !/^ses_camp_team_(?:[\w-]+_)?ollie$/.test(sessionId)) {
-      throw new Refusal("signed_out")
+      throw refuse("request")
     }
     const generation = camp.Generation()
     const connection = epoch
     const member = () => {
       if (disposed || connection !== epoch || !current() || camp.Generation() !== generation || camp.Get()?.session() !== sessionId) return false
+      const expectedAgent = "camp-team-" + sessionId.slice("ses_camp_team_".length).replace(/_ollie$/, "-ollie")
       const active = sessions.Get(sessionId, "local")
-      return !active || (active.directory === directory && !active.parentId && active.serverId === "local" &&
-        active.agent === "camp-team-" + sessionId.slice("ses_camp_team_".length).replace(/_ollie$/, "-ollie"))
+      return !active || (!active.parentId && active.serverId === "local" &&
+        (!active.directory || active.directory === directory) &&
+        (!active.agent || active.agent === expectedAgent))
     }
-    if (!member()) throw new Refusal("signed_out")
+    if (!member()) throw refuse("member")
     const key = JSON.stringify([directory, sessionId])
     const fresh = key !== binding
     if (fresh) {
-      if (method !== "tools/list") throw new Refusal("signed_out")
+      if (method !== "tools/list") throw refuse("fresh-call")
       binding = key
       evidence = Evidence()
     }
@@ -225,14 +235,19 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
     const preview = latestPreview
     const local = await target(directory, sessionId, member, method === "tools/list")
     const check = () => {
-      if (!live() || !member() || (local && !local.current()) || binding !== key) throw new Refusal("signed_out")
+      if (!live() || !member() || (local && !local.current()) || binding !== key) {
+        throw refuse(!live() ? "live" : !member() ? "member-late" : binding !== key ? "binding" : "target")
+      }
       if (Date.now() >= deadline) throw new Refusal("offline")
       if (name === "ollie_stage_sequence" && preview !== latestPreview) throw new Refusal("revision_conflict")
     }
     check()
     if (fresh && local) local.drafts = new Map()
     if (method === "tools/list") {
-      let tools = await client.tools(fresh)
+      let tools = await client.tools(fresh).catch(error => {
+        if (error instanceof Refusal && error.code === "signed_out") throw refuse("tools")
+        throw error
+      })
       check()
       if (fresh && research) {
         const latestStart = deadline - 30000
@@ -310,6 +325,10 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
         return { profile_url, name, headline, company, ...(first_name && { first_name }),
           signal_type, signal_summary, source_url, observed_at, invitation_note, first_message }
       })
+      if (leads.some(row => row.invitation_note || row.first_message) && !await writingMinimum(api, selected)) {
+        throw new Refusal("account_forbidden")
+      }
+      verify()
       const { rows } = await dedupe(api, leads)
       let staged = 0
       await local.queue.update(q => {
@@ -366,10 +385,11 @@ export function Relay(ctx: WindowContext, workspaceId: string, client: Contract,
   function disconnect() {
     epoch++
     for (const id of pending.keys()) remove(id)
+    const had = !!binding
     binding = ""
     latestPreview = contactPreview()
     evidence = Evidence()
-    if (!disposed && current()) task.defer(() => { if (!disposed && !binding && current()) detached() })
+    if (had && !disposed && current()) task.defer(() => { if (!disposed && !binding && current()) detached() })
   }
   const listener = camp.Changed.Connect(disconnect)
   const contribution = contracts.Provide("smore-linkedin.ollie", {

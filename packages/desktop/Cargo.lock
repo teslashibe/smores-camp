@@ -1435,6 +1435,7 @@ dependencies = [
  "browser-extensions",
  "browser-pane",
  "browser-policy",
+ "cc",
  "core-foundation",
  "csv",
  "getrandom 0.4.3",

@@ -5,6 +5,8 @@ pub mod app_meta;
 pub mod askpass;
 pub mod audio;
 pub mod browser_contract;
+#[cfg(camp_login)]
+mod camp_login;
 pub mod comments;
 pub mod composer_state;
 pub mod diag;

@@ -1630,7 +1630,7 @@ SOFTWARE.
 
 ## smore-linkedin
 
-[smore-linkedin v0.1.0](https://github.com/teslashibe/smore-linkedin/tree/089f3c5a7e9e0cda384924e16c7f51255832b07a)
+[smore-linkedin v0.2.3](https://github.com/teslashibe/smore-linkedin/tree/3de2590cb6f58e6ec1179d84919faf835fe0d2fd)
 
 MIT License
 

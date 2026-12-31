@@ -46,6 +46,7 @@ function create(services, originArg) {
 
     let signInToken = "";
     let tokenInMemory = "";
+    let reading = null;
     let mcp = null;
     let deviceChanges = 0;
     let deviceName = "";
@@ -124,19 +125,21 @@ function create(services, originArg) {
         try {
             stored = (await Secrets.GetAsync(TOKEN_SECRET)) || "";
         } catch (_err) {
-            return "";
+            return null;
         }
         if (stored && !isDeviceToken(stored)) {
-            await forgetStored();
-            return "";
+            return null;
         }
         return stored;
     }
 
     async function readToken() {
         const active = mcp;
-        const token = await storedToken();
-        if (active && active === mcp) {
+        if (!reading) reading = storedToken();
+        const pending = reading;
+        const token = await pending;
+        if (reading === pending) reading = null;
+        if (active && active === mcp && token !== null) {
             if (!token || (active.device && active.device !== token)) mcp = null;
             else active.device = token;
         }
@@ -145,6 +148,7 @@ function create(services, originArg) {
 
     async function writeToken(token) {
         mcp = null;
+        reading = null;
         deviceChanges++;
         tokenInMemory = "";
         try {
@@ -154,6 +158,7 @@ function create(services, originArg) {
                 } catch (_err) {}
             }
             tokenInMemory = token;
+            if (Secrets && services.Toast) services.Toast.Info("Camp couldn’t save your login", "You’ll need to sign in again after quitting");
         } finally {
             deviceChanges--;
         }
@@ -161,6 +166,7 @@ function create(services, originArg) {
 
     async function clearToken(revoke = false) {
         mcp = null;
+        reading = null;
         deviceChanges++;
         try {
             if (revoke) {
@@ -250,6 +256,7 @@ function create(services, originArg) {
     async function account() {
         const active = mcp;
         const token = await readToken();
+        if (token === null) return { ok: false, reason: "storage" };
         if (!token) {
             return { ok: false, reason: "signed_out" };
         }
@@ -296,7 +303,7 @@ function create(services, originArg) {
         if (!devicePath(path)) return { status: 403, json: null, signedOut: false };
         const token = await readToken();
         if (!token) {
-            return { status: 0, json: null, signedOut: true };
+            return { status: 0, json: null, signedOut: token !== null };
         }
         const res = await send(method, path, json || null, token, workspaceId || "");
         if (exposesCredential(res.json, token)) {
@@ -327,7 +334,9 @@ function create(services, originArg) {
             !Number.isInteger(body.expires_in) || body.expires_in <= 0 || body.expires_in > 300) {
             return { status: 502 };
         }
-        if (await readToken() !== active.device || active !== mcp) return { status: 401 };
+        const latest = await readToken();
+        if (latest === null) return { status: 503 };
+        if (latest !== active.device || active !== mcp) return { status: 401 };
         const ttl = body.expires_in * 1000;
         const expires = start + ttl - Math.min(15000, ttl / 10);
         if (expires <= Date.now()) return { status: 502 };
@@ -356,6 +365,7 @@ function create(services, originArg) {
         const denied = { status: 401, json: null };
         if (!active || active.workspaceId !== workspaceId) return denied;
         const device = await readToken();
+        if (device === null) return { status: 503, json: null };
         if (!device || active !== mcp) return denied;
         if (!active.audiences.has(audience)) active.audiences.set(audience, {});
         const cache = active.audiences.get(audience);
@@ -372,7 +382,9 @@ function create(services, originArg) {
         const res = await send(body === undefined ? "GET" : "POST", path, body, grant.token, workspaceId, headers);
         if (active !== mcp) return denied;
         if (res.status === 401 && grant === cache.grant) cache.grant = null;
-        if (await readToken() !== device || active !== mcp) return denied;
+        const latest = await readToken();
+        if (latest === null) return { status: 503, json: null };
+        if (latest !== device || active !== mcp) return denied;
         const json = res.json ?? null;
         if (exposesCredential(json, device)) return { status: 502, json: null };
         return { status: res.status, json };
@@ -448,6 +460,7 @@ function create(services, originArg) {
 
 function messageFor(result) {
     const reason = result && result.reason;
+    if (reason === "storage") return "Camp couldn’t reach your saved login. Unlock your Mac and try again";
     if (reason === "email") return "Enter a valid email address";
     if (reason === "email_not_sent") return "We couldn’t send the email, try again in a minute";
     if (reason === "code_wrong") {

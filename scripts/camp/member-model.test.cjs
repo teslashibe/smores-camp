@@ -312,6 +312,16 @@ test("eligible alternatives rank deterministically by preference, stability, cap
     assert.equal(await f.select(), null);
 });
 
+test("an effort built into the Gemini model name satisfies only the matching pin", async () => {
+    const f = fixture();
+    const pin = { providerID: "google-agy-acp", modelID: "gemini-4-neon-high", variant: "high" };
+    add(f, pin.providerID, pin.modelID, "", "acp", "oauth");
+    const route = await f.select({ pin });
+    assert.equal(route.modelID, pin.modelID);
+    assert.equal(route.variant, null);
+    assert.equal(await f.select({ pin: { ...pin, variant: "max" } }), null);
+});
+
 test("an explicit model, effort or provider restriction never falls through", async () => {
     const f = fixture();
     subscription(f);
