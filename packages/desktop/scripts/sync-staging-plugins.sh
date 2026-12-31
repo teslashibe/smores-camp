@@ -16,4 +16,4 @@ if ! diff -qr "$source_dir/gui" "$target" >/dev/null && [ -n "$(git -C "$camp" s
 fi
 bun --cwd "$source_dir" run sync-camp -- "$camp" "$sources/smore-plugin-template"
 cd "$desktop/plugins/smore-openwork"
-node --test camp_ollie_mcp.test.cjs camp_smore_mcp.test.cjs camp_plugin_teammates.test.cjs camp_p0_p1_fixes.test.cjs
+node --test account_restore.test.cjs camp_ollie_mcp.test.cjs camp_smore_mcp.test.cjs camp_plugin_teammates.test.cjs camp_p0_p1_fixes.test.cjs

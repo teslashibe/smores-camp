@@ -109,7 +109,7 @@ function accountPage(env, model, on) {
                 parts.listCard("smore-account-unreachable", [
                     parts.listRow({
                         key: "smore-account-unreachable-row",
-                        title: t("account.unreachable"),
+                        title: t(account.reason === "restore_delayed" ? "account.restoreDelayed" : "account.unreachable"),
                         right: outlineButton("smore-account-retry", t("account.retry"), on.retry),
                     }),
                 ]),

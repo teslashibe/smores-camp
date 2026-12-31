@@ -63,6 +63,11 @@ function install(ctx, deps) {
     };
 
     let state = account.start();
+    const restore = require("./account_restore").create(deps.restore, changed, task);
+    function retry() {
+        if (restore.state(state).reason === "restore_delayed" || (state.phase === "failed" && deps.restore)) return restore.start();
+        return send({ type: "retry" });
+    }
     let buying = checkout.start();
     // The row picked in Switch workspace, until Switch or Cancel.
     let choice = "";
@@ -74,6 +79,7 @@ function install(ctx, deps) {
 
     ctx.Disposing.Connect(() => {
         disposed = true;
+        restore.dispose();
         if (waitHandle != null) {
             task.cancel(waitHandle);
             waitHandle = null;
@@ -452,10 +458,10 @@ function install(ctx, deps) {
             const st = deps.readOnboarding();
             const person = st.account === "in" ? { name: st.name || "", email: st.email || "" } : null;
             return view.Memo("smore-account-page", `${version()}:${st.account}:${st.email}:${st.name}`, () =>
-                views.accountPage(env, { person, account: state }, {
+                views.accountPage(env, { person, account: restore.state(state) }, {
                     signIn: view.Handler(() => deps.signIn()),
                     signOut: view.Handler(() => task.spawn(signOut)),
-                    retry: view.Handler(() => task.spawn(() => send({ type: "retry" }))),
+                    retry: view.Handler(() => task.spawn(retry)),
                     refresh: view.Handler(() => task.spawn(() => send({ type: "refresh" }))),
                     switchWorkspace: view.Handler(openWorkspaces),
                     changePlan: view.Handler(() => openBuy("plan")),
@@ -626,7 +632,8 @@ function install(ctx, deps) {
     const handle = {
         // The account machine's state (account.js): phase "out", "loading", "choosing", "ready" or
         // "failed", and when ready: workspaces, workspace, billing, models.
-        state: () => state,
+        state: () => restore.state(state),
+        restore: restore.start,
         // The billing data when it is read (plan, credits, plans, packs, canBuy ...), else null.
         billing: billingData,
         // The models S’more offers this workspace, for lists that name models.
@@ -652,7 +659,7 @@ function install(ctx, deps) {
         signOut,
         pick,
         // Asks the account machine again: after a failed read, and for fresh credits.
-        retry: () => send({ type: "retry" }),
+        retry,
         refresh: () => send({ type: "refresh" }),
         // Opens the Sign in dialog.
         signIn: () => deps.signIn(),
