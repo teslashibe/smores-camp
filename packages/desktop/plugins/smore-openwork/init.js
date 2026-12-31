@@ -186,6 +186,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
     const ownModelEditor = ctx.CreateEditor("");
     const repoUrlEditor = ctx.CreateEditor("");
     const authSecondEditor = ctx.CreateEditor("");
+    const authFindEditor = ctx.CreateEditor("");
     const review = memories.create(ctx, changed);
 
     const uiState = {
@@ -271,6 +272,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             authEmail: authEmailEditor,
             authCode: authCodeEditor,
             authSecond: authSecondEditor,
+            authFind: authFindEditor,
             veniceKey: veniceKeyEditor,
             connectKey: connectKeyEditor,
             localAddr: localAddrEditor,

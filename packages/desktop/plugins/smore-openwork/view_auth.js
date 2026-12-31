@@ -137,6 +137,7 @@ function draw(view, screen, camp) {
         editors.authEmail.Version(),
         editors.authCode.Version(),
         editors.authSecond.Version(),
+        editors.authFind ? editors.authFind.Version() : "",
     ].join(":");
     const at = { view, screen, camp, flow, words, mode: pageMode(screen, flow), compact: screen.hook === "signin" };
     if (at.compact) return view.Memo("auth-dialog", version, () => dialogBody(at));
@@ -338,22 +339,55 @@ function setupKids(at) {
     ];
 }
 
-// DesktopSignInWorkspace. Live, every row has a chevron and the row being opened has the tick.
+// DesktopSignInWorkspace. Live, the list matches the web workspace picker: saved first then A-Z,
+// a Find a workspace box above eight rows, Last opened / All workspaces sections, and a tick on the saved row.
 function workspaceKids(at) {
-    const rows = at.screen.forced ? SAMPLES["signin-workspace"].rows : liveRows(at);
     const rtl = at.camp.ctx.GetService("I18n").Direction() === "rtl";
     const auth = at.camp.actions.auth;
-    const list = rows.length
-        ? rows.map((row, i) => kit.row({ key: `auth-ws-${row.id}`, first: i === 0, label: row.name, onPress: at.screen.forced ? undefined : at.view.Handler(() => auth.pick(row.id)), inert: at.screen.forced ? undefined : Boolean(at.flow.picking) && at.flow.picking !== row.id }, [
-            kit.workspaceBadge(row.letter),
+    if (at.screen.forced) return [words(at, WORDS.whereTo, WORDS.whereToLine), kit.list({ key: "auth-workspaces", inDialog: true }, SAMPLES["signin-workspace"].rows.map((row, i) => kit.row({ key: `auth-ws-${row.id}`, first: i === 0, label: row.name, inert: at.screen.forced ? undefined : Boolean(at.flow.picking) && at.flow.picking !== row.id }, [
+        kit.workspaceBadge(row.letter),
+        ui.col({ grow: 1, minW: 0 }, [
+            kit.text(row.name, "webRowTitle", "text-strong", { truncate: true }),
+            kit.text(row.line, "webRowSub", "text-muted", { truncate: true }),
+        ]),
+        kit.icon(rtl && row.mark === "chevron-right" ? "chevron-left" : row.mark, 18, "text-muted"),
+    ]))), error(at)];
+    const account = at.camp.account;
+    const state = account ? account.state() : null;
+    const env = { t: account ? account.text : (k) => k, num: account ? account.num : String };
+    const workspaces = state && state.phase === "choosing" ? state.workspaces : [];
+    const onboarding = at.camp.readOnboarding ? at.camp.readOnboarding() : {};
+    const first = String(onboarding.name || "").trim().split(/\s+/)[0] || "";
+    const saved = (state && state.saved) || "";
+    const ordered = accountView.orderWorkspaces(env, workspaces, saved, first);
+    const many = ordered.length > 8;
+    const editor = at.camp.editors.authFind;
+    const find = many && editor ? editor.Text() : "";
+    const shown = many ? accountView.matchWorkspaces(env, ordered, find, first) : ordered;
+    const sections = many && !find.trim() && Boolean(saved) && ordered[0] && ordered[0].id === saved;
+    const rows = shown.map((workspace, i) => {
+        const name = accountView.workspaceRowName(env, workspace, first);
+        const left = accountView.initial(name);
+        const current = Boolean(saved) && workspace.id === saved;
+        const mark = current || at.flow.picking === workspace.id ? "check" : "chevron-right";
+        return kit.row({ key: `auth-ws-${workspace.id}`, first: i === 0 || (sections && i === 1), label: name, onPress: at.view.Handler(() => auth.pick(workspace.id)), inert: Boolean(at.flow.picking) && at.flow.picking !== workspace.id }, [
+            kit.workspaceBadge(left),
             ui.col({ grow: 1, minW: 0 }, [
-                kit.text(row.name, "webRowTitle", "text-strong", { truncate: true }),
-                kit.text(row.line, "webRowSub", "text-muted", { truncate: true }),
+                kit.text(name, "webRowTitle", "text-strong", { truncate: true }),
+                kit.text(accountView.workspaceLine(env, workspace), "webRowSub", "text-muted", { truncate: true }),
             ]),
-            kit.icon(rtl && row.mark === "chevron-right" ? "chevron-left" : row.mark, 18, "text-muted"),
-        ]))
-        : [ui.col({ key: "auth-ws-none", w: "full", px: 16, py: 16 }, [kit.text(WORDS.noWorkspaces, "webSmall", "text-muted", { wrap: true })])];
-    return [words(at, WORDS.whereTo, WORDS.whereToLine), kit.list({ key: "auth-workspaces", inDialog: true }, list), error(at)];
+            kit.icon(rtl && mark === "chevron-right" ? "chevron-left" : mark, 18, "text-muted"),
+        ]);
+    });
+    const list = [];
+    if (sections) list.push(ui.frame({ key: "auth-ws-last", w: "full", px: 16, pt: 12, pb: 4 }, [kit.text(env.t("workspace.lastOpened"), "webHint", "text-muted")]));
+    rows.forEach((row, i) => {
+        if (sections && i === 1) list.push(ui.frame({ key: "auth-ws-all", w: "full", px: 16, pt: 12, pb: 4 }, [kit.text(env.t("workspace.all"), "webHint", "text-muted")]));
+        list.push(row);
+    });
+    if (!rows.length) list.push(ui.col({ key: "auth-ws-none", w: "full", px: 16, py: 16 }, [kit.text(many && find.trim() ? env.t("workspace.none", { text: find.trim() }) : WORDS.noWorkspaces, "webSmall", "text-muted", { wrap: true })]));
+    const findBox = many && editor ? kit.webField({ key: "auth-ws-find", editor, placeholder: env.t("workspace.find"), w: "full" }) : null;
+    return [words(at, WORDS.whereTo, WORDS.whereToLine), findBox, kit.list({ key: "auth-workspaces", inDialog: true }, list), error(at)];
 }
 
 function liveRows(at) {
