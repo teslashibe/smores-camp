@@ -165,7 +165,6 @@ function install(camp) {
     let active;
     let disposed = false;
     let updates = Promise.resolve();
-    const recheck = new Set();
 
     function current(link) {
         return !disposed && active === link && (!link.verify || link.verify());
@@ -358,13 +357,6 @@ function install(camp) {
                 const found = await status(directory);
                 if (!valid()) return;
                 if (found === "disabled") return;
-                if (found === "connected") {
-                    if (!recheck.has(directory)) {
-                        recheck.add(directory);
-                        task.delay(20, () => { if (!disposed) refresh(); });
-                    }
-                    return;
-                }
                 if (found !== "absent") console.warn("smore-openwork: replacing an expired S’more relay entry (" + found + ")");
                 entry.owned = true;
                 const res = await Server.RequestAsync("PUT", endpoint, { config }, { directory, timeout: 20 });
@@ -411,7 +403,6 @@ function install(camp) {
         link.config = null;
         link.connected.clear();
         link.actions.clear();
-        recheck.clear();
         if (child?.Running()) child.Kill();
         for (const directory of link.dirs.keys()) detach(link, directory);
     }

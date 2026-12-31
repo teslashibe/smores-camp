@@ -834,7 +834,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
         await next();
         await once(children.at(-1).stdout, "data", { signal: AbortSignal.timeout(5000) });
         await next();
-        const dirs = ["/leader", "/new", "/existing", ...members.filter(m => !["legacy", "own-1"].includes(m.id)).map(m => m.dir)];
+        const dirs = ["/leader", "/new", "/existing", "/occupied", ...members.filter(m => !["legacy", "own-1"].includes(m.id)).map(m => m.dir)];
         assert.deepEqual([...registrations.keys()].sort(), dirs.sort());
         const config = registrations.get("/new");
         assert.match(config.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
@@ -866,7 +866,7 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     const generation = catalog.result.tools[0].inputSchema["x-camp-smore"];
     assert.match(generation, /^[a-f0-9]{32}$/);
     assert.deepEqual(bridge.catalog("/own-2"), { generation, actions: [lookup.params.name, history.params.name] });
-    assert.equal(bridge.catalog("/occupied"), undefined);
+    assert.ok(bridge.catalog("/occupied"));
     const routed = (name, id) => {
         const rpc = call(name);
         rpc.params._meta = { "ai.opencode/sessionID": id };
@@ -923,5 +923,6 @@ test("the local proxy covers team and ordinary chats, respects disabled tools an
     await next();
     assert.equal(registrations.size, 0);
     assert.ok(children.every(child => child.killed));
-    assert.ok(writes.every(([, path, dir]) => path === endpoint && dir !== "/occupied" && dir !== "/remote"));
+    assert.ok(writes.every(([, path, dir]) => path === endpoint && dir !== "/remote"));
+    assert.ok(writes.some(([method,, dir]) => method === "PUT" && dir === "/occupied"));
 });
