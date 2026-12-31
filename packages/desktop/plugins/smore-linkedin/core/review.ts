@@ -269,7 +269,7 @@ export function Approvals(api: Contract, panel: Panel, store: ReturnType<typeof 
         }), dispatch)
       } catch (e) {
         if (withheld) throw withheld
-        if (e instanceof Refusal && (e.code === "conversation_changed" || e.code === "activity_conflict")) {
+        if (panel.thread === thread && e instanceof Refusal && (e.code === "conversation_changed" || e.code === "activity_conflict")) {
           panel.thread = undefined
           panel.reply.SetText("")
         }
@@ -280,7 +280,7 @@ export function Approvals(api: Contract, panel: Panel, store: ReturnType<typeof 
       await settle(save, key, receipt)
       return receipt
     })
-    panel.reply.SetText("")
+    if (panel.thread === thread) panel.reply.SetText("")
     const pending = store.value.replies.find(r => r.key === key)
     if (pending?.receipt.receiptId) result = await poll(pending) ?? result
     panel.message = result.detail || (result.state === "sent" ? "Delivered." : "Checking delivery. No need to send again.")

@@ -240,7 +240,7 @@ export async function workspaceCampaigns(api: Contract) {
   return result
 }
 
-export async function senderPeople(api: Contract, sender: Sender, verify: () => void) {
+export async function senderPeople(api: Contract, sender: Sender, verify: () => void, person: (p: Person) => Person) {
   const contacts = new Map<string, Person>()
   const stamp = (value: unknown) => {
     if (value == null || value === "") return ""
@@ -259,10 +259,10 @@ export async function senderPeople(api: Contract, sender: Sender, verify: () => 
         if (!record(c) || !text(c.id) || !text(c.name)) throw new Error("Check the workspace campaign.")
         campaign = { id: c.id, name: c.name }
       }
-      contacts.set(p.contact_id, { id: p.contact_id, name: text(p.name) ? p.name : "LinkedIn member",
+      contacts.set(p.contact_id, person({ id: p.contact_id, name: text(p.name) ? p.name : "LinkedIn member",
         title: text(p.title) ? p.title : "", company: text(p.company) ? p.company : "", state: p.state,
         url: text(p.linkedin_url) && profile(p.linkedin_url, true) ? p.linkedin_url : "",
-        invited: stamp(p.invited_at), accepted: stamp(p.accepted_at), replied: stamp(p.first_replied_at ?? p.replied_at), campaign })
+        invited: stamp(p.invited_at), accepted: stamp(p.accepted_at), replied: stamp(p.first_replied_at ?? p.replied_at), campaign }))
     }
     if (contacts.size > 25000) throw new Error("Check this large contact list in S’more.")
   }

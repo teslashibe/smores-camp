@@ -9,7 +9,7 @@ import { InboxCache } from "./inboxCache"
 import { DashboardCache } from "./dashboardCache"
 import { importDrafts, listKey } from "./outbox"
 import { campaignAccess, createCampaign } from "./campaign"
-import { campaignRows, matchesLead, overview, type Directory, type Overview, type Period } from "./dashboard"
+import { cardCampaign, campaignRows, matchesLead, overview, sharedPersonFields, type Directory, type Overview, type Period } from "./dashboard"
 import { OllieFolder, pendingTargeting } from "./ollieFolder"
 import { Tick } from "./tick"
 import { Voice } from "./voice"
@@ -74,7 +74,13 @@ type Accounts = { connect_url: string; connections: SenderChoice[] }
 type Location = { directory: string; id: string; member?: () => boolean }
 const localOptOut = new Set<string>()
 
-function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location: Location, localQueues: ReturnType<typeof LocalQueues>, current: () => boolean,
+function windowEditors(ctx: WindowContext) {
+  return { search: ctx.CreateEditor(), leadSearch: ctx.CreateEditor(), note: ctx.CreateEditor(),
+    after: ctx.CreateEditor(), reply: ctx.CreateEditor(), comment: ctx.CreateEditor() }
+}
+
+function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location: Location,
+                 editors: ReturnType<typeof windowEditors>, localQueues: ReturnType<typeof LocalQueues>, current: () => boolean,
                  refresh: () => void, reload: () => void) {
   const layout = ctx.GetService("Layout")
   const dialog = ctx.GetService("Dialog")
@@ -104,8 +110,8 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     phase: auth.phase, authMessage: "", waiting: false, waitingForOllie: !disk, limited: false, removalFailed: false,
     workspace, settings, senders: [], canConnect: false, tools: new Set<string>(), message: "", busy: true, recording: false,
     dataDirectory: standalone && !auth.readOnly ? app.PluginDataDir() : undefined,
-    tab: "Dashboard", filter: "New", inboxFilter: "Needs reply", search: ctx.CreateEditor(), cards: [], activations: [], conversations: [],
-    note: ctx.CreateEditor(), after: ctx.CreateEditor(), reply: ctx.CreateEditor(), leadSearch: ctx.CreateEditor(), badge: 0,
+    tab: "Dashboard", filter: "New", inboxFilter: "Needs reply", search: editors.search, cards: [], activations: [], conversations: [],
+    note: editors.note, after: editors.after, reply: editors.reply, leadSearch: editors.leadSearch, badge: 0,
   }
   let connect = ""
   let version = 0
@@ -153,7 +159,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
   }
   const visible = () => ready() && !disposed && layout.PanelState("main") === "visible"
   const signIn = SignInWeb(ctx, ui, () => current() && !disposed && auth.phase !== "ready", refresh)
-  const debug = Debug(ctx, ui, location, () => current() && !disposed, refresh, signIn.describe)
+  const debug = Debug(ctx, ui, location, () => current() && !disposed, refresh, signIn.describe, editors.comment)
   const editable = () => visible() && !debug.active() && queue.available && !state.cachedThread && !state.cachedInbox && !state.review && !state.pending && !state.earlierReply && state.tab === "Inbox" &&
     !!state.thread && !!replyMode(state.thread) && !!state.sender?.can_send && state.tools.has("smore_submit_linkedin_message")
   const voice = Voice(ctx.GetService("Audio"), ctx.GetService("Server"), directory, editable, () => {
@@ -367,6 +373,17 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     const latest = await readPolicy(sender)
     if (state.sender === sender && before === senderRevision) state.policy = latest
   }
+  function resolveLocalCampaign(id: string | undefined) {
+    if (!id?.startsWith("local:")) return
+    const name = id.slice(6)
+    const card = state.cards.find(c => c.pendingCampaign === name)
+    if (card) return cardCampaign(card, state.campaigns)
+  }
+  function setCampaigns(campaigns: NonNullable<Panel["campaigns"]>) {
+    state.campaigns = campaigns
+    if (state.directory) state.directory.campaigns = campaigns
+    state.campaignFilter = resolveLocalCampaign(state.campaignFilter?.id) ?? state.campaignFilter
+  }
   async function listSettings(refreshing = false) {
     const sender = state.sender
     if (!sender) return
@@ -382,10 +399,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     verify()
     if (sender !== state.sender) return
     if (account.status === "fulfilled" && account.value) state.account = account.value
-    if (campaigns.status === "fulfilled" && campaigns.value) {
-      state.campaigns = campaigns.value
-      if (state.directory) state.directory.campaigns = state.campaigns
-    }
+    if (campaigns.status === "fulfilled" && campaigns.value) setCampaigns(campaigns.value)
     const config = defaults.status === "fulfilled" ? defaults.value : undefined
     if (Array.isArray(config?.steps) && config.steps.every(text)) state.defaults = config
   }
@@ -396,11 +410,11 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     if (!cache) return
     const revision = senderRevision
     const active = () => ready() && !disposed && cache === dashboardCache && revision === senderRevision
-    const loading = cache.load(active).then(saved => {
+    const loading = cache.load(active, sharedPersonFields()).then(saved => {
       if (!active() || !saved) return
       if (saved.directory && state.tools.has("smore_list_linkedin_people") && state.tools.has("smore_list_workspace_campaigns")) {
         state.directory = { people: saved.directory.people, campaigns: saved.directory.campaigns, loading: false }
-        state.campaigns = saved.directory.campaigns
+        setCampaigns(saved.directory.campaigns)
         state.cachedDirectory = true
       }
       if (saved.account && state.tools.has("smore_list_linkedin_account_campaigns")) {
@@ -433,8 +447,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     if (loading) await loading
     if (!active() || !visible() || (state.tab !== "Dashboard" && state.tab !== "Leads")) return
     if (!state.directory || refreshing && !state.directory.loading) {
-      const previous = state.directory
-      const directory: Directory = { people: previous?.people, campaigns: previous?.campaigns ?? state.campaigns, loading: true }
+      const directory: Directory = { people: state.directory?.people, campaigns: state.directory?.campaigns ?? state.campaigns, loading: true }
       state.directory = directory
       const valid = () => active() && state.directory === directory
       const verify = () => {
@@ -449,21 +462,22 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
         return value
       })
       const campaigns = !refreshing && state.campaigns ? Promise.resolve(state.campaigns) : workspaceCampaigns(api).then(value => {
-        if (valid() && !previous?.people) {
-          state.campaigns = directory.campaigns = value
+        if (valid() && !directory.people) {
+          setCampaigns(value)
           redraw()
         }
         return value
       })
-      void Promise.allSettled([account, campaigns, senderPeople(api, sender, verify)]).then(([status, choices, contacts]) => {
+      const people = senderPeople(api, sender, verify, sharedPersonFields(directory.people))
+      void Promise.allSettled([account, campaigns, people]).then(([status, choices, contacts]) => {
         if (!valid()) return
         directory.loading = false
         if (contacts.status === "fulfilled" && choices.status === "fulfilled") {
-          state.campaigns = directory.campaigns = choices.value
+          setCampaigns(choices.value)
           directory.people = contacts.value
           state.cachedDirectory = status.status === "rejected" && !!state.account
           void dashboardCache?.directory({ people: contacts.value, campaigns: choices.value }, valid)
-        } else if (previous?.people) state.cachedDirectory = true
+        } else if (directory.people) state.cachedDirectory = true
         else if (contacts.status === "fulfilled") directory.people = contacts.value
         redraw()
       })
@@ -734,6 +748,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
       const rows = state.conversations.filter(c => profile(c.person?.linkedin_url, true) === slug)
       if (rows.length !== 1) throw new Refusal("conversation_changed")
       await perform("tab", "Inbox")
+      if (!ready()) return
       state.inboxFilter = "All"
       state.search.SetText("")
       return perform("thread", conversationKey(rows[0]))
@@ -746,10 +761,11 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     }
     if (action === "campaignLeads") {
       const allCampaigns = campaignRows(state.directory ?? { loading: false }, state.cards, state.localCampaigns)
-      const campaign = allCampaigns.find(c => c.id === id)
+      const campaign = allCampaigns.find(c => c.id === id) ?? resolveLocalCampaign(id)
       if (id !== undefined && !campaign) throw new Refusal("activity_conflict")
       await perform("tab", "Leads")
-      state.campaignFilter = campaign && { id: campaign.id, name: campaign.name }
+      if (!ready()) return
+      state.campaignFilter = resolveLocalCampaign(id) ?? (campaign && { id: campaign.id, name: campaign.name })
       state.personFilter = state.personId = undefined
       state.leadSearch?.SetText("")
       return
@@ -764,17 +780,13 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
         const contact = targetId.slice("contact:".length)
         if (!state.directory?.people?.some(p => p.id === contact)) throw new Refusal("activity_conflict")
         const { connection_id: connection, member_urn: member } = sender
-        await queue.update(q => {
-          q.statuses = (q.statuses ?? []).filter(s => s.connection !== connection || s.member !== member || s.contact !== contact)
-          q.statuses.push({ connection, member, contact, status })
-        }, verify)
+        await queue.updateContact({ connection, member, contact, status }, verify)
         return
       }
       const rowId = targetId.startsWith("draft:") ? targetId.slice("draft:".length) : targetId
       const card = state.cards.find(c => c.row_id === rowId)
       if (!card || card.state === "checking") return
-      await queue.update(q => {
-        const saved = q.cards.find(c => c.row_id === rowId)
+      await queue.updateCard(rowId, saved => {
         if (!saved || JSON.stringify(saved) !== JSON.stringify(card)) throw new Refusal("activity_conflict")
         const reopen = saved.crm === "Unqualified" && !saved.key && !saved.detail
         saved.crm = status
@@ -788,7 +800,8 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
       const query = state.leadSearch?.Text() ?? ""
       const status = state.personFilter
       await perform("tab", "Outreach")
-      state.campaignFilter = filter
+      if (!ready()) return
+      state.campaignFilter = resolveLocalCampaign(filter?.id) ?? filter
       state.personFilter = status
       state.leadSearch?.SetText(query)
       state.filter = "New"
@@ -926,7 +939,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
       const matches = choices.filter(c => requested ? c.name === requested : c.id === campaignId)
       if (matches.length > 1) throw new Error("Choose a specific campaign from the list. Several have the same name.")
       let campaign = matches[0]
-      if (requested) state.campaigns = choices
+      if (requested) setCampaigns(choices)
       if (campaignId && campaignId !== "default" && (!campaign || !state.campaigns?.some(c => c.id === campaign.id && c.name === campaign.name))) {
         throw new Error("The campaign changed. Refresh Lists.")
       }
@@ -957,7 +970,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
           verify()
           const latest = await workspaceCampaigns(api)
           if (latest.some(c => c.name === requested)) {
-            state.campaigns = latest
+            setCampaigns(latest)
             throw new Error("This campaign now exists. Choose it from the list.")
           }
           const token = rows[0].pendingCampaign === requested && rows[0].creationKey || `li:${system.RandomId()}`
@@ -980,8 +993,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
           const live = await workspaceCampaigns(api)
           check()
           if (!live.some(c => c.id === campaign.id && c.name === requested)) throw new Error("Check the new campaign in S’more, then refresh Lists.")
-          state.campaigns = live
-          if (state.directory) state.directory.campaigns = live
+          setCampaigns(live)
         } finally {
           state.authorizingCampaign = undefined
           access.cancel()
@@ -1005,6 +1017,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     }
     if (action === "import" && standalone && !auth.readOnly && state.sender) {
       const added = await loadDrafts()
+      if (!ready()) return
       if (added) {
         state.selectedList = state.listFilter = undefined
         state.leadSearch?.SetText("")
@@ -1033,8 +1046,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     if (action === "skip" || action === "save") {
       const before = action === "save" ? state.editing : card ?? state.editing
       if (!before) return
-      await queue.update(q => {
-        const row = q.cards.find(c => c.row_id === before.row_id)
+      await queue.updateCard(before.row_id, row => {
         if (!row || row.state !== "new" || row.key || JSON.stringify(row) !== JSON.stringify(before)) throw new Refusal("activity_conflict")
         if (action === "skip") row.state = "skipped"
         else {
@@ -1044,7 +1056,7 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
           if (error) throw new Error(error)
         }
       })
-      clearSelection()
+      if (ready()) clearSelection()
       return
     }
     if (action === "batch" || action === "enroll" || action === "sequence" || action === "reply") {
@@ -1173,16 +1185,19 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
     try { await perform(action, id) } catch (e) { problem(e) }
     finally { if (spin) state.busy = false; redraw() }
   }
-  state.reply.KeyPressed.Connect(key => {
-    if (key === "Escape") voice.cancel()
-    else if (editable()) void act("dictate")
-  })
-  state.leadSearch?.Changed.Connect(() => {
-    state.selectedLead = state.selectedList = undefined
-    state.personId = undefined
-    if (!disposed && current()) refresh()
-  })
-  for (const editor of [state.note, state.after, state.reply, state.search]) editor.Changed.Connect(() => { if (!disposed && current()) refresh() })
+  const editorListeners = [
+    state.reply.KeyPressed.Connect(key => {
+      if (key === "Escape") voice.cancel()
+      else if (editable()) void act("dictate")
+    }),
+    state.leadSearch?.Changed.Connect(() => {
+      state.selectedLead = state.selectedList = undefined
+      state.personId = undefined
+      if (!disposed && current()) refresh()
+    }),
+    ...[state.note, state.after, state.reply, state.search].map(editor =>
+      editor.Changed.Connect(() => { if (!disposed && current()) refresh() })),
+  ]
   let wide = false
   function firstConversation() {
     if (!wide || debug.active() || state.tab !== "Inbox" || state.selected || state.busy || state.review || state.message || !state.sender ||
@@ -1218,7 +1233,18 @@ function session(ctx: WindowContext, blueprint: Blueprint, auth: Auth, location:
         if (current() && !disposed && !debug.active()) system.OpenExternal(url)
       }, auth.camp === undefined ? signIn.render : undefined, inspector)
     },
-    dispose() { disposed = true; tick.dispose(); close() },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (const listener of editorListeners) listener?.Disconnect()
+      tick.dispose()
+      close()
+      state.thread = undefined
+      for (const editor of Object.values(editors)) {
+        editor.Blur()
+        editor.SetText("")
+      }
+    },
   }
 }
 
@@ -1247,6 +1273,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
       } catch { return null }
     }
     let active: ReturnType<typeof session> | undefined
+    const editors = windowEditors(ctx)
     const localQueues = LocalQueues()
     let loading: Promise<void> | undefined
     let owner: Location | undefined
@@ -1324,7 +1351,7 @@ export function mountPlugin(blueprint: Blueprint & { teammate: Teammate }) {
           if (local === gate) return !now && auth.phase !== "ready"
           return !!now && now.id === local.id && now.directory === local.directory && now.serverId === "local"
         }
-        active = session(ctx, blueprint, auth, local, localQueues, current, redraw, () => route(true))
+        active = session(ctx, blueprint, auth, local, editors, localQueues, current, redraw, () => route(true))
         loading = active.load()
       }
       redraw()

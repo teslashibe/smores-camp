@@ -13,6 +13,46 @@ export type Person = {
 }
 export type Directory = { people?: Person[]; campaigns?: CampaignChoice[]; loading: boolean }
 
+const personFields = ["name", "title", "company", "url", "state", "invited", "accepted", "replied"] as const
+
+export function sharedPersonFields(previous?: readonly Person[]) {
+  const campaigns = new Map<string, CampaignChoice>()
+  const fields = new Map<string, string>()
+  const contacts = new Map<string, Person>()
+  for (const p of previous ?? []) contacts.set(p.id, p)
+  function share(value: string) {
+    const previous = fields.get(value)
+    if (previous !== undefined) return previous
+    if (fields.size < 512) fields.set(value, value)
+    return value
+  }
+  return (p: Person) => {
+    const prior = contacts.get(p.id)
+    if (prior) {
+      p.id = prior.id
+      let unchanged = prior.campaign?.id === p.campaign?.id && prior.campaign?.name === p.campaign?.name
+      if (unchanged) p.campaign = prior.campaign
+      for (const k of personFields) {
+        if (prior[k] === p[k]) p[k] = prior[k]
+        else unchanged = false
+      }
+      if (unchanged) return prior
+    }
+    if (p.campaign) {
+      const campaign = campaigns.get(p.campaign.id)
+      if (campaign?.name === p.campaign.name) p.campaign = campaign
+      else if (campaigns.size < 1000) campaigns.set(p.campaign.id, p.campaign)
+    }
+    p.state = share(p.state)
+    p.title = share(p.title)
+    p.company = share(p.company)
+    p.invited = share(p.invited)
+    p.accepted = share(p.accepted)
+    p.replied = share(p.replied)
+    return p
+  }
+}
+
 export function cardCampaign(c: Card, campaigns?: readonly CampaignChoice[]): CampaignChoice | undefined {
   if (c.campaign) return c.campaign
   if (c.pendingCampaign) {
@@ -114,8 +154,10 @@ export function meetings(rows: Conversation[], period?: Activity) {
   return booked.size
 }
 
-export function campaignRows(directory: Directory, cards: readonly Card[] = [], local: readonly CampaignChoice[] = []) {
-  const byId = new Map<string, CampaignChoice & Totals & { people: number; outbox: number }>()
+type CampaignRow = CampaignChoice & Totals & { people: number; outbox: number }
+
+export function campaignGroups(directory: Directory, cards: readonly Card[] = [], local: readonly CampaignChoice[] = []) {
+  const byId = new Map<string, CampaignRow>()
   function group(c: CampaignChoice) {
     const existing = byId.get(c.id)
     if (existing) return existing
@@ -126,28 +168,40 @@ export function campaignRows(directory: Directory, cards: readonly Card[] = [], 
   for (const c of directory.campaigns ?? []) group(c)
   for (const c of local) if (!directory.campaigns?.some(item => item.name === c.name)) group(c)
   const slugOf = (url: string) => /linkedin\.com\/in\/([^/?#\s]+)/i.exec(url)?.[1]?.toLowerCase() ?? ""
-  const seen = new Set<string>()
-  for (const person of directory.people ?? []) {
-    if (!person.campaign && !person.invited) continue
-    const row = group(person.campaign ?? { id: "", name: "Account campaign only" })
-    const slug = slugOf(person.url)
-    if (slug) seen.add(`${row.id}:${slug}`)
-    row.people++
-    if (!person.invited) continue
-    row.invited++
-    if (person.accepted) row.accepted++
-    if (person.replied) row.replied++
-  }
+  const profiles = new Set<string>()
   for (const card of cards) {
     const choice = cardCampaign(card, directory.campaigns)
     if (!choice && card.state !== "enrolled" && card.state !== "new") continue
     const row = group(choice ?? { id: "", name: "Account campaign only" })
     const slug = slugOf(card.profile_url)
-    if (!slug || !seen.has(`${row.id}:${slug}`)) {
-      if (slug) seen.add(`${row.id}:${slug}`)
+    if (!slug || !profiles.has(`${row.id}:${slug}`)) {
+      if (slug) profiles.add(`${row.id}:${slug}`)
       row.people++
     }
     if (card.state === "new" && card.crm !== "Unqualified") row.outbox++
   }
-  return [...byId.values()].sort((a, b) => b.outbox - a.outbox || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  for (const person of directory.people ?? []) {
+    if (!person.campaign && !person.invited) continue
+    const row = group(person.campaign ?? { id: "", name: "Account campaign only" })
+    if (!profiles.size || !profiles.delete(`${row.id}:${slugOf(person.url)}`)) row.people++
+    if (!person.invited) continue
+    row.invited++
+    if (person.accepted) row.accepted++
+    if (person.replied) row.replied++
+  }
+  const ready: CampaignRow[] = []
+  const other: CampaignRow[] = []
+  for (const row of byId.values()) {
+    if (row.outbox) ready.push(row)
+    else other.push(row)
+  }
+  const byName = (a: CampaignRow, b: CampaignRow) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+  ready.sort((a, b) => b.outbox - a.outbox || byName(a, b))
+  other.sort(byName)
+  return { ready, other }
+}
+
+export function campaignRows(directory: Directory, cards: readonly Card[] = [], local: readonly CampaignChoice[] = []) {
+  const { ready, other } = campaignGroups(directory, cards, local)
+  return ready.concat(other)
 }

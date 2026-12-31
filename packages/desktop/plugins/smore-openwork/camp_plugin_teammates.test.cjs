@@ -1104,7 +1104,7 @@ test("Ollie, Rufus and Tweety report live setup status and replay badge and setu
                 ctx: {
                     GetService: (name) => services[name],
                     CreateSignal: disconnectableSignal,
-                    CreateEditor: () => ({ Changed: disconnectableSignal(), KeyPressed: disconnectableSignal(), Text: () => "", SetText() {}, SelectAll() {}, Insert() {}, Version: () => 0 }),
+                    CreateEditor: () => ({ Changed: disconnectableSignal(), KeyPressed: disconnectableSignal(), Text: () => "", SetText() {}, Blur() {}, SelectAll() {}, Insert() {}, Version: () => 0 }),
                     AddPanel() {},
                     AddSlot() {},
                     AddCommand() {},

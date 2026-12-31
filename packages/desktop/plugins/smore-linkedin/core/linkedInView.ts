@@ -9,7 +9,7 @@ import { FieldGuide } from "./fieldGuide"
 import type { SignInRenderer } from "./signInWeb"
 import { pickAction, type Inspector } from "./debug"
 import { listGroups, listKey } from "./outbox"
-import { cardCampaign, cardStatus, campaignRows, matchesLead, meetings, personStatus, type Directory, type Person } from "./dashboard"
+import { cardCampaign, cardStatus, campaignGroups, matchesLead, meetings, personStatus, type Directory, type Person } from "./dashboard"
 
 const tabs: Tab[] = ["Dashboard", "Leads", "Lists", "Outreach", "Inbox", "Settings"]
 const filters: Filter[] = ["New", "Enrolled", "Skipped", "All"]
@@ -20,16 +20,16 @@ const date = (value: string) => value ? value.replace("T", " ").replace(/:\d\d(?
 let listVersion = 0
 const campaignTables = new WeakMap<Directory, {
   cards: Card[]; local: Panel["localCampaigns"]; people: Directory["people"]; campaigns: Directory["campaigns"]
-  rows: ReturnType<typeof campaignRows>
+  rows: ReturnType<typeof campaignGroups>
 }>()
 
 function dashboardCampaigns({ directory, cards, localCampaigns: local }: Panel) {
-  if (!directory) return campaignRows({ loading: true }, cards, local)
+  if (!directory) return campaignGroups({ loading: true }, cards, local)
   const { people, campaigns } = directory
   const previous = campaignTables.get(directory)
   if (previous && previous.cards === cards && previous.local === local && previous.people === people &&
       previous.campaigns === campaigns) return previous.rows
-  const rows = campaignRows(directory, cards, local)
+  const rows = campaignGroups(directory, cards, local)
   campaignTables.set(directory, { people, campaigns, cards, local, rows })
   return rows
 }
@@ -366,9 +366,41 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
     const waiting = waitingRows.length
     const waitingNames = waitingRows.slice(0, 3).map(conversationName).join(", ")
     const pending = state.cards.filter(c => c.state === "new" && c.crm !== "Unqualified").length
-    const sections = dashboardCampaigns(state)
+    const { ready, other } = dashboardCampaigns(state)
+    const empty = !ready.length && !other.length
     const stat = (label: string, n: number, readyStat = false) => ui.col({ w: 62, align: "end", gap: space.xs }, [
       ui.text(directory?.people || readyStat ? String(n) : "—", { ...type.name, tabular: true, color: t.text }), caption(label),
+    ])
+    const campaignSection = (key: string, label: string, rows: typeof ready) => ui.col({
+      key, w: "full", role: "group", label, gap: space.s, enter: "none", exit: "none", layout: false,
+    }, [
+      ui.row({ w: "full", gap: space.s, align: "center", justify: "between", wrap: true }, [
+        title(label),
+        key === "other-campaigns" && ready.length ? null : caption(state.cachedDirectory || state.cachedOverview ?
+          "Showing saved activity · Refresh for updates" : "All time"),
+      ]),
+      ...listRows(`${key}:rows`, rows, c => `campaignLeads:${c.id}`, c => {
+        const name = ui.col({ minW: 0, grow: split ? 1 : undefined, w: split ? undefined : "full", gap: space.xs }, [
+          title(c.name), caption(directory?.people || c.outbox ? [
+            `${c.people} ${c.people === 1 ? "person" : "people"}`,
+            c.outbox ? `${c.outbox} ready in Outbox` : "",
+          ].filter(Boolean).join(" · ") : directory?.loading ? "Checking people…" : "Totals unavailable"),
+        ])
+        const numbers = ui.row({ gap: space.m, align: "center" }, [
+          c.outbox ? stat("Outbox", c.outbox, true) : null,
+          stat("Invited", c.invited), stat("Accepted", c.accepted), stat("Replied", c.replied),
+        ])
+        return ui.row({ key: `campaignLeads:${c.id}`, w: "full", pad: space.m, gap: space.m, align: "center",
+          ...guide.frame, role: "button", focusable: true, label: `View leads in ${c.name}`, hover: t.highlight,
+          ...control("campaignLeads", c.id, !directory?.people && !c.outbox) }, [
+          split ? ui.col({ w: 36, h: 36, radius: t.radius.m, fill: t.active, align: "center", justify: "center" }, [
+            ui.icon("folder", { size: t.size.m, color: t.text }),
+          ]) : null,
+          split ? name : ui.col({ minW: 0, minH: 96, grow: 1, gap: space.s }, [name, numbers]),
+          split ? numbers : null,
+          ui.icon("arrow-right", { size: t.size.m, color: t.secondary }),
+        ])
+      }, split ? 68 : 120, space.s),
     ])
     const bars = current?.daily ?? []
     const stride = bars.length === 90 ? 7 : 1
@@ -382,13 +414,17 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
       { label: "Meetings booked", count: booked(current) ?? 0, pct: current.invited && booked(current) ? Math.min(100, Math.round(100 * (booked(current) ?? 0) / current.invited)) : 0 },
     ] : []
     return ui.col({ key: "dashboard", grow: 1, minH: 0, w: "full", scrollY: true, gap: space.l }, [
-      waiting || pending ? ui.row({ gap: space.s, align: "center", wrap: true, w: "full", fill: t.active, pad: space.m, radius: t.radius.m }, [
-        waiting ? ui.badge({ text: `${waiting} new ${waiting === 1 ? "reply" : "replies"}`, label: `${waiting} new ${waiting === 1 ? "reply" : "replies"}`, variant: "accent" }) :
-          ui.badge({ text: `${pending} in Outbox`, label: `${pending} in Outbox`, variant: "accent" }),
-        ui.col({ grow: 1, minW: 124 }, [title(waiting ? waitingNames || `${waiting} ${waiting === 1 ? "conversation needs a reply" : "conversations need a reply"}` :
-          `${pending} ${pending === 1 ? "draft" : "drafts"} ready to review`)]),
-        pending ? button("tab", waiting ? `Outbox (${pending})` : "Open Outbox", { id: "Outreach" }) : null,
-        waiting ? button("needsReply", "Open Inbox", { icon: "arrow-right" }) : null,
+      waiting || pending ? ui.row({ key: "dashboard-actions", gap: space.s, align: "center", wrap: !split, w: "full",
+        fill: t.active, pad: space.m, radius: t.radius.m }, [
+        ui.row({ grow: 1, minW: 120, align: "center", gap: space.m, help: waitingNames || undefined }, [
+          title(waiting ? `${waiting} new ${waiting === 1 ? "reply" : "replies"}` :
+            `${pending} ${pending === 1 ? "draft" : "drafts"} ready to review`),
+          waitingNames && width >= (pending ? 560 : 450) ? ui.col({ grow: 1, w: 0, minW: 0 }, [
+            ui.text(waitingNames, { ...type.body, color: t.secondary, wrap: true, maxLines: 1 }),
+          ]) : null,
+        ]),
+        row(pending ? button("tab", waiting ? `Outbox (${pending})` : "Open Outbox", { id: "Outreach" }) : null,
+          waiting ? button("needsReply", "Open Inbox", { icon: "arrow-right" }) : null),
       ]) : null,
       width >= 765 ? line(results) : ui.col({ w: "full", gap: space.m }, [line(results.slice(0, 2)), line(results.slice(2))]),
       ui.row({ w: "full", align: "center", gap: space.s, wrap: true }, [
@@ -396,36 +432,10 @@ export function LinkedInView(ui: UiLibrary, t: Palette, state: Panel, dispatch: 
         account ? ui.badge({ text: `Sending ${account.status}`, label: `Sending ${account.status}`, variant: account.status === "paused" ? "warning" : "subtle" }) : null,
         !state.readOnly && state.cards.some(c => c.state === "new") ? button("localCampaign", "New campaign") : null,
       ]),
-      ui.col({ w: "full", gap: space.s }, [
-        caption(state.cachedDirectory || state.cachedOverview ? "All time · Showing saved activity · Refresh for updates" :
-          "All time · LinkedIn People and local Outbox campaigns for this sender"),
-        ...listRows("campaigns", sections, c => `campaignLeads:${c.id}`, c => {
-          const name = ui.col({ minW: 0, grow: split ? 1 : undefined, w: split ? undefined : "full", gap: space.xs }, [
-            title(c.name), caption(directory?.people || c.outbox ? [
-              `${c.people} ${c.people === 1 ? "person" : "people"}`,
-              c.outbox ? `${c.outbox} ready in Outbox` : "",
-            ].filter(Boolean).join(" · ") : directory?.loading ? "Checking people…" : "Totals unavailable"),
-          ])
-          const numbers = ui.row({ gap: space.m, align: "center" }, [
-            c.outbox ? stat("Outbox", c.outbox, true) : null,
-            stat("Invited", c.invited), stat("Accepted", c.accepted), stat("Replied", c.replied),
-          ])
-          return ui.row({ key: `campaignLeads:${c.id}`, w: "full", pad: space.m, gap: space.m, align: "center",
-            ...guide.frame, role: "button", focusable: true, label: `View leads in ${c.name}`, hover: t.highlight,
-            ...control("campaignLeads", c.id, !directory?.people && !c.outbox) }, [
-            split ? ui.col({ w: 36, h: 36, radius: t.radius.m, fill: t.active, align: "center", justify: "center" }, [
-              ui.icon("folder", { size: t.size.m, color: t.text }),
-            ]) : null,
-            split ? name : ui.col({ minW: 0, minH: 96, grow: 1, gap: space.s }, [name, numbers]),
-            split ? numbers : null,
-            c.outbox ? ui.badge({ text: "Ready", variant: "accent" }) : null,
-            ui.icon("arrow-right", { size: t.size.m, color: t.secondary }),
-          ])
-        }, split ? 68 : 120, space.s),
-        (!directory || directory.loading) && !sections.length ? note("Loading campaign activity…") :
-          !directory?.people && !sections.length ? note("Couldn’t load LinkedIn People. Refresh to check campaign totals.") :
-          !sections.length ? note("No campaigns to show for this sender.") : null,
-      ]),
+      ready.length ? campaignSection("ready-campaigns", "Ready in Outbox", ready) : null,
+      other.length ? campaignSection("other-campaigns", ready.length ? "Other campaigns" : "All campaigns", other) : null,
+      empty ? note(!directory || directory.loading ? "Loading campaign activity…" : !directory.people ?
+        "Couldn’t load LinkedIn People. Refresh to check campaign totals." : "No campaigns to show for this sender.") : null,
       !current && overview?.loaded ? note("Couldn’t load activity for this period. Refresh to try again.") : null,
       current ? ui.row({ w: "full", gap: space.m, wrap: !split, align: "stretch" }, [
         ui.col({ grow: 1, minW: split ? 260 : undefined, w: split ? 0 : "full", pad: space.l, gap: space.m, ...guide.frame,

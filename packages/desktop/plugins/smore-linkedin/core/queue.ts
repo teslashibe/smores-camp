@@ -250,10 +250,42 @@ export type Settle = (edit: Edit) => Promise<void>
 
 type LocalWrite = (q: Queue, verify?: () => void, merge?: (latest: Queue) => Queue) => ReturnType<SaveQueue>
 
-function copyQueue(queue: Queue): Queue {
+function shareDraftFields(cards: Card[]) {
+  const strings = new Map<string, string>()
+  const lists = new Map<string, NonNullable<Card["list"]>>()
+  const campaigns = new Map<string, CampaignChoice>()
+  function share<T extends string>(value: T): T {
+    const found = strings.get(value)
+    if (found !== undefined) return found as T
+    if (strings.size < 512) strings.set(value, value)
+    return value
+  }
+  for (const card of cards) {
+    card.connection_id = share(card.connection_id)
+    card.state = share(card.state)
+    card.signal_type = share(card.signal_type)
+    card.headline = share(card.headline)
+    card.company = share(card.company)
+    if (card.crm) card.crm = share(card.crm)
+    if (card.pendingCampaign) card.pendingCampaign = share(card.pendingCampaign)
+    if (card.list) {
+      const list = lists.get(card.list.id)
+      if (list && JSON.stringify(list) === JSON.stringify(card.list)) card.list = list
+      else lists.set(card.list.id, card.list)
+    }
+    if (card.campaign) {
+      const campaign = campaigns.get(card.campaign.id)
+      if (campaign && JSON.stringify(campaign) === JSON.stringify(card.campaign)) card.campaign = campaign
+      else campaigns.set(card.campaign.id, card.campaign)
+    }
+  }
+}
+
+function copyQueue(queue: Queue, rowId?: string): Queue {
   const { cards, ...other } = queue
   const copy: Queue = JSON.parse(JSON.stringify(other))
   copy.cards = cards.map(card => {
+    if (rowId !== undefined && card.row_id !== rowId) return card
     const next = { ...card }
     if (card.list) next.list = { ...card.list }
     if (card.campaign) next.campaign = { ...card.campaign }
@@ -408,11 +440,12 @@ export function QueueStore(write: SaveQueue, current: () => boolean, changed: ()
   function ready(reserved = false) {
     if (!available || (!reserved && !current())) throw new Error("Reload this workspace to check saved approvals.")
   }
-  function schedule(edit: Edit, reserved?: SaveQueue, verify?: () => void, committed?: () => void) {
+  function schedule(edit: Edit, reserved?: SaveQueue, verify?: () => void, committed?: () => void,
+                    clone: (q: Queue) => Queue = copyQueue) {
     const result = writing.then(async () => {
       ready(!!reserved)
       verify?.()
-      const copy = copyQueue(queue)
+      const copy = clone(queue)
       edit(copy)
       let outcome
       try {
@@ -433,6 +466,15 @@ export function QueueStore(write: SaveQueue, current: () => boolean, changed: ()
     return result
   }
   function update(edit: Edit, verify?: () => void, committed?: () => void) { return schedule(edit, undefined, verify, committed) }
+  function updateCard(id: string, edit: (card: Card | undefined) => void, verify?: () => void) {
+    return schedule(q => edit(q.cards.find(c => c.row_id === id)), undefined, verify, undefined, q => copyQueue(q, id))
+  }
+  function updateContact({ connection, member, contact, status }: ContactStatus, verify?: () => void) {
+    return schedule(q => {
+      q.statuses = (q.statuses ?? []).filter(s => s.connection !== connection || s.member !== member || s.contact !== contact)
+      q.statuses.push({ connection, member, contact, status })
+    }, undefined, verify, undefined, q => ({ ...q }))
+  }
   async function reserve<T>(work: (settle: Settle) => Promise<T>) {
     if (!finish) return work(update)
     let result!: T
@@ -440,9 +482,11 @@ export function QueueStore(write: SaveQueue, current: () => boolean, changed: ()
     return result
   }
   function settle(edit: Edit) { return reserve(save => save(edit)) }
-  return { get value() { return queue }, get available() { return available }, get locks() { return history?.locks }, update, reserve, settle,
+  return { get value() { return queue }, get available() { return available }, get locks() { return history?.locks },
+    update, updateCard, updateContact, reserve, settle,
     start(q: Queue) {
       if (available || !current()) throw locked()
+      shareDraftFields(q.cards)
       queue = { ...q, activations: recoverActivations(q.activations) }
       available = true
     } }

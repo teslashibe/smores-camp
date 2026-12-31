@@ -1,6 +1,6 @@
 id = "smore-linkedin"
 name = "S’more LinkedIn"
-version = "0.2.1"
+version = "0.2.2"
 contract = "1.22"
 entry = "init.ts"
 description = "Find LinkedIn prospects, review outreach and reply in OpenCode Desktop."

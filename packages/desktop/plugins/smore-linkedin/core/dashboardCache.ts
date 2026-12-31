@@ -29,11 +29,10 @@ function campaigns(value: unknown): value is CampaignChoice[] {
     new Set(value.map(c => c.id)).size === value.length
 }
 
-function people(value: unknown): value is Person[] {
-  return Array.isArray(value) && value.length <= 25000 && value.every(p => p && content(p.id) && content(p.name) &&
+function validPerson(p: Person) {
+  return content(p.id) && content(p.name) &&
     typeof p.title === "string" && typeof p.company === "string" && content(p.state) && typeof p.url === "string" &&
-    date(p.invited) && date(p.accepted) && date(p.replied) && (p.campaign === undefined || p.campaign && content(p.campaign.id) && content(p.campaign.name))) &&
-    new Set(value.map(p => p.id)).size === value.length
+    date(p.invited) && date(p.accepted) && date(p.replied) && (p.campaign === undefined || p.campaign && content(p.campaign.id) && content(p.campaign.name))
 }
 
 function activity(value: unknown, period: Period): value is Activity {
@@ -77,12 +76,14 @@ export function DashboardCache(app: Storage, lock: StoreValue<boolean>, scope: s
   async function entries(): Promise<Entry[]> {
     const raw = await app.ReadDataFileAsync(path)
     if (!raw || raw.length > fileLimit) return []
-    const data = JSON.parse(raw)
+    let data
+    try { data = JSON.parse(raw) } catch { return [] }
     if (!Array.isArray(data) || data.length > 4) return []
     return data.map(parse).filter((row): row is Entry => !!row)
   }
-  async function restore(d: Index, active: () => boolean) {
+  async function restore(d: Index, active: () => boolean, share: (p: Person) => Person) {
     const rows: Person[] = []
+    const ids = new Set<string>()
     let size = 0
     for (let offset = 0; offset < d.count; offset += pageSize) {
       if (!active()) return
@@ -94,16 +95,19 @@ export function DashboardCache(app: Storage, lock: StoreValue<boolean>, scope: s
       for (const item of page.items) {
         if (!Array.isArray(item) || item.length !== 10) return
         const [id, name, title, company, url, state, invited, accepted, replied, campaign] = item
-        rows.push({ id, name, title, company, url, state, invited, accepted, replied, ...(campaign !== null && { campaign }) })
+        const person = { id, name, title, company, url, state, invited, accepted, replied, ...(campaign !== null && { campaign }) }
+        if (!validPerson(person) || ids.has(id)) return
+        ids.add(id)
+        rows.push(share(person))
       }
     }
-    if (size === d.size && people(rows)) return { at: d.at, people: rows, campaigns: d.campaigns }
+    if (size === d.size) return { at: d.at, people: rows, campaigns: d.campaigns }
   }
-  async function load(active = () => true): Promise<CachedDashboard | undefined> {
+  async function load(active = () => true, share: (p: Person) => Person = p => p): Promise<CachedDashboard | undefined> {
     try {
       const found = (await entries()).find(row => row.key === key)
       if (!found || !active()) return
-      const directory = found.directory && await restore(found.directory, active).catch(() => undefined)
+      const directory = found.directory && await restore(found.directory, active, share).catch(() => undefined)
       if (!active() || !directory && !found.account && !Object.keys(found.overviews).length) return
       return { directory, account: found.account, overviews: found.overviews }
     } catch { return }
@@ -119,28 +123,37 @@ export function DashboardCache(app: Storage, lock: StoreValue<boolean>, scope: s
       }
     }
   }
-  function update(active: () => boolean, change: (value: Entry, at: number) => void | Promise<void>) {
+  function update(active: () => boolean, change: (value: Entry, at: number, saved: Entry[], staged: string[]) => void | Promise<void>) {
     const at = Date.now()
     pending = pending.then(async () => {
       if (!active() || lock.Get()) return
       lock.Set(true)
+      const staged: string[] = []
       try {
-        const saved = await entries().catch(() => [])
+        const saved = await entries()
         const previous = saved.find(row => row.key === key)
         if (!active() || previous && previous.at > at) return
         const entry: Entry = { overviews: {}, ...previous, key, at }
-        await change(entry, at)
+        await change(entry, at, saved, staged)
         const next = [entry, ...saved.filter(row => row.key !== key)].slice(0, 4)
         while (active() && next.length) {
           const data = JSON.stringify(next)
           if (data.length <= fileLimit && next.reduce((size, row) => size + (row.directory?.size ?? 0), data.length) <= limit) {
-            if ((await app.WriteDataFileAsync(path, data)).ok) await prune(next)
+            if ((await app.WriteDataFileAsync(path, data)).ok) {
+              staged.length = 0
+              await prune(next)
+            }
             return
           }
           next.pop()
         }
       } catch { return }
-      finally { lock.Set(false) }
+      finally {
+        for (const file of staged) {
+          try { await app.DeleteDataFileAsync(file) } catch {}
+        }
+        lock.Set(false)
+      }
     }).catch(() => {})
     return pending
   }
@@ -148,17 +161,23 @@ export function DashboardCache(app: Storage, lock: StoreValue<boolean>, scope: s
     load,
     directory(value: { people: Person[]; campaigns: CampaignChoice[] }, active: () => boolean) {
       if (value.people.length > 25000 || !campaigns(value.campaigns)) return
-      return update(active, async (row, at) => {
+      return update(active, async (row, at, saved, staged) => {
         const token = random()
-        if (!/^[a-zA-Z0-9_-]{1,100}$/.test(token)) throw new Error()
+        if (!/^[a-zA-Z0-9_-]{1,100}$/.test(token) || saved.some(e => e.directory?.token === token)) throw new Error()
         let size = 0
+        const ids = new Set<string>()
         for (let offset = 0; offset < value.people.length; offset += pageSize) {
           if (!active()) return
-          const items = value.people.slice(offset, offset + pageSize).map(p =>
-            [p.id, p.name, p.title, p.company, p.url, p.state, p.invited, p.accepted, p.replied, p.campaign ?? null])
+          const items = value.people.slice(offset, offset + pageSize).map(p => {
+            if (!validPerson(p) || ids.has(p.id)) throw new Error()
+            ids.add(p.id)
+            return [p.id, p.name, p.title, p.company, p.url, p.state, p.invited, p.accepted, p.replied, p.campaign ?? null]
+          })
           const data = JSON.stringify({ key, token, offset, items })
           size += data.length
-          if (size > limit || data.length > fileLimit || !(await app.WriteDataFileAsync(pageFile(token, offset), data)).ok) throw new Error()
+          const file = pageFile(token, offset)
+          if (size > limit || data.length > fileLimit || !(await app.WriteDataFileAsync(file, data)).ok) throw new Error()
+          staged.push(file)
         }
         row.directory = { at, campaigns: value.campaigns, token, count: value.people.length, size }
       })
