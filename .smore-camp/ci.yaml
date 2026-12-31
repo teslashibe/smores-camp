@@ -1,5 +1,5 @@
 auto: false
-steps:
+checks:
   - name: plugin-tests
     dir: packages/desktop/plugins/smore-openwork
     run: bun test
