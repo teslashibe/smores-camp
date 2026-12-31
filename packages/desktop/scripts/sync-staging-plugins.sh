@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 desktop=$(cd "$(dirname "$0")/.." && pwd)
 camp=$(cd "$desktop/../.." && pwd)
 common=$(git -C "$camp" rev-parse --path-format=absolute --git-common-dir)
