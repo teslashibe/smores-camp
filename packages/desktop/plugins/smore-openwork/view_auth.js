@@ -387,7 +387,7 @@ function workspaceKids(at) {
     });
     if (!rows.length) list.push(ui.col({ key: "auth-ws-none", w: "full", px: 16, py: 16 }, [kit.text(many && find.trim() ? env.t("workspace.none", { text: find.trim() }) : WORDS.noWorkspaces, "webSmall", "text-muted", { wrap: true })]));
     const findBox = many && editor ? kit.webField({ key: "auth-ws-find", editor, placeholder: env.t("workspace.find"), w: "full" }) : null;
-    return [words(at, WORDS.whereTo, WORDS.whereToLine), findBox, kit.list({ key: "auth-workspaces", inDialog: true }, list), error(at)];
+    return [words(at, WORDS.whereTo, WORDS.whereToLine), findBox, kit.list({ key: "auth-workspaces", inDialog: true, scrollY: many, maxH: many ? 332 : undefined }, list), error(at)];
 }
 
 function liveRows(at) {
