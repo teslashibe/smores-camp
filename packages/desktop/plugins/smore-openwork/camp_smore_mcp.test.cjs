@@ -158,6 +158,28 @@ test("simultaneous account and workspace checks share one read, and a locked sto
     assert.equal((await session.account()).id, user);
 });
 
+test("corrupt non-device secret reports storage failure instead of signing out, while empty storage reports signed out", async () => {
+    for (const corrupt of ["corrupt-secret", "smd_", `smcp_${"a".repeat(43)}`]) {
+        const { session, requests, secrets } = authFixture(new Map([["smore.session", corrupt]]));
+        assert.deepEqual(await session.account(), { ok: false, reason: "storage" });
+        assert.deepEqual(await session.request("GET", "/api/workspaces"), { status: 0, json: null, signedOut: false });
+        assert.deepEqual(await session.mcpRequest(workspace, list), { status: 503, json: null });
+        assert.deepEqual(await session.xRequest(workspace, xConnections), { status: 503, json: null });
+        assert.equal(requests.length, 0);
+        assert.equal(secrets.get("smore.session"), corrupt);
+    }
+    for (const empty of [undefined, null, ""]) {
+        const map = new Map();
+        if (empty !== undefined) map.set("smore.session", empty);
+        const { session, requests } = authFixture(map);
+        assert.deepEqual(await session.account(), { ok: false, reason: "signed_out" });
+        assert.deepEqual(await session.request("GET", "/api/workspaces"), { status: 0, json: null, signedOut: true });
+        assert.deepEqual(await session.mcpRequest(workspace, list), { status: 401, json: null });
+        assert.deepEqual(await session.xRequest(workspace, xConnections), { status: 401, json: null });
+        assert.equal(requests.length, 0);
+    }
+});
+
 test("only the token exchange uses the device bearer; MCP gets a cached workspace grant and the call's idempotency key", async () => {
     const { session, requests, grants, secrets, advance } = authFixture();
     const key = randomUUID();
@@ -282,7 +304,7 @@ test("every teammate chat may call any S’more tool on the shared server", () =
     for (const pattern of ["smore_*", "smore-linkedin_*"]) {
         assert.ok(permissions.some(rule => rule.action === pattern && rule.effect === "allow" && rule.resource === "*"));
     }
-    assert.deepEqual(permissions.filter(rule => rule.effect === "allow" && !/^smore/.test(rule.action)).map(rule => rule.action), ["read", "question"]);
+    assert.deepEqual(permissions.filter(rule => rule.effect === "allow" && !/^smore/.test(rule.action)).map(rule => rule.action), ["read", "question", "skill"]);
 });
 
 test("concurrent requests share one exchange and both stop if the keychain identity changes during minting", async () => {

@@ -1,5 +1,7 @@
 const team = require("./camp_team");
 const owners = require("./camp_owners");
+const access = require("./camp_member_access");
+const routinesCommand = require("./camp_routines_command");
 
 const automations = "/api/experimental/automation";
 const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -294,10 +296,19 @@ function limited(rules, expected = channelPermissions) {
         rule.action === expected[i].action && rule.resource === expected[i].resource && rule.effect === expected[i].effect);
 }
 
-function healableChannelRules(rules) {
+function channelPermissionsFor(spec, member) {
+    return access.sessionPermissions(channelPermissions, member || { id: spec.id, preset: spec.id, pluginId: spec.pluginId });
+}
+
+function healableChannelRules(rules, expected = channelPermissions, pluginId = "") {
     if (!Array.isArray(rules) || !rules.length) return false;
     return rules.every((rule) => {
-        if (!rule || typeof rule !== "object" || rule.resource !== "*") return false;
+        if (!rule || typeof rule !== "object") return false;
+        if (expected.some((p) => p.effect === rule.effect && p.action === rule.action && p.resource === rule.resource)) return true;
+        if (rule.effect === "allow" && rule.action === "skill" && typeof rule.resource === "string" &&
+            (pluginId ? rule.resource.startsWith(pluginId + "-") : /^smore-[a-z][a-z0-9-]{0,63}$/.test(rule.resource)) &&
+            /^[a-z][a-z0-9-]{0,63}$/.test(rule.resource)) return true;
+        if (rule.resource !== "*") return false;
         if (rule.effect === "deny" && rule.action === "*") return true;
         if (rule.effect === "ask" && (rule.action === "edit" || rule.action === "shell")) return true;
         if (rule.effect === "allow" && rule.action === "question") return true;
@@ -306,8 +317,8 @@ function healableChannelRules(rules) {
     });
 }
 
-function upgradeable(rules) {
-    return limited(rules, legacyChannelPermissions) || healableChannelRules(rules);
+function upgradeable(rules, expected = channelPermissions, pluginId = "") {
+    return limited(rules, legacyChannelPermissions) || healableChannelRules(rules, expected, pluginId);
 }
 
 function installChannel(camp, spec) {
@@ -315,7 +326,7 @@ function installChannel(camp, spec) {
     const { ctx } = camp;
     const roster = camp.team.roster;
     const endpoint = `local:/api/experimental/mcp/${spec.pluginId}`;
-    const permissions = channelPermissions;
+    const permissions = (member) => channelPermissionsFor(spec, member);
     const Contracts = ctx.GetService("Contracts");
     const Process = ctx.GetService("Process");
     const Server = ctx.GetService("Server");
@@ -377,9 +388,12 @@ function installChannel(camp, spec) {
 
     function publish() {
         const who = camp.readOnboarding();
+        const stored = login.Get();
         if (who.account !== "in" || !who.userId) {
-            const stored = login.Get();
             if (stored.profile && !smoreChannel.Get()) login.Set({});
+            clearForeignProfiles("");
+        } else if (stored.userId && stored.userId !== who.userId && !smoreChannel.Get()?.account?.profile) {
+            clearForeignProfiles("");
         }
         const info = identity();
         publishedAuthKey = authFingerprint(info, who);
@@ -441,9 +455,10 @@ function installChannel(camp, spec) {
         const res = await session(link.member);
         const info = res?.json?.data;
         if (!current(link) || !res?.ok || !matches(spec, info, link.member)) return false;
-        if (limited(info.permissions, permissions)) return true;
-        if (!setup || (info.permissions?.length && !upgradeable(info.permissions))) return false;
-        const patched = await session(link.member, "PATCH", { permissions });
+        const expected = permissions(link.member);
+        if (limited(info.permissions, expected)) return true;
+        if (!setup || (info.permissions?.length && !upgradeable(info.permissions, expected, spec.pluginId))) return false;
+        const patched = await session(link.member, "PATCH", { permissions: expected });
         return Boolean(patched?.ok && await verified(link));
     }
 
@@ -462,6 +477,7 @@ function installChannel(camp, spec) {
             Invalidate: (s) => Server.Invalidate(s),
             async RequestAsync(method, path, body, options) {
                 if (!unchanged()) return null;
+                const expected = permissions(member);
                 const create = method === "POST" && path === "/api/session";
                 const toggle = method === "POST" && path.startsWith(automations + "/") && /\/(pause|resume)$/.test(path);
                 let routine;
@@ -474,7 +490,7 @@ function installChannel(camp, spec) {
                     if (!job?.ok || !ownsRoutine(member, routine) || !routine.id || target !== automations + "/" + Server.EncodeUri(routine.id) ||
                         !member.jobs.some((j) => j.prompt === routine.action.prompt && (!j.automationId || j.automationId === routine.id))) return null;
                 }
-                const result = await request(method, path, create ? { ...body, permissions } : body, options);
+                const result = await request(method, path, create ? { ...body, permissions: expected } : body, options);
                 if (result?.ok && method === "POST" && (path === automations || (toggle && path.endsWith("/resume")))) {
                     const item = routine || result.json?.data;
                     if (!item?.id || !ownsRoutine(member, item) || !member.jobs.some((j) => j.prompt === item.action.prompt)) return null;
@@ -483,8 +499,8 @@ function installChannel(camp, spec) {
                 if (!unchanged()) return null;
                 if (result?.ok && (create || method === "GET" && path === root)) {
                     const info = result.json?.data;
-                    if (!matches(spec, info, member) || (info.permissions?.length && !limited(info.permissions, permissions) &&
-                        !upgradeable(info.permissions))) return null;
+                    if (!matches(spec, info, member) || (info.permissions?.length && !limited(info.permissions, expected) &&
+                        !upgradeable(info.permissions, expected, spec.pluginId))) return null;
                 }
                 if (method === "GET" && path === automations && Array.isArray(result?.json?.data)) {
                     return { ok: result.ok, json: { data: result.json.data.filter((job) =>
@@ -537,19 +553,29 @@ function installChannel(camp, spec) {
         const nextAcctWs = account.Get()?.workspaceId;
         const nextStateWs = camp.account.state()?.workspace?.id;
         const nextPeerWs = sidebar.Get()?.workspaceId;
+        const nextScope = roster.scope();
         return Boolean(
             (typeof nextAcctWs === "string" && nextAcctWs && nextAcctWs !== link.workspaceId) ||
             (typeof nextStateWs === "string" && nextStateWs && nextStateWs !== link.workspaceId) ||
-            (typeof nextPeerWs === "string" && nextPeerWs && nextPeerWs !== link.workspaceId)
+            (typeof nextPeerWs === "string" && nextPeerWs && nextPeerWs !== link.workspaceId) ||
+            (link.scope && nextScope && nextScope !== link.scope && routinesCommand.sameUserWorkspaceSwitch(link.scope, nextScope))
         );
     }
 
     async function pauseRoutines(link, rememberForResume) {
         const member = link.member;
         const sameActive = () => Boolean(active && active.sessionId === member.sessionId &&
-            active.workspaceId === link.workspaceId && active.profile === link.profile);
+            active.workspaceId === link.workspaceId && active.profile === link.profile &&
+            active.scope === link.scope);
         if (disposed || sameActive()) return;
+        const storedTeam = roster.isCurrent(link.scope) ? roster.team() : saved.Get()?.contexts?.[link.scope]?.team;
+        const storedMember = storedTeam?.members?.find((m) => m.id === spec.id && m.dir === member.dir && m.sessionId === member.sessionId);
         const running = member.jobs.filter((job) => job.on && job.automationId);
+        for (const job of storedMember?.jobs || []) {
+            if (job?.on && job.automationId && !running.some((r) => r.automationId === job.automationId)) {
+                running.push(job);
+            }
+        }
         if (link.activating && !running.some((job) => job.automationId === link.activating.automationId)) {
             const matchedJob = member.jobs.find((j) => j.prompt === link.activating.prompt);
             running.push({
@@ -560,10 +586,13 @@ function installChannel(camp, spec) {
             });
         }
         const key = pauseKey(link.workspaceId, link.profile, link.scope, member.sessionId);
-        if (!rememberForResume) writePaused(key, []);
-        if (!running.length) return;
+        if (!running.length) {
+            writePaused(key, []);
+            return;
+        }
         const options = { directory: member.dir, timeout: 10 };
         const paused = new Set();
+        const notFound = new Set();
         const confirmedRows = [];
         for (const job of running) {
             if (disposed || sameActive()) return;
@@ -571,14 +600,23 @@ function installChannel(camp, spec) {
             const path = "local:" + automations + "/" + Server.EncodeUri(job.automationId);
             const response = await Server.RequestAsync("GET", path, null, options);
             const item = response?.json?.data;
-            if (response?.status === 404) paused.add(job.automationId);
+            if (response?.status === 404) {
+                paused.add(job.automationId);
+                notFound.add(job.automationId);
+            }
             if (!response?.ok || !ownsRoutine(member, item) || item.action.prompt !== job.prompt || item.id !== job.automationId) continue;
             if (disposed || sameActive()) return;
             if (!Server.IsLocal() || !Server.IsLive() || !Server.CanWrite()) break;
-            if (item.status === "paused" || (await Server.RequestAsync("POST", path + "/pause", null, options))?.ok) {
+            if (item.status === "paused") {
                 paused.add(job.automationId);
-                if (job.id) {
-                    confirmedRows.push({ id: job.id, automationId: job.automationId, schedule: job.schedule, prompt: job.prompt });
+            } else {
+                const pauseRes = await Server.RequestAsync("POST", path + "/pause", null, options);
+                if (pauseRes?.ok || pauseRes?.status === 404) {
+                    paused.add(job.automationId);
+                    if (pauseRes?.status === 404) notFound.add(job.automationId);
+                    else if (job.id) {
+                        confirmedRows.push({ id: job.id, automationId: job.automationId, schedule: job.schedule, prompt: job.prompt });
+                    }
                 }
             }
         }
@@ -586,20 +624,52 @@ function installChannel(camp, spec) {
         if (paused.size !== running.length) {
             ctx.GetService("Toast").Info(`Check ${spec.name}’s schedules in Automations. Some pauses could not be confirmed.`);
         }
-        if (rememberForResume && confirmedRows.length) {
-            writePaused(key, confirmedRows);
-        }
+        writePaused(key, rememberForResume ? confirmedRows : []);
         if (!paused.size) return;
         Server.Invalidate(automations);
         if (active && active.member && active.sessionId === member.sessionId &&
-            (active.workspaceId !== link.workspaceId || active.profile !== link.profile)) {
-            for (const job of active.member.jobs) if (paused.has(job.automationId)) job.on = false;
+            (active.workspaceId !== link.workspaceId || active.profile !== link.profile || active.scope !== link.scope)) {
+            for (const job of active.member.jobs) {
+                if (paused.has(job.automationId)) {
+                    job.on = false;
+                    if (notFound.has(job.automationId)) job.automationId = "";
+                }
+            }
         }
-        if (!roster.isCurrent(link.scope)) return;
+        if (!roster.isCurrent(link.scope)) {
+            const state = saved.Get() || { contexts: {} };
+            const entry = state.contexts?.[link.scope];
+            const storedTeam = entry?.team ? team.clone(entry.team) : null;
+            const storedTarget = storedTeam?.members?.find((m) => m.id === spec.id && m.dir === member.dir && m.sessionId === member.sessionId);
+            if (!storedTarget) return;
+            let changedStored = false;
+            for (const job of storedTarget.jobs || []) {
+                if (paused.has(job.automationId)) {
+                    if (job.on || notFound.has(job.automationId)) changedStored = true;
+                    job.on = false;
+                    if (notFound.has(job.automationId)) job.automationId = "";
+                }
+            }
+            if (changedStored) {
+                saved.Set({
+                    ...state,
+                    contexts: {
+                        ...(state.contexts || {}),
+                        [link.scope]: { ...entry, revision: (entry.revision || 0) + 1, team: storedTeam },
+                    },
+                });
+            }
+            return;
+        }
         const latest = team.clone(roster.team());
         const target = latest.members.find((m) => m.id === spec.id && m.dir === member.dir && m.sessionId === member.sessionId);
         if (!target || latest.rosterScope !== link.scope) return;
-        for (const job of target.jobs) if (paused.has(job.automationId)) job.on = false;
+        for (const job of target.jobs) {
+            if (paused.has(job.automationId)) {
+                job.on = false;
+                if (notFound.has(job.automationId)) job.automationId = "";
+            }
+        }
         roster.save(latest);
     }
 
@@ -615,7 +685,15 @@ function installChannel(camp, spec) {
         const member = configuredFor(spec, link.preset, link.scope, old, camp.smoreMcp);
         const expectedSessionId = team.fixedSessionId(member);
         const resumeKey = pauseKey(link.workspaceId, link.profile, link.scope, expectedSessionId);
-        const remembered = !edit ? readPaused(resumeKey) : [];
+        const builtinKey = JSON.stringify(["builtin", link.scope]);
+        const clearBuiltinRows = (jobId) => {
+            const rows = readPaused(builtinKey);
+            if (!rows.length) return;
+            const filtered = rows.filter((r) => !r || r.memberId !== spec.id || (jobId && r.id !== jobId));
+            if (filtered.length !== rows.length) writePaused(builtinKey, filtered);
+        };
+        const builtinRemembered = !edit ? readPaused(builtinKey).filter((r) => r && r.memberId === spec.id) : [];
+        const remembered = !edit ? readPaused(resumeKey).concat(builtinRemembered) : [];
         const rememberedIds = new Set(remembered.map((r) => r.automationId).filter(Boolean));
         if (!edit && remembered.length) {
             for (const row of remembered) {
@@ -658,7 +736,14 @@ function installChannel(camp, spec) {
         }
 
         if (old && !needsResume && JSON.stringify(old) === JSON.stringify(member)) {
-            if (remembered.length) writePaused(resumeKey, []);
+            if (remembered.length) {
+                writePaused(resumeKey, []);
+                clearBuiltinRows();
+            }
+            if (access.pluginSkillsPayload(old).length) {
+                await access.provisionSkillsAsync(Process, old, { Server, strict: false });
+                if (!same(link)) return;
+            }
             return old;
         }
 
@@ -690,8 +775,13 @@ function installChannel(camp, spec) {
             link.member = actual;
             const remaining = readPaused(resumeKey).filter((r) => r.id !== edit.id);
             writePaused(resumeKey, remaining);
-        } else if (remembered.length) {
-            writePaused(resumeKey, []);
+            clearBuiltinRows(edit.id);
+        } else {
+            if (active === link) link.member = actual;
+            if (remembered.length) {
+                writePaused(resumeKey, []);
+                clearBuiltinRows();
+            }
         }
         link.activating = null;
         owners.refreshPlugin(link.preset);
@@ -699,32 +789,19 @@ function installChannel(camp, spec) {
     }
 
     async function schedules(link) {
-        if (!current(link)) return;
-        const Dialog = ctx.GetService("Dialog");
+        if (!current(link)) return false;
         const before = roster.team().members.find((m) => m.id === spec.id);
-        const id = await Dialog.SelectAsync({
-            title: `${spec.name}’s routines`,
-            options: before.jobs.map((job) => ({
-                value: job.id,
-                label: job.title,
-                description: job.on ? team.scheduleLabel(job.schedule) : "Off",
-            })),
+        if (!before) return false;
+        return routinesCommand.runDialog({
+            Dialog: ctx.GetService("Dialog"),
+            Toast: ctx.GetService("Toast"),
+            name: spec.name,
+            isCurrent: () => current(link),
+            items: before.jobs,
+            confirmBody: (_job, schedule) => routinesCommand.defaultConfirmBody("channel", schedule),
+            apply: ({ id, schedule }) => team.withTurn(Store, async () =>
+                Boolean(await verified(link) && await provision(link, { before, id, schedule }))),
         });
-        const job = before.jobs.find((j) => j.id === id);
-        if (!job || !current(link)) return;
-        const options = [{ value: "off", label: "Off" }, ...team.scheduleOptions(job)];
-        const schedule = await Dialog.SelectAsync({ title: job.title, body: job.line, options });
-        if (!current(link) || !options.some((o) => o.value === schedule) || schedule === (job.on ? job.schedule : "off")) return;
-        if (schedule !== "off" && !await Dialog.ConfirmAsync({
-            title: `Schedule ${job.title}?`,
-            confirmLabel: "Schedule",
-            body: `${team.scheduleLabel(schedule)}. Each run uses the chat model and may spend S’more credits. Outreach still requires sidebar approval.`,
-        })) return;
-        const updated = await team.withTurn(Store, async () =>
-            await verified(link) && provision(link, { before, id, schedule }));
-        if (current(link)) {
-            ctx.GetService("Toast").Info(updated ? `${spec.name}’s schedule saved.` : `Check ${spec.name}’s schedule before trying again.`);
-        }
     }
 
     function take(id) {
@@ -832,6 +909,7 @@ function installChannel(camp, spec) {
             });
         }
         active = null;
+        routinesCommand.setRelayActive?.(ctx, link.scope, spec.id, false);
         waiting.clear();
         if (link.generation === sidebar.Generation()) {
             try { link.peer.disconnect?.(); } catch {}
@@ -842,13 +920,14 @@ function installChannel(camp, spec) {
         link.command?.Withdraw();
         const who = identity();
         if (!disposed && (sidebar.Get()?.workspaceId !== link.workspaceId || sidebar.Get()?.profile !== link.profile ||
-            who?.workspaceId !== link.workspaceId || who?.profile !== link.profile)) {
+            who?.workspaceId !== link.workspaceId || who?.profile !== link.profile || roster.scope() !== link.scope)) {
             const remember = isWorkspaceSwitch(link);
             if (!remember) clearForeignProfiles(who?.profile || "");
             const pauseWork = pendingPauses.then(() => team.withTurn(Store, () => pauseRoutines(link, remember))).catch(() => {
                 if (!disposed) ctx.GetService("Toast").Info(`Check ${spec.name}’s schedules in Automations. The pause could not be confirmed.`);
             });
             pendingPauses = pauseWork.catch(() => null);
+            routinesCommand.trackRelayPause?.(ctx, link.scope, spec.id, pendingPauses);
         }
     }
 
@@ -878,15 +957,11 @@ function installChannel(camp, spec) {
                 backoff.failures = 0;
                 backoff.until = 0;
                 backoff.token = null;
-                const titles = link.member.jobs.map((j) => j.title);
-                const summary = titles.length > 1
-                    ? `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`
-                    : titles[0] || "routines";
-                link.command = ctx.AddCommand({
+                link.command = routinesCommand.bindRelayCommand(ctx, {
+                    memberId: spec.id,
                     id: spec.routinesCommand,
-                    title: `Manage ${spec.name}’s routines`,
-                    section: "general",
-                    slash: { name: spec.routinesCommand, description: `Schedule or pause ${summary}` },
+                    name: spec.name,
+                    jobs: link.member.jobs,
                     run: () => schedules(link),
                 });
                 if (link.generation === sidebar.Generation()) {
@@ -990,6 +1065,7 @@ function installChannel(camp, spec) {
                     const member = await team.withTurn(Store, () => provision(link));
                     if (!member || !same(link)) continue;
                     active = Object.assign(link, { member, directory: member.dir, sessionId: member.sessionId });
+                    routinesCommand.setRelayActive?.(ctx, link.scope, spec.id, true);
                     await mount(link);
                 }
             } catch {
@@ -1032,9 +1108,10 @@ function createChannelRelay(spec) {
         spec,
         install: (camp) => installChannel(camp, spec),
         configured: (preset, scope, saved, shared = true) => configuredFor(spec, preset, scope, saved, shared),
-        permissions: channelPermissions,
-        limited: (rules) => limited(rules, channelPermissions),
-        upgradeable,
+        get permissions() { return channelPermissionsFor(spec); },
+        permissionsFor: (member) => channelPermissionsFor(spec, member),
+        limited: (rules) => limited(rules, channelPermissionsFor(spec)),
+        upgradeable: (rules) => upgradeable(rules, channelPermissionsFor(spec), spec.pluginId),
     };
 }
 
@@ -1051,6 +1128,7 @@ module.exports = {
     install,
     configured: (spec, preset, scope, saved) => configuredFor(spec, preset, scope, saved, true),
     permissions: channelPermissions,
-    limited: (rules) => limited(rules, channelPermissions),
-    upgradeable,
+    permissionsFor: (spec, member) => channelPermissionsFor(spec, member),
+    limited: (rules, spec) => limited(rules, spec ? channelPermissionsFor(spec) : channelPermissions),
+    upgradeable: (rules, spec) => upgradeable(rules, spec ? channelPermissionsFor(spec) : channelPermissions, spec?.pluginId || ""),
 };

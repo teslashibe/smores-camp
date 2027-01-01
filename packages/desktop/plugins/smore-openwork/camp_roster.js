@@ -1,3 +1,28 @@
+const READY_TEAM = Object.freeze(["scout", "hoot"]);
+
+const OPT_IN_TEAM = Object.freeze({
+    penny: "Opt-in via Camp team (+); requires Books and receipt sources setup before joining the active team.",
+    rivet: "Opt-in via Camp team (+); requires Engineering location setup before joining the active team.",
+});
+
+function sidebarVisibility(preset, saved = []) {
+    if (!preset || !preset.id) return { visible: false, hiddenByDesign: false, reason: "unknown" };
+    const list = Array.isArray(saved) ? saved : [];
+    if (list.some((member) => member && (member.id === preset.id || member.preset === preset.id))) {
+        return { visible: true, hiddenByDesign: false, reason: "saved" };
+    }
+    if (preset.pluginId) {
+        return { visible: true, hiddenByDesign: false, reason: "plugin" };
+    }
+    if (READY_TEAM.indexOf(preset.id) >= 0) {
+        return { visible: false, hiddenByDesign: false, reason: "starter" };
+    }
+    const reason = Object.prototype.hasOwnProperty.call(OPT_IN_TEAM, preset.id)
+        ? OPT_IN_TEAM[preset.id]
+        : "Opt-in via Camp team (+).";
+    return { visible: false, hiddenByDesign: true, reason };
+}
+
 function context(onboarding, account, server, profile) {
     return JSON.stringify([profile || "", onboarding.userId || "local", account.workspaceId || "local", server || "local", onboarding.workspaceDir || ""]);
 }
@@ -40,13 +65,16 @@ function install(ctx, teamStore) {
     function committed(team) {
         if (switching || disposed || active !== current() || team.rosterScope && team.rosterScope !== active) return;
         team = Object.assign({}, team, { rosterScope: active });
-        const state = saved.Get();
-        const before = state.contexts[active] || { revision: 0, team: empty(), removed: [] };
+        const state = saved.Get() || { contexts: {} };
+        const contexts = state.contexts || {};
+        const before = contexts[active] || { revision: 0, team: empty(), removed: [] };
         if (JSON.stringify(before.team) === JSON.stringify(team)) return;
         sequence += 1;
-        const removed = before.removed.concat(before.team.members.filter((member) => !team.members.some((next) => next.id === member.id)));
-        const entry = { revision: before.revision + 1, team, removed };
-        saved.Set({ contexts: Object.assign({}, state.contexts, { [active]: entry }) });
+        const prevRemoved = Array.isArray(before.removed) ? before.removed : [];
+        const prevMembers = Array.isArray(before.team?.members) ? before.team.members : [];
+        const removed = prevRemoved.concat(prevMembers.filter((member) => !team.members.some((next) => next.id === member.id)));
+        const entry = Object.assign({}, before, { revision: (before.revision || 0) + 1, team, removed });
+        saved.Set(Object.assign({}, state, { contexts: Object.assign({}, contexts, { [active]: entry }) }));
         changed.Fire();
     }
 
@@ -61,11 +89,12 @@ function install(ctx, teamStore) {
         if (disposed) return;
         const key = current();
         if (active === key) return;
-        const state = saved.Get();
+        const state = saved.Get() || { contexts: {} };
+        const contexts = state.contexts || {};
         const local = teamStore.Get();
-        const first = !active && !local.rosterScope && !Object.keys(state.contexts).length;
+        const first = !active && !local.rosterScope && !Object.keys(contexts).length;
         const recover = !active && local.rosterScope === key;
-        const next = recover || first ? local : state.contexts[key] ? state.contexts[key].team : empty();
+        const next = recover || first ? local : contexts[key] ? contexts[key].team : empty();
         active = key;
         check += 1;
         sequence += 1;
@@ -79,13 +108,13 @@ function install(ctx, teamStore) {
 
     function team() {
         activate();
-        const entry = saved.Get().contexts[active];
+        const entry = saved.Get()?.contexts?.[active];
         return entry ? entry.team : Object.assign(empty(), { rosterScope: active });
     }
 
     function read() {
         activate();
-        const entry = saved.Get().contexts[active];
+        const entry = saved.Get()?.contexts?.[active];
         return Object.assign({ scope: active }, project(team(), entry ? entry.revision : 0, connected));
     }
 
@@ -155,4 +184,4 @@ function install(ctx, teamStore) {
     return { read, team, save, refresh, changed, scope: current, isCurrent: (key) => key === current() };
 }
 
-module.exports = { context, project, install };
+module.exports = { context, project, install, READY_TEAM, OPT_IN_TEAM, sidebarVisibility };
