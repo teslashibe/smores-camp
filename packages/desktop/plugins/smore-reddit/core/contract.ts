@@ -10,6 +10,7 @@ const words: Record<Failure, string> = {
   signed_out: "Sign in to S’more to continue.",
   offline: "Can’t reach S’more. Check your connection.",
   invalid_response: "Couldn’t verify the response from S’more.",
+  connection_required: "Open the Reddit panel in this session to review drafts before staging them from chat.",
 }
 
 export class Refusal extends Error {

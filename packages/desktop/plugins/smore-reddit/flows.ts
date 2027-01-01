@@ -674,6 +674,7 @@ export function postWorkflow(api: Contract, current: () => boolean) {
     if (top.status === "fulfilled") benchmarks = top.value
     if (trends.status === "fulfilled") feed = trends.value
     for (const result of [top, trends]) if (result.status === "rejected") error(result.reason)
+    return { feed, benchmarks }
   }
   async function search(query: string) {
     const rows = await searchSubreddits(api, query)

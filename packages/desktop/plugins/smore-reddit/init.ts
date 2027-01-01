@@ -8,18 +8,32 @@ import { Ledger, merge } from "./core/ledger"
 import { Tick } from "./core/tick"
 import { Settings, allowed, titles, type Numeric } from "./core/settings"
 import { Voice, examples, learn, suggest } from "./core/voice"
-import { visible } from "./core/surface"
+import { counts, emptyState, filters, fromTab, pages, searchHelp, tabName, visible, type Page } from "./core/visible"
+import { Cache, checkingCaption, savedCaption } from "./core/cache"
 import { Tokens, tokens, type Palette } from "./core/tokens"
+import { FieldGuide } from "./core/fieldGuide"
+import { SignInWeb } from "./core/signInWeb"
+import { Debug, type Inspector } from "./core/debug"
+import { Relay, type Target } from "./core/chat"
 import type { Contract as API, Filter, Item, Lists, Sample, Teammate } from "./core/types"
 import { blueprint } from "./blueprint"
 import { accounts, connectedAccounts, draftPost, existingPost, liveRules, redditAdapter, restoreAccount, ReviewError, trackedPosts, type LiveRules } from "./adapter"
 import {
   choosePostDraft, factsText, FlowError, getTopPosts, getWatching, postWorkflow, sendTime,
-  setWatching, startPostDraft, subredditName, type RankedDraft, type Trend,
+  setWatching, startPostDraft, subredditName, type Benchmarks, type RankedDraft, type Trends, type Trend,
 } from "./flows"
 
 type SetupCode = "signed_out" | "checking" | "no_sender" | "connected"
 type SetupStatus = { state: "ready" | "needs_setup" | "checking"; code: SetupCode; summary: string; workspaceId?: string }
+type Account = { connectionId: string; sender: string }
+type Action = () => Promise<unknown> | void
+type Review = { title: string; exact: string; notice?: string; accept: string; decide: (yes: boolean) => void }
+type Workspace = { id: string; name?: string }
+type Choice = { connectionId: string; sender: string }
+const rebindGrace = 15000
+const states: Record<Item["state"], string> = {
+  pending: "New", checking: "Checking delivery", queued: "Queued", submitted: "Submitted", sent: "Replied", skipped: "Skipped", blocked: "Blocked",
+}
 
 interface Team {
   register(teammate: Teammate): string
@@ -96,28 +110,31 @@ function formatStamp(value: number | string) {
   return `${months[d.getMonth()]} ${d.getDate()}${year} · ${hh}:${mm}`
 }
 
-type Action = () => Promise<unknown> | void
-type Page = "Trends" | "Post" | "Threads" | "Settings"
-type Account = { connectionId: string; sender: string }
-type Review = { title: string; exact: string; notice?: string; accept: string; decide: (yes: boolean) => void }
-const navPages: readonly Page[] = ["Trends", "Post", "Threads", "Settings"]
-const commentFilters: readonly Filter[] = ["New", "Replied", "Skipped", "All"]
+type Guide = ReturnType<typeof FieldGuide>
+type Controls = {
+  t: Palette
+  guide: Guide
+  avatar: Guide["avatar"]
+  button: (text: string, work: Action, primary?: boolean, disabled?: boolean) => UiNode
+  note: Guide["note"]
+  caption: Guide["caption"]
+  title: Guide["title"]
+  heading: Guide["heading"]
+  row: (...nodes: (UiNode | null)[]) => UiNode
+  card: (...nodes: (UiNode | null)[]) => UiNode
+  field: (editor: Editor, label: string, placeholder: string, multiline?: boolean, keys?: string[]) => UiNode
+  workspaceRows: (id: string, name?: string, fallback?: string) => (UiNode | null)[]
+  empty: (title: string, text: string) => UiNode
+}
 
-function controls(t: Palette, busy: boolean, run: (work: Action) => void) {
-  const note = (text: string) => ui.text(text, { ...t.type.body, color: t.secondary, wrap: true, selectable: true })
-  const caption = (text: string, help?: string) => ui.text(text, { ...t.type.caption, color: t.secondary, wrap: true, tabular: true, help })
-  const title = (text: string) => ui.text(text, { ...t.type.row, color: t.text, wrap: true, selectable: true })
-  const heading = (text: string) => ui.text(text, { ...t.type.heading, role: "heading", color: t.text, wrap: true })
+function controls(t: Palette, busy: boolean, run: (work: Action) => void, guide: Guide): Controls {
+  const { heading, title, note, caption } = guide
   const button = (text: string, work: Action, primary = false, disabled = false) => ui.button({
     text, variant: primary ? t.button.accent : t.button.normal, size: t.button.size,
     disabled: disabled || busy, onPress: () => { if (!disabled && !busy) run(work) },
   })
   const row = (...nodes: (UiNode | null)[]) => ui.row({ gap: t.space.s, align: "center", wrap: true, w: "full" }, nodes)
-  const card = (...nodes: (UiNode | null)[]) => ui.col({ gap: t.space.s, w: "full", pad: t.space.m,
-    fill: t.raised, radius: t.radius.m, border: t.border, borderWidth: 1 }, nodes)
-  const panel = (key: string, ...nodes: (UiNode | null)[]) => ui.col({
-    key, grow: 1, minH: 0, scrollY: true, w: "full", fill: t.surface, gap: t.space.m, pad: t.space.l,
-  }, nodes)
+  const card = (...nodes: (UiNode | null)[]) => guide.card(undefined, nodes)
   const field = (editor: Editor, label: string, placeholder: string, multiline = false, keys?: string[]) => ui.col({ gap: t.space.xs, w: "full" }, [
     title(label), ui.field({ editor, label, placeholder, multiline, readOnly: busy, w: "full",
       minH: multiline ? t.panel.minEditorHeight : 34, keys }),
@@ -125,22 +142,23 @@ function controls(t: Palette, busy: boolean, run: (work: Action) => void) {
   const workspaceRows = (id: string, name?: string, fallback = "Camp workspace") => {
     const resolved = workspaceTitle(name) || workspaceTitle(id)
     const short = shortWorkspaceId(id)
-    const detail = id && id !== resolved ? caption(`ID · ${short}`, id) : null
+    const detail = id && id !== resolved ? ui.text(`ID · ${short}`, { ...t.type.caption, color: t.secondary, tabular: true, help: id }) : null
     if (resolved) return [ui.text(resolved, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true }), detail]
     if (id) return [ui.text(fallback, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true }), detail]
     return []
   }
-  return { button, note, caption, title, heading, row, card, panel, field, workspaceRows }
+  const empty = (text: string, help: string) => ui.col({ key: "empty", w: "full", pad: t.space.l, gap: t.space.xs }, [title(text), note(help)])
+  return { t, guide, avatar: guide.avatar, button, note, caption, title, heading, row, card, field, workspaceRows, empty }
 }
 
-type Controls = ReturnType<typeof controls>
-
-function accountSession(ctx: WindowContext, client: API, directory: string, key: string, account: Account,
-                        current: () => boolean, redraw: () => void, reload: () => void) {
+export function accountSession(ctx: WindowContext, client: API, workspace: Workspace, at: { directory: string; id: string }, key: string, account: Account,
+                         choices: () => Choice[], current: () => boolean, redraw: () => void, reload: (next?: Choice) => void) {
   const store = Ledger(ctx.GetService("Workspace"), blueprint.id, key, current)
   const dialog = ctx.GetService("Dialog")
   const layout = ctx.GetService("Layout")
+  const system = ctx.GetService("System")
   const lists: Lists = { settings: Settings(blueprint), sources: [] }
+  const cache = Cache<{ feed?: Trends; benchmarks?: Benchmarks }>(workspace.id, account.connectionId)
   let items: Item[] = []
   let samples: Sample[] = []
   let page: Page = "Trends"
@@ -158,6 +176,8 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
   const prompt = ctx.CreateEditor()
   const points = ctx.CreateEditor()
   const personal = ctx.CreateEditor()
+  const search = ctx.CreateEditor()
+  const comment = ctx.CreateEditor()
   let poll: TaskHandle | undefined
   let switching = false
   const active = () => !failed && current()
@@ -182,7 +202,7 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
   const workflow = postWorkflow(api, active)
   const open = () => active() && layout.PanelState("main") === "visible"
   const editing = () => open() && page === "Threads" && !!selected && !locked(selected) && !review
-  const voice = Voice(ctx.GetService("Audio"), ctx.GetService("Server"), directory, editing, redraw)
+  const voice = Voice(ctx.GetService("Audio"), ctx.GetService("Server"), at.directory, editing, redraw)
 
   function storageError() {
     failed = true
@@ -267,6 +287,7 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     void save().catch(storageError)
     redraw()
   }
+  search.Changed.Connect(() => { if (current()) redraw() })
   headline.Changed.Connect(edit)
   body.Changed.Connect(edit)
   body.KeyPressed.Connect(key => {
@@ -302,7 +323,7 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     await save("lists")
     tick.schedule()
   }
-  function preferences({ card, button, title, note }: Controls, t: Palette, disabled: boolean) {
+  function preferences({ card, button, title, note, t }: Controls, disabled: boolean) {
     const settings = lists.settings
     return ui.col({ gap: t.space.m, w: "full" }, [
       card(
@@ -345,11 +366,11 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
       action === "add" ? "Watch" : "Stop watching", "This changes the list for everyone in your S’more workspace."))
     if (list && active()) workflow.updateList(list)
   }
-  async function search() {
+  async function searchSubreddits() {
     const name = await dialog.PromptAsync({ title: "Search subreddits" })
     if (name?.trim() && open()) await workflow.search(name)
   }
-  function communities({ title, row, card, button, note }: Controls, t: Palette, disabled: boolean) {
+  function communities({ title, card, button, note, t }: Controls, disabled: boolean) {
     const { watching, results } = workflow
     const listRow = (key: string, label: string, action: UiNode | null) => ui.row({ key, w: "full", minW: 0, align: "center", gap: t.space.s }, [
       ui.text(label, { ...t.type.body, color: t.secondary, grow: 1, shrink: true, minW: 0, truncate: true, help: label }),
@@ -357,8 +378,10 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     ])
     return card(title("Watched subreddits"),
       note("Workspace owners and admins can change this list."),
-      row(button(watching ? "Refresh list" : "Load watched", refreshList, !watching),
-        button("Search subreddits", search)),
+      ui.row({ w: "full", align: "center", gap: t.space.s, wrap: true }, [
+        button(watching ? "Refresh list" : "Load watched", refreshList, !watching),
+        button("Search subreddits", searchSubreddits),
+      ]),
       ...(results ?? []).map(r => listRow(`res:${r.name}`, `r/${r.name} · ${r.state}`,
         r.state === "invalid" || r.state === "watching" ? null : ui.button({
           text: "Watch", variant: "outline", size: "small", disabled,
@@ -371,39 +394,64 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
         onPress: () => { if (!disabled) void run(() => changeList("remove", s.name)) },
       }))))
   }
-  function trends(c: Controls) {
+  async function loadTrends(name: string) {
+    const pending = workflow.browse(name, error)
+    redraw()
+    const { feed, benchmarks } = await pending
+    const before = cache.saved(workflow.community)?.value
+    const kept = { feed: feed ?? before?.feed, benchmarks: benchmarks ?? before?.benchmarks }
+    if (kept.feed || kept.benchmarks) cache.keep(workflow.community, kept)
+  }
+  const browse = (name: string) => run(() => loadTrends(name))
+  function communityRow(s: { name: string; status?: string | null; stage: string; delayed: boolean; eta_seconds: number | null },
+                       community: string, c: Controls) {
+    const live = s.name === community
+    return ui.row({ key: `community:${s.name}`, w: "full", align: "center", gap: c.t.space.s }, [
+      ui.col({ grow: 1, minW: 0, gap: c.t.space.xs }, [
+        ui.text(`r/${s.name}`, { ...c.t.type.row, color: c.t.text, wrap: true }),
+        c.note([s.status ?? s.stage, s.delayed ? "delayed" : "", s.eta_seconds ? `${s.eta_seconds}s` : ""].filter(Boolean).join(" · ")),
+      ]),
+      ui.button({ text: live ? "Showing" : "Browse", variant: live ? "ghost" : "outline", size: "small", disabled: live || busy,
+        onPress: () => browse(s.name) }),
+    ])
+  }
+  function trends(c: Controls, saved: boolean) {
     const { card, note, button, row, title } = c
     const { watching, community, feed, benchmarks: top } = workflow
-    const browse = (name: string) => workflow.browse(name, error)
-    const section = (heading: string, rows: Trend[]) => card(title(heading),
+    const cached = community ? cache.saved(community) : undefined
+    const show = feed ?? cached?.value.feed
+    const posts = top ?? cached?.value.benchmarks
+    const section = (label: string, rows: Trend[]) => card(title(label),
       rows.length ? null : note("No results for this community."),
       ...rows.map(trend => card(title(trend.label), note(`${trend.status} · ${trend.detail}`),
         trend.context_untrusted ? note(trend.context_untrusted) : null,
         ...trend.examples_untrusted.map(note), button("Draft from trend", () => compose("self", trend)))))
-    return ui.col({ gap: tokens.space.m, w: "full" }, [
+    const empty = !show && !posts && !busy && !saved
+    return ui.col({ gap: c.t.space.m, w: "full" }, [
       card(title("Choose a community"),
         note("Load a watched subreddit to see its trends and top posts. Text from Reddit is third-party data."),
         row(button(watching ? "Refresh list" : "Load watched", refreshList, !watching),
           button("Manage list", () => navigate("Settings"))),
         watching?.subreddits.length === 0 ? note("Search for a subreddit in Settings to start watching it.") : null,
-        ...(watching?.subreddits ?? []).map(s => row(button(`r/${s.name}`, () => browse(s.name), s.name === community),
-          note([s.status ?? s.stage, s.delayed ? "delayed" : "", s.eta_seconds ? `${s.eta_seconds}s` : ""].filter(Boolean).join(" · "))))),
-      community ? row(title(`r/${community}`), button("Refresh trends", () => browse(community)),
+        ...(watching?.subreddits ?? []).map(s => communityRow(s, community, c))),
+      community ? row(title(`r/${community}`), button("Refresh trends", () => loadTrends(community)),
         button("New post", () => compose("self"), true)) : null,
-      top ? card(title(`Top 10% benchmarks${top.partial ? " · partial" : ""}`), note(top.as_of),
-        top.best_window ? note(`${top.best_window.label} · ${top.best_window.from}–${top.best_window.to} UTC · ${top.best_window.lift}× lift`) :
+      posts ? card(title(`Top 10% benchmarks${posts.partial ? " · partial" : ""}`), note(posts.as_of),
+        posts.best_window ? note(`${posts.best_window.label} · ${posts.best_window.from}–${posts.best_window.to} UTC · ${posts.best_window.lift}× lift`) :
           note("No best posting window yet."),
-        ...top.formats.map(f => note(`${f.label} · ${f.lift}× lift · ${f.posts} posts`)),
-        top.next ? note(top.next) : null) : null,
-      feed ? note(`Trends updated ${feed.built_at}`) : null,
-      feed ? section("Signals", feed.signals) : null,
-      feed ? section("Pain points", feed.painPoints) : null,
-      feed ? section("Solution requests", feed.requests) : null,
-      top ? card(title("Community rules · third-party text"),
-        note(`AI policy: ${top.ai_policy.status.replace(/_/g, " ")}`), top.ai_policy.rule_untrusted ? note(top.ai_policy.rule_untrusted) : null,
-        ...top.rules_untrusted.map(note)) : null,
-      ...(top?.top_posts ?? []).map(p => card(title(p.title_untrusted), note(p.excerpt_untrusted),
+        ...posts.formats.map(f => note(`${f.label} · ${f.lift}× lift · ${f.posts} posts`)),
+        posts.next ? note(posts.next) : null) : null,
+      show ? note(`Trends updated ${show.built_at}`) : null,
+      show ? section("Signals", show.signals) : null,
+      show ? section("Pain points", show.painPoints) : null,
+      show ? section("Solution requests", show.requests) : null,
+      posts ? card(title("Community rules · third-party text"),
+        note(`AI policy: ${posts.ai_policy.status.replace(/_/g, " ")}`), posts.ai_policy.rule_untrusted ? note(posts.ai_policy.rule_untrusted) : null,
+        ...posts.rules_untrusted.map(note)) : null,
+      ...(posts?.top_posts ?? []).map(p => card(title(p.title_untrusted), note(p.excerpt_untrusted),
         note(`${p.posted_on} · ${p.media} · ${p.score_36h} points · ${p.commenters_36h} commenters`))),
+      empty ? c.empty(community ? "No trends for this community yet" : "Choose a community",
+        community ? "Refresh trends to load its signals, pain points and top posts." : "Browse a watched subreddit to see what it is talking about.") : null,
     ])
   }
 
@@ -412,14 +460,15 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     const value = await liveRules(api, item)
     if (before === workflow.snapshot(item)) workflow.reviewed(item, value)
   }
-  async function compose(kind: "self" | "link", trend?: Trend) {
-    const name = trend?.subreddit ?? (workflow.community || await dialog.PromptAsync({ title: "Subreddit name", body: "For example, r/gardening" }))
+  async function compose(kind: "self" | "link", trend?: Trend, staged?: { subreddit: string; topic: string; key: string }) {
+    const name = staged?.subreddit ?? trend?.subreddit ?? (workflow.community || await dialog.PromptAsync({ title: "Subreddit name", body: "For example, r/gardening" }))
     if (!name || !open()) return
     const subreddit = subredditName(name)
-    const id = `post:${ctx.GetService("System").RandomId()}`
+    const id = `post:${system.RandomId()}`
     const item: Item = { id, title: "", body: "", context: "", state: "pending", timestamp: Date.now(),
       fields: { ...account, subreddit, kind, action: "post", learn: "false", postAt: "", flairId: "", flairText: "",
-        prompt: trend ? `Community topic: ${trend.label}` : "" } }
+        prompt: trend ? `Community topic: ${trend.label}` : staged ? `Community topic: ${staged.topic}` : "",
+        ...(staged ? { draftKey: staged.key } : {}) } }
     items.unshift(item)
     select(item)
     await save()
@@ -459,25 +508,32 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
       })
     }
   }
-  async function writePost(item: Item) {
+  const writing = new Set<string>()
+  async function writePost(item: Item, input = { prompt: prompt.Text(), points: lines(points), personal: lines(personal) }) {
+    writing.add(item.id)
+    try { await draftItem(item, input) } finally { writing.delete(item.id) }
+  }
+  async function draftItem(item: Item, input: { prompt: string; points: string[]; personal: string[] }) {
     const { subreddit } = item.fields
-    const lines = (editor: Editor) => editor.Text().split(/\r?\n/).map(s => s.trim()).filter(Boolean)
     const top = await getTopPosts(api, subreddit)
-    if (!open() || selected !== item || locked(item)) return
-    const key = item.fields.draftKey ?? `draft:${ctx.GetService("System").RandomId()}`
+    if (!active() || locked(item)) return
+    const key = item.fields.draftKey ?? `draft:${system.RandomId()}`
     const job = await startPostDraft(api, {
-      subreddit, key, benchmarks: top, prompt: prompt.Text(),
-      points: lines(points), authorSpecifics: lines(personal),
+      subreddit, key, benchmarks: top, prompt: input.prompt,
+      points: input.points, authorSpecifics: input.personal,
     }, async (client, args) => {
       item.fields.draftKey = key
       await save()
       return draftPost(client, args)
-    }, text => confirm("Review the AI policy", text, "Rules allow this"))
+    }, async (notice: string) => item === selected && !!await confirm("Review the AI policy", notice, "Rules allow this"))
     if (!job || !active()) return
     delete item.fields.draftKey
     item.fields.job = JSON.stringify(job)
     await save()
-    await readDraft(item)
+    if (open() && item === selected) await readDraft(item)
+  }
+  function lines(editor: Editor) {
+    return editor.Text().split(/\r?\n/).map(s => s.trim()).filter(Boolean)
   }
   async function choose(item: Item, draft: RankedDraft, option: string) {
     const link = item.fields.kind === "link"
@@ -494,17 +550,23 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     await save()
   }
   function composer(item: Item, c: Controls) {
-    const { card, button, row, note, title, field } = c
+    const { card, button, row, note, title, field, t } = c
     const f = item.fields
     const cached = workflow.review(item)
     const live = cached?.value
     const draft = workflow.draft(item)
     const ranked = draft?.ranking
     const link = f.kind === "link"
-    return ui.col({ w: "full", gap: tokens.space.m }, [
-      row(button("Back to posts", () => { selected = undefined; poll?.cancel() }),
-        title(`${link ? "Link" : "Text"} post · r/${f.subreddit}`)),
-      locked(item) ? delivery(item, c) : ui.col({ w: "full", gap: tokens.space.m }, [
+    const draftButton = (label: string, work: Action, primary = false, disabled = false) =>
+      ui.button({ key: `draft:${item.id}`, text: label, variant: primary ? t.button.accent : t.button.normal, size: t.button.size,
+        disabled: disabled || busy || failed, onPress: () => { if (!disabled && !busy && !failed) run(work) } })
+    return ui.col({ w: "full", gap: t.space.m }, [
+      ui.row({ key: "back-button", w: "full", align: "center", gap: t.space.s }, [
+        ui.button({ text: "Back", icon: "arrow-left", variant: "ghost", size: t.button.size, disabled: busy || failed,
+          onPress: () => { if (!busy && !failed) { selected = undefined; poll?.cancel(); redraw() } } }),
+        title(`${link ? "Link" : "Text"} post · r/${f.subreddit}`),
+      ]),
+      locked(item) ? delivery(item, c) : ui.col({ w: "full", gap: t.space.m }, [
         card(field(headline, "Title", "Write a title…"),
           field(body, link ? "Link URL" : "Post text", link ? "https://…" : "Write your post…", !link),
           note(`When: ${f.postAt || "Now"} · Flair: ${f.flairText || f.flairId || "none"}`),
@@ -513,7 +575,7 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
           row(button("Check live rules", () => inspect(item)),
             button("Review post", () => send(item), true, !item.title.trim() || !item.body.trim()))),
         live ? card(title("Live rules"), note(`Checked ${live.observedAt}`),
-          cached.stale ? note("The draft has changed. Check again to update the results.") : null,
+          cached!.stale ? note("The draft has changed. Check again to update the results.") : null,
           note(live.summary)) : null,
         item.detail ? note(item.detail) : null,
         f.choice ? null : !f.job ? card(title("Write with Ember"),
@@ -521,8 +583,8 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
           field(prompt, "Topic", "What do you want to share?"),
           field(points, "Facts · 2–8 lines", "One point per line, including evidence", true),
           field(personal, "Your experience · 1–8 lines", "Include only details you can verify", true),
-          button("Draft with Ember", () => writePost(item), true)) :
-          !draft ? button("Check draft", () => readDraft(item)) : !ranked ? button("Rank options", () => workflow.rank(item)) :
+          draftButton("Draft with Ember", () => writePost(item), true)) :
+          !draft ? draftButton("Check draft", () => readDraft(item)) : !ranked ? draftButton("Rank options", () => workflow.rank(item)) :
           card(title(link ? "Link titles ranked by Viral Score" : "Ranked by Viral Score"), note(ranked.fact_check.how),
             link ? note("Only the title is scored. The checks cover Ember’s full draft. Your URL stays unchanged.") : null,
             ...ranked.notes.map(note), ...ranked.rules_to_check_untrusted.map(note),
@@ -532,27 +594,56 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
       ]),
     ])
   }
-  function posts(c: Controls) {
-    if (selected) return composer(selected, c)
-    const { card, row, button, title, note } = c
+  function draftRow(item: Item, c: Controls) {
+    const { t } = c
+    const { title, note, caption } = c
+    return ui.row({
+      key: `draft:${item.id}`, role: "button", label: `Open ${item.title || "untitled post"}`, focusable: true, w: "full",
+      pad: t.space.m, gap: t.space.m, radius: t.radius.m, fill: t.raised, hover: t.highlight,
+      onPress: () => { if (!busy && !failed) void run(() => openDraft(item)) },
+    }, [
+      c.avatar(`r/${item.fields.subreddit}`),
+      ui.col({ grow: 1, minW: 0, gap: t.space.xs }, [
+        title(item.title || item.fields.prompt || "Untitled"),
+        note(`r/${item.fields.subreddit}${item.fields.postAt ? ` · ${item.fields.postAt}` : ""}`),
+        caption(states[item.state]),
+      ]),
+      ui.icon("arrow-right", { size: t.size.m, color: t.secondary }),
+    ])
+  }
+  async function openDraft(item: Item) {
+    select(item)
+    redraw()
+    if (!locked(item) && !workflow.review(item)) await inspect(item)
+  }
+  function posts(c: Controls, split: boolean) {
+    const { t, guide } = c
+    if (selected && !split) return composer(selected, c)
+    const { note, title, row, button, empty } = c
     const { community } = workflow
-    return ui.col({ gap: tokens.space.m, w: "full" }, [
-      title(community ? `Post to r/${community}` : "Start a post"),
+    const drafts = visible(items.filter(i => i.fields.action === "post"), "All", search.Text())
+    const emptyView = emptyState("Posts", search.Text(), "All", true)
+    const list = ui.col({ key: `drafts:${community}`, w: split ? t.panel.listWidth : "full", ...(split ? { h: "full" as const } : {}),
+      minH: 0, scrollY: split, gap: split ? t.space.xs : t.space.m, pad: split ? t.space.s : 0, ...(split ? guide.frame : {}) }, [
+      row(title(community ? `Post to r/${community}` : "Start a post"),
+        button("Text post", () => compose("self"), true), button("Link post", () => compose("link"))),
       note(community ? "Choose a different community in Trends." : "Enter a subreddit or select one in Trends."),
-      row(button("Text post", () => compose("self"), true), button("Link post", () => compose("link"))),
-      ...items.filter(i => i.fields.action === "post").map(item => card(title(item.title || item.fields.prompt || "Untitled"),
-        note(`r/${item.fields.subreddit} · ${item.state}${item.fields.postAt ? ` · ${item.fields.postAt}` : ""}`),
-        button(locked(item) ? "View delivery" : "Continue draft", async () => {
-          select(item)
-          if (!locked(item) && !workflow.review(item)) await inspect(item)
-        }))),
+      ...drafts.map(item => draftRow(item, c)),
+      !drafts.length ? empty(emptyView.title, emptyView.note) : null,
+    ])
+    if (!split) return list
+    return ui.row({ w: "full", grow: 1, minH: 0, gap: t.space.l }, [
+      list,
+      ui.col({ key: selected?.id ?? "draft-detail", grow: 1, minW: 0, h: "full", minH: 0, scrollY: true, pad: t.space.l, ...guide.frame }, [
+        selected ? composer(selected, c) : note("Select a draft to keep writing, or start a new post."),
+      ]),
     ])
   }
 
   async function replySuggestion(item: Item) {
     const before = item.body
     if (!item.suggestion && !item.fields.draftKey) {
-      item.fields.draftKey = `reply:${ctx.GetService("System").RandomId()}`
+      item.fields.draftKey = `reply:${system.RandomId()}`
       await save()
     }
     const draft = await suggest(api, adapter, item, examples(samples, lists.settings))
@@ -596,8 +687,8 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     else if (active() && item.approval) await check(item, item.fields.postAt ? 1 : 4)
   }
 
-  function delivery(item: Item, { note, button, card, title }: Controls) {
-    return card(title(item.state === "checking" ? "Checking delivery" : item.state),
+  function delivery(item: Item, { note, card, title, button }: Controls) {
+    return card(title(item.state === "checking" ? "Checking delivery" : states[item.state]),
       item.detail ? note(item.detail) : null,
       item.approval ? note(item.approval.preview) : note(item.body),
       item.receiptId ? note(`Receipt: ${item.receiptId}`) : null,
@@ -607,16 +698,20 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
   }
 
   function reply(item: Item, c: Controls) {
-    const { card, note, title, button, row, field } = c
-    return card(button("Back to comments", () => { selected = undefined }), title(item.title),
+    const { card, note, title, button, row, field, t } = c
+    return card(ui.row({ key: "back-button", w: "full", align: "center", gap: t.space.s }, [
+      ui.button({ text: "Back", icon: "arrow-left", variant: "ghost", size: t.button.size, disabled: busy || failed,
+        onPress: () => { if (!busy && !failed) { selected = undefined; redraw() } } }),
+      title(item.title),
+    ]),
       note("Reddit comment · third-party text"), note(item.context),
-      locked(item) ? delivery(item, c) : ui.col({ gap: tokens.space.s, w: "full" }, [
+      locked(item) ? delivery(item, c) : ui.col({ key: "reply-controls", gap: t.space.s, w: "full" }, [
         field(body, "Your reply", "Write or dictate a reply…", true, ["Mod+Alt+M", "Escape"]),
         item.detail ? note(item.detail) : null,
         row(ui.button({ text: voice.recording ? "Stop dictation" : "Dictate", icon: voice.recording ? "stop" : "mic",
-            variant: "outline", size: "small", disabled: busy, onPress: dictate }),
+          variant: "outline", size: "small", disabled: busy, onPress: dictate }),
           button(item.suggestion ? "Check suggestion" : "Draft with Ember", () => replySuggestion(item)),
-          button("Skip", async () => { skip(item); await save(); selected = undefined })),
+          button("Skip", async () => { skip(item); await save(); selected = undefined; redraw() })),
         button("Review reply", () => send(item), true, !item.body.trim()),
       ]))
   }
@@ -636,9 +731,9 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     if (!open()) return
     items.push(post)
     await save()
-    message = "Post added. Use Tick now to load comments."
+    message = "Post added. Use Check now to load comments."
   }
-  function trackedCards({ title, note, card }: Controls) {
+  function trackedCards({ card, title, note }: Controls) {
     return tracked().map(post => {
       const saved = items.find(i => i.fields.action !== "reply" && i.fields.postFullname === post.postFullname)
       return card(title(post.title || post.postFullname), note(`r/${post.subreddit} · ${post.postFullname}`),
@@ -703,75 +798,184 @@ function accountSession(ctx: WindowContext, client: API, directory: string, key:
     finally { busy = false; if (current()) redraw() }
   }
 
-  function threads(c: Controls, disabled: boolean) {
-    if (selected) return reply(selected, c)
-    const { card, note, row, button, title } = c
-    const queue = visible(replies(), filter)
-    return ui.col({ gap: tokens.space.m, w: "full" }, [
-      row(button("Tick now", () => tick.now(), true), button("Track a post", track)),
+  function commentRow(item: Item, c: Controls) {
+    const { t } = c
+    const author = item.fields.author || "Commenter"
+    const preview = item.context.split("\n\n").slice(1).join("\n\n") || item.context
+    return ui.row({
+      key: `comment:${item.id}`, role: "button", label: `Open ${item.title}`, focusable: true, w: "full",
+      pad: t.space.m, gap: t.space.m, radius: t.radius.m, fill: t.raised, hover: t.highlight,
+      onPress: () => { if (!busy && !failed) { select(item); redraw() } },
+    }, [
+      c.avatar(author, true),
+      ui.col({ grow: 1, minW: 0, gap: t.space.xs }, [
+        ui.text(`u/${author} · r/${item.fields.subreddit}`, { ...t.type.row, color: t.text, wrap: true }),
+        ui.text(preview, { ...t.type.body, color: t.secondary, wrap: true, maxLines: 2 }),
+        c.caption(`${formatStamp(item.timestamp)} · ${states[item.state]}`),
+      ]),
+      ui.icon("arrow-right", { size: t.size.m, color: t.secondary }),
+    ])
+  }
+  function threads(c: Controls, disabled: boolean, split: boolean) {
+    const { row, button, note, empty, guide, t } = c
+    if (selected && !split) return reply(selected, c)
+    const query = search.Text()
+    const all = replies()
+    const queue = visible(all, filter, query)
+    const emptyView = emptyState("Threads", query, filter, true)
+    const tally = Object.fromEntries(filters.map(id => [id, visible(all, id, query).length]))
+    const list = ui.col({ key: `comments:${filter}`, w: split ? t.panel.listWidth : "full", ...(split ? { h: "full" as const } : {}),
+      minH: 0, scrollY: split, gap: split ? t.space.xs : t.space.m, pad: split ? t.space.s : 0, ...(split ? guide.frame : {}) }, [
+      ui.row({ key: "action-bar", w: "full", align: "center", gap: t.space.s, wrap: true }, [
+        button("Check now", () => tick.now(), true), button("Track a post", track)]),
       ...trackedCards(c),
-      title("Comments"), note("Newest first · Reddit text is third-party data."),
-      ui.tabs({
-        key: "filter", label: "Comment status", value: filter, w: "full", variant: "pill", size: "small",
-        items: commentFilters.map(id => ({ id, label: id, disabled })),
-        onChange: event => {
-          if (!disabled && event.value && commentFilters.includes(event.value as Filter)) {
-            filter = event.value as Filter
-            redraw()
-          }
-        },
+      guide.tabs("filter", "Comment status", filters.map(id => ({ id, label: id, count: tally[id] })), filter, disabled, id => {
+        if (filters.includes(id as Filter)) { filter = id as Filter; redraw() }
       }),
-      !queue.length ? note("No comments in this view.") : null,
-      ...queue.map(item => card(title(item.title), note(item.context), note(`${formatStamp(item.timestamp)} · ${item.state}`),
-        button(locked(item) ? "View reply" : item.body ? "Continue reply" : "Reply", () => select(item)))),
+      note("Newest first · Reddit text is third-party data."),
+      ...queue.map(item => commentRow(item, c)),
+      !queue.length ? empty(emptyView.title, emptyView.note) : null,
+    ])
+    if (!split) return list
+    return ui.row({ w: "full", grow: 1, minH: 0, gap: t.space.l }, [
+      list,
+      ui.col({ key: selected?.id ?? "comment-detail", grow: 1, minW: 0, h: "full", minH: 0, scrollY: true, pad: t.space.l, ...guide.frame }, [
+        selected ? reply(selected, c) : note("Select a comment to read the thread and write a reply."),
+      ]),
+    ])
+  }
+  function confirmation(choice: Review, c: Controls) {
+    const { t } = c
+    return ui.frame({
+      key: "review", direction: "col", keys: ["Escape"], onKey: () => choice.decide(false),
+      role: "region", label: choice.title, grow: 1, minH: 0, w: "full", fill: t.surface, pad: t.space.l, gap: t.space.m,
+    }, [
+      c.heading(choice.title),
+      ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: t.space.m }, [
+        choice.notice ? c.card(c.note(choice.notice)) : null,
+        c.card(ui.text(choice.exact, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true })),
+      ]),
+      c.row(c.button("Cancel", () => choice.decide(false)), ui.button({
+        text: choice.accept, variant: t.button.accent, size: t.button.size, onPress: () => choice.decide(true),
+      })),
     ])
   }
 
-  function render(t: Palette, paused: boolean, banner: UiNode | null, picker: UiNode, signOut: UiNode, workspace: string, workspaceName?: string) {
-    const disabled = busy || paused || voice.recording || failed
-    const c = controls(t, disabled, run)
-    const { panel, heading, title, note, row, card, workspaceRows } = c
-    if (review) {
-      const choice = review
-      const decision = controls(t, false, work => { void work() }).button
-      return ui.frame({
-        key: "review", direction: "col", keys: ["Escape"], onKey: () => choice.decide(false),
-        role: "region", label: choice.title, grow: 1, minH: 0, w: "full", fill: t.surface, pad: t.space.l, gap: t.space.m,
-      }, [
-        heading(choice.title),
-        ui.col({ w: "full", grow: 1, minH: 0, scrollY: true, gap: t.space.m }, [
-          choice.notice ? card(note(choice.notice)) : null,
-          card(ui.text(choice.exact, { ...t.type.body, w: "full", color: t.text, wrap: true, selectable: true })),
-        ]),
-        row(decision("Cancel", () => choice.decide(false)), decision(choice.accept, () => choice.decide(true), true)),
-      ])
-    }
-    const pendingCount = unread()
-    return panel(page + (selected?.id ?? ""), heading("Rufus · Reddit"), picker, banner,
-      ui.tabs({
-        key: "tab", label: "Reddit views", value: page, w: "full", variant: "underline", size: "normal",
-        items: navPages.map(id => ({
-          id, label: id, disabled, badge: id === "Threads" && pendingCount ? String(pendingCount) : undefined,
-        })),
-        onChange: event => {
-          if (!disabled && event.value && navPages.includes(event.value as Page)) {
-            navigate(event.value as Page)
-            redraw()
-          }
-        },
-      }),
-      chargeNotice && chargeNotice !== message ? card(note(chargeNotice)) : null,
-      message ? card(note(message), failed ? ui.button({ text: "Reload", icon: "refresh", variant: "outline", size: "small", onPress: reload }) : null) : null,
-      busy ? note("Working…") : null,
-      page === "Trends" ? trends(c) : page === "Threads" ? threads(c, disabled) : page === "Post" ? posts(c) :
-        ui.col({ gap: t.space.m, w: "full" }, [
-          card(title("S’more workspace"), ...workspaceRows(workspace, workspaceName, "Connected workspace"), signOut),
-          preferences(c, t, disabled),
-          communities(c, t, disabled),
-        ]))
+  async function pickAccount(id: string) {
+    const next = choices().find(a => a.connectionId === id)
+    if (next && (account.connectionId !== next.connectionId || account.sender !== next.sender)) reload(next)
   }
-  return { load, render, close, unread, editing, dictate, busy: () => busy || voice.recording,
-    dispose() { tick.dispose(); close() } }
+  function accountSelect(disabled: boolean, full: boolean, c: Controls, props?: PanelProps) {
+    const { t } = c
+    return ui.select({
+      key: "account-select", label: "Reddit account", w: full ? "full" : Math.min(220, Math.floor((props?.width ?? t.panel.width) * 0.45)),
+      value: account.connectionId, placeholder: "Choose a Reddit account",
+      options: choices().map(a => ({ value: a.connectionId, label: `u/${a.sender}` })), disabled,
+      onChange: event => { if (!disabled && event.value) void pickAccount(event.value) },
+    })
+  }
+  function content(view: View, props: PanelProps | undefined, paused: boolean, banner: UiNode | null, signOut: UiNode, inspector?: Inspector): UiNode {
+    const t = Tokens(view.dark)
+    const disabled = busy || paused || voice.recording || failed
+    const guide = FieldGuide(ui, t, props, url => system.OpenExternal(url), undefined, inspector?.pick)
+    const c = controls(t, disabled, run, guide)
+    if (review) return confirmation(review, c)
+    const notice = (text: string) => ui.col({ role: "status", fill: t.banner.bg, radius: t.radius.s, pad: t.space.s, w: "full" }, [
+      ui.text(text, { ...t.type.body, color: t.banner.fg, wrap: true, selectable: true }),
+    ])
+    const tally = counts(replies(), items.filter(i => i.fields.action === "post"))
+    const cached = workflow.community ? cache.saved(workflow.community) : undefined
+    const saved = page === "Trends" && !!cached && (!workflow.feed || !workflow.benchmarks)
+    const width = props?.width ?? t.panel.width
+    const split = width >= t.panel.splitAt
+    const heading = page === "Trends" ? "Trends" : page === "Post" ? "Drafts" : page === "Threads" ? "Comments" : "Settings"
+    const subtitle = page === "Trends" ? "What your communities are talking about" : page === "Post" ? "Posts you are writing" :
+      page === "Threads" ? "New comments on your tracked posts" : "Preferences and watched subreddits"
+    const picker = ui.col({ ...guide.frame, radius: t.radius.m, px: t.space.xs, minH: 36, justify: "center", w: "full" }, [accountSelect(disabled, false, c, props)])
+    const body = page === "Trends" ? trends(c, saved) : page === "Threads" ? threads(c, disabled, split) : page === "Post" ? posts(c, split) :
+      ui.col({ gap: t.space.m, w: "full" }, [
+        c.card(c.title("Reddit account"), accountSelect(disabled, true, c, props),
+          c.note("Choose the account to post and reply from. Drafts stay with the account that wrote them.")),
+        c.card(c.title("S’more workspace"), ...c.workspaceRows(workspace.id, workspace.name, "Connected workspace"), signOut),
+        preferences(c, disabled),
+        communities(c, disabled),
+      ])
+    return ui.col({ key: "panel", grow: 1, minH: 0, w: "full", fill: t.surface, gap: t.space.m, pad: t.space.l }, [
+      guide.navigation("Reddit views", pages.map(id => ({ id: tabName(id), label: tabName(id), count: tally[id] || undefined })),
+        tabName(page), disabled, id => { const next = fromTab(id); if (next) { navigate(next); redraw() } }, width),
+      ui.row({ key: `heading:${page}`, w: "full", gap: t.space.s, align: "center", justify: "between", wrap: true }, [
+        ui.col({ grow: 1, minW: 112, gap: t.space.xs }, [c.heading(heading), c.note(subtitle)]),
+        inspector?.toggle ?? null,
+      ]),
+      page !== "Settings" && choices().length > 1 ? picker : null,
+      saved ? c.caption(busy ? checkingCaption : savedCaption) : null,
+      page === "Threads" || page === "Post" ? guide.search(search, searchHelp, true) : null,
+      chargeNotice && chargeNotice !== message ? c.card(c.note(chargeNotice)) : null,
+      banner,
+      message ? ui.col({ key: "session-message", w: "full", gap: t.space.xs }, [
+        notice(message),
+        failed ? c.button("Reload", () => reload()) : null,
+      ]) : null,
+      busy ? c.caption("Working…") : null,
+      !split || page === "Trends" || page === "Settings" ?
+        ui.col({ key: `page:${page}`, scrollY: true, grow: 1, minH: 0, w: "full" }, [body]) :
+        ui.col({ key: `page:${page}`, grow: 1, minH: 0, w: "full" }, [body]),
+    ])
+  }
+  function target(): Target {
+    return {
+      current: () => active(),
+      async stagePost(args) {
+        if (!active()) throw new Refusal("signed_out")
+        const id = `post:${system.RandomId()}`
+        const item: Item = { id, title: "", body: "", context: "Drafted in Rufus’s chat. Review the facts before posting.", state: "pending", timestamp: Date.now(),
+          fields: { ...account, subreddit: args.subreddit, kind: "self", action: "post", learn: "false", postAt: "", flairId: "", flairText: "",
+            prompt: `Community topic: ${args.topic}`, points: args.points.join("\n"), personal: args.authorSpecifics.join("\n"), draftKey: args.key } }
+        items.unshift(item)
+        await save()
+        if (active()) redraw()
+        void writePost(item, { prompt: item.fields.prompt, points: args.points, personal: args.authorSpecifics }).catch(error)
+        return id
+      },
+      async stageReply(args) {
+        if (!active()) throw new Refusal("signed_out")
+        const post = tracked().find(p => p.postFullname === args.postFullname && p.subreddit === args.subreddit)
+        if (!post) throw new Refusal("invalid_response")
+        const found = items.find(i => i.id === args.commentFullname)
+        if (found && (found.fields.postFullname !== args.postFullname || (locked(found) && found.state !== "skipped"))) throw new Refusal("invalid_response")
+        if (found) {
+          found.state = "pending"
+          found.body = args.body
+          found.title = `Reply to a comment in r/${args.subreddit}`
+          found.detail = "Drafted in Rufus’s chat. Open the thread to read the comment before sending."
+          delete found.fields.draftKey
+        } else {
+          items.unshift({ id: args.commentFullname, title: `Reply to a comment in r/${args.subreddit}`,
+            context: "Drafted in Rufus’s chat. Open the thread to read the comment before sending.",
+            state: "pending", body: args.body, timestamp: Date.now(),
+            fields: { ...account, subreddit: args.subreddit, postFullname: args.postFullname, action: "reply" } })
+        }
+        await save()
+        if (active()) redraw()
+        return args.commentFullname
+      },
+      async checkDraft(id) {
+        const item = items.find(i => i.id === id)
+        if (!item || locked(item)) return ""
+        const done = () => item.fields.action === "reply" || !!item.fields.choice || !!workflow.draft(item)
+        if (done()) return "ready"
+        if (!item.fields.job) return writing.has(id) ? "writing" : "failed"
+        const next = await workflow.read(item)
+        if (!active()) return ""
+        await save()
+        redraw()
+        return done() ? "ready" : next.state
+      },
+    }
+  }
+  return { load, content, close, target, unread, editing, dictate,
+    get page() { return page }, reviewing: () => !!review, recording: () => voice.recording,
+    busy: () => busy || voice.recording, dispose() { tick.dispose(); close() } }
 }
 
 export default plugin.defineWindow(ctx => {
@@ -806,10 +1010,15 @@ export default plugin.defineWindow(ctx => {
     } catch { return null }
   }
   const team = register(roster)
+  const here = { directory: "", id: "" }
+  const comment = ctx.CreateEditor()
+  const signIn = SignInWeb(ctx, ui, () => !disposed && auth.phase !== "ready", () => redraw())
+  let debug: ReturnType<typeof Debug> | undefined
   let session: ReturnType<typeof accountSession> | undefined
   let selection: ReturnType<typeof Ledger> | undefined
   let api: API
   let account: Account | undefined
+  let choices: Choice[] = []
   let accountState: "checking" | "ready" | "needs_setup" = "checking"
   let checkedRevision = -1
   let accountProbe = 0
@@ -819,8 +1028,16 @@ export default plugin.defineWindow(ctx => {
   let disposed = false
   let busy = false
   let message = ""
+  let holdUntil = 0
+  let relayUntil = 0
+  let held = 0
+  let relay: ReturnType<typeof Relay> | undefined
+  let signed = -1
+  let loading: Promise<void> | undefined
+  let owner: { directory: string; id: string; member: () => boolean } | undefined
   const auth = Grant(blueprint, ctx.GetService("Secrets"), ctx.GetService("Http"), loopback(ctx.GetService("Process")),
     url => ctx.GetService("System").OpenExternal(url), () => route(), campAccount, () => camp.Get()?.openAccount())
+  const workspace = (): Workspace => ({ id: auth.workspace, ...(auth.workspaceName ? { name: auth.workspaceName } : {}) })
 
   function currentSetup(): SetupStatus {
     if (auth.phase === "waiting" || (restoring && auth.phase !== "ready" && auth.camp === undefined)) {
@@ -840,16 +1057,60 @@ export default plugin.defineWindow(ctx => {
 
   function redraw() {
     if (disposed) return
-    team.badge(session?.unread() ?? 0)
+    const revision = auth.phase === "ready" && server.IsLocal() ? auth.revision : -1
+    if (revision !== signed) rebind(revision)
+    const live = session && ready() ? session.unread() : undefined
+    if (live !== undefined) {
+      held = live
+      holdUntil = 0
+    } else if (held && !holdUntil) {
+      holdUntil = Date.now() + rebindGrace
+      task.delay(rebindGrace / 1000, () => {
+        if (!disposed && holdUntil && Date.now() >= holdUntil) { held = 0; holdUntil = 0; redraw() }
+      })
+    }
+    team.badge(live ?? (holdUntil && Date.now() < holdUntil ? held : 0))
     team.setup(currentSetup())
     signal.Fire()
   }
-
+  function detached() {
+    relayUntil = Date.now() + rebindGrace
+    task.delay(rebindGrace / 1000, () => {
+      if (!disposed && relayUntil && Date.now() >= relayUntil) { relayUntil = 0; redraw() }
+    })
+    if (owner) { owner = undefined; route(true) } else redraw()
+  }
+  function attached() { if (relayUntil) { relayUntil = 0; redraw() } }
+  function rebind(revision: number) {
+    signed = revision
+    owner = undefined
+    holdUntil = 0
+    relay?.dispose()
+    relay = undefined
+    if (revision === -1) return
+    const valid = () => !disposed && auth.phase === "ready" && auth.revision === revision && server.IsLocal() && auth.aligned()
+    const client = Contract(blueprint, Transport(auth, valid))
+    relay = Relay(ctx, auth.workspace, client, valid, auth.camp?.profile, bind, detached, attached)
+  }
+  async function bind(directory: string, id: string, member: () => boolean, discovery: boolean) {
+    if (!member()) return
+    if (!owner || owner.directory !== directory || owner.id !== id || !owner.member()) {
+      owner = { directory, id, member }
+      route(true)
+    }
+    if (discovery) await loading
+    if (member() && owner && session && locationKey(owner) === scope) return session.target()
+    return undefined
+  }
+  function locationKey(at: { directory: string; id: string }) {
+    return JSON.stringify([at.directory, at.id, auth.phase === "ready" ? auth.workspace : ""])
+  }
   function syncAccounts() {
     if (auth.phase !== "ready" || !server.IsLocal()) {
       accountProbe++
       checkedRevision = -1
       accountState = "checking"
+      choices = []
       return
     }
     if (auth.revision === checkedRevision) return
@@ -863,14 +1124,20 @@ export default plugin.defineWindow(ctx => {
       scopes: auth.camp ? auth.scopes : blueprint.scopes,
       requiredTools: ["smore_list_reddit_connections"],
     }, Transport(auth, valid))
-    void connectedAccounts(checkApi, valid, seconds => task.wait(seconds)).then(connected => {
+    void connectedAccounts(checkApi, valid, seconds => task.wait(seconds)).then(async connected => {
       if (!valid()) return
       if (connected === undefined) checkedRevision = -1
       accountState = (connected ?? !!account) ? "ready" : "needs_setup"
+      if (connected) {
+        const list = await accounts(checkApi).catch(() => [])
+        if (!valid()) return
+        choices = list
+      }
       redraw()
     })
   }
   function local() {
+    if (owner) return owner.member() ? locationKey(owner) : ""
     const now = sessions.Routed()
     if (!now?.directory || !server.IsLocal() || now.serverId !== "local") return ""
     return JSON.stringify([now.directory, now.id, auth.phase === "ready" ? auth.workspace : ""])
@@ -887,31 +1154,41 @@ export default plugin.defineWindow(ctx => {
     session = undefined
     account = undefined
     selection = undefined
+    loading = undefined
     busy = false
     message = ""
-    if (next) {
+    const at = owner ?? sessions.Routed()
+    here.directory = at?.directory ?? ""
+    here.id = at?.id ?? ""
+    if (next && at?.directory) {
       const current = () => generation === id && ready()
       api = Contract(blueprint, Transport(auth, current))
       if (auth.phase === "ready") {
         const pref = Ledger(ctx.GetService("Workspace"), blueprint.id, next, current)
         selection = pref
         busy = true
-        void pref.read("lists", { settings: Settings(blueprint), sources: [] }).then(async saved => {
+        const restore = async () => {
+          const saved = await pref.read("lists", { settings: Settings(blueprint), sources: [] })
           if (!current()) return
           const settings = Settings(blueprint, saved.settings)
           let restored: Account | undefined
           try { restored = await restoreAccount(api, settings.channel, current) } catch { restored = undefined }
-          if (!current() || !restored) return
+          if (!current()) return
+          if (!restored && settings.channel.connectionId && settings.channel.sender) {
+            restored = { connectionId: settings.channel.connectionId, sender: settings.channel.sender }
+          }
+          if (!restored) return
           if (settings.channel.connectionId !== restored.connectionId || settings.channel.sender !== restored.sender) {
             settings.channel = { sender: restored.sender, connectionId: restored.connectionId }
             await pref.write("lists", { settings, sources: saved.sources })
             if (!current()) return
           }
-          account = { connectionId: restored.connectionId, sender: restored.sender }
-          session = accountSession(ctx, api, sessions.Routed()!.directory, JSON.stringify([next, restored.connectionId, restored.sender]),
-            account, current, redraw, () => route(true))
+          account = restored
+          session = accountSession(ctx, api, workspace(), { directory: at.directory, id: at.id }, JSON.stringify([next, restored.connectionId, restored.sender]),
+            restored, () => choices, current, redraw, reload)
           void session.load()
-        }).catch(() => { if (current()) message = "Couldn’t read this session’s account. Reload to try again." })
+        }
+        loading = restore().catch(() => { if (current()) message = "Couldn’t read this session’s account. Reload to try again." })
           .finally(() => { if (current()) { busy = false; redraw() } })
       }
     }
@@ -931,78 +1208,121 @@ export default plugin.defineWindow(ctx => {
       if (id === generation) { busy = false; redraw() }
     }
   }
-  async function pick() {
-    const pref = selection
-    if (!pref) return
-    const choices = await accounts(api)
-    if (pref !== selection || !ready()) return
-    accountProbe++
-    checkedRevision = auth.revision
-    accountState = choices.length > 0 ? "ready" : "needs_setup"
-    if (!choices.length) {
-      message = "Connect a Reddit account in S’more Settings → Connections, then try again."
-      redraw()
-      return
-    }
-    const value = await dialog.SelectAsync({ title: "Reddit account", value: account?.connectionId,
-      options: choices.map(a => ({ value: a.connectionId, label: `u/${a.sender}` })) })
-    const next = choices.find(a => a.connectionId === value)
-    if (!next || pref !== selection || !ready()) return
-    const settings = Settings(blueprint)
-    settings.channel = { sender: next.sender, connectionId: next.connectionId }
-    await pref.write("lists", { settings, sources: [] })
-    if (pref === selection && ready()) route(true)
+
+  function gate(guide: Guide) {
+    const action = (key: string, text: string, onPress: () => void, primary = false, disabled = false) => guide.authButton(key, text, onPress, primary, disabled)
+    const disabled = busy
+    if (auth.removalFailed) return guide.signInPage({
+      key: "removal", title: "Saved sign-in still present", lede: auth.message || "Remove the saved credentials before continuing.",
+      actions: [action("cancel", "Retry removal", auth.signOut, true)],
+    })
+    if (auth.phase === "waiting") return guide.signInPage({
+      key: "waiting", step: 2, title: "Finish sign-in in your browser",
+      lede: auth.message || "Approve access to your workspace, then return here",
+      actions: [
+        action("reopen", "Open again", auth.reopen, true, !auth.waiting),
+        action("paste", "Paste return address", async () => {
+          const url = await dialog.PromptAsync({ title: "Paste the complete return address", secret: true })
+          if (url && ready()) await auth.accept(url)
+        }, false, !auth.waiting),
+        action("cancel", "Cancel", auth.cancel),
+      ],
+    })
+    const client = () => Contract(blueprint, Transport(auth, () => !disposed && server.IsLocal()))
+    if (auth.phase === "workspace" && !auth.camp) return guide.signInPage({
+      key: "workspace", step: 3,
+      title: auth.message ? "Workspace unavailable" : "Checking your workspace…",
+      lede: auth.message || "Verifying the workspace you approved in S’more",
+      actions: [auth.message ? action("choose", "Try again", async () => {
+        const value = await dialog.PromptAsync({ title: "Workspace ID", body: "Copy the approved workspace’s ID from S’more Settings → General." })
+        if (value && ready()) await auth.choose(value.trim().toLowerCase(), client().tools)
+      }, true) : null, action("cancel", "Sign out", auth.signOut)],
+    })
+    if (auth.phase === "workspace") return guide.signInPage({
+      key: "workspace", step: 3, title: "Choose your workspace",
+      lede: auth.message || "Confirm that your Camp workspace matches the browser approval",
+      workspace: workspaceTitle(auth.workspaceName) || auth.workspace,
+      actions: [action("choose", "Use Camp workspace", () => auth.choose(auth.workspace, client().tools), true), action("cancel", "Sign out", auth.signOut)],
+    })
+    return guide.signInStart(blueprint.name, auth.camp === null ? false : auth.camp ? true : undefined, auth.message,
+      disabled, () => { if (!disabled) void auth.start() })
   }
 
-  function render(view: View) {
+  function render(view: View, props?: PanelProps) {
     signal.Version()
     const t = Tokens(view.dark)
-    const disabled = busy || !!session?.busy()
-    const { button, title, note, heading, panel, row, card, workspaceRows } = controls(t, disabled, run)
     if (!ready()) return ui.col({ w: "full", grow: 1, minH: 0, fill: t.surface, pad: t.space.l, gap: t.space.s }, [
-      heading("Rufus · Reddit"),
-      note("Open a local session to use Rufus."),
+      ui.text("Rufus · Reddit", { ...t.type.heading, role: "heading", color: t.text }),
+      ui.text("Open a local session to use Rufus.", { ...t.type.body, color: t.secondary }),
     ])
-    const banner = message ? card(note(message), ui.button({
-      text: "Reload", icon: "refresh", variant: "outline", size: "small", disabled, onPress: () => { if (!disabled) void run(() => route(true)) },
-    })) : null
-    if (auth.phase !== "ready") {
-      const id = generation
-      const campWs = auth.camp
-      return panel("connect", heading("Rufus · Reddit"),
-        note(auth.message || (campWs === null ? "Sign in to Camp and choose a workspace to connect Reddit." :
-          "Sign in to find trends and follow your posts.")),
-        banner, auth.removalFailed ? button("Retry removal", auth.signOut, true) :
-          auth.phase === "waiting" ? card(title("Finish sign-in in your browser"),
-            row(button("Open again", auth.reopen, true, !auth.waiting), button("Paste return address", async () => {
-              const url = await dialog.PromptAsync({ title: "Paste the complete return address", secret: true })
-              if (url && id === generation && ready()) await auth.accept(url)
-            }, false, !auth.waiting)), button("Cancel", auth.cancel)) :
-          auth.phase === "workspace" ? card(
-            title("Choose your workspace"),
-            note(campWs ? "Confirm that your browser approval matches this Camp workspace." :
-              "Copy the approved workspace’s ID from S’more Settings → General."),
-            ...(campWs ? workspaceRows(campWs.workspaceId, campWs.workspaceName ?? campWs.name, "Camp workspace") : []),
-            row(button(campWs ? "Use Camp workspace" : "Enter workspace ID", async () => {
-              const value = campWs?.workspaceId ?? await dialog.PromptAsync({ title: "Workspace ID",
-                body: "Copy the approved workspace’s ID from S’more Settings → General." })
-              if (value && id === generation && ready()) await auth.choose(value.trim().toLowerCase(), api.tools)
-            }, true), button("Sign out", auth.signOut)),
-          ) :
-          button(campWs === null ? "Open Camp account" : "Sign in to S’more", auth.start, true))
+    const gatePage = auth.phase !== "ready"
+    const shown = gatePage ? "Sign in" : session?.reviewing() ? "Review" : undefined
+    const inspector = props ? debug.view(view, t, props, session?.page ?? "Settings", shown, session?.recording() ?? false) : undefined
+    if (gatePage) {
+      const guide = FieldGuide(ui, t, props, url => ctx.GetService("System").OpenExternal(url), auth.camp === undefined ? signIn.render : undefined, inspector?.pick)
+      const page = gate(guide)
+      return ui.col({ w: "full", grow: 1, minH: 0, fill: t.surface }, [
+        inspector?.bar ?? null, inspector ? inspector.overlay(() => page) : page,
+        inspector?.toggle ? ui.row({ pin: { right: t.space.l, top: t.space.m }, raise: true }, [inspector.toggle]) : null,
+      ])
     }
-    const picker = account ? ui.row({ w: "full", minW: 0, align: "center", gap: t.space.s }, [
-      ui.text(`u/${account.sender}`, { ...t.type.body, weight: "medium", color: t.text, grow: 1, shrink: true, minW: 0,
-        truncate: true, noWrap: true, help: `u/${account.sender}` }),
-      ui.button({ text: "Switch account", size: "small", variant: "outline", disabled,
-        onPress: () => { if (!disabled) void run(pick) } }),
-    ]) : button("Choose a Reddit account", pick, true)
-    const signOut = button("Sign out", auth.signOut)
-    if (!session) return panel("account", heading("Rufus · Reddit"), banner, note(busy ? "Loading…" : "Choose the account to post and reply from."), picker, signOut)
-    return session.render(t, busy, banner, picker, signOut, auth.workspace, auth.workspaceName)
+    const disabled = busy || !!session?.busy()
+    const notice = (text: string) => ui.col({ role: "status", fill: t.banner.bg, radius: t.radius.s, pad: t.space.s }, [
+      ui.text(text, { ...t.type.body, color: t.banner.fg, wrap: true, selectable: true }),
+    ])
+    const banner = message ? ui.col({ key: "reload-button", w: "full", gap: t.space.xs }, [
+      notice(message),
+      ui.button({ text: "Reload", icon: "refresh", variant: "outline", size: "small", disabled,
+        onPress: () => { if (!disabled) void run(() => route(true)) } }),
+    ]) : null
+    const reconnect = relayUntil > Date.now() ? notice("Rufus’s chat is reconnecting. Routines pause until it is back.") : null
+    const signOut = ui.button({ text: "Sign out", variant: t.button.normal, size: t.button.size, disabled, onPress: () => void auth.signOut() })
+    if (!session) {
+      const guide = FieldGuide(ui, t, props, url => system.OpenExternal(url), undefined, inspector?.pick)
+      const missing = !busy && accountState === "needs_setup" && !choices.length
+      const page = ui.col({ key: "account", grow: 1, minH: 0, scrollY: true, w: "full", fill: t.surface, gap: t.space.m, pad: t.space.l }, [
+        reconnect, banner,
+        ui.text("Rufus · Reddit", { ...t.type.heading, role: "heading", color: t.text }),
+        missing ? guide.card("no-account", [
+          guide.title("No Reddit account connected"),
+          guide.note("Connect a Reddit account in S’more Settings → Connections, then reload and choose it here."),
+          ui.row({ gap: t.space.s, align: "center", wrap: true }, [
+            ui.button({ text: "Open S’more Settings", icon: "arrow-up-right", variant: t.button.normal, size: t.button.size, disabled,
+              onPress: () => { if (!disabled) void auth.openAccount() } }),
+            ui.button({ text: "Reload", icon: "refresh", variant: t.button.normal, size: t.button.size, disabled,
+              onPress: () => { if (!disabled) void run(() => route(true)) } }),
+          ]),
+        ]) : null,
+        ui.text(busy || accountState === "checking" ? "Checking connected Reddit accounts…" : "Choose the account to post and reply from.",
+          { ...t.type.body, color: t.secondary }),
+        ui.select({ key: "account-select", label: "Reddit account", w: "full", value: account?.connectionId, placeholder: "Choose a Reddit account",
+          options: choices.map(a => ({ value: a.connectionId, label: `u/${a.sender}` })), disabled: disabled || !choices.length,
+          onChange: e => { if (!disabled && e.value) void pick(e.value) } }),
+        signOut,
+      ])
+      return ui.col({ w: "full", grow: 1, minH: 0, fill: t.surface }, [
+        inspector?.bar ?? null, inspector ? inspector.overlay(() => page) : page,
+      ])
+    }
+    const body = session.content(view, props, busy, reconnect ?? banner, signOut, inspector)
+    return ui.col({ w: "full", grow: 1, minH: 0, fill: t.surface }, [
+      inspector?.bar ?? null, inspector ? inspector.overlay(() => body) : body,
+    ])
+  }
+  function reload(next?: Choice) {
+    if (next) void pick(next.connectionId)
+    else route(true)
+  }
+  async function pick(id: string) {
+    const next = choices.find(a => a.connectionId === id)
+    if (!next || !selection || !ready()) return
+    const settings = Settings(blueprint)
+    settings.channel = { sender: next.sender, connectionId: next.connectionId }
+    await selection.write("lists", { settings, sources: [] })
+    if (ready()) route(true)
   }
   ctx.AddPanel({ id: "main", title: "Rufus · Reddit", description: blueprint.role, icon: "globe", order: 27,
-    width: tokens.panel.width, mobile: { title: "Rufus · Reddit", kind: "drawer", icon: "globe", order: 27 },
+    width: tokens.panel.splitWidth, mobile: { title: "Rufus · Reddit", kind: "drawer", icon: "globe", order: 27 },
     render, onClose: ({ sessionId }) => { if (sessionId === sessions.Routed()?.id) session?.close() } })
   ctx.AddSlot({ id: "sidebar", at: "sidebar.section", order: 27, render(view) {
     roster.Generation()
@@ -1011,10 +1331,12 @@ export default plugin.defineWindow(ctx => {
     if (!ready()) return null
     const t = Tokens(view.dark)
     const count = session?.unread()
-    return ui.col({ role: "button", label: blueprint.name, onPress: () => layout.OpenPanel("main"), gap: t.space.xs,
-      pad: t.space.s, radius: t.radius.s, hover: t.highlight, w: "full" }, [
-      ui.text("Rufus · Reddit", { ...t.type.row, color: t.text }),
-      ui.text(count === undefined ? "Open Reddit" : `${count} new comments`, { ...t.type.caption, color: t.secondary }),
+    return ui.row({ role: "button", label: blueprint.name, onPress: () => layout.OpenPanel("main"), gap: t.space.s, w: "full", align: "center",
+      pad: t.space.s, radius: t.radius.s, hover: t.highlight }, [
+      ui.col({ grow: 1, minW: 0, gap: t.space.xs }, [
+        ui.text("Rufus · Reddit", { ...t.type.row, color: t.text }),
+        ui.text(count === undefined ? "Open Reddit" : `${count} new comments`, { ...t.type.caption, color: t.secondary }),
+      ]),
     ])
   } })
   ctx.AddSlot({ id: "header", at: "session.header", render(view, props) {
@@ -1023,7 +1345,7 @@ export default plugin.defineWindow(ctx => {
       const routed = sessions.Routed()
       return !disposed && server.IsLocal() && routed?.serverId === "local" && routed.id === props.sessionId &&
         (!props.directory || routed.directory === props.directory) &&
-        Boolean(routed.agent?.endsWith("-rufus"))
+        (!routed.agent?.startsWith("camp-team-") || routed.agent.endsWith("-rufus"))
     }
     if (props.active === false || (props.server && props.server !== "local") || !current()) return null
     return ui.button({
@@ -1037,16 +1359,17 @@ export default plugin.defineWindow(ctx => {
     bind: blueprint.shortcut, slash: { name: blueprint.slash.slice(1) }, run: () => layout.TogglePanel("main") })
   ctx.AddCommand({ id: "dictate", title: "Dictate a Reddit reply", group: blueprint.name, section: "session",
     requiresSession: true, bind: "mod+alt+m", editable: true, enabled: () => !!session?.editing(), run: () => session?.dictate() })
+  debug = Debug(ctx, ui, here, () => !disposed && ready(), () => redraw(), signIn.describe, comment)
   server.Connected.Connect(up => {
     if (disposed) return
     accountProbe++
     checkedRevision = -1
     if (up) syncAccounts()
   })
-  sessions.RoutedChanged.Connect(() => route())
+  sessions.RoutedChanged.Connect(() => { session?.close(); route() })
   camp.Changed.Connect(() => { if (!disposed) auth.rebind() })
   roster.Changed.Connect(() => { if (!disposed) { auth.rebind(); redraw() } })
-  ctx.Disposing.Connect(() => { disposed = true; session?.dispose(); team.dispose(); auth.dispose() })
+  ctx.Disposing.Connect(() => { disposed = true; session?.dispose(); relay?.dispose(); signIn.close(); debug?.clear(); team.dispose(); auth.dispose() })
   route(true)
   void auth.restore().finally(() => { restoring = false; redraw() })
 })

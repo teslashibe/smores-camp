@@ -195,9 +195,12 @@ function installChannels(camp, disposed) {
             return old;
         }
         const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
+        const relay = ollie ? null : require("./camp_channel_relay").forChannel(preset);
         if (ollie && (!ollie.configured || !ollie.permissions || !ollie.limited)) return null;
+        if (relay && !relay.configured) return null;
         const unchanged = () => valid() && JSON.stringify(roster.team().members.find((m) => m.id === preset.id)) === JSON.stringify(old);
-        const member = ollie ? ollie.configured(preset, scope, old) : { ...team.memberFromPreset(preset), scope, jobs: [] };
+        const member = ollie ? ollie.configured(preset, scope, old) :
+            relay ? relay.configured(scope, old) : { ...team.memberFromPreset(preset), scope, jobs: [] };
         const Process = ctx.GetService("Process");
         if (old) member.dir = old.dir;
         else {
