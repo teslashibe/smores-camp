@@ -1099,7 +1099,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   ctx.AddCommand({
     id: "open", title: "Toggle S’more X", group: "S’more X", section: "session",
     bind: "alt+shift+x", slash: { name: "smore-x" }, requiresSession: true,
-    keywords: "lists outbox outreach x twitter dm reply smore camp tweety",
+    keywords: "lists outbox outreach x dm reply smore camp tweety",
     run: () => layout.TogglePanel("main"),
   })
   ctx.AddCommand({

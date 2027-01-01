@@ -15,6 +15,7 @@ if ! diff -qr "$source_dir/gui" "$target" >/dev/null && [ -n "$(git -C "$camp" s
   echo "Review local changes in the bundled LinkedIn plugin before syncing." >&2
   exit 1
 fi
+CAMP_PLUGIN_SOURCES="$sources" bun "$desktop/scripts/check-plugins.ts"
 bun --cwd "$source_dir" run sync-camp -- "$camp" "$sources/smore-plugin-template"
 bun --cwd "$source_dir" test test/rules.test.ts -t 'Bundled LinkedIn waits for Camp|LinkedIn shows the current shared Camp workspace'
 cd "$desktop/plugins/smore-openwork"
