@@ -11,44 +11,45 @@ export type DebugAction =
   | "sender" | "learning" | "threshold" | "cadence" | "maxPosts"
   | "workspace" | "signOut" | "settings" | "link"
 
-type File = "panel" | "fieldGuide" | "signInWeb"
-type Target = { name: string; anchor: string; file: File }
+export type DebugFile = "panel" | "chrome" | "compose" | "fieldGuide" | "signInWeb"
+type Target = { name: string; anchor: string; file: DebugFile }
 type Draft = {
   editor: Editor; page: Target; target?: Target; screen: string; error?: string; saving?: boolean; label?: string
   start?: Point; size?: Dimensions; mark?: Selection; sampling?: Selection; source?: Promise<string>
 }
-export type PickControl = (name: string, anchor: string, file?: File, hover?: boolean) => void
+export type PickControl = (name: string, anchor: string, file?: DebugFile, hover?: boolean) => void
 export type Inspector = {
   pick?: PickControl; toggle: UiNode | null; bar: UiNode | null; live: () => boolean
   overlay: (build: () => UiNode) => UiNode; hovering?: () => boolean
 }
 
-const sections: Record<Tab, string> = {
-  Dashboard: "dashboard",
-  Lists: "listsView",
-  Outbox: "outboxView",
-  Settings: "settingsView",
+const sections: Record<Tab, [string, DebugFile]> = {
+  Dashboard: ["dashboard", "panel"],
+  Lists: ["listsView", "panel"],
+  Outbox: ["outboxView", "compose"],
+  Settings: ["settingsView", "panel"],
 }
 
-const controls: Partial<Record<DebugAction, [string, string]>> = {
-  select: ["Outbox row", "postSummary"],
-  chooseList: ["List row", "listSummary"],
-  reload: ["Refresh", "refreshButton"],
-  tick: ["Tick list", "listsView"],
-  learning: ["Learn from confirmed sends", "settingsView"],
-  cadence: ["Hourly default", "settingsView"],
-  toggleAuto: ["Tick hourly", "listsView"],
-  toggleCadence: ["New list cadence", "listSetup"],
-  sender: ["Sender selector", "senderSelect"],
-  link: ["External link", "postBody"],
-  field: ["Draft field tab", "compose"],
+const controls: Partial<Record<DebugAction, [string, string, DebugFile]>> = {
+  select: ["Outbox row", "postSummary", "compose"],
+  chooseList: ["List row", "listSummary", "compose"],
+  reload: ["Refresh", "refreshButton", "panel"],
+  tick: ["Tick list", "listsView", "panel"],
+  learning: ["Learn from confirmed sends", "settingsView", "panel"],
+  cadence: ["Hourly default", "settingsView", "panel"],
+  toggleAuto: ["Tick hourly", "listsView", "panel"],
+  toggleCadence: ["New list cadence", "listSetup", "compose"],
+  sender: ["Sender selector", "senderSelect", "chrome"],
+  link: ["External link", "postBody", "chrome"],
+  field: ["Draft field tab", "compose", "compose"],
+  expand: ["Expand", "conversation", "chrome"],
 }
 
-export function pickAction(pick: PickControl, action: DebugAction) {
+export function pickAction(pick: PickControl, action: DebugAction, file: DebugFile = "panel", anchor?: string) {
   const entry = controls[action]
-  if (entry) return pick(entry[0], `function ${entry[1]}(`)
+  if (entry) return pick(entry[0], `function ${entry[1]}(`, entry[2])
   const label = action.replace(/[A-Z]/g, c => ` ${c.toLowerCase()}`)
-  pick(label[0].toUpperCase() + label.slice(1), `button("${action}"`)
+  pick(label[0].toUpperCase() + label.slice(1), anchor ?? `button("${action}"`, file)
 }
 
 export function Debug(ctx: WindowContext, ui: UiLibrary, location: { directory: string; id: string },
@@ -82,8 +83,9 @@ export function Debug(ctx: WindowContext, ui: UiLibrary, location: { directory: 
     refresh()
   }
   async function sourceFor({ file: name, anchor }: Target) {
-    const file = name === "panel" ? "gui/panel.ts" : `gui/core/${name}.ts`
-    const localFile = name === "panel" ? "panel.ts" : `core/${name}.ts`
+    const rootFile = name === "panel" || name === "chrome" || name === "compose"
+    const file = rootFile ? `gui/${name}.ts` : `gui/core/${name}.ts`
+    const localFile = rootFile ? `${name}.ts` : `core/${name}.ts`
     const fallback = `${file} · ${anchor.replace(/^function |\($/g, "")}`
     try {
       const disk = ctx.GetService("Workspace")
@@ -163,8 +165,12 @@ export function Debug(ctx: WindowContext, ui: UiLibrary, location: { directory: 
         if (item) return cancel()
         if (recording || !live() || !visible()) return
         generation++
-        const section = page === "Sign in" ? "gate" : page === "Review" ? "confirmation" : sections[tab]
-        const next: Draft = { screen, editor, page: { name: screen, anchor: `function ${section}(`, file: "panel" } }
+        const [section, file]: [string, DebugFile] = page === "Sign in"
+          ? ["gate", "chrome"]
+          : page === "Review"
+            ? ["confirmation", "panel"]
+            : sections[tab]
+        const next: Draft = { screen, editor, page: { name: screen, anchor: `function ${section}(`, file } }
         draft = next
         const pressed = next.editor.KeyPressed.Connect(key => { if (draft === next && key === "Escape") finish() })
         const changed = next.editor.Changed.Connect(() => { if (draft === next) refresh() })
