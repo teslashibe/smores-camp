@@ -133,7 +133,7 @@ type Grant = {
   expires: number
 }
 type Pair = Record<Audience, Grant> & { hint: "" }
-type CampAccount = {
+export type CampAccount = {
   profile: string
   workspaceId: string
   workspaceName?: string
@@ -141,8 +141,19 @@ type CampAccount = {
   xRequest(path: string, jsonString: string): string
   result(id: string): string | null
 }
-type CampChannel = { account: CampAccount | null; openAccount?(): void }
+export type CampChannel = { account: CampAccount | null; workspaceName?: string; openAccount?(): void }
+export type CampWorkspace = {
+  profile: string
+  workspaceId: string
+  workspaceName: string
+  binding: string
+}
 type StillValid = () => boolean | Promise<boolean>
+
+function workspaceLabel(value?: string) {
+  const label = value?.trim()
+  return label && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(label) ? label : "Current Camp workspace"
+}
 
 function validate(grant: Grant, audience: Audience) {
   if (!grant || !nonce(grant.client) || grant.resource !== resource(audience) ||
@@ -208,7 +219,24 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   let stop: (() => void) | undefined
   let usesCamp = requireCamp || !!camp.Get()
   let published = 0
-  camp.Changed.Connect(cancel)
+  let lastIdentity = ""
+
+  function campIdentity() {
+    try {
+      const account = camp.Get()?.account
+      return account?.profile?.trim() && account.workspaceId?.trim()
+        ? JSON.stringify([account.profile.trim(), account.workspaceId.trim()])
+        : ""
+    } catch { return "" }
+  }
+  lastIdentity = campIdentity()
+  camp.Changed.Connect(() => {
+    const next = campIdentity()
+    if (next !== lastIdentity) {
+      lastIdentity = next
+      cancel()
+    }
+  })
 
   function publish() {
     published = updated.Get() + 1
@@ -355,9 +383,29 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     stop = undefined
   }
 
+  function openAccount() {
+    camp.Get()?.openAccount?.()
+  }
+
+  function campInfo(): CampWorkspace | null | undefined {
+    const shared = campSession()
+    if (shared === undefined) return undefined
+    if (!shared) return null
+    const channel = camp.Get()
+    return {
+      profile: shared.account.profile.trim(),
+      workspaceId: shared.account.workspaceId.trim(),
+      workspaceName: workspaceLabel(shared.account.workspaceName ?? channel?.workspaceName),
+      binding: shared.binding,
+    }
+  }
+
   function signIn() {
     const shared = campSession()
-    if (shared !== undefined) return Promise.resolve(shared?.binding ?? "")
+    if (shared !== undefined) {
+      if (!shared) openAccount()
+      return Promise.resolve(shared?.binding ?? "")
+    }
     if (!signing) {
       const start = advance()
       const attempt: Promise<string> = authorize(start).catch(() => {
@@ -486,7 +534,7 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   }
 
   return {
-    session, signIn, signOut, cancel, accountChanged,
+    session, signIn, signOut, cancel, accountChanged, openAccount, campInfo,
     async connections(binding: string) {
       try {
         return senders(await request(binding, "/api/v1/x/accounts?view=connections"))
