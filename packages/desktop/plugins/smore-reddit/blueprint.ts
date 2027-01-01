@@ -44,6 +44,8 @@ const badger = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
   <path d="M10.9 19Q12 20 13.1 19" fill="none" stroke="#28383D" stroke-width=".55" stroke-linecap="round"/>
 </svg>`
 
+const schedule = ["d-0900", "wd-0900", "twice", "hourly"]
+
 export const blueprint: Blueprint = {
   id,
   name: "S’more Reddit",
@@ -68,6 +70,11 @@ export const blueprint: Blueprint = {
     panelId: `${id}:main`,
     slash,
     requiresSmoreAuth: true,
-    jobs: [],
+    jobs: [
+      { id: "trend-scan", title: "Trend scan", line: "What your watched communities are talking about", choices: schedule,
+        prompt: "Trend scan. Read the watched subreddits with smore_get_watching, then run smore_get_signals, smore_get_pain_points and smore_get_solution_requests for each. Summarize the themes, the best posting window and anything that needs the user. Draft nothing and post nothing." },
+      { id: "comment-check", title: "Comment check", line: "New comments on your tracked posts that may need a reply", choices: schedule,
+        prompt: "Comment check. Run smore_get_reddit_posting_context and smore_get_reddit_posts_state for the tracked posts, then read new comments with smore_get_reddit_post_comments. List the comments that may need a reply, with a link to each. Reply from chat only when the user asks; direct them to /smore-reddit to review and send." },
+    ],
   },
 }

@@ -264,6 +264,7 @@ async function provisionChannels(f) {
         assert.ok(system.includes(`/smore-${network.toLowerCase()}`));
         const tools = [{ kind: "mcp", name: "smore" }];
         if (id === "ollie") tools.unshift({ kind: "mcp", name: "smore-linkedin" });
+        if (id === "rufus") tools.unshift({ kind: "mcp", name: "smore-reddit" });
         assert.deepEqual(clone(member.tools), tools);
     }
     return ids;
@@ -1067,7 +1068,7 @@ test("Ollie, Rufus and Tweety report live setup status and replay badge and setu
                         if (name === "camp.smore.mcp.linkedin" || name === "camp.smore.mcp.reddit" || name === "camp.smore.mcp.x") {
                             return { Get: () => ({ account: campAccount, openAccount() {} }), Changed: smoreChanged, Generation: () => smoreVersion };
                         }
-                        if (name === "camp.ollie.mcp") {
+                        if (name === "camp.ollie.mcp" || name === "camp.rufus.mcp") {
                             return { Get: () => null, Changed: ollieChanged, Generation: () => 1 };
                         }
                         throw new Error(`Unexpected contract ${name}`);
