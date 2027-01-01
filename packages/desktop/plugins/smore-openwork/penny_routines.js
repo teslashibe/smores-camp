@@ -166,8 +166,6 @@ function install(camp, options) {
                 receipts.push(...next.receipts); offset = next.next_offset;
             }
             let matching = null;
-            // The default build has no authorized native finance snapshot route.
-            // A deterministic prepared match is injected only by a bound adapter.
             if (opts.match && await batch()) matching = await opts.match({ request, receipt: ref, business: b, receipts, authorizeBatch: batch });
             if (matching && (matching.scope !== scope || matching.business !== id || matching.period !== b.period)) throw new Error("Match binding changed");
             if (!await batch()) return { blocked: true };

@@ -190,7 +190,6 @@ test("[P1] S'more Cloud sign-in never overwrites Squad Lead/Helper models away f
     assert.equal(options.some((o) => o.value.startsWith("openrouter/")), false);
     assert.equal(options[0].value, "google-agy-acp/gemini-4-neon-high");
 
-    // Unset squad lead/crew preserve the active New sessions default instead of flipping to S'more models.
     const resolvedUnset = squad.resolveSquadValues(
         { lead: "", crew: "", defaultModel: "", count: "4", effort: "" },
         { connected: { anti: true } },
@@ -201,7 +200,6 @@ test("[P1] S'more Cloud sign-in never overwrites Squad Lead/Helper models away f
     assert.equal(resolvedUnset.lead, "google-agy-acp/gemini-4-neon-high");
     assert.equal(resolvedUnset.crew, "google-agy-acp/gemini-4-neon-high");
 
-    // Explicitly configured squad models stay preserved even if options change.
     const resolvedSaved = squad.resolveSquadValues(
         { lead: "google-agy-acp/gemini-4-neon-high", crew: "google-agy-acp/gemini-4-neon-high", defaultModel: "google-agy-acp/gemini-4-neon-high", count: "4", effort: "" },
         { connected: {} },
@@ -303,7 +301,6 @@ test("[P1] Ollie exact descriptor registers cleanly with cross-VM null-prototype
         "./migration": {},
     });
 
-    // Simulate cross-VM PsychoScript Data::Map objects (null prototype) and array-like lists.
     const mapObj = (obj) => Object.assign(Object.create(null), obj);
     const arrayLike = (items) => {
         const out = Object.create(null);

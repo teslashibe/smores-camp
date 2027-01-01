@@ -32,6 +32,7 @@ const PRESETS = [
         role: "Assistant",
         line: "Summarizes notes and drafts replies",
         says: "Your brief will be ready at 7:30",
+        tools: [{ kind: "mcp", name: "camp-scout-google" }],
         does: "You are the user’s assistant. Summarize notes and draft replies from what the user shares. Only read email, calendar events or Drive files when the relevant tools are connected. Only send an email when the user explicitly asks. Never retry an uncertain send or use a different tool to bypass review.",
         jobs: [
             job("brief", "Morning brief", "What needs you today, from your inbox and calendar", ["wd-0730", "d-0730", "wd-0900"],
@@ -49,6 +50,7 @@ const PRESETS = [
         role: "Planner",
         line: "Searches online, plans trips and books flights",
         says: "Tell me where and when, I’ll plan the rest",
+        tools: [],
         does: "You are the user’s planner. You search online and plan trips, with flights, places to stay and what to do, and write each plan in this folder for the user to read. You never book or pay for anything.",
         jobs: [
             job("trip", "Trip plan", "Flights, a place to stay and what to do, for each trip you list", ["mon-0800", "fri-1600", "d-0800"],
@@ -66,6 +68,7 @@ const PRESETS = [
         role: "Books",
         line: "Files receipts and chases late invoices",
         says: "Send me the receipts, I’ll keep the books tidy",
+        tools: [{ kind: "mcp", name: "camp-google-penny" }],
         does: "You keep the user’s books. You file receipts from the receipts folder here into receipts.csv and draft reminders for late invoices.",
         jobs: [
             job("receipts", "File receipts", "Names each receipt and gives it a category", ["d-1800", "fri-0900", "hourly"],
@@ -101,7 +104,16 @@ async function runRoutineAsync(env, member, theJob) {
     return extension.routine(env, member, theJob);
 }
 
-const READY_TEAM = Object.freeze(["scout", "hoot"]);
+const rosterRules = require("./camp_roster");
+const READY_TEAM = rosterRules.READY_TEAM || Object.freeze(["scout", "hoot"]);
+const OPT_IN_TEAM = rosterRules.OPT_IN_TEAM || Object.freeze({});
+const sidebarVisibility = typeof rosterRules.sidebarVisibility === "function"
+    ? rosterRules.sidebarVisibility
+    : (preset, saved = []) => ({
+        visible: Boolean(preset?.pluginId || (Array.isArray(saved) && saved.some((m) => m && (m.id === preset?.id || m.preset === preset?.id)))),
+        hiddenByDesign: false,
+        reason: "",
+    });
 
 const OWN_FACES = Object.freeze([{ face: "bird", label: "Chickadee" }]);
 
@@ -166,9 +178,7 @@ function isPanelOnlyPlugin(preset) {
     return Boolean(preset && preset.pluginId && !channelFor(preset) && (!Array.isArray(preset.jobs) || preset.jobs.length === 0));
 }
 
-function pendingPluginBadge(preset) {
-    if (!preset || !preset.pluginId) return null;
-    const raw = preset.badge;
+function pendingBadge(raw) {
     if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
         const n = Math.floor(raw);
         return {
@@ -214,6 +224,11 @@ function pendingPluginBadge(preset) {
     return null;
 }
 
+function pendingPluginBadge(preset) {
+    if (!preset || !preset.pluginId) return null;
+    return pendingBadge(preset.badge);
+}
+
 function openPluginPanel(preset, services) {
     if (!preset) return false;
     if (typeof preset.openPanel === "function") {
@@ -241,9 +256,9 @@ function sidebarMembers(saved) {
         if (plugin) return { ...member, plugin, face: plugin.face, name: plugin.name, role: plugin.role };
         return { ...member, plugin: null, face: member.pluginId ? "bird" : member.face };
     });
-    for (const plugin of PRESETS) {
-        if (plugin.pluginId && !saved.some((member) => member.id === plugin.id)) {
-            result.push({ ...memberFromPreset(plugin), plugin });
+    for (const preset of PRESETS) {
+        if (sidebarVisibility(preset, saved).visible && !saved.some((member) => member.id === preset.id)) {
+            result.push({ ...memberFromPreset(preset), plugin: preset.pluginId ? preset : null });
         }
     }
     const channels = CHANNELS.map((c) => result.find((m) => m.id === c.id && channelFor(m.plugin))).filter(Boolean);
@@ -252,11 +267,16 @@ function sidebarMembers(saved) {
 
 function memberFromPreset(preset) {
     const channel = channelFor(preset);
-    const tools = channel ? [{ kind: "mcp", name: channel.id === "ollie" ? channel.pluginId : "smore" }] : [];
+    const tools = channel
+        ? (channel.id === "ollie"
+            ? [{ kind: "mcp", name: channel.pluginId }, { kind: "mcp", name: "smore" }]
+            : [{ kind: "mcp", name: "smore" }])
+        : Array.isArray(preset.tools) ? clone(preset.tools) : [];
     return {
         id: preset.id,
         preset: preset.id,
-        ...(preset.pluginId ? { pluginId: preset.pluginId, tools } : {}),
+        ...(preset.pluginId ? { pluginId: preset.pluginId } : {}),
+        tools,
         name: preset.name,
         face: preset.face,
         role: preset.role,
@@ -354,17 +374,101 @@ function usesSmore(member) {
     return require("./camp_member_catalog").smoreChat(member);
 }
 
+function effectiveTools(member) {
+    if (!member) return [];
+    if (Array.isArray(member.tools)) return member.tools;
+    if (member.preset) {
+        const preset = presetById(member.preset);
+        if (preset) {
+            const channel = channelFor(preset);
+            if (channel) {
+                return channel.id === "ollie"
+                    ? [{ kind: "mcp", name: channel.pluginId }, { kind: "mcp", name: "smore" }]
+                    : [{ kind: "mcp", name: "smore" }];
+            }
+            return Array.isArray(preset.tools) ? clone(preset.tools) : [];
+        }
+        return [];
+    }
+    return null;
+}
+
+function memberPermissions(member) {
+    if (!member || (!member.preset && !member.pluginId) || pinned(member)) return null;
+    const rules = [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "question", resource: "*", effect: "allow" },
+    ];
+    if (!member.pluginId) {
+        rules.push(
+            { action: "read", resource: "*", effect: "allow" },
+            { action: "glob", resource: "*", effect: "allow" },
+            { action: "grep", resource: "*", effect: "allow" },
+        );
+        if (member.preset !== "rivet") {
+            rules.push({ action: "edit", resource: "*", effect: "allow" });
+        }
+        if (member.preset === "hoot") {
+            rules.push(
+                { action: "websearch", resource: "*", effect: "allow" },
+                { action: "webfetch", resource: "*", effect: "allow" },
+            );
+        }
+    }
+    for (const tool of effectiveTools(member) || []) {
+        if (!tool || !tool.name) continue;
+        if (tool.kind === "mcp" && tool.name === "smore") {
+            rules.push({ action: "smore_*", resource: "*", effect: "allow" });
+        } else if (tool.kind === "mcp" || tool.kind === "plugin") {
+            rules.push({ action: `${tool.name}_*`, resource: "*", effect: "allow" });
+        }
+    }
+    return require("./camp_member_access").sessionPermissions(rules, member);
+}
+
+function permissionsFor(member) {
+    if (!member) return [];
+    const access = require("./camp_member_access");
+    if (pinned(member)) {
+        const rules = [{ action: "*", resource: "*", effect: "deny" }];
+        if (member.id === "ollie") rules.push({ action: "read", resource: "playbook.md", effect: "allow" });
+        rules.push({ action: "question", resource: "*", effect: "allow" });
+        for (const tool of effectiveTools(member) || []) {
+            if (!tool || !tool.name) continue;
+            if (tool.kind === "mcp" && tool.name === "smore") {
+                rules.push({ action: "smore_*", resource: "*", effect: "allow" });
+            } else if (tool.kind === "mcp" || tool.kind === "plugin") {
+                rules.push({ action: `${tool.name}_*`, resource: "*", effect: "allow" });
+            }
+        }
+        return access.sessionPermissions(rules, member);
+    }
+    const builtin = memberPermissions(member);
+    if (builtin) return builtin;
+    const base = usesSmore(member) ? [{ action: "smore_*", resource: "*", effect: "allow" }] : [];
+    return access.permissions(base, "closed") || [];
+}
+
 function systemPrompt(member) {
-    const does = String(member.does || "").trim().replace(/([^.!?])$/, "$1.");
+    const tools = effectiveTools(member);
+    const names = Array.isArray(tools) ? tools.map((t) => t && t.name).filter(Boolean) : null;
+    const skills = require("./camp_member_catalog").skillsFor(member).map((s) => s && s.name).filter(Boolean);
+    let rawDoes = String(member.does || "").trim();
+    if (!usesSmore(member)) {
+        rawDoes = rawDoes.replace(/\s*Use S[’']more MCP[^.!?]*(?:[.!?]|$)/gi, "").trim();
+    }
+    const does = rawDoes ? rawDoes.replace(/([^.!?])$/, "$1.") : "";
     const inspection = member.preset === "rivet"
         ? " For a read-only investigation without local tools, explain that a chat cannot grant file access. In Mac staging, the user can open Local engineering, choose Inspect repository and share committed excerpts with this task. Use any supplied snapshot as evidence without requesting shell access."
         : "";
     let rules = RULES;
     if (pinned(member)) rules = "Keep reports short and leave all outbound actions to the user in the sidebar.";
     else if (usesSmore(member)) rules += " Use S’more MCP for workspace research and drafts when available. Send outreach from chat only when the user asks for it in this session.";
-    const said = `You are ${member.name}, a team member in S’more Camp. ${does} ${rules}${inspection}`;
-    if (!Array.isArray(member.tools)) return said;
-    const names = member.tools.map((t) => t.name).filter(Boolean);
+    const skillLine = skills.length
+        ? ` Load the ${skills.join(", ")} ${skills.length === 1 ? "skill" : "skills"} with the skill tool when relevant.`
+        : "";
+    const said = [`You are ${member.name}, a team member in S’more Camp.`, does, rules].filter(Boolean).join(" ") + inspection + skillLine;
+    if (!Array.isArray(names)) return said;
     return names.length
         ? `${said} Of the plugins and MCP servers, use only these: ${names.join(", ")}. Do not use any other plugin or MCP server.`
         : `${said} Do not use any plugin or MCP server.`;
@@ -470,6 +574,17 @@ async function applyAsync(env, input) {
         team.rosterScope = env.scope;
         for (const member of team.members) member.scope = env.scope;
     }
+    for (const member of team.members) {
+        const prior = editable.find((m) => m.id === member.id);
+        if (!prior) continue;
+        if (!member.routineStates && prior.routineStates && typeof prior.routineStates === "object") {
+            member.routineStates = clone(prior.routineStates);
+        }
+        if (member.preset === "rivet" && (!Array.isArray(member.jobs) || !member.jobs.length) &&
+            Array.isArray(prior.jobs) && prior.jobs.length) {
+            member.jobs = clone(prior.jobs);
+        }
+    }
     const Server = env.Server;
     if (!Server || typeof Server.RequestAsync !== "function" || !Server.IsLive()) {
         return { ok: false, team, error: sayError(env, "server") };
@@ -477,7 +592,16 @@ async function applyAsync(env, input) {
 
     const folders = await foldersAsync(env.Process, team.members.concat(keep));
     if (!folders.ok) return { ok: false, team, error: sayError(env, "folder") };
+    if (!Server.IsLive()) return { ok: false, team, error: sayError(env, "server") };
     for (const member of team.members) member.dir = folders.dirs[member.id] || member.dir;
+    const access = require("./camp_member_access");
+    for (const member of team.members.concat(keep)) {
+        if (!Server.IsLive()) return { ok: false, team, error: sayError(env, "server") };
+        if (access.pluginSkillsPayload(member).length) {
+            await access.provisionSkillsAsync(env.Process, member, { Server, strict: false });
+        }
+    }
+    if (!Server.IsLive()) return { ok: false, team, error: sayError(env, "server") };
 
     const saved = await config.write(env.Process, PY_SYNC_AGENTS, agentsPayload(team, { members: editable }));
     if (!saved.ok) return { ok: false, team, error: saved.error };
@@ -525,7 +649,13 @@ async function syncMemberAsync(env, member) {
         } else {
             const path = `/api/session/${Server.EncodeUri(member.sessionId)}`;
             needsBinding = !have.json || !have.json.data || have.json.data.agent !== agentId(member);
-            await Server.RequestAsync("PATCH", path, { title: member.name, archived: false }, { timeout: 15 });
+            const permissions = memberPermissions(member);
+            const samePerms = !permissions || (Array.isArray(have.json?.data?.permissions) &&
+                JSON.stringify(have.json.data.permissions) === JSON.stringify(permissions));
+            await Server.RequestAsync("PATCH", path, Object.assign(
+                { title: member.name, archived: false },
+                samePerms ? {} : { permissions },
+            ), { timeout: 15 });
             const current = have.json && have.json.data ? have.json.data.model : null;
             if (model && (!current || env.cannotRun(current.providerID, current.id))) await Server.RequestAsync("POST", `${path}/model`, { model });
             await adoptJobsAsync(Server, member);
@@ -573,15 +703,20 @@ async function createSessionAsync(Server, member, model, id) {
         if (good(agent)) break;
         await task.wait(0.3);
     }
-    const made = await Server.RequestAsync("POST", "/api/session", Object.assign(id ? { id } : {}, {
-        title: member.name,
-        agent: agentId(member),
-        location: { directory: member.dir },
-        metadata: {
-            campTeam: member.id,
-            ...(/^own-\d+$/.test(member.id) ? { campSmore: usesSmore(member) } : {}),
+    const permissions = memberPermissions(member);
+    const made = await Server.RequestAsync("POST", "/api/session", Object.assign(
+        id ? { id } : {},
+        {
+            title: member.name,
+            agent: agentId(member),
+            location: { directory: member.dir },
+            metadata: {
+                campTeam: member.id,
+                ...(/^own-\d+$/.test(member.id) ? { campSmore: usesSmore(member) } : {}),
+            },
         },
-    }));
+        permissions ? { permissions } : {},
+    ));
     const madeId = good(made) && made.json && made.json.data ? made.json.data.id : "";
     if (madeId && model) await Server.RequestAsync("POST", `/api/session/${Server.EncodeUri(madeId)}/model`, { model });
     return madeId;
@@ -880,13 +1015,16 @@ module.exports = {
     reservedChannel,
     channelMember,
     isPanelOnlyPlugin,
+    pendingBadge,
     pendingPluginBadge,
     openPluginPanel,
     sidebarMembers,
+    sidebarVisibility,
     runRoutineAsync,
     DEFAULT_TEAM,
     PRESETS,
     READY_TEAM,
+    OPT_IN_TEAM,
     OWN_FACES,
     OWN_EXAMPLES,
     ANY_SCHEDULE: when.ANY_SCHEDULE,
@@ -910,8 +1048,13 @@ module.exports = {
     nextRun: when.nextRun,
     whenLabel: when.whenLabel,
     agentId,
+    effectiveTools,
+    memberPermissions,
+    permissionsFor,
     systemPrompt,
     applyAsync,
+    syncJobAsync,
+    adoptJobsAsync,
     withTurn,
     starterPresetIds,
     addReadyTeam,
