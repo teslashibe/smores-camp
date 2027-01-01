@@ -517,7 +517,7 @@ test("Slice 1: shared files are byte-identical to smore-linkedin/core and panel.
     const linkedinCore = join(pluginsRoot, "smore-linkedin", "core");
     for (const file of ["tokens.ts", "fieldGuide.ts", "signInWeb.ts", "signInApp.ts"]) {
         const expected = readFileSync(join(linkedinCore, file));
-        assert.equal(Buffer.compare(readFileSync(join(here, file)), expected), 0, `root ${file} must match template`);
+        assert.equal(existsSync(join(here, file)), false, `root ${file} must not exist`);
         assert.equal(Buffer.compare(readFileSync(join(here, "core", file)), expected), 0, `core/${file} must match template`);
     }
     assert.equal(
@@ -525,13 +525,15 @@ test("Slice 1: shared files are byte-identical to smore-linkedin/core and panel.
         0,
     );
 
-    const panelSrc = readFileSync(join(here, "panel.ts"), "utf8");
     const hostColorPattern = /["'](?:bg-(?:base|weak|strong)|surface-(?:1|2|3|4|hover|press|selected|inverse)|text-(?:strong|base|weak|weaker|muted|faint|chrome|on-accent|interactive)|icon-(?:strong|base|weak|weaker|on-accent)|border-(?:strong|base|weak|focus)|status-(?:success|warning|danger|info)(?:-(?:bg|strong))?|avatar-(?:orange|yellow|cyan|green|red|pink|blue|purple|text|ring))["']/;
-    assert.doesNotMatch(panelSrc, hostColorPattern);
-    assert.doesNotMatch(panelSrc, /#[0-9A-Fa-f]{6,8}\b/);
-    assert.doesNotMatch(panelSrc, /\bradius:\s*\d+/);
-    assert.doesNotMatch(panelSrc, /\bsize:\s*\d+/);
-    assert.doesNotMatch(panelSrc, /avatar-(?:blue|green|purple|cyan|orange)/);
+    for (const file of ["panel.ts", "chrome.ts", "compose.ts"]) {
+        const panelSrc = readFileSync(join(here, file), "utf8");
+        assert.doesNotMatch(panelSrc, hostColorPattern, `${file} must not use host color tokens`);
+        assert.doesNotMatch(panelSrc, /#[0-9A-Fa-f]{6,8}\b/, `${file} must not use raw hex colors`);
+        assert.doesNotMatch(panelSrc, /\bradius:\s*\d+/, `${file} must not use raw numeric radius`);
+        assert.doesNotMatch(panelSrc, /\bsize:\s*\d+/, `${file} must not use raw numeric size`);
+        assert.doesNotMatch(panelSrc, /avatar-(?:blue|green|purple|cyan|orange)/, `${file} must not use host avatar colors`);
+    }
 
     const contract = JSON.parse(readFileSync(join(desktopRoot, "crates", "opencode-plugin-spec", "contract.json"), "utf8"));
     const types = new Map(contract.types.map((t) => [t.name, t]));
@@ -573,6 +575,29 @@ test("Slice 1: shared files are byte-identical to smore-linkedin/core and panel.
     checkRenderedProps(h);
     checkRenderedProps(r);
     checkRenderedProps(av);
+});
+
+test("Slice 1b: every smore-x TypeScript source file is <= 600 LOC and no root file duplicates core/", () => {
+    const tsFiles = [];
+    function walk(dir) {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const full = join(dir, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (entry.isFile() && entry.name.endsWith(".ts")) tsFiles.push(full);
+        }
+    }
+    walk(here);
+    assert.ok(tsFiles.length > 0);
+    const oversized = [];
+    for (const file of tsFiles) {
+        const text = readFileSync(file, "utf8");
+        const lines = (text.match(/\n/g) || []).length;
+        if (lines > 600) oversized.push(`${file.slice(here.length + 1)}: ${lines} lines`);
+    }
+    assert.deepEqual(oversized, []);
+    const coreNames = new Set(readdirSync(join(here, "core")).filter((name) => name.endsWith(".ts")));
+    const rootDuplicates = readdirSync(here).filter((name) => name.endsWith(".ts") && coreNames.has(name));
+    assert.deepEqual(rootDuplicates, []);
 });
 
 test("Slice 2: plugin.toml declares embeds without hourly store, sign-in opens Camp account in Camp mode, and Settings shows workspace card", async () => {
