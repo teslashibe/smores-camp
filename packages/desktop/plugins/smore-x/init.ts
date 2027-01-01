@@ -1,12 +1,17 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import { createAPI, SubmitRejected } from "./api"
+import { Cache } from "./core/cache"
+import { hourlyLists, pendingPosts, Relay, Refusal, stagedPost, type Staged, type Target } from "./core/chat"
+import { Debug } from "./core/debug"
 import { collect, due, listsPath, makeList, mergePosts, parseLists, type XList } from "./lists"
 import { renderPanel, renderSidebar, sendDialog } from "./panel"
 import { applyReceipt, archiveHandoff, contextFor, contextPath, displayStatus, issue, locked, matchesSender,
   mergeUpdates, parseQueue, postLink, queuePath, setState, status, submission, text, update, visibleItems, workspaceFiles } from "./queue"
 import { preferences, type Settings } from "./settings"
-import type { ConnectedSender, Context, Field, FilterTab, OutreachItem, OutreachQueue, OutreachViewState, Screen } from "./types"
+import { SignInWeb } from "./signInWeb"
+import { tokens } from "./tokens"
+import type { ConnectedSender, Context, Field, FilterTab, OutreachItem, OutreachQueue, OutreachViewState, Tab } from "./types"
 import { createVoice, type MicSettings } from "./voice"
 
 interface Teammate {
@@ -49,6 +54,8 @@ const birdFace = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
   <path d="M10.5 18.6L10.2 21M12.6 18.6L12.6 21M9.2 21L13.8 21" fill="none" stroke="#8B5632" stroke-width=".85" stroke-linecap="round"/>
 </svg>`
 
+const routines = "Direct the user to /tweety-routines to choose a schedule or pause a routine."
+
 const tweetyTeammate: Teammate = {
   id: "tweety",
   pluginId: "smore-x",
@@ -60,7 +67,22 @@ const tweetyTeammate: Teammate = {
   panelId: "smore-x:main",
   slash: "/smore-x",
   requiresSmoreAuth: true,
-  jobs: [],
+  jobs: [
+    {
+      id: "list-refresh",
+      title: "List refresh",
+      line: "Refresh the lists marked Tick hourly and report new posts",
+      choices: ["hourly", "twice", "wd-0900"],
+      prompt: "Run the hourly list refresh by calling tweety_refresh_lists once. It refreshes only the lists marked Tick hourly and keeps the saved post and credit limits, so never call it twice in one run. Report how many posts are new per list and point to /smore-x to review them. Never stage, approve or send a reply, and never change the lists. " + routines,
+    },
+    {
+      id: "reply-check",
+      title: "Reply check",
+      line: "Check delivery of replies that are still unconfirmed",
+      choices: ["hourly", "twice", "wd-0900"],
+      prompt: "Check delivery of replies that are still unconfirmed by calling tweety_check_replies once. It only reads receipts: never send, resubmit or stage anything. Report what was delivered, failed or is still unconfirmed and point to /smore-x for anything that needs review. The reply check starts off. " + routines,
+    },
+  ],
 }
 
 function sameSetup(a: SetupStatus | undefined, b: SetupStatus) {
@@ -74,6 +96,16 @@ function campWorkspaceId(value: string) {
   try {
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) && typeof parsed[1] === "string" && parsed[1].trim() ? parsed[1].trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function campProfile(value: string) {
+  if (!value.startsWith("camp:")) return undefined
+  try {
+    const parsed = JSON.parse(value.slice(5))
+    return Array.isArray(parsed) && typeof parsed[0] === "string" && parsed[0] ? parsed[0] : undefined
   } catch {
     return undefined
   }
@@ -134,17 +166,20 @@ function registerTeammate(live: Live<Team>, descriptor: Teammate) {
       if (sameSetup(applied, normalized)) return
       pushSetup()
     },
-    dispose() { disposed = true; listener.Disconnect(); unbind() },
+    dispose() { disposed = true; try { listener.Disconnect() } catch {} unbind() },
   }
 }
 
 export interface State extends OutreachViewState {
   queue: OutreachQueue | null
   context: Record<string, Context>
-  screen: Screen
+  tab: Tab
   field: Field
+  picked: boolean
+  wide: boolean
   expanded: boolean
   loading: boolean
+  saved: boolean
   dirty: boolean
   busy: boolean
   error: string
@@ -152,15 +187,17 @@ export interface State extends OutreachViewState {
   local: boolean
   signedIn: boolean
   signingIn: boolean
+  dark: boolean
+  signInPage: boolean
   sender?: ConnectedSender
   senders: ConnectedSender[]
   oldest: boolean
   settings: Settings
   lists: XList[]
   listId: string
+  listOpen: boolean
   sheet: boolean
   cadence: XList["cadence"]
-  autoEnabled: boolean
   form: Pick<Settings, "learning" | "cadence">
   formError: string
 }
@@ -173,11 +210,12 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   const server = ctx.GetService("Server")
   const workspace = ctx.GetService("Workspace")
   const dialog = ctx.GetService("Dialog")
-  const confirmation = sendDialog(ctx)
+  const confirmation = sendDialog(ctx, () => state.dark)
   const system = ctx.GetService("System")
   const menu = ctx.GetService("Menu")
   const store = ctx.GetService("Store")
   const files = workspaceFiles(workspace, store, system)
+  const cache = Cache()
   const prefs = preferences(store)
   const mic = store.Value<MicSettings>("microphone", { deviceId: "", live: false })
   const views = store.SessionValue<OutreachViewState>("view-state", { selectedId: "", filter: "all" })
@@ -209,19 +247,24 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     changed.Fire()
   }
   const editors = {
-    reply: ctx.CreateEditor(), dm: ctx.CreateEditor(), notes: ctx.CreateEditor(),
+    reply: ctx.CreateEditor(), dm: ctx.CreateEditor(), notes: ctx.CreateEditor(), search: ctx.CreateEditor(),
+    comment: ctx.CreateEditor(),
     name: ctx.CreateEditor(), queries: ctx.CreateEditor(), threshold: ctx.CreateEditor(), maxPostsPerTick: ctx.CreateEditor(),
   }
   const settings = prefs.read()
+  const web = SignInWeb(ctx, ui, () => currentRoute() && !disposed, redraw)
+  const debug = Debug(ctx, ui, { get directory() { return directory }, get id() { return sid } },
+    () => currentRoute() && !disposed, redraw, web.describe, editors.comment)
   const state: State = {
-    queue: null, context: {}, selectedId: "", filter: "all", screen: "list", field: "reply",
-    expanded: false, loading: false, dirty: false, busy: false, error: "", local: false,
-    signedIn: false, signingIn: false, senders: [], oldest: false, settings,
-    lists: [], listId: "", sheet: false, cadence: settings.cadence, autoEnabled: false, form: { ...settings }, formError: "",
+    queue: null, context: {}, selectedId: "", filter: "all", tab: "Dashboard", field: "reply", picked: false, wide: false,
+    expanded: false, loading: false, saved: false, dirty: false, busy: false, error: "", local: false,
+    signedIn: false, signingIn: false, dark: false, signInPage: false, senders: [], oldest: false, settings,
+    lists: [], listId: "", listOpen: false, sheet: false, cadence: settings.cadence, form: { ...settings }, formError: "",
   }
+  const draftOpen = () => state.tab === "Outbox" && !!state.selectedId && (state.picked || state.wide)
   const voice = createVoice(server,
-    () => currentRoute() && state.screen === "draft" && layout.PanelState("main") === "visible", redraw, flush,
-    ctx.GetService("Audio"), mic)
+    () => currentRoute() && draftOpen() && layout.PanelState("main") === "visible",
+    redraw, flush, ctx.GetService("Audio"), mic)
   const recording = () => voice.state.phase !== "idle"
   const unsaved = new Map<string, { queue: OutreachQueue; context: State["context"]; raw: string }>()
   let sid = "", serverId = "", directory = "", binding = ""
@@ -230,13 +273,15 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   let disposed = false, syncing = false
   let saveTask: Promise<boolean> | undefined
   let saveTimer: TaskHandle | undefined
-  let autoTimer: TaskHandle | undefined
   let receiptTimer: TaskHandle | undefined
-  let previousScreen: Screen = "list"
+  let previousTab: Tab = "Dashboard"
+  let relay: ReturnType<typeof Relay> | undefined
+  let relayKey = ""
   const watchers: WatchHandle[] = []
   const attempts = new Map<string, number>()
   const current = () => state.queue?.items.find(i => i.id === state.selectedId)
   const selectedList = () => state.lists.find(l => l.id === state.listId)
+  const online = () => state.queue?.delivery !== "manual"
   function currentRoute() {
     const session = sessions.Routed()
     return !disposed && !!sid && session?.id === sid && session.serverId === serverId && session.directory === directory && server.IsLocal()
@@ -245,12 +290,18 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   const frozen = () => !currentRoute() || state.busy || state.signingIn || state.loading || recording()
   const canSend = () => !!(binding && state.signedIn && state.sender && state.queue && matchesSender(state.queue, state.sender) &&
     (current()?.mode !== "dm" || !current()?.replySender || current()?.replySender === state.sender.userId))
-  const onlineQueue = () => !!binding && state.queue?.delivery !== "manual" && !state.error
+  const onlineQueue = () => !!binding && online() && !state.error
+  const cacheKey = () => cache.key(binding, campWorkspaceId(binding) ?? "", directory)
+  function remember() {
+    if (!accountsChecked || state.dirty || state.loading || (!state.queue && !state.lists.length)) return
+    cache.set(cacheKey(), { lists: state.lists, listsRaw, queue: state.queue, queueRaw: lastRaw, context: state.context })
+  }
   function setAccount(account: string) {
     if (binding === account) return
     binding = account
     accountVersion++
     attempts.clear()
+    syncRelay()
   }
   function activeAccount() {
     const version = accountVersion
@@ -269,6 +320,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     try {
       voice.state.message = ""
       state.selectedId = item?.id || ""
+      state.picked = false
       state.field = field || item?.mode || "reply"
       state.expanded = false
       for (const key of ["reply", "dm", "notes"] as const) editors[key].SetText(item ? text(item, key) : "")
@@ -277,6 +329,18 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       syncing = false
     }
     redraw()
+  }
+
+  function restore(queue: OutreachQueue) {
+    const previous = current()
+    const saved: OutreachViewState | undefined = previous ? state : views.Get(sid)
+    state.filter = ["pending", "sent", "skipped"].includes(saved?.filter) ? saved.filter : "all"
+    if (!visibleItems(queue.items, state.filter).length) state.filter = "all"
+    const visible = visibleItems(queue.items, state.filter, state.oldest)
+    const selected = visible.find(i => i.id === saved?.selectedId) || visible.find(i => displayStatus(i) === "pending") || visible[0]
+    if (!previous && queue.sender) chooseAccount(queue.sender.connectionId)
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(selected))
+      bind(selected, selected?.id === state.selectedId ? state.field : undefined)
   }
 
   function dirty(immediate = false) {
@@ -302,6 +366,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     if (modified) dirty()
   }
   for (const e of [editors.reply, editors.dm, editors.notes]) e.Changed.Connect(flush)
+  editors.search.Changed.Connect(() => { if (!disposed && currentRoute()) redraw() })
 
   async function writeChanges(route: number) {
     try {
@@ -330,7 +395,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     return saveTask
   }
 
-  async function run(work: (route: number) => Promise<void>, fallback: string) {
+  async function run<T>(work: (route: number) => Promise<T>, fallback: string): Promise<T | undefined> {
     if (frozen()) return
     flush()
     const route = epoch
@@ -338,14 +403,14 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     state.receipt = undefined
     redraw()
     try {
-      if (await save() && valid(route)) await work(route)
+      if (await save() && valid(route)) return await work(route)
     } catch {
       if (valid(route)) notice("warning", fallback)
     } finally {
       if (valid(route)) {
         clearProgress()
         state.busy = false
-        schedule()
+        scheduleReceipts()
         redraw()
       }
     }
@@ -373,6 +438,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       state.senders = senders
       chooseAccount(prior)
       accountsChecked = true
+      remember()
     } catch {
       if (!active()) return
       setAccount("")
@@ -382,9 +448,12 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       accountsChecked = true
       notice("warning", "Couldn’t verify your S’more account. Reload or sign in again.")
     } finally {
-      if (read === accountRead) checkingAccounts = false
+      if (read === accountRead) {
+        checkingAccounts = false
+        if (!accountsChecked && !disposed && currentRoute()) void accounts(epoch)
+      }
     }
-    schedule()
+    scheduleReceipts()
     redraw()
   }
 
@@ -405,6 +474,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       state.senders = senders
       chooseAccount(prior)
       accountsChecked = true
+      remember()
     } catch {
       if (!active()) return
       setAccount("")
@@ -412,6 +482,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       state.senders = []
       state.sender = undefined
       accountsChecked = true
+      remember()
     } finally {
       if (read === accountRead) {
         checkingAccounts = false
@@ -422,6 +493,11 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
 
   async function signIn() {
     if (frozen()) return
+    if (api.shared() === true) {
+      api.openAccount()
+      notice("warning", "Finish signing in to Camp, then come back here. Tweety uses your Camp workspace and needs no separate approval.")
+      return
+    }
     const route = epoch
     accountRead++
     state.signingIn = true
@@ -439,6 +515,14 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     }
   }
 
+  function signInLocally() {
+    if (frozen()) return
+    accountsChecked = true
+    checkingAccounts = false
+    state.receipt = undefined
+    redraw()
+  }
+
   function cancelSignIn() {
     if (!state.signingIn) return
     state.signingIn = false
@@ -447,19 +531,37 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     redraw()
   }
 
-  function signOut() {
+  function switchWorkspace() {
+    if (frozen()) return
+    if (api.shared() === true) {
+      api.openAccount()
+      notice("warning", "Choose another workspace on the Camp account page, then come back here.")
+      return
+    }
     return run(async route => {
-      accountRead++
-      prefs.stopAll()
-      setAccount("")
-      state.sender = undefined
-      state.signedIn = false
-      state.senders = []
-      accountsChecked = true
-      checkingAccounts = false
-      await api.signOut()
-      if (valid(route)) notice("success", "Signed out of S’more X. Hourly ticks stopped.")
-    }, "Couldn’t clear Keychain. Check your S’more connections.")
+      if (!await dialog.ConfirmAsync({ title: "Switch workspace?",
+        body: "Sign out here, then approve another workspace in your browser.", confirmLabel: "Switch workspace" }) || !valid(route)) return
+      await signOutWork(route)
+    }, "Couldn’t switch workspace. Check your S’more account.")
+  }
+
+  async function signOutWork(route: number) {
+    accountRead++
+    prefs.stopAll()
+    setAccount("")
+    state.sender = undefined
+    state.signedIn = false
+    state.senders = []
+    accountsChecked = true
+    checkingAccounts = false
+    cache.clear()
+    state.saved = false
+    await api.signOut()
+    if (valid(route)) notice("success", "Signed out of S’more X. Hourly refresh paused.")
+  }
+
+  function signOut() {
+    return run(route => signOutWork(route), "Couldn’t clear Keychain. Check your S’more connections.")
   }
 
   async function load(force = false) {
@@ -468,8 +570,19 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     const attempt = ++reading
     const before = revision
     const active = () => valid(route) && attempt === reading && !state.busy && !recording() && revision === before
+    const cached = accountsChecked ? cache.get(cacheKey()) : undefined
+    if (cached && !state.queue && !state.lists.length) {
+      state.lists = cached.lists
+      listsRaw = cached.listsRaw
+      state.listId = state.listId || cached.lists[0]?.id || ""
+      state.queue = cached.queue
+      state.context = cached.context
+      lastRaw = cached.queueRaw
+      state.saved = true
+      if (cached.queue) restore(cached.queue)
+    }
     state.loading = !state.queue || force
-    if (state.loading) redraw()
+    if (state.loading || state.saved) redraw()
     try {
       const [raw, lists] = await Promise.all([files.read(queuePath), files.read(listsPath)])
       if (!active()) return
@@ -477,43 +590,40 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       state.lists = next
       listsRaw = lists
       if (!selectedList()) state.listId = next[0]?.id || ""
-      if (!force && raw === lastRaw && !state.error) return
+      state.saved = false
+      if (!force && raw === lastRaw && !state.error) {
+        if (state.queue) restore(state.queue)
+        redraw()
+        return
+      }
       if (!raw && state.queue) throw new Error()
       const queue = raw ? parseQueue(raw) : null
       const context: Record<string, Context> = {}
       if (queue) {
         try {
           const file = await workspace.ReadFileAsync(contextPath)
-          const cached = JSON.parse(file.text || "{}")
+          const cachedContext = JSON.parse(file.text || "{}")
           for (const item of queue.items) {
-            if (cached?.[item.postUrl]) context[item.postUrl] = contextFor(item, cached)
+            if (cachedContext?.[item.postUrl]) context[item.postUrl] = contextFor(item, cachedContext)
           }
         } catch {}
       }
       if (!active()) return
-      const previous = current()
-      const first = !state.queue
       state.queue = queue
       lastRaw = raw
       state.context = context
       state.error = ""
       state.dirty = false
-      if (!queue) return
-      const saved = previous ? state : views.Get(sid)
-      state.filter = ["pending", "sent", "skipped"].includes(saved?.filter) ? saved.filter : "all"
-      if (!visibleItems(queue.items, state.filter).length) state.filter = "all"
-      const visible = visibleItems(queue.items, state.filter, state.oldest)
-      const selected = visible.find(i => i.id === saved?.selectedId) || visible.find(i => displayStatus(i) === "pending") || visible[0]
-      if (first && queue.delivery !== "direct" && selected && state.screen !== "settings") state.screen = "draft"
-      if (first && queue.sender) chooseAccount(queue.sender.connectionId)
-      if (force || !previous || JSON.stringify(previous) !== JSON.stringify(selected))
-        bind(selected, selected?.id === state.selectedId ? state.field : undefined)
+      if (accountsChecked) cache.set(cacheKey(), { lists: next, listsRaw: lists, queue, queueRaw: raw, context })
+      if (!queue) { redraw(); return }
+      restore(queue)
     } catch {
       if (active()) state.error = "Couldn’t read this folder. Check outreach-queue.json and outreach-lists.json."
     } finally {
       if (valid(route) && attempt === reading) {
         state.loading = false
-        schedule()
+        state.saved = false
+        scheduleReceipts()
         redraw()
       }
     }
@@ -538,11 +648,13 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     confirmation.cancel()
     if (recording()) voice.cancel()
     cancelSignIn()
+    web.close()
+    debug.clear()
+    state.signInPage = false
     for (const watcher of watchers.splice(0)) watcher.Close()
     saveTimer?.cancel()
-    autoTimer?.cancel()
     receiptTimer?.cancel()
-    saveTimer = autoTimer = receiptTimer = undefined
+    saveTimer = receiptTimer = undefined
     saveTask = undefined
     attempts.clear()
     epoch++
@@ -561,6 +673,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     directory = session?.directory || ""
     state.local = local
     state.busy = state.loading = false
+    state.saved = false
     state.receipt = undefined
     if (!sameFolder) {
       const held = local ? unsaved.get(directory) : undefined
@@ -571,10 +684,13 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       state.dirty = !!held
       state.error = ""
       state.filter = "all"
-      state.screen = "list"
-      state.sheet = state.autoEnabled = state.oldest = false
+      state.tab = "Dashboard"
+      state.selectedId = ""
+      state.field = "reply"
+      state.sheet = state.oldest = state.listOpen = false
       state.lists = []
       state.listId = listsRaw = ""
+      editors.search.SetText("")
       if (!server.IsLocal()) {
         setAccount("")
         state.sender = undefined
@@ -589,6 +705,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       const saved = views.Get(sid)
       bind(held?.queue.items.find(i => i.id === saved?.selectedId) || held?.queue.items[0])
     } else redraw()
+    syncRelay()
     if (!sid || !local) {
       redraw()
       if (server.IsLocal() && !accountsChecked && !checkingAccounts) void probeAccounts(epoch)
@@ -612,12 +729,13 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     const item = state.queue?.items.find(i => i.id === id)
     if (!item) return
     if (!visibleItems([item], state.filter).length) state.filter = "all"
-    state.screen = "draft"
+    state.tab = "Outbox"
     bind(item, field)
+    state.picked = true
   }
 
   function decide(action: "approve" | "skip" | "restore") {
-    if (frozen() || state.screen !== "draft" || !state.queue) return
+    if (frozen() || !draftOpen() || !state.queue) return
     flush()
     const item = current()
     if (!item || item.mode !== state.field || locked(status(item))) return
@@ -650,7 +768,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   }
 
   function copyDraft() {
-    if (frozen() || state.error || state.screen !== "draft" || canSend()) return
+    if (frozen() || state.error || !draftOpen() || canSend()) return
     flush()
     const item = current()
     if (!item || state.field !== item.mode || status(item) !== "pending" || issue(item, item.mode)) return
@@ -754,18 +872,19 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     if (result === "unknown" || result === "pending") {
       notice("warning", result === "pending" ? "Waiting for delivery. This message is locked." :
         "Delivery is uncertain. This message stays locked. Check delivery without sending again.")
-      return
+      return result
     }
     attempts.delete(send.key)
     dirty()
-    if (!await save() || !valid(route)) return
+    if (!await save() || !valid(route)) return result
     if (item === current() && !visibleItems([item], state.filter).length) state.filter = "all"
     if (result === "failed") {
       notice("warning", "Delivery failed. Review the message again before sending.")
-      return
+      return result
     }
     notice("success", `${send.mode === "reply" ? "Reply" : "DM"} sent to ${item.handle}.`)
     if (send.mode === "reply") await accounts(route)
+    return result
   }
 
   function checkDelivery(item = current(), automatic = false) {
@@ -779,7 +898,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   async function draft() {
     const item = current()
     const sender = state.sender
-    if (!item || !sender || !canSend() || state.error || state.field !== "reply" || state.screen !== "draft" ||
+    if (!item || !sender || !canSend() || state.error || state.field !== "reply" || !draftOpen() ||
         item.replyText || item.status !== "pending" || !state.settings.learning || sender.sentRepliesCount < state.settings.threshold) return
     const context = contextFor(item, state.context)
     if (!context.text.trim()) return notice("warning", "This draft needs the original post text.")
@@ -787,7 +906,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     await run(async route => {
       const safe = () => valid(route) && item === current() && !editors.reply.Text() && !item.replyText &&
         prefs.read().learning && prefs.read().threshold === threshold && state.sender === sender
-      const fact = await dialog.PromptAsync({ title: "Draft in my voice",
+      const fact = await dialog.PromptAsync({ title: 'Draft in my voice',
         body: "What point should the reply make? S’more uses the post, your point and confirmed replies. Drafting uses credits.",
         placeholder: "One detail to include, up to 300 characters", confirmLabel: "Create draft", cancelLabel: "Cancel" })
       if (!fact?.trim() || !safe()) return
@@ -822,28 +941,16 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     }, "Couldn’t load a checked draft. Your reply is unchanged.")
   }
 
-  function schedule() {
-    autoTimer?.cancel()
+  function scheduleReceipts() {
     receiptTimer?.cancel()
-    autoTimer = receiptTimer = undefined
-    const list = selectedList()
-    state.autoEnabled = onlineQueue() && !!list && prefs.enabled(directory, binding, list)
+    receiptTimer = undefined
     if (!currentRoute() || !onlineQueue()) return
-    const scheduled = state.lists.filter(l => prefs.enabled(directory, binding, l))
-    if (scheduled.length) {
-      autoTimer = task.delay(60, () => {
-        autoTimer = undefined
-        const ready = scheduled.find(l => due(l, Date.now()) && prefs.enabled(directory, binding, l))
-        if (!ready || frozen() || state.dirty || state.screen === "settings") return schedule()
-        return tick(ready, true)
-      })
-    }
     const pending = state.queue?.items.find(i => i.send && status(i) === "checking" && (attempts.get(i.send.key) ?? 8) < 8)
     if (!pending?.send) return
     const count = attempts.get(pending.send.key) || 0
     receiptTimer = task.delay(Math.min(60, 2 ** count), () => {
       receiptTimer = undefined
-      if (frozen() || state.dirty || !state.queue?.items.includes(pending)) return schedule()
+      if (frozen() || state.dirty || !state.queue?.items.includes(pending)) return scheduleReceipts()
       return checkDelivery(pending, true)
     })
   }
@@ -855,13 +962,14 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     if (!valid(route) || !active()) return false
     listsRaw = raw
     state.lists = lists
+    cache.set(cacheKey(), { lists, listsRaw: raw, queue: state.queue, queueRaw: lastRaw, context: state.context })
     return true
   }
 
   function allowHourly(list: XList) {
-    return dialog.ConfirmAsync({ title: `Tick ${list.name} hourly?`,
-      body: `While this folder is active, each search uses S’more credits, even if it finds no new posts.\n\n${list.queries.join("\n")}`,
-      confirmLabel: "Enable hourly", cancelLabel: "Cancel" })
+    return dialog.ConfirmAsync({ title: `Refresh ${list.name} hourly?`,
+      body: `While the List refresh routine is scheduled, each run searches this list with S’more credits, even if it finds no new posts.\n\n${list.queries.join("\n")}`,
+      confirmLabel: "Tick hourly", cancelLabel: "Cancel" })
   }
 
   function createList() {
@@ -873,33 +981,29 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       catch (e) { return notice("warning", e instanceof Error ? e.message : "Check the list name and queries.") }
       if (list.cadence === "hourly" && (!await allowHourly(list) || !valid(route))) return
       if (!active() || !await saveLists(route, [...state.lists, list], active)) return
-      prefs.authorize(directory, binding, list, list.cadence === "hourly")
       state.listId = list.id
       state.sheet = false
       editors.name.SetText("")
       editors.queries.SetText("")
-      notice("success", "List saved. Choose Tick now to find posts.")
+      notice("success", "List saved. Choose Tick now to find posts.");
     }, "Couldn’t save the list. Reload and check the folder.")
   }
 
-  function toggleAuto() {
-    const list = selectedList()
+  function toggleHourly(list = selectedList()) {
     if (!onlineQueue() || !list) return
     const active = activeAccount()
-    const enable = !state.autoEnabled
+    const enable = list.cadence !== "hourly"
     return run(async route => {
       if (enable && (!await allowHourly(list) || !valid(route))) return
       if (!active()) return
       const updated: XList = { ...list, cadence: enable ? "hourly" : "off" }
-      if (!enable) prefs.authorize(directory, binding, list, false)
       if (!await saveLists(route, state.lists.map(l => l === list ? updated : l), active)) return
-      prefs.authorize(directory, binding, updated, enable)
-      notice("success", enable ? "Hourly ticks enabled." : "Hourly ticks stopped.")
+      notice("success", enable ? "Hourly refresh enabled for this list." : "Hourly refresh stopped for this list.")
     }, "Couldn’t save the cadence. Reload this folder.")
   }
 
-  function tick(list = selectedList(), automatic = false) {
-    if (!onlineQueue() || !list) return
+  function tick(list = selectedList(), automatic = false): Promise<number | undefined> {
+    if (!onlineQueue() || !list) return Promise.resolve(undefined)
     const user = binding
     const active = activeAccount()
     return run(async route => {
@@ -907,7 +1011,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       const [definitions, existing] = await Promise.all([files.read(listsPath), files.read(queuePath)])
       if (!valid(route) || definitions !== before || existing !== lastRaw || !active() || !state.lists.includes(list))
         throw new Error()
-      if (automatic && (!prefs.enabled(directory, user, list) || !due(list, Date.now()))) return
+      if (automatic && !due(list, Date.now())) return 0
       const tick = prefs.beginTick(directory, user, list, system.RandomId())
       const safe = () => valid(route) && active() && tick.current()
       async function maySearch() {
@@ -915,59 +1019,131 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
         const [raw, lists] = await Promise.all([files.read(queuePath), files.read(listsPath)])
         return safe() && lists === before && (raw ? parseQueue(raw).delivery !== "manual" : !lastRaw)
       }
-      let completed: XList | undefined
+      let added = 0
       try {
         notice("working", `Looking for posts in ${list.name}…`)
         const posts = await collect(list, state.settings.maxPostsPerTick, async (query, limit, cursor) => {
           if (!safe()) throw new Error()
           return api.search(user, query, limit, cursor, maySearch)
         })
-        if (!safe()) return
+        if (!safe()) return 0
         const [raw, lists] = await Promise.all([files.read(queuePath), files.read(listsPath)])
         if (!safe() || lists !== before || (!raw && lastRaw)) throw new Error()
         const queue: OutreachQueue = raw ? parseQueue(raw) : { schemaVersion: 1, channel: "x", delivery: "direct",
           campaign: list.name, updatedAt: "", model: "prose-1", items: [] }
         if (queue.delivery === "manual") throw new Error()
-        const added = mergePosts(queue, posts)
+        added = mergePosts(queue, posts)
         queue.updatedAt = new Date().toISOString()
         const saved = await files.write(queuePath, raw, queue, safe)
-        if (!safe()) return
+        if (!safe()) return 0
         const selected = state.selectedId
         lastRaw = saved
         state.queue = queue
-        if (!automatic) { state.filter = "all"; state.screen = "list" }
+        if (!automatic && added) state.tab = "Outbox"
         bind(queue.items.find(i => i.id === selected) || visibleItems(queue.items, "all", state.oldest)[0], automatic ? state.field : undefined)
         const updated = { ...list, lastTickedAt: queue.updatedAt }
-        if (!await saveLists(route, state.lists.map(l => l === list ? updated : l), safe)) return
-        completed = updated
+        if (!await saveLists(route, state.lists.map(l => l === list ? updated : l), safe)) return added
         notice("success", `${list.name} · ${added} new ${added === 1 ? "post" : "posts"}.`)
+        return added
       } finally {
-        tick.finish(safe() ? completed : undefined)
+        tick.finish()
       }
     }, "Tick stopped. Check S’more usage before trying again. Hourly ticks for this list are paused.")
   }
 
-  function screen(next: Screen) {
+  async function refreshLists() {
+    if (frozen()) throw new Refusal("activity_conflict")
+    const route = epoch
+    const results: { name: string; added: number }[] = []
+    for (const list of hourlyLists(state.lists, Date.now())) {
+      if (!valid(route)) throw new Refusal("activity_conflict")
+      const added = await tick(list, true)
+      if (added === undefined) throw new Refusal("activity_conflict")
+      results.push({ name: list.name, added })
+    }
+    return { lists: results, added: results.reduce((sum, r) => sum + r.added, 0) }
+  }
+
+  async function checkReplies() {
+    if (frozen()) throw new Refusal("activity_conflict")
+    const counts = { checked: 0, delivered: 0, pending: 0, failed: 0 }
+    const items = state.queue?.items.filter(i => i.send && status(i) === "checking") ?? []
+    if (items.length) await run(async route => {
+      for (const item of items) {
+        if (!valid(route)) break
+        counts.checked++
+        const result = await reconcile(item, route)
+        if (result === "sent") counts.delivered++
+        else if (result === "failed") counts.failed++
+        else counts.pending++
+      }
+    }, "Delivery is still unconfirmed. The messages stay locked.")
+    return counts
+  }
+
+  async function stage(value: Staged) {
+    if (frozen() || !state.queue || !onlineQueue()) throw new Refusal("activity_conflict")
+    const route = epoch
+    const item = stagedPost(state.queue.items, value)
+    flush()
+    update(item, value.mode, value.reply)
+    if (value.notes !== undefined) update(item, "notes", value.notes)
+    if (!visibleItems([item], state.filter).length) state.filter = "all"
+    bind(item, value.mode)
+    state.picked = true
+    state.tab = "Outbox"
+    dirty(true)
+    if (!await save() || !valid(route)) throw new Refusal("activity_conflict")
+    notice("success", `Draft staged for ${item.handle}. Review it in Outbox; nothing was sent.`)
+    return { id: item.id, mode: value.mode, status: status(item, value.mode) }
+  }
+
+  const relayTarget = async (at: string, _sessionId: string, validRequest: () => boolean): Promise<Target | undefined> => {
+    if (!currentRoute() || at !== directory || !onlineQueue()) return undefined
+    const live = () => validRequest() && currentRoute() && at === directory && onlineQueue()
+    return {
+      current: live,
+      list: filter => pendingPosts(state.queue?.items ?? [], filter),
+      stage,
+      refresh: async () => { if (!live()) throw new Refusal("connection_required"); return refreshLists() },
+      check: async () => { if (!live()) throw new Refusal("connection_required"); return checkReplies() },
+    }
+  }
+
+  function syncRelay() {
+    const workspace = campWorkspaceId(binding) ?? ""
+    const key = JSON.stringify([binding, workspace, state.local])
+    if (relay && relayKey === key) return
+    relay?.dispose()
+    relay = undefined
+    relayKey = key
+    if (!workspace || !state.local || disposed) return
+    relay = Relay(ctx, workspace, () => !disposed && !!binding && relayKey === key && currentRoute(),
+      relayTarget, () => { if (!disposed) redraw() }, campProfile(binding))
+  }
+
+  function tab(next: Tab) {
     if (frozen()) return
     flush()
-    if (next === "settings") {
-      if (state.screen !== "settings") previousScreen = state.screen
+    if (next === "Settings") {
+      if (state.tab !== "Settings") previousTab = state.tab
       state.form = { learning: state.settings.learning, cadence: state.settings.cadence }
       state.formError = ""
       editors.threshold.SetText(String(state.settings.threshold))
       editors.maxPostsPerTick.SetText(String(state.settings.maxPostsPerTick))
     }
-    state.screen = next
+    if (next !== "Lists") { state.sheet = false; state.listOpen = false }
+    state.tab = next
     redraw()
   }
 
   function saveSettings() {
-    if (frozen() || state.screen !== "settings") return
+    if (frozen() || state.tab !== "Settings") return
     const number = (editor: Editor) => /^\d+$/.test(editor.Text().trim()) ? Number(editor.Text()) : NaN
     try {
       prefs.save({ ...state.form, threshold: number(editors.threshold), maxPostsPerTick: number(editors.maxPostsPerTick) })
       state.settings = prefs.read()
-      screen(previousScreen)
+      tab(previousTab)
       notice("success", "Settings saved.")
     } catch (e) {
       state.formError = e instanceof Error ? e.message : "Check the settings."
@@ -980,7 +1156,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     if (voice.state.phase === "starting") return voice.cancel()
     const item = current()
     const field = state.field
-    if (frozen() || !item || state.screen !== "draft" || (field !== "notes" && locked(status(item, field)))) return
+    if (frozen() || !item || !draftOpen() || (field !== "notes" && locked(status(item, field)))) return
     flush()
     return voice.start(editors[field], directory)
   }
@@ -1001,11 +1177,19 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   prefs.changed.Connect(() => { state.settings = prefs.read(); redraw() })
   const toggle = (cadence: XList["cadence"]) => cadence === "off" ? "hourly" : "off"
   const env = {
-    state, editors, voice, dictate, select, reload, decide, consent, copyDraft, screen, signIn, signOut, cancelSignIn,
+    state, editors, voice, web, debug, dictate, select, back: () => { if (!frozen()) bind() }, reload, decide, consent, copyDraft,    tab, signIn, signInLocally, signOut, cancelSignIn, switchWorkspace,
+    shared: () => api.shared(),
+    workspace: () => api.workspace(),
+    openAccount: () => { api.openAccount() },
+    manual: () => state.queue?.delivery === "manual",
     checkingAccounts: () => !accountsChecked,
-    canSend, draft, checkDelivery: () => checkDelivery(), tick: () => tick(), saveSettings, createList, toggleAuto,
+    canSend, draft, checkDelivery: () => checkDelivery(),
+    tick: (id?: string) => tick(id ? state.lists.find(l => l.id === id) : undefined, false), saveSettings, createList,
+    toggleHourly: (id?: string) => toggleHourly(id ? state.lists.find(l => l.id === id) : undefined),
+    online: onlineQueue,
     toggleSheet: () => {
       if (frozen()) return
+      state.tab = "Lists"
       state.sheet = !state.sheet
       if (state.sheet) state.cadence = state.settings.cadence
       redraw()
@@ -1017,19 +1201,22 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       else state.form.cadence = toggle(state.form.cadence)
       redraw()
     },
-    closeSettings: () => screen(previousScreen),
+    closeSettings: () => tab(previousTab),
     toggleSort: () => { if (!frozen()) { state.oldest = !state.oldest; redraw() } },
     chooseSender: (id: string) => { if (!frozen()) { chooseAccount(id); redraw() } },
     chooseList: (id: string) => {
       if (frozen() || !state.lists.some(l => l.id === id)) return
+      state.tab = "Lists"
       state.listId = id
-      schedule()
+      state.listOpen = true
       redraw()
     },
+    closeList: () => { if (!frozen()) { state.listOpen = false; redraw() } },
     dismissReceipt: () => { state.receipt = undefined; redraw() },
     chooseMic: () => { if (!frozen()) void voice.chooseMic(menu) },
     version: () => [changed.Version(), ...Object.values(editors).map(e => e.Version())].join(":"),
     open: () => layout.OpenPanel("main"),
+    openUrl: (url: string) => system.OpenExternal(url),
     link: (url: string) => { if (postLink(url) || /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(url)) system.OpenExternal(url) },
     field: (field: Field) => {
       if (frozen()) return
@@ -1058,7 +1245,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
 
   ctx.AddPanel({
     id: "main", title: "Tweety · X", description: "Find X posts, write replies and review follow-up DMs",
-    icon: "speech-bubble", order: 25, width: 500,
+    icon: "speech-bubble", order: 25, width: tokens.panel.width,
     mobile: { title: "Tweety · X", kind: "drawer", icon: "speech-bubble", order: 25 },
     render: (view, props) => renderPanel(view, env, props),
     onClose: ({ sessionId }) => {
@@ -1066,6 +1253,9 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
       confirmation.cancel()
       state.receipt?.cancelReview?.()
       if (recording()) voice.cancel()
+      web.close()
+      debug.clear()
+      state.signInPage = false
       flush()
       void save()
     },
@@ -1105,11 +1295,11 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
   ctx.AddCommand({
     id: "dictate", title: "Start or stop dictation", group: "S’more X", section: "session",
     bind: "mod+alt+m", requiresSession: true, editable: true,
-    enabled: () => layout.PanelState("main") === "visible" && state.screen === "draft" && !!current(),
+    enabled: () => layout.PanelState("main") === "visible" && draftOpen(),
     run: () => { void dictate() },
   })
   roster.Changed.Connect(() => { if (!disposed) redraw() })
-  ctx.Disposing.Connect(() => { disposed = true; team.dispose(); cleanup() })
+  ctx.Disposing.Connect(() => { disposed = true; relay?.dispose(); relay = undefined; team.dispose(); cleanup() })
   api.accountChanged.Connect(() => {
     accountRead++
     accountsChecked = false
@@ -1129,7 +1319,7 @@ export function setup(ctx: WindowContext, api = createAPI(ctx)) {
     state.signedIn = false
     state.senders = []
     setAccount("")
-    schedule()
+    scheduleReceipts()
     redraw()
     void accounts(epoch)
   })

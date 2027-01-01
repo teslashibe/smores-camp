@@ -235,6 +235,19 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
     } catch { return null }
   }
 
+  function workspace() {
+    const shared = campSession()
+    if (!shared) return undefined
+    return { id: shared.account.workspaceId, name: shared.account.workspaceName?.trim() || "" }
+  }
+
+  function openAccount() {
+    const channel = camp.Get()
+    if (typeof channel?.openAccount !== "function") return false
+    channel.openAccount()
+    return true
+  }
+
   function keychain() {
     if (campSession() !== undefined) throw new Error(unavailable)
     const store = ctx.GetService("Secrets")
@@ -486,7 +499,8 @@ export function createAPI(ctx: WindowContext, requireCamp = false) {
   }
 
   return {
-    session, signIn, signOut, cancel, accountChanged,
+    session, signIn, signOut, cancel, accountChanged, workspace, openAccount,
+    shared: () => usesCamp,
     async connections(binding: string) {
       try {
         return senders(await request(binding, "/api/v1/x/accounts?view=connections"))
