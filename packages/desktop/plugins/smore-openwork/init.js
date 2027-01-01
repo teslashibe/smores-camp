@@ -52,6 +52,7 @@ const MODULES = {
     camp_smore_mcp: require("./camp_smore_mcp"),
     camp_ollie_mcp: require("./camp_ollie_mcp"),
     camp_channel_relay: require("./camp_channel_relay"),
+    camp_routines_command: require("./camp_routines_command"),
     camp_sidebar: require("./camp_sidebar"),
     titlebar_link: require("./titlebar_link"),
     theme_page: require("./theme_page"),
@@ -664,7 +665,7 @@ module.exports = plugin.defineWindow((hostCtx) => {
             await smoreAccount.signedOut();
         }
     }
-    if (!forcedScreen) task.spawn(smoreAccount.restore);
+    if (!forcedScreen && smoreAccount?.restore) task.spawn(smoreAccount.restore);
     function openSample() {
         const open = (sample && sample.open) || {};
         if (disposed) return;
