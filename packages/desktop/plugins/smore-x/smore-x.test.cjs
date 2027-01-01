@@ -517,7 +517,7 @@ test("Slice 1: shared files are byte-identical to smore-linkedin/core and panel.
     const linkedinCore = join(pluginsRoot, "smore-linkedin", "core");
     for (const file of ["tokens.ts", "fieldGuide.ts", "signInWeb.ts", "signInApp.ts"]) {
         const expected = readFileSync(join(linkedinCore, file));
-        assert.equal(Buffer.compare(readFileSync(join(here, file)), expected), 0, `root ${file} must match template`);
+        assert.equal(existsSync(join(here, file)), false, `root ${file} must not exist`);
         assert.equal(Buffer.compare(readFileSync(join(here, "core", file)), expected), 0, `core/${file} must match template`);
     }
     assert.equal(
@@ -525,13 +525,15 @@ test("Slice 1: shared files are byte-identical to smore-linkedin/core and panel.
         0,
     );
 
-    const panelSrc = readFileSync(join(here, "panel.ts"), "utf8");
     const hostColorPattern = /["'](?:bg-(?:base|weak|strong)|surface-(?:1|2|3|4|hover|press|selected|inverse)|text-(?:strong|base|weak|weaker|muted|faint|chrome|on-accent|interactive)|icon-(?:strong|base|weak|weaker|on-accent)|border-(?:strong|base|weak|focus)|status-(?:success|warning|danger|info)(?:-(?:bg|strong))?|avatar-(?:orange|yellow|cyan|green|red|pink|blue|purple|text|ring))["']/;
-    assert.doesNotMatch(panelSrc, hostColorPattern);
-    assert.doesNotMatch(panelSrc, /#[0-9A-Fa-f]{6,8}\b/);
-    assert.doesNotMatch(panelSrc, /\bradius:\s*\d+/);
-    assert.doesNotMatch(panelSrc, /\bsize:\s*\d+/);
-    assert.doesNotMatch(panelSrc, /avatar-(?:blue|green|purple|cyan|orange)/);
+    for (const file of ["panel.ts", "chrome.ts", "compose.ts"]) {
+        const panelSrc = readFileSync(join(here, file), "utf8");
+        assert.doesNotMatch(panelSrc, hostColorPattern, `${file} must not use host color tokens`);
+        assert.doesNotMatch(panelSrc, /#[0-9A-Fa-f]{6,8}\b/, `${file} must not use raw hex colors`);
+        assert.doesNotMatch(panelSrc, /\bradius:\s*\d+/, `${file} must not use raw numeric radius`);
+        assert.doesNotMatch(panelSrc, /\bsize:\s*\d+/, `${file} must not use raw numeric size`);
+        assert.doesNotMatch(panelSrc, /avatar-(?:blue|green|purple|cyan|orange)/, `${file} must not use host avatar colors`);
+    }
 
     const contract = JSON.parse(readFileSync(join(desktopRoot, "crates", "opencode-plugin-spec", "contract.json"), "utf8"));
     const types = new Map(contract.types.map((t) => [t.name, t]));
@@ -573,6 +575,29 @@ test("Slice 1: shared files are byte-identical to smore-linkedin/core and panel.
     checkRenderedProps(h);
     checkRenderedProps(r);
     checkRenderedProps(av);
+});
+
+test("Slice 1b: every smore-x TypeScript source file is <= 600 LOC and no root file duplicates core/", () => {
+    const tsFiles = [];
+    function walk(dir) {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const full = join(dir, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (entry.isFile() && entry.name.endsWith(".ts")) tsFiles.push(full);
+        }
+    }
+    walk(here);
+    assert.ok(tsFiles.length > 0);
+    const oversized = [];
+    for (const file of tsFiles) {
+        const text = readFileSync(file, "utf8");
+        const lines = (text.match(/\n/g) || []).length;
+        if (lines > 600) oversized.push(`${file.slice(here.length + 1)}: ${lines} lines`);
+    }
+    assert.deepEqual(oversized, []);
+    const coreNames = new Set(readdirSync(join(here, "core")).filter((name) => name.endsWith(".ts")));
+    const rootDuplicates = readdirSync(here).filter((name) => name.endsWith(".ts") && coreNames.has(name));
+    assert.deepEqual(rootDuplicates, []);
 });
 
 test("Slice 2: plugin.toml declares embeds without hourly store, sign-in opens Camp account in Camp mode, and Settings shows workspace card", async () => {
@@ -2538,6 +2563,199 @@ test("createList() clears incompatible listFilter and search query and reconcile
     const narrowListTree = h.render({ width: 460, height: 720 });
     assert.ok(findByKey(narrowListTree, `list:${createdNarrow.id}`));
     assert.equal(findByKey(narrowListTree, `detail:${createdNarrow.id}`), null);
+
+    h.dispose();
+});
+
+test("Debug -> Comment resolves moved chrome.ts and compose.ts controls and page anchors without misattributing to panel.ts", async () => {
+    const { createAPI } = await import("./api.ts");
+    const { setup } = await import("./init.ts");
+
+    const chromeSrc = readFileSync(join(here, "chrome.ts"), "utf8");
+    const composeSrc = readFileSync(join(here, "compose.ts"), "utf8");
+    const panelSrc = readFileSync(join(here, "panel.ts"), "utf8");
+    const lineOf = (src, needle, startsWithFn = false) => {
+        const matches = src.split("\n").flatMap((line, idx) =>
+            (startsWithFn ? line.trimStart().startsWith(needle) : line.includes(needle)) ? [idx + 1] : []);
+        assert.equal(matches.length, 1, `expected unique line for ${needle}`);
+        return matches[0];
+    };
+
+    const wsId = "11111111-2222-4333-8444-555555555555";
+    const senderConn = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const sampleQueue = JSON.stringify({
+        schemaVersion: 1,
+        campaign: "Launch",
+        model: "prose-1",
+        channel: "x",
+        updatedAt: "2026-12-31T10:00:00Z",
+        sender: { handle: "@tweety_sender", connectionId: senderConn, accountId: "987654321" },
+        items: [
+            {
+                id: "101",
+                name: "Ada",
+                handle: "@ada",
+                postUrl: "https://x.com/ada/status/101",
+                postDate: "2026-12-31T09:00:00Z",
+                topic: "Offline maps",
+                originalPost: "Offline maps post",
+                listId: "list-1",
+                mode: "reply",
+                status: "pending",
+                originalReply: "Initial reply",
+                replyText: "Edited reply",
+                originalDm: "",
+                dmText: "",
+                notes: "",
+                thread: [{
+                    kind: "parent",
+                    name: "Root",
+                    handle: "@root",
+                    postUrl: "https://x.com/root/status/100",
+                    postDate: "2026-12-31T08:00:00Z",
+                    text: "Parent post",
+                }],
+            },
+            {
+                id: "102",
+                name: "Grace",
+                handle: "@grace",
+                postUrl: "https://x.com/grace/status/102",
+                postDate: "2026-12-31T08:30:00Z",
+                topic: "Compilers",
+                originalPost: "Compiler post",
+                listId: "list-1",
+                mode: "reply",
+                status: "pending",
+                originalReply: "Grace reply",
+                replyText: "Grace reply",
+                originalDm: "",
+                dmText: "",
+                notes: "",
+            },
+        ],
+    });
+    const sampleLists = JSON.stringify({
+        schemaVersion: 1,
+        lists: [{ id: "list-1", name: "Outdoor", queries: ["offline maps"], cadence: "hourly" }],
+    });
+
+    const h = createWindowHarness({
+        campAccount: makeCampAccount(wsId, "Acme", [{
+            connection_id: senderConn,
+            x_user_id: "987654321",
+            handle: "tweety_sender",
+            status: "connected",
+            sent_replies_count: 5,
+        }]),
+        files: {
+            "gui/plugin.toml": 'id = "smore-x"\nname = "S’more X"\nversion = "0.7.0"\ncontract = "1.22"\n',
+            "gui/panel.ts": panelSrc,
+            "gui/chrome.ts": chromeSrc,
+            "gui/compose.ts": composeSrc,
+            ".opencode/outreach-queue.json": sampleQueue,
+            ".opencode/outreach-lists.json": sampleLists,
+        },
+    });
+    const env = setup(h.ctx, createAPI(h.ctx, true));
+    await flush();
+
+    async function quoteFrom(width, pickKey, commentText) {
+        const startCount = h.quotes.length;
+        const tree1 = h.render({ width, height: 720, active: true });
+        if (!findByKey(tree1, "sim-toolbar")) {
+            findByKey(tree1, "debug").props.onPress({});
+        }
+        const toolbarTree = h.render({ width, height: 720, active: true });
+        findByKey(toolbarTree, "comment").props.onPress({});
+        if (pickKey) {
+            const pickTree = h.render({ width, height: 720, active: true });
+            const target = findByKey(pickTree, pickKey);
+            assert.ok(target, `missing node ${pickKey}`);
+            target.props.onPress({});
+            await flush();
+        }
+        env.editors.comment.SetText(commentText);
+        const readyTree = h.render({ width, height: 720, active: true });
+        findByKey(readyTree, "add-comment").props.onPress({});
+        await flush();
+        assert.equal(h.quotes.length, startCount + 1);
+        return h.quotes[h.quotes.length - 1];
+    }
+
+    env.openListOutbox("list-1");
+    env.select("101");
+    env.voice.state.message = "Mic unavailable";
+
+    const outboxPageQuote = await quoteFrom(864, null, "Outbox page");
+    assert.ok(outboxPageQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, "function outboxView(", true)}`));
+
+    const replyFieldQuote = await quoteFrom(864, "reply-101", "Reply field");
+    assert.ok(replyFieldQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, "function compose(", true)}`));
+
+    const senderQuote = await quoteFrom(864, "sender", "Sender select");
+    assert.ok(senderQuote.text.includes(`gui/chrome.ts:${lineOf(chromeSrc, "function senderSelect(", true)}`));
+
+    const expandQuote = await quoteFrom(864, "thread", "Thread toggle");
+    assert.ok(expandQuote.text.includes(`gui/chrome.ts:${lineOf(chromeSrc, "function conversation(", true)}`));
+
+    const dictateQuote = await quoteFrom(864, "dictate", "Dictate button");
+    assert.ok(dictateQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("dictate"')}`));
+
+    const micOptionsQuote = await quoteFrom(864, "mic-options", "Mic options");
+    assert.ok(micOptionsQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'iconBtn("chooseMic", "mic-options"')}`));
+
+    const micSettingsQuote = await quoteFrom(864, "mic-settings", "Mic settings");
+    assert.ok(micSettingsQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("chooseMic"')}`));
+
+    const dismissVoiceQuote = await quoteFrom(864, "dismiss-voice", "Dismiss voice");
+    assert.ok(dismissVoiceQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'iconBtn("chooseMic", "dismiss-voice"')}`));
+
+    const resetQuote = await quoteFrom(864, "reset", "Reset draft");
+    assert.ok(resetQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'iconBtn("reset", "reset"')}`));
+
+    const sortQuote = await quoteFrom(864, "sort", "Sort button");
+    assert.ok(sortQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("sort"')}`));
+
+    const showAllQuote = await quoteFrom(864, "showAll", "Show all button");
+    assert.ok(showAllQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("showAll"')}`));
+
+    const outboxBackQuote = await quoteFrom(460, "back", "Outbox back");
+    assert.ok(outboxBackQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("back"')}`));
+
+    env.setTab("Lists");
+    env.chooseList("list-1");
+    const listsBackQuote = await quoteFrom(460, "back", "Lists back");
+    assert.ok(listsBackQuote.text.includes(`gui/panel.ts:${lineOf(panelSrc, 'button("back"')}`));
+
+    env.toggleSheet();
+    const listNameQuote = await quoteFrom(460, "list-name", "List name field");
+    assert.ok(listNameQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, "function listSetup(", true)}`));
+
+    const cancelListQuote = await quoteFrom(460, "cancel-list", "Cancel list");
+    assert.ok(cancelListQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("newList"')}`));
+
+    const createListQuote = await quoteFrom(460, "create-list", "Create list");
+    assert.ok(createListQuote.text.includes(`gui/compose.ts:${lineOf(composeSrc, 'button("createList"')}`));
+
+    env.setTab("Settings");
+    const settingsMicQuote = await quoteFrom(460, "chooseMic", "Settings mic");
+    assert.ok(settingsMicQuote.text.includes(`gui/panel.ts:${lineOf(panelSrc, 'button("chooseMic"')}`));
+
+    h.disk.delete("gui/chrome.ts");
+    h.disk.delete("gui/compose.ts");
+    h.setCampAccount(null);
+    await flush();
+
+    const gatePageQuote = await quoteFrom(460, null, "Gate page fallback");
+    assert.ok(gatePageQuote.text.includes("gui/chrome.ts · gate"));
+
+    const signInBtnQuote = await quoteFrom(460, "signIn", "Sign in button fallback");
+    assert.ok(signInBtnQuote.text.includes("gui/core/fieldGuide.ts · nativeButton"));
+
+    h.disk.set("gui/chrome.ts", chromeSrc);
+    const gateLineQuote = await quoteFrom(460, null, "Gate page resolved");
+    assert.ok(gateLineQuote.text.includes(`gui/chrome.ts:${lineOf(chromeSrc, "function gate(", true)}`));
 
     h.dispose();
 });
