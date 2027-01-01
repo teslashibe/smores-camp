@@ -113,12 +113,16 @@ function samePermissions(rules, expected) {
 
 function channelServer(Server, member, current, ollie) {
     const root = `/api/session/${Server.EncodeUri(member.sessionId)}`;
-    const permissions = ollie ? ollie.permissions : [
+    const access = require("./camp_member_access");
+    const baseChannelRules = [
         { action: "*", resource: "*", effect: "deny" },
         { action: "question", resource: "*", effect: "allow" },
         { action: "smore_*", resource: "*", effect: "allow" },
         { action: "smore-*", resource: "*", effect: "allow" },
     ];
+    const currentPermissions = () => ollie
+        ? (typeof ollie.permissionsFor === "function" ? ollie.permissionsFor(member) : ollie.permissions)
+        : access.sessionPermissions(baseChannelRules, member);
     function baseMatches(info) {
         return info?.id === member.sessionId && !info.parentID && !info.fork && !info.time?.archived &&
             info.agent === team.agentId(member) && info.metadata?.campTeam === member.id &&
@@ -127,18 +131,22 @@ function channelServer(Server, member, current, ollie) {
     }
     function matches(info) {
         const rules = info?.permissions;
-        const limited = ollie ? ollie.limited(rules) : samePermissions(rules, permissions);
+        const expected = currentPermissions();
+        const limited = ollie ? ollie.limited(rules) : samePermissions(rules, expected);
         return baseMatches(info) && limited;
     }
-    function knownChannelRule(rule) {
-        if (!rule || typeof rule !== "object" || rule.resource !== "*") return false;
+    function knownChannelRule(rule, expected) {
+        if (!rule || typeof rule !== "object") return false;
+        if (expected.some((p) => p.effect === rule.effect && p.action === rule.action && p.resource === rule.resource)) return true;
+        if (rule.resource !== "*") return false;
         if (rule.effect === "deny" && rule.action === "*") return true;
         if (rule.effect === "ask" && (rule.action === "edit" || rule.action === "shell")) return true;
         return rule.effect === "allow" && (rule.action === "question" || /^smore[-_][A-Za-z0-9_*-]+$/.test(rule.action));
     }
     function upgradeable(rules) {
         if (samePermissions(rules, legacyChannelWildcard) || Boolean(ollie?.upgradeable?.(rules))) return true;
-        return !ollie && Array.isArray(rules) && rules.length > 0 && rules.every(knownChannelRule);
+        const expected = currentPermissions();
+        return !ollie && Array.isArray(rules) && rules.length > 0 && rules.every((r) => knownChannelRule(r, expected));
     }
     return {
         IsLive: current,
@@ -146,6 +154,7 @@ function channelServer(Server, member, current, ollie) {
         Invalidate: (s) => Server.Invalidate(s),
         async RequestAsync(method, path, body, options) {
             if (!current()) return null;
+            const permissions = currentPermissions();
             const create = method === "POST" && path === "/api/session";
             let result = await Server.RequestAsync(method, `local:${path}`, create ? { ...body, permissions } : body,
                 { ...options, directory: member.dir });
@@ -190,6 +199,10 @@ function installChannels(camp, disposed) {
                 const ollie = preset.id === "ollie" ? require("./camp_ollie_mcp") : null;
                 const srv = channelServer(Server, old, valid, ollie);
                 const checked = await srv.RequestAsync("GET", `/api/session/${Server.EncodeUri(old.sessionId)}`, null, { timeout: 10 });
+                const access = require("./camp_member_access");
+                if (access.pluginSkillsPayload(old).length) {
+                    await access.provisionSkillsAsync(ctx.GetService("Process"), old, { Server, strict: false });
+                }
                 if (checked?.ok) healed.add(key);
             }
             return old;
@@ -286,10 +299,23 @@ function install(camp) {
     const Contracts = ctx.GetService("Contracts");
     const Store = ctx.GetService("Store");
     const System = ctx.GetService("System");
+    const Server = (() => { try { return ctx.GetService("Server"); } catch { return null; } })();
+    const Sessions = (() => { try { return ctx.GetService("Sessions"); } catch { return null; } })();
     const accountStore = Store.Value("account", {});
     const onboardingStore = Store.Value("onboarding", {});
+    const pennyBooksStore = Store.Value("penny-books", { contexts: {} });
+    const pennyChecksStore = Store.Value("penny-checks", { businesses: {}, prompted: {} });
+    const rivetApprovalsStore = Store.Value("rivet-local-approvals", {});
+    const rivetTasksStore = Store.Value("rivet-engineering-tasks", {});
+    const rivetTargetsStore = Store.Value("rivet-cloud-targets", []);
+    const rivetSelectedStore = Store.Value("rivet-cloud-selected", "");
+    const leadersStore = Store.Value("camp-leaders", {});
     const entries = new Map();
+    const builtinEntries = new Map();
+    const builtinHandles = new Map();
+    const builtinFingerprints = new Map();
     let disposed = false;
+    let suppressBuiltinNotify = false;
     const channels = installChannels(camp, () => disposed);
     const currentScope = () => (camp.team?.roster && typeof camp.team.roster.scope === "function" ? camp.team.roster.scope() || "" : "");
     const readOnboardingRecord = () => (typeof camp.readOnboarding === "function" ? camp.readOnboarding() || {} : onboardingStore.Get() || {});
@@ -338,12 +364,12 @@ function install(camp) {
                 updated = true;
             }
         }
+        if (scopeChanged || authChanged) {
+            builtinFingerprints.clear();
+            for (const item of builtinEntries.values()) item.setup = null;
+        }
         if (updated) changed.Fire();
     }
-    camp.team?.roster?.changed?.Connect(syncSetupScope);
-    accountStore.Changed?.Connect(syncSetupScope);
-    onboardingStore.Changed?.Connect(syncSetupScope);
-    camp.changed?.Connect(syncSetupScope);
 
     function refresh(preset) {
         if (disposed) return;
@@ -362,7 +388,7 @@ function install(camp) {
             if (team.PRESETS.some((p) => p.id === data.id || p.name.toLowerCase() === data.name.trim().toLowerCase() ||
                 p.panelId === data.panelId || p.slash === data.slash)) throw new Error("Duplicate teammate");
             const handle = System.RandomId();
-            if (!handle || entries.has(handle)) throw new Error("Teammate registration unavailable");
+            if (!handle || entries.has(handle) || builtinEntries.has(handle)) throw new Error("Teammate registration unavailable");
             const face = faces.add(data.id, data.faceSvg);
             const preset = team.addPlugin(data, face);
             if (team.channelFor(preset)) preset.openPanel = () => camp.teammates.open?.(preset);
@@ -398,11 +424,20 @@ function install(camp) {
     }
 
     function setBadge(handle, count) {
+        if (disposed || !Number.isSafeInteger(count) || count < 0) return false;
         const entry = entries.get(handle);
-        if (!entry || !Number.isSafeInteger(count) || count < 0) return false;
-        if (entry.preset.badge !== count) {
-            entry.preset.badge = count;
-            changed.Fire();
+        if (entry) {
+            if (entry.preset.badge !== count) {
+                entry.preset.badge = count;
+                changed.Fire();
+            }
+            return true;
+        }
+        const builtin = builtinEntries.get(handle);
+        if (!builtin) return false;
+        if (builtin.badge !== count) {
+            builtin.badge = count;
+            if (!suppressBuiltinNotify) changed.Fire();
         }
         return true;
     }
@@ -411,7 +446,9 @@ function install(camp) {
         if (disposed) return false;
         syncSetupScope();
         const entry = entries.get(handle);
-        if (!entry || !input || typeof input !== "object" || Array.isArray(input)) return false;
+        const builtin = entry ? null : builtinEntries.get(handle);
+        const target = entry ? entry.preset : builtin;
+        if (!target || !input || typeof input !== "object" || Array.isArray(input)) return false;
         const allowedKeys = new Set(["state", "summary", "code", "workspaceId"]);
         const ownKeys = Object.keys(input);
         if (!ownKeys.length || ownKeys.some((k) => !allowedKeys.has(k) || !hasOwnKey(input, k))) return false;
@@ -429,7 +466,7 @@ function install(camp) {
         }
         const summary = hasOwnKey(input, "summary") ? input.summary.trim() : defaultSetupSummary(input.code);
         const code = hasOwnKey(input, "code") ? input.code : inferSetupCode(input.state, summary);
-        if (entry.preset.requiresSmoreAuth && activeWorkspaceId && code !== "signed_out" && reportedWorkspace !== activeWorkspaceId) {
+        if (target.requiresSmoreAuth && activeWorkspaceId && code !== "signed_out" && reportedWorkspace !== activeWorkspaceId) {
             return false;
         }
         const next = {
@@ -439,14 +476,219 @@ function install(camp) {
             scope: activeScope,
             workspaceId: activeWorkspaceId,
         };
-        const prev = entry.preset.setup;
+        const prev = target.setup;
         if (!prev || prev.state !== next.state || prev.code !== next.code || prev.summary !== next.summary ||
             prev.scope !== next.scope || prev.workspaceId !== next.workspaceId) {
-            entry.preset.setup = next;
-            changed.Fire();
+            target.setup = next;
+            if (entry || !suppressBuiltinNotify) changed.Fire();
         }
         return true;
     }
+
+    function ensureBuiltinHandle(id, preset) {
+        const existing = builtinHandles.get(id);
+        if (existing && builtinEntries.has(existing)) {
+            builtinEntries.get(existing).preset = preset || "";
+            return existing;
+        }
+        const handle = System.RandomId();
+        if (!handle || entries.has(handle) || builtinEntries.has(handle)) return "";
+        builtinEntries.set(handle, { id, preset: preset || "", requiresSmoreAuth: false, badge: 0, setup: null });
+        builtinHandles.set(id, handle);
+        return handle;
+    }
+
+    function removeBuiltinById(id) {
+        const handle = builtinHandles.get(id);
+        if (!handle) return;
+        builtinHandles.delete(id);
+        builtinEntries.delete(handle);
+        builtinFingerprints.delete(id);
+    }
+
+    function computePennySetup(member, scope) {
+        let books = camp.pennyBooks && typeof camp.pennyBooks.read === "function" ? camp.pennyBooks.read() : null;
+        if (books && books.scope && books.scope !== scope) books = null;
+        if (!books) {
+            const pennySources = (() => { try { return require("./penny_sources"); } catch { return null; } })();
+            if (pennySources && typeof pennySources.normalize === "function") {
+                const saved = pennyBooksStore.Get();
+                const state = pennySources.normalize((saved && saved.contexts || {})[scope]);
+                const business = state.businesses.find((b) => b.id === state.active) || null;
+                const google = camp.googleAccess && typeof camp.googleAccess.state === "function" ? camp.googleAccess.state(member) : null;
+                books = {
+                    active: state.active,
+                    business,
+                    sources: business ? pennySources.PROVIDERS.map((p) => Object.assign({}, p, pennySources.source(p, business, google), { choice: business.sources[p.id].choice })) : [],
+                };
+            }
+        }
+        const business = books && books.business || null;
+        const hasFolder = Boolean(business && typeof business.folder === "string" && business.folder.trim());
+        const hasSource = Boolean(books && Array.isArray(books.sources) && books.sources.some((s) =>
+            s && (s.ready === true || s.connected === true ||
+                ((s.choice === "selected" || s.choice === "connect") && typeof s.status === "string" && s.status !== "" &&
+                    s.status !== "Connect" && s.status !== "Reconnect" && s.status !== "Unavailable"))));
+        const hasOpenLocalBooks = Boolean(business && books && !Array.isArray(books.sources) && books.active === business.id);
+        if (business && (hasFolder || hasSource || hasOpenLocalBooks)) {
+            return { state: "ready", code: "connected", summary: "Books and receipt sources ready." };
+        }
+        return { state: "needs_setup", code: "no_sender", summary: "Set up Books and receipt sources in Penny settings." };
+    }
+
+    function computeRivetSetup(scope) {
+        const approvals = rivetApprovalsStore.Get();
+        const hasApproval = Boolean(approvals && typeof approvals === "object" && Object.values(approvals).some((entry) =>
+            entry && entry.scope === scope && entry.spec && typeof entry.spec.repo === "string" && entry.spec.repo.trim()));
+        const tasksByScope = rivetTasksStore.Get();
+        const scopedTasks = tasksByScope && typeof tasksByScope === "object" ? tasksByScope[scope] : null;
+        const hasTask = Boolean(scopedTasks && typeof scopedTasks === "object" && Object.values(scopedTasks).some((item) =>
+            item && typeof item.approvalId === "string" && item.approvalId.trim()));
+        const hasLocal = Boolean(camp.rivetLocal && typeof camp.rivetLocal.configured === "function" && camp.rivetLocal.configured(scope)) || hasApproval || hasTask;
+        const targets = rivetTargetsStore.Get();
+        const selectedCloud = rivetSelectedStore.Get();
+        const hasCloudTarget = Array.isArray(targets) && targets.some((entry) =>
+            entry && entry.profile === scope && typeof entry.base === "string" && entry.base.trim() && (!selectedCloud || entry.id === selectedCloud));
+        const hasCloud = Boolean((camp.cloud && typeof camp.cloud.active === "function" && camp.cloud.active()) || (camp.cloud && camp.cloud.ready) || hasCloudTarget);
+        if (hasLocal || hasCloud) {
+            return { state: "ready", code: "connected", summary: "Engineering location ready." };
+        }
+        return { state: "needs_setup", code: "no_sender", summary: "Set up Engineering location in Rivet settings." };
+    }
+
+    function computeMemberSetup(member, scope) {
+        const presetId = member.preset || member.id;
+        if (presetId === "scout") {
+            const access = camp.googleAccess && typeof camp.googleAccess.state === "function" ? camp.googleAccess.state(member) : null;
+            const googleState = camp.state && camp.state.google;
+            const authorized = access != null && typeof access.authorized === "boolean" ? access.authorized : googleState === "ready";
+            if (authorized) return { state: "ready", code: "connected", summary: "Google connected." };
+            if (googleState === "waiting") return { state: "checking", code: "checking", summary: "Waiting for Google sign-in." };
+            return { state: "needs_setup", code: "no_sender", summary: "Connect Google in Scout settings." };
+        }
+        if (presetId === "hoot") {
+            if (member.ready === false && Server && typeof Server.IsLive === "function" && Server.IsLive()) {
+                return { state: "checking", code: "checking", summary: "Setting up Hoot." };
+            }
+            return { state: "ready", code: "connected", summary: "Ready." };
+        }
+        if (presetId === "penny") return computePennySetup(member, scope);
+        if (presetId === "rivet") return computeRivetSetup(scope);
+        if (member.ready === false && Server && typeof Server.IsLive === "function" && Server.IsLive()) {
+            return { state: "checking", code: "checking", summary: "Setting up teammate session." };
+        }
+        return { state: "ready", code: "connected", summary: "Ready." };
+    }
+
+    function computeLeaderSetup() {
+        const onboarding = readOnboardingRecord();
+        const hasSmore = onboarding.account === "in";
+        const usable = camp.models && typeof camp.models.usable === "function" ? camp.models.usable() : null;
+        const canRun = Boolean(usable && (!camp.models.cannotRun || !camp.models.cannotRun(usable.providerId, usable.modelId)));
+        const hasConnectedMap = onboarding.connected && typeof onboarding.connected === "object" && !Array.isArray(onboarding.connected);
+        const anyConnected = hasConnectedMap ? Object.values(onboarding.connected).some(Boolean) : null;
+        if (hasConnectedMap && !anyConnected && !hasSmore && !canRun) {
+            return { state: "needs_setup", code: "no_sender", summary: "Connect a model or S’more account." };
+        }
+        return { state: "ready", code: "connected", summary: "Ready." };
+    }
+
+    function sessionWaiting(sessionId) {
+        if (!sessionId || !Sessions || typeof Sessions.Get !== "function") return 0;
+        const info = Sessions.Get(sessionId);
+        return info && (info.status === "waiting-permission" || info.status === "waiting-question") ? 1 : 0;
+    }
+
+    function computeWaitingCount(id, member, scope, workItems) {
+        const fromWork = workItems.filter((item) => item && item.memberId === id && item.state === "needs-user").length;
+        if (id === "leader") {
+            const leaderSessionId = leadersStore.Get()?.[scope] || readOnboardingRecord().leaderSessionId || "";
+            return fromWork || sessionWaiting(leaderSessionId);
+        }
+        if (fromWork > 0) return fromWork;
+        if (member && member.preset === "penny") {
+            const books = (camp.pennyBooks && typeof camp.pennyBooks.read === "function" ? camp.pennyBooks.read() : null);
+            const activeBiz = (books && (!books.scope || books.scope === scope) && books.active) ||
+                pennyBooksStore.Get()?.contexts?.[scope]?.active || "";
+            if (activeBiz) {
+                const checkKey = JSON.stringify([scope, member.id, activeBiz]);
+                const items = pennyChecksStore.Get()?.businesses?.[checkKey]?.items;
+                if (items && typeof items === "object") {
+                    const openCount = Object.values(items).filter((entry) => entry && !entry.cleared).length;
+                    if (openCount > 0) return openCount;
+                }
+            }
+        }
+        return member ? sessionWaiting(member.sessionId) : 0;
+    }
+
+    const wiredSignals = new WeakSet();
+    function bindOptionalSignals() {
+        for (const sig of [camp.work?.changed, camp.googleAccess?.changed, camp.pennyBooks?.changed]) {
+            if (sig && typeof sig.Connect === "function" && !wiredSignals.has(sig)) {
+                wiredSignals.add(sig);
+                sig.Connect(() => syncBuiltins(true));
+            }
+        }
+    }
+
+    function syncBuiltins(notify = false) {
+        if (disposed) return;
+        syncSetupScope();
+        bindOptionalSignals();
+        const scope = activeScope;
+        const savedTeam = camp.team?.roster && typeof camp.team.roster.team === "function" ? camp.team.roster.team() : { members: [] };
+        const members = (!savedTeam.rosterScope || savedTeam.rosterScope === scope ? savedTeam.members : []) || [];
+        const workItems = camp.work && typeof camp.work.read === "function" ? (camp.work.read()?.items || []) : [];
+
+        const prevSuppress = suppressBuiltinNotify;
+        suppressBuiltinNotify = !notify;
+        try {
+            const activeIds = new Set(["leader"]);
+            const leaderHandle = ensureBuiltinHandle("leader", "leader");
+            if (leaderHandle) {
+                const leaderSetup = computeLeaderSetup();
+                const leaderBadge = computeWaitingCount("leader", null, scope, workItems);
+                const leaderFp = JSON.stringify([scope, leaderSetup, leaderBadge]);
+                if (builtinFingerprints.get("leader") !== leaderFp) {
+                    builtinFingerprints.set("leader", leaderFp);
+                    setSetup(leaderHandle, leaderSetup);
+                    setBadge(leaderHandle, leaderBadge);
+                }
+            }
+
+            for (const member of members) {
+                if (!member || !member.id || member.pluginId || team.pluginFor(member)) continue;
+                activeIds.add(member.id);
+                const handle = ensureBuiltinHandle(member.id, member.preset || "");
+                if (!handle) continue;
+                const memberSetup = computeMemberSetup(member, scope);
+                const memberBadge = computeWaitingCount(member.id, member, scope, workItems);
+                const fp = JSON.stringify([scope, member.sessionId || "", memberSetup, memberBadge]);
+                if (builtinFingerprints.get(member.id) !== fp) {
+                    builtinFingerprints.set(member.id, fp);
+                    setSetup(handle, memberSetup);
+                    setBadge(handle, memberBadge);
+                }
+            }
+
+            for (const id of [...builtinHandles.keys()]) {
+                if (!activeIds.has(id)) removeBuiltinById(id);
+            }
+        } finally {
+            suppressBuiltinNotify = prevSuppress;
+        }
+    }
+
+    camp.team?.roster?.changed?.Connect(() => syncBuiltins(false));
+    accountStore.Changed?.Connect(() => syncBuiltins(false));
+    onboardingStore.Changed?.Connect(() => syncBuiltins(false));
+    camp.changed?.Connect(syncSetupScope);
+    for (const storeObj of [pennyBooksStore, pennyChecksStore, rivetApprovalsStore, rivetTasksStore, rivetTargetsStore, rivetSelectedStore, leadersStore]) {
+        storeObj.Changed?.Connect(() => syncBuiltins(true));
+    }
+    Sessions?.Changed?.Connect?.(() => syncBuiltins(true));
+    syncBuiltins(false);
 
     const contribution = Contracts.Provide("camp.teammates", { register, unregister, list, setBadge, setSetup });
     ctx.AddSlot?.({
@@ -485,9 +727,32 @@ function install(camp) {
         if (disposed) return;
         disposed = true;
         for (const handle of entries.keys()) unregister(handle);
+        builtinEntries.clear();
+        builtinHandles.clear();
+        builtinFingerprints.clear();
         contribution.Withdraw();
     });
-    camp.teammates = { members: team.sidebarMembers, ensure: channels.ensure };
+    camp.teammates = {
+        members: team.sidebarMembers,
+        ensure: channels.ensure,
+        handleFor(id) {
+            syncBuiltins(false);
+            return builtinHandles.get(id) || null;
+        },
+        statusFor(id) {
+            syncBuiltins(false);
+            const handle = builtinHandles.get(id);
+            const item = handle ? builtinEntries.get(handle) : null;
+            if (!item) return null;
+            return {
+                badge: item.badge,
+                setup: item.setup && item.setup.scope === activeScope
+                    ? { state: item.setup.state, code: item.setup.code, summary: item.setup.summary }
+                    : null,
+            };
+        },
+        syncBuiltins: () => syncBuiltins(true),
+    };
 }
 
 module.exports = { install, descriptor };

@@ -1,3 +1,28 @@
+const READY_TEAM = Object.freeze(["scout", "hoot"]);
+
+const OPT_IN_TEAM = Object.freeze({
+    penny: "Opt-in via Camp team (+); requires Books and receipt sources setup before joining the active team.",
+    rivet: "Opt-in via Camp team (+); requires Engineering location setup before joining the active team.",
+});
+
+function sidebarVisibility(preset, saved = []) {
+    if (!preset || !preset.id) return { visible: false, hiddenByDesign: false, reason: "unknown" };
+    const list = Array.isArray(saved) ? saved : [];
+    if (list.some((member) => member && (member.id === preset.id || member.preset === preset.id))) {
+        return { visible: true, hiddenByDesign: false, reason: "saved" };
+    }
+    if (preset.pluginId) {
+        return { visible: true, hiddenByDesign: false, reason: "plugin" };
+    }
+    if (READY_TEAM.indexOf(preset.id) >= 0) {
+        return { visible: false, hiddenByDesign: false, reason: "starter" };
+    }
+    const reason = Object.prototype.hasOwnProperty.call(OPT_IN_TEAM, preset.id)
+        ? OPT_IN_TEAM[preset.id]
+        : "Opt-in via Camp team (+).";
+    return { visible: false, hiddenByDesign: true, reason };
+}
+
 function context(onboarding, account, server, profile) {
     return JSON.stringify([profile || "", onboarding.userId || "local", account.workspaceId || "local", server || "local", onboarding.workspaceDir || ""]);
 }
@@ -155,4 +180,4 @@ function install(ctx, teamStore) {
     return { read, team, save, refresh, changed, scope: current, isCurrent: (key) => key === current() };
 }
 
-module.exports = { context, project, install };
+module.exports = { context, project, install, READY_TEAM, OPT_IN_TEAM, sidebarVisibility };

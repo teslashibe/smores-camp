@@ -1,0 +1,1061 @@
+const team = require("./camp_team");
+const owners = require("./camp_owners");
+
+const AUTOMATIONS = "/api/experimental/automation";
+
+const DEFAULT_ROUTINE_DEFS = Object.freeze({
+    scout: Object.freeze([
+        Object.freeze({
+            id: "scout-brief",
+            title: "Proactive morning brief",
+            line: "Read-only Gmail and next-24h Calendar check",
+            choices: Object.freeze(["wd-0730", "d-0730", "wd-0900"]),
+            schedule: "wd-0730",
+            defaultOn: true,
+        }),
+        Object.freeze({
+            id: "scout-watch",
+            title: "Daytime watch",
+            line: "Read-only daytime inbox and calendar updates",
+            choices: Object.freeze(["cron:0 8-18 * * *", "hourly", "twice"]),
+            schedule: "cron:0 8-18 * * *",
+            defaultOn: true,
+        }),
+    ]),
+    penny: Object.freeze([
+        Object.freeze({
+            id: "penny-books",
+            title: "Books check",
+            line: "Read-only receipt and bookkeeping check",
+            choices: Object.freeze(["d-1800", "fri-0900", "first-0900"]),
+            schedule: "d-1800",
+            defaultOn: true,
+        }),
+    ]),
+});
+
+const DEFAULT_LEADER_JOBS = Object.freeze([
+    Object.freeze({
+        id: "daily-digest",
+        title: "Team check-in",
+        line: "What needs your decision, what is running and what finished across your team",
+        on: false,
+        choices: Object.freeze(["wd-0900", "d-0800", "d-1800"]),
+        schedule: "wd-0900",
+        prompt: "Team check-in. Check the live Camp roster and work board. Summarize what needs my decision first, what is running and what finished since the last check-in. Start no new tasks unless I ask.",
+        automationId: "",
+    }),
+]);
+
+const DEFAULT_CHANNEL_JOBS = Object.freeze({
+    ollie: Object.freeze([
+        Object.freeze({
+            id: "signal-hunt",
+            title: "Signal hunt",
+            line: "Find new leads and show what makes each one worth contacting",
+            choices: Object.freeze(["wd-0900", "twice", "hourly"]),
+            prompt: "Read playbook.md and run Signal hunt for the agreed ICP. Check every requested page, dedupe active people and stage only cited hooks. Never enroll, activate or send.",
+        }),
+        Object.freeze({
+            id: "inbox-check",
+            title: "Inbox check",
+            line: "Summarize LinkedIn conversations waiting for your reply",
+            choices: Object.freeze(["twice", "hourly", "wd-0900"]),
+            prompt: "Read playbook.md and run Inbox check across all requested pages. Summarize who needs an answer. Direct the user to /smore-linkedin to reply. Change nothing.",
+        }),
+    ]),
+    rufus: Object.freeze([
+        Object.freeze({
+            id: "trend-scan",
+            title: "Trend scan",
+            line: "Scan watched subreddits for rising signals, pain points and post ideas",
+            choices: Object.freeze(["wd-0900", "twice", "hourly"]),
+            prompt: "Check my watched subreddits in S’more for rising signals, pain points and solution requests. Summarize what is gaining traction with examples and offer post ideas to stage in /smore-reddit. Never change the watchlist, publish a post or send a reply.",
+        }),
+        Object.freeze({
+            id: "comment-check",
+            title: "Comment check",
+            line: "Summarize new comments on tracked Reddit posts waiting for your reply",
+            choices: Object.freeze(["twice", "hourly", "wd-0900"]),
+            prompt: "Read my tracked Reddit posts and comments in S’more. Summarize the comments waiting on my reply, who wrote and what needs an answer. Point me to Threads in /smore-reddit to review or send replies. Never submit or send anything.",
+        }),
+    ]),
+    tweety: Object.freeze([
+        Object.freeze({
+            id: "list-refresh",
+            title: "List refresh",
+            line: "Refresh due X lists within saved search limits and stage matching posts",
+            choices: Object.freeze(["hourly", "twice", "wd-0900"]),
+            prompt: "Run tweety_refresh_lists to refresh due hourly X lists within the saved query and post limits. Summarize new posts staged in Outbox and point me to /smore-x to review them. Never send or approve anything.",
+        }),
+        Object.freeze({
+            id: "reply-check",
+            title: "Reply check",
+            line: "Summarize X conversations and replies waiting for your answer",
+            choices: Object.freeze(["twice", "hourly", "wd-0900"]),
+            prompt: "Read my X conversations in S’more and run tweety_list_outbox in read-only mode. Summarize who replied, what needs an answer and any opted-in follow-ups, then point me to Outbox in /smore-x. Change nothing and never send anything.",
+        }),
+    ]),
+});
+
+const KNOWN_TARGETS = Object.freeze([
+    Object.freeze({ id: "ollie", name: "Ollie", kind: "channel" }),
+    Object.freeze({ id: "rufus", name: "Rufus", kind: "channel" }),
+    Object.freeze({ id: "tweety", name: "Tweety", kind: "channel" }),
+    Object.freeze({ id: "scout", name: "Scout", kind: "builtin" }),
+    Object.freeze({ id: "hoot", name: "Hoot", kind: "builtin" }),
+    Object.freeze({ id: "penny", name: "Penny", kind: "builtin" }),
+    Object.freeze({ id: "rivet", name: "Rivet", kind: "builtin" }),
+    Object.freeze({ id: "leader", name: "Camp leader", kind: "leader" }),
+]);
+
+const relayHandlersByCtx = new WeakMap();
+const ownedCommandsByCtx = new WeakMap();
+
+function relayMap(ctx) {
+    if (!ctx || typeof ctx !== "object") return null;
+    let map = relayHandlersByCtx.get(ctx);
+    if (!map) {
+        map = new Map();
+        relayHandlersByCtx.set(ctx, map);
+    }
+    return map;
+}
+
+function ownedCommandSet(ctx) {
+    if (!ctx || typeof ctx !== "object") return null;
+    let set = ownedCommandsByCtx.get(ctx);
+    if (!set) {
+        set = new Set();
+        ownedCommandsByCtx.set(ctx, set);
+    }
+    return set;
+}
+
+function registerRelay(ctx, id, handler) {
+    const map = relayMap(ctx);
+    if (!map || typeof id !== "string" || typeof handler !== "function") return { Withdraw() {} };
+    map.set(id, handler);
+    return {
+        Withdraw() {
+            if (map.get(id) === handler) map.delete(id);
+        },
+    };
+}
+
+function bindRelayCommand(ctx, options) {
+    const targetId = options.memberId || String(options.id || "").replace(/-routines$/, "");
+    const relay = registerRelay(ctx, targetId, options.run);
+    const owned = ownedCommandSet(ctx);
+    const command = owned && owned.has(options.id) ? null : addCommand(ctx, options);
+    return {
+        Withdraw() {
+            relay.Withdraw();
+            command?.Withdraw?.();
+        },
+    };
+}
+
+function summaryOf(jobs) {
+    const titles = Array.isArray(jobs) ? jobs.map((j) => j && j.title).filter(Boolean) : [];
+    if (titles.length > 1) return `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
+    return titles[0] || "routines";
+}
+
+function commandSpec({ id, name, slashName = id, jobs, enabled, run }) {
+    return {
+        id,
+        title: `Manage ${name}’s routines`,
+        section: "general",
+        ...(typeof enabled === "function" || typeof enabled === "boolean" ? { enabled } : {}),
+        slash: { name: slashName, description: `Schedule or pause ${summaryOf(jobs)}` },
+        run,
+    };
+}
+
+function addCommand(ctx, options) {
+    return ctx.AddCommand(commandSpec(options));
+}
+
+function defaultConfirmBody(memberOrKind, schedule) {
+    const label = team.scheduleLabel(schedule);
+    if (memberOrKind && (memberOrKind.pluginId || memberOrKind === "channel")) {
+        return `${label}. Each run uses the chat model and may spend S’more credits. Outreach still requires sidebar approval.`;
+    }
+    if (memberOrKind === "routine") {
+        return `${label}. Runs read-only checks on this schedule and never sends, posts or edits outside Camp.`;
+    }
+    return `${label}. Each run uses the chat model and may spend credits. Drafts stay here for review.`;
+}
+
+async function runDialog({ Dialog, Toast, name, items, confirmBody, isCurrent = () => true, apply }) {
+    if (!Dialog || typeof Dialog.SelectAsync !== "function" || !isCurrent()) return false;
+    const list = typeof items === "function" ? await items() : items;
+    if (!isCurrent()) return false;
+    if (!Array.isArray(list) || !list.length) {
+        Toast?.Info?.(`No routines are configured for ${name}.`);
+        return false;
+    }
+    const id = await Dialog.SelectAsync({
+        title: `${name}’s routines`,
+        options: list.map((job) => ({
+            value: job.id,
+            label: job.title,
+            description: job.on ? team.scheduleLabel(job.schedule) : "Off",
+        })),
+    });
+    const job = list.find((j) => j.id === id);
+    if (!job || !isCurrent()) return false;
+    const options = [{ value: "off", label: "Off" }, ...team.scheduleOptions(job)];
+    const schedule = await Dialog.SelectAsync({ title: job.title, body: job.line, options });
+    if (!isCurrent() || !options.some((o) => o.value === schedule) || schedule === (job.on ? job.schedule : "off")) {
+        return false;
+    }
+    if (schedule !== "off") {
+        const body = typeof confirmBody === "function"
+            ? confirmBody(job, schedule)
+            : defaultConfirmBody(job.kind === "routine" ? "routine" : null, schedule);
+        if (!await Dialog.ConfirmAsync({
+            title: `Schedule ${job.title}?`,
+            confirmLabel: "Schedule",
+            body,
+        })) return false;
+    }
+    if (!isCurrent()) return false;
+    const updated = await apply({ id: job.id, job, schedule });
+    if (isCurrent()) {
+        Toast?.Info?.(updated ? `${name}’s schedule saved.` : `Check ${name}’s schedule before trying again.`);
+    }
+    return Boolean(updated);
+}
+
+function safeService(ctx, name) {
+    try { return ctx && typeof ctx.GetService === "function" ? ctx.GetService(name) : null; }
+    catch { return null; }
+}
+
+function routineTitleFor(spec, camp) {
+    if (spec.id === "scout-brief") return "Proactive morning brief";
+    if (spec.id === "scout-watch") return "Daytime watch";
+    if (spec.id.startsWith("penny-books-")) {
+        const bizId = spec.id.slice("penny-books-".length);
+        const biz = camp?.pennyBooks?.read?.()?.businesses?.find?.((b) => b.id === bizId);
+        return biz?.name ? `Books check (${biz.name})` : "Books check";
+    }
+    if (spec.id === "penny-books") return "Books check";
+    return spec.title || spec.id;
+}
+
+function routineChoicesFor(spec) {
+    if (Array.isArray(spec.choices) && spec.choices.length) return spec.choices.slice();
+    if (spec.id === "scout-brief") return ["wd-0730", "d-0730", "wd-0900"];
+    if (spec.id === "scout-watch") return ["cron:0 8-18 * * *", "hourly", "twice"];
+    if (spec.preset === "penny") return ["d-1800", "fri-0900", "first-0900"];
+    return [spec.schedule, ...team.ANY_SCHEDULE.filter((s) => s !== spec.schedule)];
+}
+
+async function routineItemsForAsync(camp, member) {
+    if (!member || !member.preset) return [];
+    const registered = typeof camp?.routines?.list === "function" ? camp.routines.list(member.preset) : [];
+    const defs = registered.length ? registered : (DEFAULT_ROUTINE_DEFS[member.preset] || []);
+    const savedStates = member.routineStates && typeof member.routineStates === "object" ? member.routineStates : {};
+    const out = [];
+    for (const spec of defs) {
+        const saved = savedStates[spec.id];
+        let status = null;
+        if (registered.length && typeof camp?.routines?.status === "function") {
+            try { status = await camp.routines.status(member.id, spec.id); } catch { status = null; }
+        }
+        let on = spec.defaultOn !== false;
+        if (status && typeof status.desired === "boolean") on = status.desired;
+        else if (saved && typeof saved.on === "boolean") on = saved.on;
+        else if (spec.id.startsWith("penny-books-")) {
+            const bizId = spec.id.slice("penny-books-".length);
+            const biz = camp?.pennyBooks?.read?.()?.businesses?.find?.((b) => b.id === bizId);
+            if (biz && typeof biz.paused === "boolean") on = !biz.paused;
+        }
+        const schedule = (status && team.scheduleOf(status.schedule) ? status.schedule : "") ||
+            (saved && team.scheduleOf(saved.schedule) ? saved.schedule : "") ||
+            spec.schedule;
+        out.push({
+            id: spec.id,
+            kind: "routine",
+            title: routineTitleFor(spec, camp),
+            line: spec.line || spec.brief || "",
+            on,
+            choices: routineChoicesFor(spec),
+            schedule,
+            automationId: saved?.automationId || "",
+        });
+    }
+    return out;
+}
+
+function channelDescriptorJobs(camp, presetOrId) {
+    const id = typeof presetOrId === "string" ? presetOrId : presetOrId?.id;
+    if (!id) return [];
+    const preset = typeof presetOrId === "object" ? presetOrId : team.presetById(id);
+    const Contracts = safeService(camp.ctx, "Contracts");
+    const live = Contracts && typeof Contracts.Use === "function" ? (() => {
+        try { return Contracts.Use("camp.teammates")?.Get?.()?.list?.(); } catch { return null; }
+    })() : null;
+    const raw = Array.isArray(live) ? live.find((item) => item && item.id === id) : null;
+    const source = Array.isArray(raw?.jobs) && raw.jobs.length
+        ? raw.jobs
+        : Array.isArray(preset?.jobs) && preset.jobs.length
+            ? preset.jobs
+            : (DEFAULT_CHANNEL_JOBS[id] || []);
+    return source.map((j) => ({
+        id: j.id,
+        title: j.title,
+        line: j.line,
+        on: false,
+        choices: Array.isArray(j.choices) ? j.choices.slice() : team.ANY_SCHEDULE.slice(),
+        schedule: Array.isArray(j.choices) && j.choices[0] ? j.choices[0] : "wd-0900",
+        prompt: j.prompt,
+        automationId: "",
+    }));
+}
+
+function readLeaderJobs(Store, scope) {
+    const rosters = Store.Value("camp-rosters", { contexts: {} }).Get();
+    const saved = rosters?.contexts?.[scope]?.leaderJobs;
+    if (Array.isArray(saved) && saved.length) return team.clone(saved);
+    return DEFAULT_LEADER_JOBS.map((j) => ({ ...j, choices: j.choices.slice() }));
+}
+
+function saveLeaderJobs(Store, scope, jobs) {
+    const rostersStore = Store.Value("camp-rosters", { contexts: {} });
+    const state = rostersStore.Get() || { contexts: {} };
+    const prev = state.contexts?.[scope] || { revision: 0, team: { stage: "done", members: [], rosterScope: scope }, removed: [] };
+    const nextEntry = {
+        ...prev,
+        revision: (prev.revision || 0) + 1,
+        leaderJobs: team.clone(jobs),
+    };
+    rostersStore.Set({
+        ...state,
+        contexts: { ...(state.contexts || {}), [scope]: nextEntry },
+    });
+    return true;
+}
+
+async function itemsForAsync(camp, targetId) {
+    const Store = safeService(camp.ctx, "Store");
+    const roster = camp.team.roster;
+    const scope = roster.scope();
+    if (targetId === "leader") {
+        return readLeaderJobs(Store, scope).map((j) => ({ ...j, kind: "leader-job" }));
+    }
+    const saved = roster.team();
+    const member = (saved.members || []).find((m) => m.id === targetId);
+    const preset = team.presetById(targetId);
+    if (!member && !preset) {
+        if (Object.prototype.hasOwnProperty.call(DEFAULT_CHANNEL_JOBS, targetId)) {
+            return channelDescriptorJobs(camp, targetId).map((j) => ({ ...j, kind: "job" }));
+        }
+        return [];
+    }
+    const base = member ? team.clone(member) : team.memberFromPreset(preset);
+    const routineItems = await routineItemsForAsync(camp, base);
+    let jobItems = Array.isArray(base.jobs) ? team.clone(base.jobs) : [];
+    if (!jobItems.length && preset) {
+        jobItems = team.channelFor(preset)
+            ? channelDescriptorJobs(camp, preset)
+            : team.memberFromPreset(preset).jobs;
+    }
+    return [
+        ...routineItems,
+        ...jobItems.map((j) => ({ ...j, kind: "job" })),
+    ];
+}
+
+function scopedDirectoryServer(Server, directory) {
+    if (!Server || !directory) return Server;
+    return {
+        IsLive: () => Server.IsLive(),
+        EncodeUri: (s) => Server.EncodeUri(s),
+        Invalidate: (s) => Server.Invalidate?.(s),
+        RequestAsync(method, path, body, options) {
+            return Server.RequestAsync(method, path, body, Object.assign({ directory }, options || {}));
+        },
+    };
+}
+
+async function openLeaderRoutinesAsync(camp) {
+    const ctx = camp.ctx;
+    const Dialog = safeService(ctx, "Dialog");
+    const Toast = safeService(ctx, "Toast");
+    const Store = safeService(ctx, "Store");
+    const Server = safeService(ctx, "Server");
+    const roster = camp.team.roster;
+    const scope = roster.scope();
+    const isCurrent = () => roster.isCurrent(scope);
+    return runDialog({
+        Dialog,
+        Toast,
+        name: "Camp leader",
+        isCurrent,
+        items: () => itemsForAsync(camp, "leader"),
+        confirmBody: (_job, schedule) => defaultConfirmBody("leader", schedule),
+        async apply({ id, schedule }) {
+            return team.withTurn(Store, async () => {
+                if (!isCurrent()) return false;
+                const jobs = readLeaderJobs(Store, scope);
+                const job = jobs.find((j) => j.id === id);
+                if (!job) return false;
+                const leadersStore = Store.Value("camp-leaders", {});
+                let sessionId = leadersStore.Get()?.[scope] || camp.readOnboarding?.()?.leaderSessionId || "";
+                if (!sessionId) {
+                    const campLeader = (() => { try { return require("./camp_leader"); } catch { return null; } })();
+                    if (campLeader && typeof campLeader.openLeader === "function") {
+                        sessionId = await campLeader.openLeader(camp, true, true);
+                    }
+                }
+                if (!sessionId) sessionId = `ses_camp_leader_${team.scopeId(scope)}`;
+                const nextJob = { ...job, on: schedule !== "off" };
+                if (nextJob.on) nextJob.schedule = schedule;
+                if (Server && typeof Server.IsLive === "function" && Server.IsLive()) {
+                    const dir = camp.readOnboarding?.()?.workspaceDir || "";
+                    const srv = dir ? scopedDirectoryServer(Server, dir) : Server;
+                    const err = await team.syncJobAsync(
+                        { Server: srv, I18n: safeService(ctx, "I18n") },
+                        { id: "leader", name: "Camp leader", sessionId },
+                        nextJob,
+                    );
+                    if (err) return false;
+                    Server.Invalidate?.(AUTOMATIONS);
+                }
+                const nextJobs = jobs.map((j) => j.id === id ? nextJob : j);
+                return isCurrent() && saveLeaderJobs(Store, scope, nextJobs);
+            });
+        },
+    });
+}
+
+async function openForAsync(camp, targetId) {
+    if (!camp || !camp.team || !camp.team.roster) return false;
+    if (targetId === "leader") return openLeaderRoutinesAsync(camp);
+    const relays = relayMap(camp.ctx);
+    const relayRun = relays && relays.get(targetId);
+    if (typeof relayRun === "function") {
+        await relayRun();
+        return true;
+    }
+    const ctx = camp.ctx;
+    const Dialog = safeService(ctx, "Dialog");
+    const Toast = safeService(ctx, "Toast");
+    const Store = safeService(ctx, "Store");
+    const Server = safeService(ctx, "Server");
+    const Process = safeService(ctx, "Process");
+    const I18n = safeService(ctx, "I18n");
+    const roster = camp.team.roster;
+    const scope = roster.scope();
+
+    let member = (roster.team().members || []).find((m) => m.id === targetId);
+    const preset = team.presetById(targetId);
+    const knownChannel = Object.prototype.hasOwnProperty.call(DEFAULT_CHANNEL_JOBS, targetId);
+    if ((!member || !member.ready) && preset && team.channelFor(preset) && typeof camp.teammates?.ensure === "function") {
+        member = (await camp.teammates.ensure(preset)) || member;
+    }
+    if (!member && !preset && !knownChannel) {
+        Toast?.Info?.("Teammate is not available in this workspace.");
+        return false;
+    }
+    const knownTarget = KNOWN_TARGETS.find((t) => t.id === targetId);
+    const displayName = (member && member.name) || (preset && preset.name) || (knownTarget && knownTarget.name) || targetId;
+    const isChannel = Boolean((preset && team.channelFor(preset)) || knownChannel);
+    const isCurrent = () => roster.isCurrent(scope);
+
+    return runDialog({
+        Dialog,
+        Toast,
+        name: displayName,
+        isCurrent,
+        items: () => itemsForAsync(camp, targetId),
+        confirmBody: (job, schedule) => defaultConfirmBody(job.kind === "routine" ? "routine" : isChannel ? "channel" : member, schedule),
+        async apply({ id, job, schedule }) {
+            return team.withTurn(Store, async () => {
+                if (!isCurrent()) return false;
+                let latest = team.clone(roster.team());
+                if (latest.rosterScope && latest.rosterScope !== scope) return false;
+                latest.rosterScope = scope;
+                let currentMember = latest.members.find((m) => m.id === targetId);
+                if (!currentMember && preset) {
+                    if (isChannel) {
+                        currentMember = { ...team.memberFromPreset(preset), scope };
+                        latest.members.push(currentMember);
+                    } else {
+                        currentMember = { ...team.memberFromPreset(preset), scope };
+                        if (Server?.IsLive?.() && Process) {
+                            const usable = camp.models?.usable?.();
+                            const applied = await team.applyAsync({
+                                Server,
+                                Process,
+                                I18n,
+                                previous: latest,
+                                scope,
+                                model: usable ? { id: usable.modelId, providerID: usable.providerId, ...(usable.variant ? { variant: usable.variant } : {}) } : null,
+                                cannotRun: camp.models?.cannotRun || (() => false),
+                            }, { ...latest, stage: "done", members: [...latest.members, currentMember] });
+                            if (!applied.ok || !isCurrent()) return false;
+                            latest = applied.team;
+                            currentMember = latest.members.find((m) => m.id === targetId);
+                        } else {
+                            latest.members.push(currentMember);
+                        }
+                    }
+                } else if (!currentMember && knownChannel) {
+                    currentMember = {
+                        id: targetId,
+                        preset: targetId,
+                        name: displayName,
+                        role: "",
+                        line: "",
+                        does: "",
+                        dir: "",
+                        sessionId: "",
+                        scope,
+                        tools: [{ kind: "mcp", name: "smore" }],
+                        jobs: channelDescriptorJobs(camp, targetId),
+                    };
+                    latest.members.push(currentMember);
+                }
+                if (!currentMember) return false;
+
+                if (job.kind === "routine") {
+                    const on = schedule !== "off";
+                    const chosenSchedule = on ? schedule : job.schedule;
+                    let targetRoutineId = id;
+                    if (id === "penny-books" && typeof camp.routines?.list === "function") {
+                        const pennyList = camp.routines.list("penny");
+                        if (pennyList.length === 1) targetRoutineId = pennyList[0].id;
+                    }
+                    if (typeof camp.routines?.configure === "function") {
+                        const registeredIds = typeof camp.routines.list === "function"
+                            ? camp.routines.list(currentMember.preset).map((r) => r.id)
+                            : [targetRoutineId];
+                        if (registeredIds.includes(targetRoutineId)) {
+                            await camp.routines.configure(currentMember.id, targetRoutineId, on);
+                            if (on && team.scheduleOf(chosenSchedule)) {
+                                await camp.routines.reschedule(currentMember.id, targetRoutineId, chosenSchedule);
+                            }
+                        }
+                    }
+                    if (targetRoutineId.startsWith("penny-books-") && typeof camp.pennyBooks?.pause === "function") {
+                        const bizId = targetRoutineId.slice("penny-books-".length);
+                        const biz = camp.pennyBooks.read?.()?.businesses?.find?.((b) => b.id === bizId);
+                        if (biz && Boolean(biz.paused) === on) camp.pennyBooks.pause(bizId, !on);
+                    }
+                    const states = Object.assign({}, currentMember.routineStates || {});
+                    states[id] = {
+                        id,
+                        on,
+                        schedule: chosenSchedule,
+                        automationId: states[id]?.automationId || `routine:${targetRoutineId}`,
+                    };
+                    currentMember.routineStates = states;
+                    const saved = isCurrent() && roster.save(latest);
+                    if (saved) camp.changed?.Fire?.();
+                    return saved;
+                }
+
+                if (!Array.isArray(currentMember.jobs) || !currentMember.jobs.length) {
+                    if (isChannel) currentMember.jobs = channelDescriptorJobs(camp, preset || targetId);
+                    else if (preset) currentMember.jobs = team.memberFromPreset(preset).jobs;
+                }
+                const targetJob = (currentMember.jobs || []).find((j) => j.id === id);
+                if (!targetJob) return false;
+                const updatedJob = { ...targetJob, on: schedule !== "off" };
+                if (updatedJob.on) updatedJob.schedule = schedule;
+
+                if (Server && typeof Server.IsLive === "function" && Server.IsLive()) {
+                    if (!isChannel && !currentMember.sessionId && Process) {
+                        const usable = camp.models?.usable?.();
+                        const applied = await team.applyAsync({
+                            Server,
+                            Process,
+                            I18n,
+                            previous: latest,
+                            scope,
+                            model: usable ? { id: usable.modelId, providerID: usable.providerId, ...(usable.variant ? { variant: usable.variant } : {}) } : null,
+                            cannotRun: camp.models?.cannotRun || (() => false),
+                        }, { ...latest, stage: "done" });
+                        if (!applied.ok || !isCurrent()) return false;
+                        latest = applied.team;
+                        currentMember = latest.members.find((m) => m.id === targetId);
+                        if (!currentMember) return false;
+                    }
+                    if (currentMember.sessionId) {
+                        const srv = currentMember.dir ? scopedDirectoryServer(Server, currentMember.dir) : Server;
+                        const err = await team.syncJobAsync({ Server: srv, I18n }, currentMember, updatedJob);
+                        if (err) return false;
+                        Server.Invalidate?.(AUTOMATIONS);
+                    }
+                }
+
+                currentMember.jobs = currentMember.jobs.map((j) => j.id === id ? updatedJob : j);
+                if (!isCurrent() || !roster.save(latest)) return false;
+                try {
+                    if (preset && preset.pluginId) owners.refreshPlugin(preset);
+                    else owners.mark(latest);
+                } catch {}
+                camp.changed?.Fire?.();
+                return true;
+            });
+        },
+    });
+}
+
+function activeTargetId(camp, rawArg) {
+    const arg = typeof rawArg === "string" ? rawArg.trim().toLowerCase() : "";
+    if (arg) {
+        if (arg === "leader" || arg === "camp leader" || arg === "camp-leader") return "leader";
+        const saved = camp.team?.roster?.team?.()?.members || [];
+        const byMember = saved.find((m) => m && (m.id.toLowerCase() === arg || String(m.name || "").toLowerCase() === arg));
+        if (byMember) return byMember.id;
+        const byKnown = KNOWN_TARGETS.find((t) => t.id === arg || t.name.toLowerCase() === arg);
+        if (byKnown) return byKnown.id;
+    }
+    const Sessions = safeService(camp.ctx, "Sessions");
+    const App = safeService(camp.ctx, "App");
+    const Store = safeService(camp.ctx, "Store");
+    const routedId = Sessions?.Routed?.()?.id || (App?.Route?.()?.kind === "session" ? App.Route().sessionId : "") || "";
+    if (!routedId) return "";
+    const scope = camp.team?.roster?.scope?.() || "";
+    const leaderId = (Store ? Store.Value("camp-leaders", {}).Get()?.[scope] : "") || camp.readOnboarding?.()?.leaderSessionId || "";
+    if (routedId === leaderId || /^ses_camp_leader(?:_|$)/.test(routedId)) return "leader";
+    const saved = camp.team?.roster?.team?.()?.members || [];
+    const matched = saved.find((m) => m && m.sessionId === routedId);
+    if (matched) return matched.id;
+    const fixedMatch = /^ses_camp_team_(?:[a-f0-9]+_)?([a-z0-9-]+)$/.exec(routedId);
+    if (fixedMatch) return fixedMatch[1];
+    return "";
+}
+
+async function openActiveOrPickAsync(camp, rawArg) {
+    const direct = activeTargetId(camp, rawArg);
+    if (direct) return openForAsync(camp, direct);
+    const Dialog = safeService(camp.ctx, "Dialog");
+    if (!Dialog || typeof Dialog.SelectAsync !== "function") return false;
+    const saved = camp.team?.roster?.team?.()?.members || [];
+    const sidebar = typeof team.sidebarMembers === "function" ? team.sidebarMembers(saved) : saved;
+    const options = [{ value: "leader", label: "Camp leader", description: "Coordinator" }];
+    const seen = new Set(["leader"]);
+    for (const m of sidebar) {
+        if (!m || !m.id || seen.has(m.id)) continue;
+        seen.add(m.id);
+        options.push({ value: m.id, label: m.name || m.id, description: m.role || "" });
+    }
+    for (const preset of team.PRESETS) {
+        if (!preset || seen.has(preset.id)) continue;
+        seen.add(preset.id);
+        options.push({ value: preset.id, label: preset.name, description: preset.role || "" });
+    }
+    const picked = await Dialog.SelectAsync({ title: "Choose a teammate", options });
+    if (!picked) return false;
+    return openForAsync(camp, picked);
+}
+
+function installWorkspaceRecovery(camp, disposed) {
+    const ctx = camp.ctx;
+    const Store = safeService(ctx, "Store");
+    const Server = safeService(ctx, "Server");
+    if (!Store || !Server || !camp.team?.roster) return;
+    const roster = camp.team.roster;
+    const rostersStore = Store.Value("camp-rosters", { contexts: {} });
+    const pausedStore = Store.Value("camp-channel-routines", { entries: {} });
+    let currentScope = roster.scope();
+    let chain = Promise.resolve();
+
+    function pauseKey(scope) {
+        return JSON.stringify(["builtin", scope]);
+    }
+
+    function readPaused(key) {
+        const rows = pausedStore.Get()?.entries?.[key];
+        return Array.isArray(rows) ? rows : [];
+    }
+
+    function writePaused(key, rows) {
+        const entries = Object.assign({}, pausedStore.Get()?.entries || {});
+        if (rows && rows.length) entries[key] = rows;
+        else delete entries[key];
+        pausedStore.Set({ entries });
+    }
+
+    function sameUserWorkspaceSwitch(prevScope, nextScope) {
+        try {
+            const a = JSON.parse(prevScope);
+            const b = JSON.parse(nextScope);
+            return Array.isArray(a) && Array.isArray(b) &&
+                a[0] === b[0] && a[1] === b[1] && a[1] !== "local" && a[2] !== b[2];
+        } catch {
+            return false;
+        }
+    }
+
+    function serverWritable() {
+        return !disposed() && Boolean(Server.IsLive?.()) &&
+            (typeof Server.IsLocal !== "function" || Server.IsLocal()) &&
+            (typeof Server.CanWrite !== "function" || Server.CanWrite());
+    }
+
+    async function pauseScopeAsync(scope, remember) {
+        if (!serverWritable()) return;
+        const contextEntry = rostersStore.Get()?.contexts?.[scope];
+        const key = pauseKey(scope);
+        if (!remember) writePaused(key, []);
+        const confirmed = [];
+        let changedTeam = false;
+        let changedLeader = false;
+        const nextTeam = contextEntry?.team ? team.clone(contextEntry.team) : null;
+        for (const member of nextTeam ? nextTeam.members : []) {
+            if (!member || team.channelFor(team.pluginFor(member))) continue;
+            for (const job of member.jobs || []) {
+                if (!job.on || !job.automationId) continue;
+                const path = `${AUTOMATIONS}/${Server.EncodeUri(job.automationId)}`;
+                const opts = member.dir ? { directory: member.dir, timeout: 10 } : { timeout: 10 };
+                const res = await Server.RequestAsync("POST", `${path}/pause`, null, opts);
+                if (res?.ok || res?.status === 404) {
+                    if (remember && res?.ok) {
+                        confirmed.push({
+                            memberId: member.id,
+                            id: job.id,
+                            automationId: job.automationId,
+                            schedule: job.schedule,
+                            prompt: job.prompt,
+                        });
+                    }
+                    job.on = false;
+                    if (res?.status === 404) job.automationId = "";
+                    changedTeam = true;
+                }
+            }
+        }
+        const nextLeaderJobs = Array.isArray(contextEntry?.leaderJobs) ? team.clone(contextEntry.leaderJobs) : null;
+        for (const job of nextLeaderJobs || []) {
+            if (!job.on || !job.automationId) continue;
+            const path = `${AUTOMATIONS}/${Server.EncodeUri(job.automationId)}`;
+            const res = await Server.RequestAsync("POST", `${path}/pause`, null, { timeout: 10 });
+            if (res?.ok || res?.status === 404) {
+                if (remember && res?.ok) {
+                    confirmed.push({
+                        memberId: "leader",
+                        id: job.id,
+                        automationId: job.automationId,
+                        schedule: job.schedule,
+                        prompt: job.prompt,
+                    });
+                }
+                job.on = false;
+                if (res?.status === 404) job.automationId = "";
+                changedLeader = true;
+            }
+        }
+        if (remember && confirmed.length) writePaused(key, confirmed);
+        if ((changedTeam || changedLeader) && !disposed()) {
+            const latestState = rostersStore.Get() || { contexts: {} };
+            const curEntry = latestState.contexts?.[scope];
+            if (curEntry) {
+                rostersStore.Set({
+                    ...latestState,
+                    contexts: {
+                        ...latestState.contexts,
+                        [scope]: {
+                            ...curEntry,
+                            revision: (curEntry.revision || 0) + 1,
+                            ...(changedTeam && nextTeam ? { team: nextTeam } : {}),
+                            ...(changedLeader && nextLeaderJobs ? { leaderJobs: nextLeaderJobs } : {}),
+                        },
+                    },
+                });
+            }
+        }
+    }
+
+    async function resumeScopeAsync(scope) {
+        if (!roster.isCurrent(scope) || !serverWritable()) return;
+        const key = pauseKey(scope);
+        const remembered = readPaused(key);
+        if (!remembered.length) return;
+        const latest = team.clone(roster.team());
+        if (latest.rosterScope !== scope) return;
+        let updated = false;
+        let updatedLeader = false;
+        const leaderJobs = readLeaderJobs(Store, scope);
+        const remaining = [];
+        for (const row of remembered) {
+            if (row.memberId === "leader") {
+                const lJob = leaderJobs.find((j) => j.id === row.id && j.prompt === row.prompt);
+                if (!lJob || !row.automationId) continue;
+                const path = `${AUTOMATIONS}/${Server.EncodeUri(row.automationId)}`;
+                const res = await Server.RequestAsync("POST", `${path}/resume`, null, { timeout: 10 });
+                if (res?.ok) {
+                    lJob.on = true;
+                    lJob.automationId = row.automationId;
+                    if (team.scheduleOf(row.schedule)) lJob.schedule = row.schedule;
+                    updatedLeader = true;
+                } else if (res?.status !== 404) {
+                    remaining.push(row);
+                }
+                continue;
+            }
+            const member = (latest.members || []).find((m) => m.id === row.memberId);
+            const job = member && (member.jobs || []).find((j) => j.id === row.id && j.prompt === row.prompt);
+            if (!member || !job || !row.automationId) continue;
+            const path = `${AUTOMATIONS}/${Server.EncodeUri(row.automationId)}`;
+            const opts = member.dir ? { directory: member.dir, timeout: 10 } : { timeout: 10 };
+            const res = await Server.RequestAsync("POST", `${path}/resume`, null, opts);
+            if (res?.ok) {
+                job.on = true;
+                job.automationId = row.automationId;
+                if (team.scheduleOf(row.schedule)) job.schedule = row.schedule;
+                updated = true;
+            } else if (res?.status !== 404) {
+                remaining.push(row);
+            }
+        }
+        writePaused(key, remaining);
+        if (roster.isCurrent(scope)) {
+            if (updated) roster.save(latest);
+            if (updatedLeader) saveLeaderJobs(Store, scope, leaderJobs);
+            if (updated || updatedLeader) {
+                Server.Invalidate?.(AUTOMATIONS);
+                try { owners.mark(latest); } catch {}
+            }
+        }
+    }
+
+    roster.changed?.Connect?.(() => {
+        if (disposed()) return;
+        const nextScope = roster.scope();
+        if (nextScope === currentScope) return;
+        const prevScope = currentScope;
+        currentScope = nextScope;
+        const remember = sameUserWorkspaceSwitch(prevScope, nextScope);
+        chain = chain
+            .then(() => team.withTurn(Store, async () => {
+                await pauseScopeAsync(prevScope, remember);
+                await resumeScopeAsync(nextScope);
+            }))
+            .catch(() => null);
+    });
+}
+
+function installDraftKeeper(camp, disposed) {
+    const ctx = camp.ctx;
+    const Store = safeService(ctx, "Store");
+    const Composer = safeService(ctx, "Composer");
+    const App = safeService(ctx, "App");
+    const Sessions = safeService(ctx, "Sessions");
+    const Server = safeService(ctx, "Server");
+    if (!Store || !Composer || !App) return null;
+    const chatsStore = Store.Value("camp-smore-chats", {});
+    let restoring = false;
+    let syncedRouteKey = "";
+
+    function routedSessionId() {
+        const route = typeof App.Route === "function" ? App.Route() : null;
+        if (route && route.kind === "session" && typeof route.sessionId === "string" && route.sessionId) {
+            return route.sessionId;
+        }
+        const routed = typeof Sessions?.Routed === "function" ? Sessions.Routed() : null;
+        return routed && typeof routed.id === "string" ? routed.id : "";
+    }
+
+    function isCampSession(sessionId) {
+        if (typeof sessionId !== "string" || !sessionId) return false;
+        if (/^ses_camp_(?:team|leader)/.test(sessionId)) return true;
+        const scope = camp.team?.roster?.scope?.() || "";
+        const leaderId = Store.Value("camp-leaders", {}).Get()?.[scope] || camp.readOnboarding?.()?.leaderSessionId || "";
+        if (leaderId && sessionId === leaderId) return true;
+        const members = camp.team?.roster?.team?.()?.members || [];
+        return members.some((m) => m && m.sessionId === sessionId);
+    }
+
+    function draftKey(sessionId) {
+        const scope = camp.team?.roster?.scope?.() || "";
+        return `${scope}\0${sessionId}`;
+    }
+
+    function saveDraft(sessionId, text) {
+        if (disposed() || restoring || !isCampSession(sessionId)) return;
+        const value = typeof text === "string" ? text : "";
+        if (value.length > 65536) return;
+        const key = draftKey(sessionId);
+        const state = chatsStore.Get() || {};
+        const prevDrafts = state.composerDrafts && typeof state.composerDrafts === "object" ? state.composerDrafts : {};
+        if (!value) {
+            if (!Object.prototype.hasOwnProperty.call(prevDrafts, key)) return;
+            const nextDrafts = { ...prevDrafts };
+            delete nextDrafts[key];
+            chatsStore.Set({ ...state, composerDrafts: nextDrafts });
+            return;
+        }
+        if (prevDrafts[key] === value) return;
+        const entries = Object.entries(prevDrafts).filter(([k]) => k !== key).slice(-31);
+        entries.push([key, value]);
+        chatsStore.Set({ ...state, composerDrafts: Object.fromEntries(entries) });
+    }
+
+    function restoreDraft() {
+        if (disposed()) return false;
+        const sessionId = routedSessionId();
+        if (!isCampSession(sessionId)) {
+            syncedRouteKey = "";
+            return false;
+        }
+        if (typeof Composer.Active === "function" && !Composer.Active()) return false;
+        const key = draftKey(sessionId);
+        const currentText = typeof Composer.Text === "function" ? String(Composer.Text() || "") : "";
+        const saved = chatsStore.Get()?.composerDrafts?.[key];
+        if (currentText) {
+            syncedRouteKey = key;
+            if (!saved) saveDraft(sessionId, currentText);
+            return false;
+        }
+        if (typeof saved !== "string" || !saved || typeof Composer.SetText !== "function") {
+            syncedRouteKey = key;
+            return false;
+        }
+        restoring = true;
+        try {
+            Composer.SetText(saved);
+            syncedRouteKey = key;
+            return true;
+        } finally {
+            restoring = false;
+        }
+    }
+
+    Composer.TextChanged?.Connect?.((text) => {
+        const sessionId = routedSessionId();
+        if (!sessionId || !isCampSession(sessionId)) return;
+        const key = draftKey(sessionId);
+        if (syncedRouteKey !== key) {
+            if (!text && chatsStore.Get()?.composerDrafts?.[key]) {
+                restoreDraft();
+                return;
+            }
+            syncedRouteKey = key;
+        }
+        saveDraft(sessionId, text);
+    });
+    Composer.Submitted?.Connect?.((event) => {
+        const sessionId = (event && event.sessionId) || routedSessionId();
+        if (sessionId) saveDraft(sessionId, "");
+    });
+    App.RouteChanged?.Connect?.(() => {
+        restoreDraft();
+    });
+    Sessions?.RoutedChanged?.Connect?.(() => {
+        restoreDraft();
+    });
+    camp.team?.roster?.changed?.Connect?.(() => {
+        restoreDraft();
+    });
+    Server?.Connected?.Connect?.(() => {
+        restoreDraft();
+    });
+    task.defer(() => {
+        restoreDraft();
+    });
+    return { saveDraft, restoreDraft };
+}
+
+function install(camp) {
+    if (!camp || camp.forced || !camp.ctx || !camp.team?.roster) return null;
+    const { ctx } = camp;
+    let disposed = false;
+    const ready = () => {
+        const stage = camp.readOnboarding?.()?.stage;
+        return !disposed && stage !== "welcome" && stage !== "setup";
+    };
+    const hasMember = (id) => {
+        if (!ready()) return false;
+        const saved = camp.team.roster.team()?.members || [];
+        return saved.some((m) => m && m.id === id);
+    };
+    const hasChannel = (id) => {
+        if (!ready()) return false;
+        const preset = team.presetById(id);
+        return Boolean(preset && team.channelFor(preset)) || Object.prototype.hasOwnProperty.call(DEFAULT_CHANNEL_JOBS, id) || hasMember(id);
+    };
+
+    const owned = ownedCommandSet(ctx);
+    const contributions = [];
+    const registerOwned = (id, spec) => {
+        owned?.add(id);
+        contributions.push(ctx.AddCommand(spec));
+    };
+
+    registerOwned("routines", {
+        id: "routines",
+        title: "S’more Camp: Manage teammate routines",
+        section: "general",
+        enabled: ready,
+        slash: { name: "routines", description: "View, schedule or pause this teammate’s routines" },
+        run: (input) => openActiveOrPickAsync(camp, input),
+    });
+
+    const perTeammate = [
+        { id: "ollie", name: "Ollie", enabled: () => hasChannel("ollie") },
+        { id: "rufus", name: "Rufus", enabled: () => hasChannel("rufus") },
+        { id: "tweety", name: "Tweety", enabled: () => hasChannel("tweety") },
+        { id: "scout", name: "Scout", enabled: () => hasMember("scout") || Boolean(ready() && team.presetById("scout")) },
+        { id: "hoot", name: "Hoot", enabled: () => hasMember("hoot") || Boolean(ready() && team.presetById("hoot")) },
+        { id: "penny", name: "Penny", enabled: () => hasMember("penny") || Boolean(ready() && team.presetById("penny")) },
+        { id: "rivet", name: "Rivet", enabled: () => hasMember("rivet") || Boolean(ready() && team.presetById("rivet")) },
+        { id: "leader", name: "Camp leader", enabled: ready },
+    ];
+    for (const spec of perTeammate) {
+        const preset = spec.id === "leader"
+            ? { jobs: DEFAULT_LEADER_JOBS }
+            : team.presetById(spec.id) || { jobs: DEFAULT_CHANNEL_JOBS[spec.id] || [] };
+        const cmdId = `${spec.id}-routines`;
+        registerOwned(cmdId, commandSpec({
+            id: cmdId,
+            name: spec.name,
+            jobs: preset?.jobs?.length ? preset.jobs : (DEFAULT_CHANNEL_JOBS[spec.id] || []),
+            enabled: spec.enabled,
+            run: () => openForAsync(camp, spec.id),
+        }));
+    }
+
+    installWorkspaceRecovery(camp, () => disposed);
+    const drafts = installDraftKeeper(camp, () => disposed);
+
+    ctx.Disposing?.Connect?.(() => {
+        disposed = true;
+        owned?.clear();
+        for (const item of contributions.splice(0)) item?.Withdraw?.();
+    });
+
+    const api = {
+        openFor: (targetId) => openForAsync(camp, targetId),
+        openActive: (arg) => openActiveOrPickAsync(camp, arg),
+        itemsFor: (targetId) => itemsForAsync(camp, targetId),
+        drafts,
+    };
+    camp.routinesCommand = api;
+    return api;
+}
+
+module.exports = {
+    install,
+    commandSpec,
+    addCommand,
+    bindRelayCommand,
+    runDialog,
+    summaryOf,
+    defaultConfirmBody,
+    registerRelay,
+    itemsForAsync,
+    openForAsync,
+    openActiveOrPickAsync,
+    DEFAULT_ROUTINE_DEFS,
+    DEFAULT_LEADER_JOBS,
+    DEFAULT_CHANNEL_JOBS,
+    KNOWN_TARGETS,
+};

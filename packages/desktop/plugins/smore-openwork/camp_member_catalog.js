@@ -10,7 +10,36 @@ function google(access, tool, label) {
     };
 }
 
-const reviewed = [
+function validRelPath(value) {
+    if (typeof value !== "string" || !value || value.length > 256 || /[\u0000-\u001f\\:]/.test(value)) return false;
+    if (value.startsWith("/") || value.endsWith("/")) return false;
+    return value.split("/").every((part) => part && part !== "." && part !== "..");
+}
+
+function pluginSkill({ id, pluginId, version = "1.0.0", label, actions = ["campaigns"], path = "skills/" + id, files }) {
+    if (typeof id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(id)) throw new Error("Invalid skill id");
+    if (typeof pluginId !== "string" || !/^smore-[a-z][a-z0-9-]{0,63}$/.test(pluginId)) throw new Error("Invalid skill pluginId");
+    if (typeof version !== "string" || !version.trim() || typeof label !== "string" || !label.trim()) throw new Error("Invalid skill metadata");
+    if (!validRelPath(path)) throw new Error("Invalid skill path");
+    if (!files || typeof files !== "object" || Array.isArray(files)) throw new Error("Invalid skill files");
+    const keys = Object.keys(files);
+    if (!keys.length || !Object.prototype.hasOwnProperty.call(files, "SKILL.md")) throw new Error("Skill requires SKILL.md");
+    for (const rel of keys) {
+        if (!validRelPath(rel) || typeof files[rel] !== "string" || !/^[0-9a-f]{64}$/.test(files[rel])) {
+            throw new Error("Invalid skill file hash");
+        }
+    }
+    const frozenFiles = Object.freeze({ ...files });
+    return Object.freeze({
+        id, kind: "skill", origin: "plugin", pluginId, sourceID: pluginId, version,
+        name: id, tool: "skill", label, actions: Object.freeze(actions.slice()), path,
+        memberPath: ".opencode/skills/" + id + "/SKILL.md",
+        sha256: frozenFiles["SKILL.md"],
+        files: frozenFiles,
+    });
+}
+
+const baseReviewed = [
     {
         id: "camp-timing", kind: "mcp", origin: "embedded", sourceID: "camp-timing", version: "1.0.0",
         name: "camp-timing", tool: "total", label: "Total supplied clip durations locally", actions: ["timing"],
@@ -38,6 +67,18 @@ const reviewed = [
         name: "open-ultracode", tool: "skill", label: "Check work against requirements", actions: ["verify"],
         path: "skills/open-ultracode/SKILL.md", sha256: "7f87af2f44874b46b1e7478f40477456e858f2fd96931646769606de606af25d",
     },
+    pluginSkill({
+        id: "smore-linkedin-leads",
+        pluginId: "smore-linkedin",
+        version: "0.2.3",
+        label: "Find active LinkedIn prospects and stage leads for review",
+        actions: ["campaigns"],
+        path: "skills/smore-linkedin-leads",
+        files: {
+            "SKILL.md": "ad63de423332bbae9944beed36e9dce903a967bf6e80e3023481edbea6388fc9",
+            "leads.py": "02df4cebd8ee2fa56db477ee06d2d05c78cc0feeba83ed911816f285b5f92382",
+        },
+    }),
     {
         id: "smore", kind: "mcp", origin: "smore", sourceID: "smore", version: "1.0.0",
         name: "smore", tool: "smore_list_workspace_campaigns", label: "Read S’more workspace campaigns, leads and analytics", actions: ["campaigns"],
@@ -50,13 +91,49 @@ const reviewed = [
     builtin("read", "Read documents in the work folder", ["read"]),
 ].map((entry) => Object.freeze({ ...entry, actions: Object.freeze(entry.actions) }));
 
+const extraSkills = [];
+
+function entries() {
+    return baseReviewed.concat(extraSkills);
+}
+
+function registerSkill(spec) {
+    const entry = pluginSkill(spec);
+    if (entries().some((item) => item.id === entry.id)) throw new Error("Duplicate skill entry");
+    extraSkills.push(entry);
+    return entry;
+}
+
+function unregisterSkill(id) {
+    const index = extraSkills.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    extraSkills.splice(index, 1);
+    return true;
+}
+
 function lookup(id) {
-    return reviewed.find((entry) => entry.id === id) || null;
+    return entries().find((entry) => entry.id === id) || null;
+}
+
+function skillsFor(member, list = entries()) {
+    if (!member || !Array.isArray(list)) return [];
+    const skills = list.filter((entry) => entry && entry.kind === "skill");
+    if (member.pluginId) {
+        return skills.filter((entry) => entry.origin === "plugin" && entry.pluginId === member.pluginId);
+    }
+    const approved = new Set([
+        ...(Array.isArray(member.capabilities) ? member.capabilities : []),
+        ...(Array.isArray(member.skills) ? member.skills : []),
+        ...(Array.isArray(member.setup?.components)
+            ? member.setup.components.filter((c) => c?.status === "ready").map((c) => c.id)
+            : []),
+    ]);
+    return skills.filter((entry) => approved.has(entry.id));
 }
 
 function smoreChat(member) {
     if (!member || member.campSmore === false || member.setup?.restricted?.includes("smore")) return false;
-    if (member.tools === undefined) return true;
+    if (member.tools === undefined) return !member.preset;
     return Array.isArray(member.tools) && member.tools.some((tool) => tool?.kind === "mcp" && tool.name === "smore");
 }
 
@@ -208,6 +285,10 @@ function availability(options, entry, rows, version) {
     }
     if (entry.id === "camp-timing" && options.member &&
         (options.member.preset || !/^own-\d+$/.test(options.member.id))) return "unavailable";
+    if (entry.origin === "plugin") {
+        if (!options.member || options.member.pluginId !== entry.pluginId) return "unavailable";
+        if (!rows) return "unknown";
+    }
     if (!rows) return entry.origin === "embedded" || entry.origin === "bundled" ? "unknown" : "unavailable";
     const path = entry.memberPath && folder(options.directory) + "/" + entry.memberPath;
     const matches = rows.filter((row) => {
@@ -222,7 +303,7 @@ function availability(options, entry, rows, version) {
         return target === entry.name || target.startsWith(entry.name + "@");
     });
     if (!matches.length) {
-        if (entry.origin === "embedded") return "install";
+        if (entry.origin === "embedded" || entry.origin === "plugin") return "install";
         return entry.origin === "bundled" ? "manual" : "unavailable";
     }
     if (matches.length !== 1) return "conflict";
@@ -240,6 +321,7 @@ function availability(options, entry, rows, version) {
         const expected = path || folder(options.directory) + "/.opencode/skills/" + entry.name + "/SKILL.md";
         if (row.name !== entry.name || folder(row.path) !== expected) return "conflict";
         if (row.autoinvoke === false || typeof row.content !== "string" || !row.content.trim()) return "unavailable";
+        if (entry.origin === "plugin") return "existing";
         return entry.origin === "embedded" ? "verify" : "manual";
     }
     const source = row.source;
@@ -268,7 +350,7 @@ const reasons = {
 function select(options, { wanted, required }, lists, version) {
     const choices = [];
     const conflicts = new Set();
-    for (const entry of reviewed) {
+    for (const entry of entries()) {
         const actions = entry.actions.filter((action) => wanted.includes(action));
         if (!actions.length) continue;
         const state = availability(options, entry, lists[entry.kind], version);
@@ -338,4 +420,14 @@ async function discover(options = {}) {
     return { ok: true, status: "ok", ...selected, review, metadata, missingInventory };
 }
 
-module.exports = Object.freeze({ discover, lookup, needsGoogle, smoreChat });
+module.exports = Object.freeze({
+    discover,
+    lookup,
+    needsGoogle,
+    smoreChat,
+    pluginSkill,
+    registerSkill,
+    unregisterSkill,
+    skillsFor,
+    entries,
+});

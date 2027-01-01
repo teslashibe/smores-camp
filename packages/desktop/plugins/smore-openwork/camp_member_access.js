@@ -1,6 +1,149 @@
+const catalog = require("./camp_member_catalog");
+
 const marker = "camp.member.v1";
 const assets = Object.freeze(["camp-outline", "camp-research", "camp-timing"]);
 const barriers = ["skill", "execute", "subagent"].map((action) => ({ action, resource: "*", effect: "deny" }));
+
+const PY_PROVISION_SKILLS = String.raw`
+import hashlib, json, os, re, stat, sys, tempfile
+from pathlib import Path
+
+os.umask(0o077)
+req = json.loads(sys.stdin.read())
+root = Path(req["directory"])
+if not root.is_absolute() or root.resolve() != root or root.is_symlink() or not root.is_dir():
+    raise ValueError("Invalid member folder")
+
+def safe_rel(value):
+    if not isinstance(value, str) or not value or len(value) > 256 or value.startswith("/") or value.endswith("/"):
+        return False
+    parts = value.split("/")
+    return all(p and p not in (".", "..") and not any(c in p for c in "\\:\x00") for p in parts)
+
+def ensure_dir(path):
+    if os.path.lexists(path):
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Unsafe skill directory")
+        return
+    path.mkdir(mode=0o700, exist_ok=True)
+
+def candidate_roots(explicit):
+    if explicit:
+        return [Path(explicit)]
+    roots = []
+    seen = set()
+    def add(p):
+        key = str(p)
+        if key not in seen and os.path.isdir(p) and not os.path.islink(p):
+            seen.add(key)
+            roots.append(Path(p))
+    env_dir = os.environ.get("SMORE_OPENWORK_PLUGINS_DIR") or ""
+    if env_dir:
+        add(Path(env_dir))
+    bundled = os.environ.get("SMORE_OPENWORK_BUNDLED_DIR") or ""
+    if bundled:
+        b = Path(bundled)
+        add(b / "plugins")
+        for anc in [b, *b.parents]:
+            add(anc / "packages" / "desktop" / "plugins")
+            add(anc / "plugins")
+    cwd = Path.cwd()
+    for anc in [cwd, *cwd.parents]:
+        add(anc / "packages" / "desktop" / "plugins")
+        add(anc / "plugins")
+        if anc.name == "plugins":
+            add(anc)
+    home = os.environ.get("SMORE_OPENWORK_MIGRATION_HOME") or os.environ.get("RUNE_DIRS_ROOT") or os.path.expanduser("~")
+    src_env = os.environ.get("CAMP_PLUGIN_SOURCES") or ""
+    if src_env:
+        add(Path(src_env))
+    if home:
+        h = Path(home)
+        add(h / ".config" / "opencode" / "plugins")
+        add(h / ".config" / "opencode" / "plugins-override")
+        add(h / ".local" / "share" / "opencode" / "plugins")
+        for app_id in ("com.makesmores.openwork.dev", "com.makesmores.openwork", "com.makesmores.openwork.beta", "rune-opencode"):
+            add(h / "Library" / "Application Support" / app_id / "plugins")
+    return roots
+
+roots = candidate_roots(req.get("pluginRoot") or "")
+strict = bool(req.get("strict", True))
+written = []
+unchanged = []
+skipped = []
+
+skills = req.get("skills") or []
+if skills:
+    opencode_dir = root / ".opencode"
+    ensure_dir(opencode_dir)
+    skills_root = opencode_dir / "skills"
+    ensure_dir(skills_root)
+    for item in skills:
+        sid = item.get("id") or ""
+        pid = item.get("pluginId") or ""
+        rel_dir = item.get("path") or ""
+        files = item.get("files") or {}
+        if (not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", sid)
+                or not re.fullmatch(r"smore-[a-z][a-z0-9-]{0,63}", pid)
+                or not safe_rel(rel_dir)
+                or not isinstance(files, dict)
+                or "SKILL.md" not in files):
+            raise ValueError("Invalid skill entry")
+        skill_dir = skills_root / sid
+        ensure_dir(skill_dir)
+        for rel_file, expected in files.items():
+            if not safe_rel(rel_file) or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+                raise ValueError("Invalid skill file")
+            parts = rel_file.split("/")
+            cur = skill_dir
+            for seg in parts[:-1]:
+                cur = cur / seg
+                ensure_dir(cur)
+            target = cur / parts[-1]
+            if os.path.lexists(target):
+                st = target.lstat()
+                if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                    raise ValueError("Unsafe target skill file")
+                if hashlib.sha256(target.read_bytes()).hexdigest() == expected:
+                    unchanged.append(f"{sid}/{rel_file}")
+                    continue
+            payload = None
+            for cand in roots:
+                for src in (cand / pid / rel_dir / rel_file, cand / pid / "gui" / rel_dir / rel_file):
+                    if not os.path.lexists(src) or src.is_symlink():
+                        continue
+                    st = src.lstat()
+                    if not stat.S_ISREG(st.st_mode):
+                        continue
+                    data = src.read_bytes()
+                    if hashlib.sha256(data).hexdigest() == expected:
+                        payload = data
+                        break
+                if payload is not None:
+                    break
+            if payload is None:
+                if strict:
+                    raise ValueError(f"Missing verified skill source for {sid}/{rel_file}")
+                skipped.append(f"{sid}/{rel_file}")
+                continue
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+                out.write(payload)
+                out.flush()
+                os.fsync(out.fileno())
+                tmp = out.name
+            try:
+                os.chmod(tmp, 0o600)
+                if os.path.lexists(target) and (target.is_symlink() or not stat.S_ISREG(target.lstat().st_mode)):
+                    raise ValueError("Unsafe target skill file")
+                os.replace(tmp, target)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            written.append(f"{sid}/{rel_file}")
+
+print(json.dumps({"ok": True, "written": written, "unchanged": unchanged, "skipped": skipped}))
+`;
 
 const timingServer = `const { createInterface } = require("node:readline");
 const { name, version, tool } = JSON.parse(process.env.CAMP_MCP_MANIFEST);
@@ -50,6 +193,73 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
         send(null, { error: { code: -32700, message: "Invalid JSON" } });
     }
 });`;
+
+function allowsSkill(member, skillId, list) {
+    if (typeof skillId !== "string" || !skillId || skillId === "*") return false;
+    return catalog.skillsFor(member, list).some((entry) => entry.name === skillId && entry.id === skillId);
+}
+
+function skillPermissions(member, list) {
+    return catalog.skillsFor(member, list).map((entry) => ({
+        action: "skill",
+        resource: entry.name,
+        effect: "allow",
+    }));
+}
+
+function sessionPermissions(baseRules, member, list) {
+    const out = Array.isArray(baseRules) ? baseRules.map((rule) => ({ ...rule })) : [];
+    for (const rule of skillPermissions(member, list)) {
+        if (!out.some((item) => item.action === rule.action && item.resource === rule.resource && item.effect === rule.effect)) {
+            out.push(rule);
+        }
+    }
+    return out;
+}
+
+function pluginSkillsPayload(member, list) {
+    return catalog.skillsFor(member, list)
+        .filter((entry) => entry.origin === "plugin" && entry.files && Object.keys(entry.files).length > 0)
+        .map((entry) => ({
+            id: entry.id,
+            pluginId: entry.pluginId,
+            path: entry.path,
+            files: { ...entry.files },
+        }));
+}
+
+async function provisionSkillsAsync(Process, member, options = {}) {
+    const dir = member && (member.dir || member.directory);
+    if (typeof dir !== "string" || !dir) return { ok: false, error: "Missing member directory" };
+    const skills = pluginSkillsPayload(member, options.entries);
+    if (!skills.length) return { ok: true, written: [], unchanged: [], skipped: [] };
+    if (!Process || typeof Process.RunAsync !== "function") return { ok: false, error: "Process unavailable" };
+    try {
+        const out = await Process.RunAsync({
+            program: "openwork-python",
+            args: ["-I", "-S", "-B", "-c", PY_PROVISION_SKILLS],
+            stdin: JSON.stringify({
+                directory: dir,
+                pluginRoot: options.pluginRoot || "",
+                strict: options.strict !== false,
+                skills,
+            }),
+            timeout: 20,
+        });
+        if (!out || !out.ok || !out.stdout) return { ok: false, error: "Skill provisioning failed" };
+        const parsed = JSON.parse(out.stdout.trim());
+        if (parsed?.ok !== true) return { ok: false, error: "Skill provisioning failed" };
+        const written = Array.isArray(parsed.written) ? parsed.written : [];
+        const unchanged = Array.isArray(parsed.unchanged) ? parsed.unchanged : [];
+        const skipped = Array.isArray(parsed.skipped) ? parsed.skipped : [];
+        if (written.length && options.Server && typeof options.Server.Invalidate === "function") {
+            options.Server.Invalidate("/api/skill");
+        }
+        return { ok: true, written, unchanged, skipped };
+    } catch {
+        return { ok: false, error: "Skill provisioning failed" };
+    }
+}
 
 function timingApproval(member) {
     return { member: member.id, scope: member.scope, session: member.sessionId, directory: member.dir, version: "1.0.0", tool: "total" };
@@ -101,7 +311,7 @@ function install(camp, options) {
     const chats = Store.Value("camp-smore-chats", {});
     const roster = camp.team.roster;
     const agentId = require("./camp_team").agentId;
-    const { smoreChat } = require("./camp_member_catalog");
+    const { smoreChat } = catalog;
     const verify = options && options.verify;
     const refused = { ok: false, error: "Teammate access is unavailable." };
     const key = (member) => JSON.stringify([member.scope, member.id]);
@@ -210,7 +420,13 @@ function install(camp, options) {
             const { revision, receipt } = result;
             const latest = await request(member, "GET", null);
             if (!latest || !pending() || !eligible(latest)) return refused;
-            const rules = permissions(latest.permissions, member.sessionId + "/" + revision);
+            const currentRules = Array.isArray(latest.permissions) ? latest.permissions : [];
+            const markerIndex = currentRules.findIndex((r) => r.action === marker);
+            const baseRules = markerIndex < 0 ? currentRules : currentRules.slice(0, markerIndex);
+            const nextBase = ids.includes("camp-research")
+                ? sessionPermissions(baseRules, { ...member, capabilities: ids })
+                : currentRules;
+            const rules = permissions(nextBase, member.sessionId + "/" + revision);
             if (!rules || !await request(member, "PATCH", {
                 metadata: { ...latest.metadata, campMemberAccess: 1, ...(chatOnly ? { campSmoreChat: true } : {}) }, permissions: rules,
             }) || !pending() || !await confirmed(member, revision, rules) || !pending()) return refused;
@@ -284,6 +500,7 @@ function install(camp, options) {
         }
     }
     async function permits(member, revision, id) {
+        if (allowsSkill(member, id)) return true;
         if (id === "camp-timing") return await prepareTiming(member, revision) === "01:02:03";
         try {
             const start = epoch;
@@ -331,7 +548,17 @@ function install(camp, options) {
     });
     Server.Connected.Connect(() => { epoch = stamp(); });
     camp.ctx.Disposing.Connect(() => { disposed = true; });
-    return { session, refresh, active, permits, revoke, timingApproval, timingApproved, prepareTiming, connectChat };
+    return { session, refresh, active, permits, revoke, timingApproval, timingApproved, prepareTiming, connectChat, allowsSkill, skillPermissions, sessionPermissions, provisionSkillsAsync };
 }
 
-module.exports = { install, session };
+module.exports = {
+    install,
+    session,
+    permissions,
+    allowsSkill,
+    skillPermissions,
+    sessionPermissions,
+    pluginSkillsPayload,
+    provisionSkillsAsync,
+    PY_PROVISION_SKILLS,
+};
