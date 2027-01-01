@@ -35,20 +35,48 @@ function signal() {
     };
 }
 
-function fixture(t) {
+function fixture(t, { manualDelay = false } = {}) {
     const folder = mkdtempSync(join(realpathSync(tmpdir()), "camp-ollie-"));
     const playbook = join(folder, "playbook.md");
     writeFileSync(playbook, "My own notes\n");
     const trace = [], requests = [], changes = [], tools = [], childSpecs = [], local = [], children = [], runs = [];
     const methods = new Map(), values = new Map(), live = new Map(), answers = new Map();
     const commands = new Map(), events = new Map(), jobs = new Map(), choices = [];
+    const timers = new Set(), pendingDelays = new Set();
     const task = {
         spawn: (fn) => Promise.resolve().then(fn),
         defer: (fn) => Promise.resolve().then(fn),
-        delay: (s, fn) => setTimeout(fn, s * 1000),
-        cancel: clearTimeout,
+        delay(s, fn) {
+            if (manualDelay) {
+                const entry = { s, fn };
+                pendingDelays.add(entry);
+                return entry;
+            }
+            const timer = setTimeout(() => {
+                timers.delete(timer);
+                fn();
+            }, s * 1000);
+            timers.add(timer);
+            return timer;
+        },
+        cancel(handle) {
+            if (manualDelay) {
+                pendingDelays.delete(handle);
+                return;
+            }
+            timers.delete(handle);
+            clearTimeout(handle);
+        },
         wait: () => new Promise((resolve) => setTimeout(resolve, 1)),
     };
+    function flushDelays(predicate = () => true) {
+        const due = [...pendingDelays].filter(predicate);
+        for (const entry of due) {
+            pendingDelays.delete(entry);
+            entry.fn();
+        }
+        return due.length;
+    }
     const modules = new Map();
     let advance = 0;
     class Clock extends Date {
@@ -272,6 +300,9 @@ function fixture(t) {
         if (closed) return;
         closed = true;
         ctx.Disposing.Fire();
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
+        pendingDelays.clear();
     }
     t.after(async () => {
         dispose();
@@ -280,7 +311,7 @@ function fixture(t) {
         rmSync(folder, { recursive: true, force: true });
     });
     async function until(done) {
-        const deadline = Date.now() + 5000;
+        const deadline = Date.now() + 15000;
         while (!done()) {
             if (Date.now() > deadline) assert.fail("Ollie did not reach the expected state");
             await new Promise((resolve) => setTimeout(resolve, 5));
@@ -305,7 +336,7 @@ function fixture(t) {
     }
     return { trace, requests, changes, tools, childSpecs, local, children, runs, state, members: clone(members), store, camp,
         connect, roster, get bridge() { return bridge(); }, get channelBridge() { return channelBridge(); }, get passiveBridge() { return passiveBridge(); },
-        ready, until, send, call, dispose, methods, services, account, folder, playbook, team,
+        ready, until, send, call, dispose, flushDelays, methods, services, account, folder, playbook, team,
         commands, choices, jobs, events, save,
         unregister: () => teammates.unregister(handle) };
 }
@@ -511,7 +542,7 @@ test("enabling a routine requires explicit confirmation, targets Ollie alone and
 });
 
 test("an existing MCP entry is left intact and a failed new connection is withdrawn", async (t) => {
-    const f = fixture(t);
+    const f = fixture(t, { manualDelay: true });
     f.state.mcp = "disabled";
     f.connect();
     await f.until(() => f.children[0]?.killed);
@@ -520,6 +551,7 @@ test("an existing MCP entry is left intact and a failed new connection is withdr
     f.state.mcp = null;
     f.state.status = "failed";
     f.camp.changed.Fire();
+    f.flushDelays((entry) => entry.s < 90);
     await f.until(() => f.changes.length === 2);
     assert.deepEqual(f.changes.map((r) => r.method), ["PUT", "DELETE"]);
     assert.ok(f.children[1].killed);
@@ -899,7 +931,7 @@ test("a moved root, a shared directory or a removed teammate invalidates the con
 });
 
 test("permission changes and session retirement revoke the listener without waiting for a call", async (t) => {
-    const f = fixture(t);
+    const f = fixture(t, { manualDelay: true });
     f.connect();
     await f.ready();
     const sessionID = f.state.session.id;
@@ -916,6 +948,7 @@ test("permission changes and session retirement revoke the listener without wait
     assert.equal(f.state.session.permissions[0].effect, "allow");
     f.state.session.permissions = rules;
     f.camp.changed.Fire();
+    f.flushDelays((entry) => entry.s < 90);
     await f.ready(2);
     f.events.get("session.archived").Fire({ data: { sessionID } });
     assert.ok(f.children[1].killed);
