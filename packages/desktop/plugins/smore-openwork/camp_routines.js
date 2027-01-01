@@ -1,7 +1,5 @@
 const when = require("./camp_when");
 
-// Only registered starter routines participate. Existing custom automations remain
-// owned by camp_team; this reconciler never creates or executes an automation.
 function install(camp, options) {
     if (camp.forced) return;
     const opts = options || {};
@@ -22,11 +20,55 @@ function install(camp, options) {
         saved.Set({ entries: Object.assign({}, state.entries, { [key(scope, member, routine)]: value }) });
         changed.Fire();
     }
+    function adoptPreBusiness(scope, memberId, routineId) {
+        if (!scope || !memberId || typeof routineId !== "string" || !routineId.startsWith("penny-books-")) return;
+        if (Object.keys(registry).filter((id) => id.startsWith("penny-books-")).length !== 1) return;
+        const entries = saved.Get().entries || {};
+        const targetKey = key(scope, memberId, routineId);
+        const existing = entries[targetKey];
+        if (existing && (existing.desired !== undefined || existing.schedule)) return;
+        const preKey = key(scope, memberId, "penny-books");
+        const preStore = entries[preKey];
+        const savedMember = camp.team.roster.team?.()?.members?.find?.((item) => item && item.id === memberId);
+        const preRoster = savedMember?.routineStates?.["penny-books"];
+        const desired = preStore && preStore.desired !== undefined
+            ? Boolean(preStore.desired)
+            : typeof preRoster?.on === "boolean"
+                ? preRoster.on
+                : undefined;
+        const rawSchedule = (preStore && when.scheduleOf(preStore.schedule) ? preStore.schedule : "") ||
+            (preRoster && when.scheduleOf(preRoster.schedule) ? preRoster.schedule : "");
+        if (desired === undefined && !rawSchedule) return;
+        const prev = existing || { revision: 0, sources: {} };
+        const floor = rawSchedule ? (when.latestRun(when.scheduleOf(rawSchedule).cron, clock())?.key || "") : "";
+        const sources = {};
+        for (const sid of Object.keys(prev.sources || {})) {
+            const entry = prev.sources[sid];
+            sources[sid] = { ...entry, pending: null, window: entry.initial && floor > (entry.window || "") ? floor : entry.window };
+        }
+        const nextValue = Object.assign(
+            {},
+            prev,
+            { revision: (prev.revision || 0) + 1, sources },
+            desired !== undefined ? { desired } : {},
+            rawSchedule ? { schedule: rawSchedule } : {},
+        );
+        const nextEntries = Object.assign({}, entries, { [targetKey]: nextValue });
+        delete nextEntries[preKey];
+        saved.Set({ entries: nextEntries });
+        if (desired === false && camp.pennyBooks && typeof camp.pennyBooks.pause === "function") {
+            const bizId = routineId.slice("penny-books-".length);
+            const biz = camp.pennyBooks.read?.()?.businesses?.find?.((b) => b.id === bizId);
+            if (biz && !biz.paused) camp.pennyBooks.pause(bizId, true);
+        }
+        changed.Fire();
+    }
     function current(memberId, routineId) {
         const team = roster();
         const member = team.members.find((m) => m.id === memberId);
         const routine = registry[routineId];
         if (disposed || !team.available || !member || !member.ready || !routine || routine.preset !== member.preset) return null;
+        adoptPreBusiness(team.scope, memberId, routineId);
         const jobId = routine.presetJobId || routine.pauseWithJobId;
         const savedMember = jobId && camp.team.roster.team?.().members.find((item) => item.id === memberId && item.sessionId === member.sessionId);
         const job = savedMember?.jobs?.find((item) => item.id === jobId && item.automationId);
@@ -68,7 +110,6 @@ function install(camp, options) {
         if (!value || !enabled(value) || value.team.scope !== request.scope || value.member.sessionId !== request.ownerSessionId || value.state.revision !== request.routinePolicyVersion) return false;
         if (request.origin?.kind !== "scheduled" || !request.origin.key || !request.brief || !request.operation.mode || operation(value) !== request.operation.mode) return false;
         const access = await source(value, verifyWork);
-        // Store and desktop RPC can serialize source fields in a different order.
         return Boolean(access && operation(value) === request.operation.mode && access.version === request.capabilityVersion &&
             access.account === request.source?.account && access.version === request.source.version &&
             JSON.stringify(access.capabilities) === JSON.stringify(request.source.capabilities));
@@ -88,15 +129,11 @@ function install(camp, options) {
         const sourceKey = JSON.stringify([access.account, access.version]);
         const state = read(value.team.scope, value.member.id, value.routine.id);
         const previous = state.sources[sourceKey] || {};
-        // Keep the initial read, but leave future occurrences to an existing
-        // enabled preset automation. Its persisted ID and prompt stay intact.
         if (previous.initial && value.managedByJob) return;
         if (!previous.initial && !previous.pending && value.routine.initial === false) {
             write(value.team.scope, value.member.id, value.routine.id, Object.assign({}, state, { sources: Object.assign({}, state.sources, { [sourceKey]: { initial: true, window: slot ? slot.key : "" } }) }));
             return;
         }
-        // A board origin is bound to its original owner. Keep retrying uncertain
-        // admissions for that session, but never replay one against a new owner.
         const retry = previous.pending?.request.ownerSessionId === value.member.sessionId && previous.pending;
         if (!retry && previous.initial && (!slot || slot.key <= (previous.window || ""))) return;
         const pending = retry || {
@@ -105,7 +142,7 @@ function install(camp, options) {
         };
         write(value.team.scope, value.member.id, value.routine.id, Object.assign({}, state, { sources: Object.assign({}, state.sources, { [sourceKey]: Object.assign({}, previous, { pending }) }) }));
         const result = await admit(pending.request);
-        if (!result) return; // Retry the same origin after an uncertain or interrupted admission.
+        if (!result) return;
         const latest = read(value.team.scope, value.member.id, value.routine.id);
         const entry = latest.sources[sourceKey];
         if (entry?.pending?.request.origin.key !== pending.request.origin.key) return;
@@ -135,13 +172,35 @@ function install(camp, options) {
         if (!spec || !/^[a-z][a-z0-9-]*$/.test(spec.id) || !spec.preset || !when.scheduleOf(spec.schedule) || !Array.isArray(spec.capabilities) || !spec.capabilities.length || !spec.brief || (spec.mode !== "deterministic" && spec.mode !== "prompt")) throw new Error("Invalid starter routine");
         for (const hook of ["access", "window", "nextAt"]) if (spec[hook] !== undefined && typeof spec[hook] !== "function") throw new Error("Invalid routine hook");
         registry[spec.id] = Object.assign({}, spec, { capabilities: spec.capabilities.slice() });
+        if (spec.preset === "penny" && spec.id.startsWith("penny-books-")) {
+            const scope = typeof camp.team.roster.scope === "function" ? camp.team.roster.scope() : roster().scope;
+            const members = (typeof camp.team.roster.team === "function" ? camp.team.roster.team().members : roster().members) || [];
+            for (const m of members) {
+                if (m && m.preset === "penny" && m.id) adoptPreBusiness(scope, m.id, spec.id);
+            }
+        }
         return registry[spec.id];
+    }
+    function list(preset) {
+        return Object.keys(registry)
+            .map((id) => registry[id])
+            .filter((item) => !preset || item.preset === preset)
+            .map((item) => ({
+                id: item.id,
+                preset: item.preset,
+                schedule: item.schedule,
+                defaultOn: Boolean(item.defaultOn),
+                brief: item.brief,
+                mode: item.mode,
+                presetJobId: item.presetJobId || "",
+                pauseWithJobId: item.pauseWithJobId || "",
+                capabilities: item.capabilities.slice(),
+            }));
     }
     function configure(memberId, routineId, desired) {
         if (typeof desired !== "boolean") throw new Error("Choose whether the routine is enabled");
         const team = roster();
         const previous = read(team.scope, memberId, routineId);
-        // Invalidate queued requests, including any pending admission from before pause.
         const sources = {};
         for (const id of Object.keys(previous.sources)) sources[id] = Object.assign({}, previous.sources[id], { pending: null });
         write(team.scope, memberId, routineId, Object.assign({}, previous, { desired, revision: previous.revision + 1, sources }));
@@ -153,8 +212,6 @@ function install(camp, options) {
         const team = roster();
         const previous = read(team.scope, memberId, routineId);
         const sources = {};
-        // A newly selected schedule starts at its next occurrence, not at a
-        // time before it was selected. Preserve first reads for new sources.
         const floor = when.latestRun(selected.cron, clock())?.key || "";
         for (const id of Object.keys(previous.sources)) {
             const entry = previous.sources[id];
@@ -167,7 +224,7 @@ function install(camp, options) {
         const value = current(memberId, routineId);
         if (!value) return { ready: false, blocker: "Teammate unavailable" };
         const schedule = value.managedByJob ? value.job.schedule : value.state.schedule || value.routine.schedule;
-        if (!enabled(value)) return { desired: false, ready: false, blocker: "Paused", schedule, managedByJob: value.managedByJob, nextAt: null };
+        if (!enabled(value)) return { desired: false, ready: false, blocker: "Paused", schedule, managedByJob: value.managedByJob, nextAt: null, state: value.state };
         const access = await source(value);
         const mode = operation(value);
         return { desired: true, ready: Boolean(access && mode && camp.jobs && camp.jobs.admit), mode,
@@ -176,8 +233,6 @@ function install(camp, options) {
             nextAt: !value.state.schedule && value.routine.nextAt ? value.routine.nextAt(clock()) : when.nextRun(when.scheduleOf(schedule)?.cron, clock()),
             state: read(value.team.scope, memberId, routineId) };
     }
-    // Call from an admitted routine after each constrained source batch. S3 uses
-    // this receipt to suppress unchanged exceptions; notification remains its job.
     async function observe(request, fingerprint) {
         if (typeof fingerprint !== "string" || !fingerprint || !await authorize(request)) return { changed: false, authorized: false };
         const sourceKey = JSON.stringify([request.source.account, request.source.version]);
@@ -197,7 +252,7 @@ function install(camp, options) {
     if (camp.team.changed) camp.team.changed.Connect(() => { Promise.resolve(reconcile()).catch(() => null); });
     if (camp.googleAccess && camp.googleAccess.changed) camp.googleAccess.changed.Connect(() => { Promise.resolve(reconcile()).catch(() => null); });
     camp.ctx.Disposing.Connect(() => { disposed = true; if (timer !== null) task.cancel(timer); });
-    const api = { register, configure, reschedule, reconcile, authorize, status, observe, start, changed };
+    const api = { register, list, configure, reschedule, reconcile, authorize, status, observe, start, changed };
     camp.routines = api;
     return api;
 }

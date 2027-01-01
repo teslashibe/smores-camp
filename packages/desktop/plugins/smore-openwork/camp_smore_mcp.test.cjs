@@ -282,7 +282,7 @@ test("every teammate chat may call any S’more tool on the shared server", () =
     for (const pattern of ["smore_*", "smore-linkedin_*"]) {
         assert.ok(permissions.some(rule => rule.action === pattern && rule.effect === "allow" && rule.resource === "*"));
     }
-    assert.deepEqual(permissions.filter(rule => rule.effect === "allow" && !/^smore/.test(rule.action)).map(rule => rule.action), ["read", "question"]);
+    assert.deepEqual(permissions.filter(rule => rule.effect === "allow" && !/^smore/.test(rule.action)).map(rule => rule.action), ["read", "question", "skill"]);
 });
 
 test("concurrent requests share one exchange and both stop if the keychain identity changes during minting", async () => {

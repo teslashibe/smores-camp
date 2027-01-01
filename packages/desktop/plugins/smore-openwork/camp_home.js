@@ -1,13 +1,8 @@
-// Home presents the server work index, one card or list row per durable work ID.
-// Questions stay grouped on their work; old results remain in History.
-
 const ui = require("@opencode/ui");
 const kit = require("./kit");
 const campTeam = require("./camp_team");
 const campWork = require("./camp_work");
 
-// Every word Home shows that is not data. Each is read from the plugin's catalog under
-// `home.<name>`; the English below is what shows when the catalog lacks a key.
 const WORDS = {
     title: "Home",
     view: "View",
@@ -20,18 +15,15 @@ const WORDS = {
     emptyHistory: "No earlier work",
     review: "Review",
     answer: "Answer",
-    // One line where a column has nothing.
     emptyNeeds: "Nothing needs you",
     emptyWorking: "No one is working",
     emptyDone: "Nothing finished yet today",
-    // A card's title while its own words are not known.
     question: "{{name}} has a question",
     approval: "{{name}} needs your go-ahead",
     allow: "Allow {{action}}",
     allowWhat: "Allow {{action}}: {{what}}",
     job: "A job in progress",
     finished: "Finished a job",
-    // The palette command that opens a member, and the heading of its list.
     openMember: "S’more Camp: Open a team member",
     pickMember: "Open a team member",
 };
@@ -54,25 +46,19 @@ const BOARD_CARDS = {
     ],
 };
 
-// The sample state of this module's forced screens, by screen name. Nothing of it shows live.
 const SAMPLE = {
     home: { view: "board", doneOpen: false, cards: BOARD_CARDS, states: { scout: "needs", hoot: "working" } },
     "home-list": { view: "list", doneOpen: false, cards: BOARD_CARDS, states: { scout: "needs", hoot: "working" } },
 };
 
-// Home stores only the chosen view and the Done today disclosure.
 const DEFAULT_HOME = { view: "board", doneOpen: false };
-// The narrowest a board column gets. Under it the three scroll sideways.
 const COLUMN_MIN = 240;
-// The page: its widest as a board and as a list, and the space at its sides.
 const PAGE_MAX = 1120;
 const LIST_MAX = 880;
 const PAGE_PAD = 24;
 
 let env = null;
 
-// This window's services and what Home remembers between renders. Made on first use, so the two
-// exported facts answer before `install` has run.
 function setup(camp) {
     if (env && env.ctx === camp.ctx) {
         env.camp = camp;
@@ -96,7 +82,6 @@ function setup(camp) {
         home: ctx.GetService("Store").Value("home", DEFAULT_HOME),
         changed: ctx.CreateSignal(),
     };
-    // A forced screen's store is in memory only: it starts on the board's own view.
     if (sample) env.home.Set({ view: sample.view, doneOpen: sample.doneOpen });
     else if (camp.changed && typeof camp.changed.Connect === "function") {
         camp.changed.Connect(() => env.changed.Fire());
@@ -108,7 +93,6 @@ function fill(text, args) {
     return text.replace(/\{\{(\w+)\}\}/g, (all, name) => (args && args[name] != null ? String(args[name]) : ""));
 }
 
-// One of Home's words: the catalog's when it has the key, else the English of the table above.
 function say(name, args) {
     const key = `home.${name}`;
     if (env && env.I18n.Has(key)) return env.I18n.T(key, args);
@@ -140,12 +124,14 @@ function pluginNeeds(e) {
         ? teammates.members(saved)
         : Array.isArray(teammates)
             ? teammates
-            : campTeam.sidebarMembers(saved);
+            : typeof campTeam.sidebarMembers === "function"
+                ? campTeam.sidebarMembers(saved)
+                : saved;
     const pending = [];
     for (const item of list) {
         if (!item) continue;
-        const preset = item.plugin || campTeam.pluginFor(item) || (item.pluginId ? item : null);
-        const badge = campTeam.pendingPluginBadge(preset);
+        const preset = item.plugin || (typeof campTeam.pluginFor === "function" ? campTeam.pluginFor(item) : null) || (item.pluginId ? item : null);
+        const badge = typeof campTeam.pendingPluginBadge === "function" ? campTeam.pendingPluginBadge(preset) : null;
         if (!badge) continue;
         pending.push({
             preset,
@@ -161,18 +147,15 @@ function pluginNeeds(e) {
     return pending;
 }
 
-/** The number of things that need the person: the count of Home's Needs you cards. */
 function needsYou(camp) {
     const e = setup(camp);
     if (e.sample) return e.sample.cards.needs.length;
-    // Read so a render that asks draws again when Home learns more.
     e.changed.Version();
     if (camp.changed && typeof camp.changed.Version === "function") camp.changed.Version();
     const workNeeds = camp.work ? camp.work.read().items.filter((work) => work.state === "needs-user").length : 0;
     return workNeeds + pluginNeeds(e).length;
 }
 
-/** "needs", "working" or "idle" for one team member, by its id in the saved team. */
 function memberState(camp, memberId) {
     const e = setup(camp);
     if (e.sample) return e.sample.states[memberId] || "idle";
@@ -183,13 +166,11 @@ function memberState(camp, memberId) {
     return work.some((item) => item.state === "needs-user") ? "needs" : work.some((item) => ["queued", "running", "verifying"].indexOf(item.state) >= 0) ? "working" : "idle";
 }
 
-// ---------------------------------------------------------------------------------------------
 function today(at) {
     const d = new Date(at);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
-// The palette's way to a member: a list of the team, and the chosen member's chat opens.
 async function pickMember(e) {
     const team = members(e).filter((m) => m.sessionId);
     if (!team.length) return;
@@ -201,13 +182,10 @@ async function pickMember(e) {
 function install(camp) {
     kit.init(camp.ctx);
     const e = setup(camp);
-    // A forced screen draws its sample and reads nothing.
     if (camp.forced) return;
     if (!camp.work) campWork.install(camp);
     require("./camp_reports").install(camp);
     camp.work.changed.Connect(() => e.changed.Fire());
-    // The boards draw no control for a member with nothing in a column, so such a member is
-    // reached from the palette, as the camp leader and Home are where no sidebar shows.
     camp.ctx.AddCommand({
         id: "open-member",
         title: say("openMember"),
@@ -219,10 +197,6 @@ function install(camp) {
     });
 }
 
-// ---------------------------------------------------------------------------------------------
-// The columns' cards: { key, member: { id, name, face }, title, action?, time?, open }
-
-// The boards write a time as "9:12 am". Another language writes it its own way.
 function clock(e, at) {
     if (e.I18n.Locale().id !== "en") return e.I18n.Date(at, "time");
     const d = new Date(at);
@@ -231,7 +205,6 @@ function clock(e, at) {
 }
 
 function sampleCards(e, view) {
-    // A sample member has no chat to open.
     const open = view.Handler(() => {});
     const pressable = (cards) => cards.map((card) => Object.assign({ open }, card));
     return { needs: pressable(e.sample.cards.needs), working: pressable(e.sample.cards.working), done: pressable(e.sample.cards.done), history: [] };
@@ -270,20 +243,15 @@ function liveCards(e, view) {
     return cards;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Drawing
-
 function memberLabel(member) {
     return member.role ? member.name + " · " + member.role : member.name;
 }
 
-// The button says one word; read aloud it also says which card it belongs to.
 function actionButton(card, size) {
     const word = say(card.action === "answer" ? "answer" : "review");
     return kit.button({ key: `home-act-${card.key}`, text: word, label: `${word}, ${card.title}, ${memberLabel(card.member)}`, variant: "outline", size, onPress: card.open });
 }
 
-// `.oc-kcard`: a board card. Needs you cards carry a button; the others are pressed whole.
 function boardCard(view, kind, card) {
     const foot = [kit.face({ name: card.member.face, size: 20 }), kit.text(memberLabel(card.member), "body", "text-muted", { wrap: true, maxLines: 2, grow: 1, minW: 0 })];
     if (card.badge) foot.push(kit.badge(card.badge, "wait"));
@@ -316,11 +284,6 @@ function boardColumn(view, kind, title, cards, emptyLine) {
 }
 
 function board(view, cards, room) {
-    // Three equal columns at least as tall as the page, as wide together as the page has room for.
-    // In a window too narrow for them they keep their least width and the row scrolls sideways.
-    // That scroll sits inside the board, not on it: in the page's column a frame that scrolls is
-    // only as tall as the page leaves it, which cut off the cards under the window's bottom. The
-    // board grows with its cards and the page scrolls down to them.
     const least = COLUMN_MIN * 3 + 24;
     const size = room ? { w: Math.max(room, least) } : { grow: 1, minW: least };
     return ui.frame({ key: "home-board", direction: "row", w: "full", grow: 1, align: "stretch" }, [
@@ -334,7 +297,6 @@ function board(view, cards, room) {
     ]);
 }
 
-// `.oc-row` of the list: the 28 face, the title over the member's name, then what the kind ends on.
 function listRow(view, kind, card, first) {
     const kids = [kit.face({ name: card.member.face, size: 28 }), kit.rowMain(card.title, memberLabel(card.member) + (card.details ? " · " + card.details : ""), { truncate: true })];
     if (card.badge) kids.push(kit.badge(card.badge, "wait"));
@@ -381,7 +343,6 @@ function draw(view, screen, camp) {
     kit.begin(view);
     const e = setup(camp);
     if (screen.forced && !e.sample) return camp.notBuilt(view, screen.name);
-    // Read in the render, so the page draws again when a card's words arrive or the view changes.
     e.changed.Version();
     if (camp.changed && typeof camp.changed.Version === "function") camp.changed.Version();
     const home = readHome(e);

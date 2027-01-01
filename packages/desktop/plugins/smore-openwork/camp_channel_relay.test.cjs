@@ -62,7 +62,7 @@ function fixture(t, opts = {}) {
         defer: (fn) => Promise.resolve().then(fn),
         delay(s, fn) {
             delays.push(s);
-            return setTimeout(fn, Math.min(s, 0.05) * 1000);
+            return setTimeout(fn, (s < 90 ? Math.min(s, 0.05) : s) * 1000);
         },
         cancel: clearTimeout,
         wait: () => new Promise((resolve) => setTimeout(resolve, 1)),

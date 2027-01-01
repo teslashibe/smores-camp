@@ -22,6 +22,7 @@ const WORDS = {
     "member.pending": "{{n}} waiting for review",
     "member.signIn": "Sign in or review locally in the side panel.",
     "member.model": "Model and effort",
+    "member.routines": "Manage routines",
     "member.folder": "Show workspace folder",
     "member.google": "Google access",
     "member.brief": "Proactive checks and morning brief",
@@ -31,6 +32,13 @@ const WORDS = {
     "member.changed": "Your team changed, reopen settings",
     "command.leader": "S’more Camp: Open your camp leader",
     "command.home": "S’more Camp: Open Home",
+    "setup.account": "Connect account",
+    "setup.smore": "Sign in to S’more",
+    "setup.google": "Connect Google",
+    "setup.books": "Set up Books",
+    "setup.engineering": "Set up Engineering",
+    "setup.model": "Connect model",
+    "setup.checking": "Checking set-up",
     setup: "Finish set-up",
 };
 
@@ -167,6 +175,17 @@ function openHome(camp) {
     camp.pages.openPage("home");
 }
 
+function activeLeaderSession(camp) {
+    const scope = env && env.roster && typeof env.roster.scope === "function" ? env.roster.scope() : "";
+    const leaders = env && env.leaders ? env.leaders.Get() : null;
+    const map = leaders && typeof leaders === "object" ? leaders : {};
+    const scoped = scope ? map[scope] : "";
+    if (typeof scoped === "string" && scoped) return scoped;
+    if (Object.keys(map).length > 0) return "";
+    const onboarding = camp ? camp.readOnboarding() : env.onboarding.Get();
+    return (onboarding && onboarding.leaderSessionId) || "";
+}
+
 async function openMember(member, current) {
     if (!current()) return false;
     const navigation = ++env.navigation;
@@ -182,7 +201,7 @@ async function openMember(member, current) {
             const guard = guardRows();
             current = () => guard(member);
         }
-        if (!saved?.ready || saved.sessionId === env.onboarding.Get().leaderSessionId) {
+        if (!saved?.ready || saved.sessionId === activeLeaderSession()) {
             env.Toast.Info(word("member.noChat", { name: member.name }));
             return false;
         }
@@ -227,6 +246,7 @@ async function memberSettings(camp, member, current) {
     const options = [];
     const add = (value) => options.push({ value, label: word("member." + value) });
     add("model");
+    if (camp.routinesCommand && typeof camp.routinesCommand.openFor === "function") add("routines");
     if (member.preset === "scout") {
         add("google");
         add("brief");
@@ -246,6 +266,7 @@ async function memberSettings(camp, member, current) {
         return env.Toast.Info(word("member.changed"));
     }
     if (choice === "model") return chooseModel(live, current);
+    if (choice === "routines") return camp.routinesCommand.openFor(live.id);
     if (choice === "folder") return env.System.Reveal(live.directory);
     if (choice === "google") return camp.googleAccess.configure(member);
     if (choice === "brief") return camp.scoutRoutines.settings(live, scope);
@@ -269,7 +290,7 @@ function liveState(camp) {
     const route = env.App.Route() || {};
     const page = camp.pages.currentPage();
     const sessionId = route.kind === "session" ? route.sessionId || "" : "";
-    const leaderSession = camp.readOnboarding().leaderSessionId || "";
+    const leaderSession = activeLeaderSession(camp);
     const saved = readTeam();
     const members = camp.teammates ? camp.teammates.members(saved) : saved;
     const shown = page === "member" ? route.pageParam || camp.pages.pageData() || "" : "";
@@ -335,11 +356,35 @@ async function pluginMenu(member, current) {
     return openMember(saved, current);
 }
 
+function hostSetupLabel(targetId, setup, isPlugin) {
+    if (!setup) return "";
+    if (setup.state === "checking") return isPlugin ? "" : word("setup.checking");
+    if (setup.state !== "needs_setup") return "";
+    if (setup.code === "signed_out") return word("setup.smore");
+    if (isPlugin) return word("setup.account");
+    if (targetId === "scout") return word("setup.google");
+    if (targetId === "penny") return word("setup.books");
+    if (targetId === "rivet") return word("setup.engineering");
+    if (targetId === "leader") return word("setup.model");
+    return word("setup");
+}
+
 function pluginRow(view, member, current, on) {
     const preset = member.plugin;
     const channel = campTeam.channelFor(preset);
     const pending = campTeam.pendingPluginBadge(preset);
-    const status = pending ? (typeof preset.badge === "number" ? word("member.pending", { n: preset.badge }) : pending.status) : "";
+    const scope = env.roster?.scope();
+    const workspaceId = env.onboarding.Get()?.account === "none" || env.onboarding.Get()?.account === "out"
+        ? ""
+        : String(env.account.Get()?.workspaceId || "").trim();
+    const activeSetup = preset.setup && preset.setup.scope === scope &&
+        (!preset.requiresSmoreAuth || preset.setup.code === "signed_out" || preset.setup.workspaceId === workspaceId)
+        ? preset.setup
+        : null;
+    const setupText = hostSetupLabel(preset.id, activeSetup, true);
+    const waitText = pending ? (typeof preset.badge === "number" ? word("member.pending", { n: preset.badge }) : pending.status) : "";
+    const status = [waitText, setupText].filter(Boolean).join(", ");
+    const trail = pending ? kit.badge(pending.badge, "wait") : setupText ? activity(view, "needs") : null;
     const menu = view.Handler(() => task.spawn(() => pluginMenu(member, current)));
     return ui.row({ key: `side-member-${member.id}`, w: "full", align: "center", gap: 2 }, [
         ui.col({ grow: 1, minW: 0 }, [
@@ -350,7 +395,7 @@ function pluginRow(view, member, current, on) {
                 lead: kit.face({ name: member.face, label: member.name, size: 20 }),
                 help: [member.role, preset.line, whenOf(member), status].filter(Boolean).join(" · "),
                 on: channel ? on === member.id : Boolean(preset.panelId && env.Layout.PanelState(preset.panelId) === "visible"),
-                trail: pending ? kit.badge(pending.badge, "wait") : null,
+                trail,
                 onPress: view.Handler(() => {
                     if (channel) return task.spawn(() => openMember(member, current));
                     if (current()) campTeam.openPluginPanel(preset, env);
@@ -367,7 +412,25 @@ function memberRow(view, camp, entry, on, forced, guard) {
     const member = entry.member;
     const current = (provisioned) => guard(member, provisioned);
     if (!forced && camp.teammates && member.plugin) return pluginRow(view, member, current, on);
-    const status = entry.state === "working" || entry.state === "needs" ? word(entry.state) : "";
+    const reported = !forced && camp.teammates && typeof camp.teammates.statusFor === "function"
+        ? camp.teammates.statusFor(member.id)
+        : null;
+    const pending = reported ? campTeam.pendingBadge(reported.badge) : null;
+    const setupText = reported ? hostSetupLabel(member.preset || member.id, reported.setup, false) : "";
+    const needsSetup = Boolean(reported?.setup?.state === "needs_setup");
+    const baseState = pending
+        ? word("member.pending", { n: pending.count })
+        : entry.state === "working" || entry.state === "needs"
+            ? word(entry.state)
+            : "";
+    const status = [baseState, setupText].filter(Boolean).join(", ");
+    const trail = pending
+        ? kit.badge(pending.badge, "wait")
+        : entry.state === "working" || entry.state === "needs"
+            ? activity(view, entry.state)
+            : needsSetup
+                ? activity(view, "needs")
+                : null;
     return kit.navRow({
         key: `side-member-${member.id}`,
         text: member.name,
@@ -375,7 +438,7 @@ function memberRow(view, camp, entry, on, forced, guard) {
         help: [status, entry.when].filter(Boolean).join(", ") || undefined,
         lead: kit.face({ name: member.face, size: 20 }),
         on: on === member.id,
-        trail: activity(view, entry.state),
+        trail,
         onPress: view.Handler(() => task.spawn(() => openMember(member, current))),
         onContextMenu: forced ? undefined : view.Handler(() => task.spawn(() => memberSettings(camp, member, current))),
     });
@@ -410,12 +473,30 @@ function draw(view, screen, camp) {
     const state = screen.forced ? forcedState(camp, screen.row) : liveState(camp);
     const add = view.Handler(() => addMember(camp));
     const count = state.on === "home" ? 0 : state.count;
+    const leaderReported = !screen.forced && camp.teammates && typeof camp.teammates.statusFor === "function"
+        ? camp.teammates.statusFor("leader")
+        : null;
+    const leaderPending = leaderReported ? campTeam.pendingBadge(leaderReported.badge) : null;
+    const leaderSetup = leaderReported ? hostSetupLabel("leader", leaderReported.setup, false) : "";
+    const leaderNeedsSetup = Boolean(leaderReported?.setup?.state === "needs_setup");
+    const leaderStatus = [
+        leaderPending ? word("member.pending", { n: leaderPending.count }) : state.leaderBusy ? word("working") : "",
+        leaderSetup,
+    ].filter(Boolean).join(", ");
+    const leaderTrail = leaderPending
+        ? kit.badge(leaderPending.badge, "wait")
+        : state.leaderBusy
+            ? activity(view, "working")
+            : leaderNeedsSetup
+                ? activity(view, "needs")
+                : null;
     return ui.col({ key: "camp-side", w: "full", gap: 2 }, [
         kit.navRow({
             key: "side-leader",
             text: word("leader"),
-            label: state.leaderBusy ? word("member.label", { name: word("leader"), state: word("working") }) : word("leader"),
-            trail: state.leaderBusy ? activity(view, "working") : null,
+            label: leaderStatus ? word("member.label", { name: word("leader"), state: leaderStatus }) : word("leader"),
+            help: leaderStatus || undefined,
+            trail: leaderTrail,
             lead: kit.face({ name: LEADER_FACE, size: 20 }),
             on: state.on === "leader",
             onPress: view.Handler(() => openLeader(camp)),
@@ -465,6 +546,7 @@ function install(camp) {
         store: Store.Value("camp", campTeam.DEFAULT_TEAM),
         account: Store.Value("account", {}),
         onboarding: Store.Value("onboarding", {}),
+        leaders: Store.Value("camp-leaders", {}),
         changed: ctx.CreateSignal(),
     };
     const installed = env;
@@ -505,7 +587,7 @@ function install(camp) {
             if (env !== installed || installed.disposed) return;
             const route = env.App.Route();
             const sessionId = route?.kind === "session" ? route.sessionId : "";
-            const members = sessionId && sessionId !== camp.readOnboarding().leaderSessionId ? readTeam() : [];
+            const members = sessionId && sessionId !== activeLeaderSession(camp) ? readTeam() : [];
             const member = members.find((m) => m.sessionId === sessionId);
             if (!member && sessionId) followWorkspace(sessionId, members);
             const preset = member?.ready && campTeam.pluginFor(member);
@@ -535,8 +617,9 @@ function install(camp) {
     };
     watch();
     env.store.Changed.Connect(watch);
+    env.leaders.Changed?.Connect(() => env.changed.Fire());
     Sessions.Changed.Connect((session) => {
-        if (session && (watched.includes(session.id) || session.id === camp.readOnboarding().leaderSessionId)) env.changed.Fire();
+        if (session && (watched.includes(session.id) || session.id === activeLeaderSession(camp))) env.changed.Fire();
     });
     ctx.AddCommand({
         id: "open-leader",
