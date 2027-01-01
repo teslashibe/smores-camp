@@ -1067,7 +1067,7 @@ test("Ollie, Rufus and Tweety report live setup status and replay badge and setu
                         if (name === "camp.smore.mcp.linkedin" || name === "camp.smore.mcp.reddit" || name === "camp.smore.mcp.x") {
                             return { Get: () => ({ account: campAccount, openAccount() {} }), Changed: smoreChanged, Generation: () => smoreVersion };
                         }
-                        if (name === "camp.ollie.mcp") {
+                        if (name === "camp.ollie.mcp" || name === "camp.rufus.mcp" || name === "camp.tweety.mcp") {
                             return { Get: () => null, Changed: ollieChanged, Generation: () => 1 };
                         }
                         throw new Error(`Unexpected contract ${name}`);

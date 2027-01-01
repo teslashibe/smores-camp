@@ -68,6 +68,21 @@ export const blueprint: Blueprint = {
     panelId: `${id}:main`,
     slash,
     requiresSmoreAuth: true,
-    jobs: [],
+    jobs: [
+      {
+        id: "trend-scan",
+        title: "Trend scan",
+        line: "Scan watched subreddits for rising signals, pain points and post ideas",
+        choices: ["wd-0900", "twice", "hourly"],
+        prompt: "Check my watched subreddits in S’more for rising signals, pain points and solution requests. Summarize what is gaining traction with examples and offer post ideas to stage in /smore-reddit. Never change the watchlist, publish a post or send a reply.",
+      },
+      {
+        id: "comment-check",
+        title: "Comment check",
+        line: "Summarize new comments on tracked Reddit posts waiting for your reply",
+        choices: ["twice", "hourly", "wd-0900"],
+        prompt: "Read my tracked Reddit posts and comments in S’more. Summarize the comments waiting on my reply, who wrote and what needs an answer. Point me to Threads in /smore-reddit to review or send replies. Never submit or send anything.",
+      },
+    ],
   },
 }
