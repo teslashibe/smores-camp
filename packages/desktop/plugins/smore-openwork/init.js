@@ -51,6 +51,7 @@ const MODULES = {
     camp_plugin_teammates: require("./camp_plugin_teammates"),
     camp_smore_mcp: require("./camp_smore_mcp"),
     camp_ollie_mcp: require("./camp_ollie_mcp"),
+    camp_channel_relay: require("./camp_channel_relay"),
     camp_sidebar: require("./camp_sidebar"),
     titlebar_link: require("./titlebar_link"),
     theme_page: require("./theme_page"),

@@ -852,8 +852,12 @@ function install(camp) {
             const key = attemptOf(link);
             backoff.failures = backoff.key === key ? backoff.failures + 1 : 1;
             backoff.key = key;
-            backoff.until = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(4, backoff.failures - 1));
-            task.delay(Math.max(0.05, (backoff.until - Date.now()) / 1000), () => { if (!disposed && !active) refresh(); });
+            const until = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(4, backoff.failures - 1));
+            backoff.until = until;
+            task.delay(Math.max(0.05, (until - Date.now()) / 1000), () => {
+                if (backoff.until === until) backoff.until = 0;
+                if (!disposed && !active) refresh();
+            });
         }
         active = null;
         waiting.clear();
