@@ -1,0 +1,1311 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const { createHash, randomUUID } = require("node:crypto");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join, resolve } = require("node:path");
+const vm = require("node:vm");
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="12" fill="#DCE4DA"/><circle cx="12" cy="12" r="5" fill="#4B6753"/></svg>`;
+
+function createSignal() {
+    let version = 0;
+    const listeners = [];
+    return {
+        Version: () => version,
+        Connect(fn) {
+            listeners.push(fn);
+            return { Connected: true, Disconnect: () => { const idx = listeners.indexOf(fn); if (idx >= 0) listeners.splice(idx, 1); } };
+        },
+        Fire(...args) {
+            version += 1;
+            for (const fn of listeners.slice()) fn(...args);
+        },
+    };
+}
+
+function createHarness(initialStores = {}) {
+    const cache = new Map();
+    const timers = [];
+    const task = {
+        spawn: (fn) => Promise.resolve().then(fn),
+        defer: (fn) => Promise.resolve().then(fn),
+        wait: async () => {},
+        delay(_s, fn) {
+            timers.push(fn);
+            return fn;
+        },
+        cancel(fn) {
+            const idx = timers.indexOf(fn);
+            if (idx >= 0) timers.splice(idx, 1);
+        },
+    };
+    const uiNode = (props, children) => ({ ...props, children });
+    const kit = {
+        init() {},
+        begin() {},
+        navRow: uiNode,
+        sideHeading: uiNode,
+        iconButton: uiNode,
+        face: uiNode,
+        blankFace: uiNode,
+        flame: (w, h) => ({ kind: "flame", w, h }),
+        badge: (text, tone) => ({ kind: "badge", text, tone }),
+        icon: (name, size, color) => ({ kind: "icon", name, size, color }),
+    };
+    const mocks = {
+        "@opencode/ui": { row: uiNode, col: uiNode, frame: uiNode },
+        "./kit": kit,
+        "./config": {
+            write: async () => ({ ok: true }),
+            installLeaderAsync: async () => ({ ok: true }),
+        },
+        "./migration": {
+            prepareWorkspaceFolderAsync: async () => ({ ok: true, path: "/work" }),
+        },
+    };
+
+    function load(id) {
+        if (Object.prototype.hasOwnProperty.call(mocks, id)) return mocks[id];
+        const key = id.endsWith(".js") ? id : `${id}.js`;
+        if (cache.has(key)) return cache.get(key).exports;
+        const mod = { exports: {} };
+        cache.set(key, mod);
+        const filename = join(__dirname, key);
+        vm.runInNewContext(readFileSync(filename, "utf8"), {
+            module: mod,
+            exports: mod.exports,
+            require: load,
+            task,
+            console,
+            Date,
+            Math,
+            JSON,
+            Promise,
+            Map,
+            Set,
+            WeakMap,
+            WeakSet,
+            RegExp,
+            Error,
+            Array,
+            Object,
+            Number,
+            String,
+            Boolean,
+            Uint8Array,
+            setTimeout,
+            clearTimeout,
+        }, { filename });
+        return mod.exports;
+    }
+
+    const disk = new Map(Object.entries(initialStores).map(([k, v]) => [k, clone(v)]));
+    const stores = new Map();
+    function Value(key, fallback) {
+        if (!disk.has(key)) disk.set(key, clone(fallback));
+        if (!stores.has(key)) {
+            let version = 0;
+            const Changed = createSignal();
+            stores.set(key, {
+                Get: () => clone(disk.get(key)),
+                Set(next, silent = false) {
+                    if (JSON.stringify(next) === JSON.stringify(disk.get(key))) return;
+                    disk.set(key, clone(next));
+                    version += 1;
+                    if (!silent) Changed.Fire();
+                },
+                Version: () => version,
+                Changed,
+            });
+        }
+        return stores.get(key);
+    }
+
+    const commands = new Map();
+    const contracts = new Map();
+    const contractSignals = new Map();
+    const automations = new Map();
+    const sessions = new Map();
+    const serverCalls = [];
+    let beforeServerRequest = null;
+    const dialogPrompts = [];
+    const dialogChoices = [];
+    const confirmPrompts = [];
+    const toasts = [];
+    let route = { kind: "home" };
+    let composerText = "";
+    let composerActive = true;
+    let serverLive = true;
+
+    function contractSignal(name) {
+        if (!contractSignals.has(name)) contractSignals.set(name, { sig: createSignal(), gen: 0 });
+        return contractSignals.get(name);
+    }
+
+    const services = {
+        Store: { Value, Memory: Value },
+        System: { RandomId: randomUUID, Reveal() {}, OpenExternal() {} },
+        Contracts: {
+            Provide(name, api) {
+                contracts.set(name, api);
+                const entry = contractSignal(name);
+                entry.gen += 1;
+                entry.sig.Fire("active");
+                return {
+                    Withdraw() {
+                        if (contracts.get(name) === api) contracts.delete(name);
+                        entry.gen += 1;
+                        entry.sig.Fire("inactive");
+                    },
+                };
+            },
+            Use(name) {
+                const entry = contractSignal(name);
+                return {
+                    Get: () => contracts.get(name) || null,
+                    Generation: () => entry.gen,
+                    Changed: entry.sig,
+                };
+            },
+        },
+        Server: {
+            IsLive: () => serverLive,
+            IsLocal: () => true,
+            CanWrite: () => true,
+            EncodeUri: encodeURIComponent,
+            Connected: createSignal(),
+            OnEvent: () => createSignal(),
+            Invalidate() {},
+            async RequestAsync(method, rawPath, body, options = {}) {
+                serverCalls.push({ method, rawPath: String(rawPath), body: clone(body ?? null), options: clone(options) });
+                if (typeof beforeServerRequest === "function") await beforeServerRequest(method, String(rawPath), body, options);
+                const path = String(rawPath).replace(/^local:/, "");
+                if (method === "GET" && path === "/api/session?limit=1") return { ok: true, json: { data: [] } };
+                if (path === "/api/experimental/automation") {
+                    if (method === "GET") return { ok: true, json: { data: clone([...automations.values()]) } };
+                    if (method === "POST") {
+                        const id = `auto_${randomUUID().slice(0, 8)}`;
+                        const rec = { ...clone(body), id, directory: options.directory || "", status: "active" };
+                        automations.set(id, rec);
+                        return { ok: true, json: { data: clone(rec) } };
+                    }
+                }
+                if (path.startsWith("/api/experimental/automation/")) {
+                    const rest = path.slice("/api/experimental/automation/".length);
+                    const [rawId, action] = rest.split("/");
+                    const id = decodeURIComponent(rawId);
+                    const rec = automations.get(id);
+                    if (!rec) return { ok: false, status: 404 };
+                    if (method === "GET") return { ok: true, json: { data: clone(rec) } };
+                    if (method === "PATCH") {
+                        Object.assign(rec, clone(body));
+                        return { ok: true, json: { data: clone(rec) } };
+                    }
+                    if (method === "POST" && (action === "pause" || action === "resume")) {
+                        rec.status = action === "pause" ? "paused" : "active";
+                        return { ok: true, json: { data: clone(rec) } };
+                    }
+                    if (method === "DELETE") {
+                        automations.delete(id);
+                        return { ok: true };
+                    }
+                }
+                if (path.startsWith("/api/agent/")) return { ok: true, json: { data: {} } };
+                if (path === "/api/session" && method === "POST") {
+                    const id = body.id || `ses_${randomUUID().slice(0, 8)}`;
+                    const rec = { ...clone(body), id };
+                    sessions.set(id, rec);
+                    return { ok: true, json: { data: clone(rec) } };
+                }
+                const sessAgent = /^\/api\/session\/([^/]+)\/agent$/.exec(path);
+                if (sessAgent && method === "POST") {
+                    const id = decodeURIComponent(sessAgent[1]);
+                    const rec = sessions.get(id) || { id };
+                    rec.agent = body.agent;
+                    sessions.set(id, rec);
+                    return { ok: true, json: { data: clone(rec) } };
+                }
+                const sessModel = /^\/api\/session\/([^/]+)\/model$/.exec(path);
+                if (sessModel && method === "POST") {
+                    return { ok: true };
+                }
+                const sessMatch = /^\/api\/session\/([^/]+)$/.exec(path);
+                if (sessMatch) {
+                    const id = decodeURIComponent(sessMatch[1]);
+                    if (!sessions.has(id)) return { ok: false, status: 404 };
+                    if (method === "PATCH") Object.assign(sessions.get(id), clone(body));
+                    return { ok: true, json: { data: clone(sessions.get(id)) } };
+                }
+                return { ok: true, json: { data: [] } };
+            },
+        },
+        Servers: { Current: () => "local", Changed: createSignal() },
+        Process: {
+            async RunAsync(spec) {
+                if (spec.stdin) {
+                    const parsed = JSON.parse(spec.stdin);
+                    if (Array.isArray(parsed.members)) {
+                        const dirs = Object.fromEntries(parsed.members.map((m) => [m.id, m.dir || `/work/Team/${m.id}`]));
+                        return { ok: true, stdout: JSON.stringify({ ok: true, root: "/work/Team", dirs }) };
+                    }
+                }
+                return { ok: true, stdout: JSON.stringify({ ok: true, written: [], unchanged: [], skipped: [] }) };
+            },
+        },
+        Dialog: {
+            async SelectAsync(spec) {
+                dialogPrompts.push(clone(spec));
+                return dialogChoices.shift();
+            },
+            async ConfirmAsync(spec) {
+                confirmPrompts.push(clone(spec));
+                return dialogChoices.shift();
+            },
+        },
+        Toast: {
+            Info(msg) { toasts.push(msg); },
+            Show(spec) { toasts.push(spec); },
+        },
+        Sessions: {
+            Changed: createSignal(),
+            RoutedChanged: createSignal(),
+            Routed: () => (route.kind === "session" ? { id: route.sessionId, serverId: "local" } : null),
+            Get: (id) => sessions.get(id) || {},
+            SetOwner() {},
+        },
+        App: {
+            Route: () => clone(route),
+            RouteChanged: createSignal(),
+        },
+        Composer: {
+            Active: () => composerActive,
+            Text: () => composerText,
+            SetText(text) { composerText = String(text); },
+            TextChanged: createSignal(),
+            Submitted: createSignal(),
+            FocusChanged: createSignal(),
+        },
+        Layout: { OpenPanel() {}, TogglePanel() {}, PanelState: () => "hidden", OpenSettings() {} },
+        Tabs: {
+            Open({ sessionId }) {
+                route = { kind: "session", sessionId };
+                services.App.RouteChanged.Fire(route);
+                services.Sessions.RoutedChanged.Fire({ id: sessionId });
+                return true;
+            },
+        },
+        Commands: { Run: (id, input) => Boolean(commands.get(id)?.run?.(input)) },
+        I18n: { Locale: () => ({ id: "en" }), Has: () => false, T: (k) => k },
+    };
+
+    const ctx = {
+        id: "smore-openwork",
+        GetService: (name) => services[name],
+        CreateSignal: createSignal,
+        AddCommand(spec) {
+            commands.set(spec.id, spec);
+            return { Withdraw: () => commands.delete(spec.id) };
+        },
+        AddSlot: () => ({ Withdraw() {} }),
+        Disposing: createSignal(),
+    };
+
+    const team = load("./camp_team");
+    const onboarding = Value("onboarding", {
+        stage: "done",
+        account: "in",
+        userId: "user-1",
+        workspaceDir: "/work",
+        leaderSessionId: "ses_camp_leader_main",
+    });
+    const account = Value("account", { workspaceId: "ws-one" });
+    const campStore = Value("camp", { stage: "done", members: [] });
+    const roster = load("./camp_roster").install(ctx, campStore);
+    const scope = roster.scope();
+
+    const starterMembers = ["scout", "hoot"].map((id) => {
+        const m = team.memberFromPreset(team.presetById(id));
+        m.scope = scope;
+        m.dir = `/work/Team/${id}`;
+        m.sessionId = team.fixedSessionId(m);
+        m.ready = true;
+        sessions.set(m.sessionId, { id: m.sessionId, agent: team.agentId(m), location: { directory: m.dir } });
+        return m;
+    });
+    sessions.set("ses_camp_leader_main", { id: "ses_camp_leader_main", agent: "camp-leader", location: { directory: "/work" } });
+    Value("camp-leaders", { [scope]: "ses_camp_leader_main" });
+    roster.save({ stage: "done", rosterScope: scope, members: starterMembers });
+
+    const camp = {
+        ctx,
+        forced: false,
+        changed: createSignal(),
+        pages: { changed: createSignal(), currentPage: () => "", pageData: () => "", openPage() {} },
+        state: { google: "off" },
+        team: { roster, read: roster.team, state: { phase: "closed" }, changed: createSignal() },
+        readOnboarding: () => onboarding.Get(),
+        updateOnboarding: (patch) => onboarding.Set({ ...onboarding.Get(), ...patch }),
+        models: { usable: () => ({ providerId: "google-agy-acp", modelId: "gemini-4-neon-high" }), cannotRun: () => false },
+        account: { state: () => ({ phase: "ready", workspace: { id: account.Get().workspaceId || "" } }), openWorkspaces() {} },
+    };
+
+    load("./camp_owners").install(ctx);
+    load("./camp_routines").install(camp);
+    camp.routines.register({
+        id: "scout-brief",
+        preset: "scout",
+        schedule: "wd-0730",
+        capabilities: ["inbox", "calendar"],
+        capabilitiesMode: "any",
+        mode: "deterministic",
+        defaultOn: true,
+        brief: "Read-only Gmail and next-24h Calendar check",
+    });
+    camp.routines.register({
+        id: "scout-watch",
+        preset: "scout",
+        schedule: "cron:0 8-18 * * *",
+        capabilities: ["inbox", "calendar"],
+        capabilitiesMode: "any",
+        mode: "deterministic",
+        defaultOn: true,
+        brief: "Read-only daytime inbox and calendar updates",
+    });
+    load("./camp_plugin_teammates").install(camp);
+    const routinesCommand = load("./camp_routines_command");
+    routinesCommand.install(camp);
+    const sidebar = load("./camp_sidebar");
+    sidebar.install(camp);
+
+    const teammatesApi = contracts.get("camp.teammates");
+    for (const ch of [
+        {
+            id: "ollie",
+            pluginId: "smore-linkedin",
+            name: "Ollie",
+            role: "LinkedIn outreach",
+            panelId: "smore-linkedin:main",
+            slash: "/smore-linkedin",
+            jobs: [
+                { id: "signal-hunt", title: "Signal hunt", line: "Find leads", choices: ["wd-0900", "twice", "hourly"], prompt: "Run Signal hunt." },
+                { id: "inbox-check", title: "Inbox check", line: "Check inbox", choices: ["twice", "hourly", "wd-0900"], prompt: "Run Inbox check." },
+            ],
+        },
+        {
+            id: "rufus",
+            pluginId: "smore-reddit",
+            name: "Rufus",
+            role: "Reddit outreach",
+            panelId: "smore-reddit:main",
+            slash: "/smore-reddit",
+            jobs: [
+                { id: "trend-scan", title: "Trend scan", line: "Scan watched subreddits", choices: ["wd-0900", "twice", "hourly"], prompt: "Scan trends." },
+                { id: "comment-check", title: "Comment check", line: "Check tracked comments", choices: ["twice", "hourly", "wd-0900"], prompt: "Check comments." },
+            ],
+        },
+        {
+            id: "tweety",
+            pluginId: "smore-x",
+            name: "Tweety",
+            role: "X outreach",
+            panelId: "smore-x:main",
+            slash: "/smore-x",
+            jobs: [
+                { id: "list-refresh", title: "List refresh", line: "Refresh due X lists", choices: ["hourly", "twice", "wd-0900"], prompt: "Refresh lists." },
+                { id: "reply-check", title: "Reply check", line: "Check X replies", choices: ["twice", "hourly", "wd-0900"], prompt: "Check replies." },
+            ],
+        },
+    ]) {
+        teammatesApi.register({
+            ...ch,
+            faceSvg: sampleSvg,
+            line: ch.role,
+            says: `Open ${ch.slash}`,
+            requiresSmoreAuth: true,
+        });
+    }
+
+    function findNode(key, tree = sidebar.draw({ Handler: (fn) => fn, reducedMotion: true }, {}, camp)) {
+        if (!tree) return null;
+        if (tree.key === key) return tree;
+        for (const child of tree.children || []) {
+            const hit = findNode(key, child);
+            if (hit) return hit;
+        }
+        return null;
+    }
+
+    return {
+        load,
+        team,
+        roster,
+        camp,
+        ctx,
+        services,
+        commands,
+        contracts,
+        teammatesApi,
+        routinesCommand,
+        sidebar,
+        findNode,
+        automations,
+        sessions,
+        serverCalls,
+        setBeforeServerRequest(fn) { beforeServerRequest = fn; },
+        dialogPrompts,
+        dialogChoices,
+        confirmPrompts,
+        toasts,
+        disk,
+        onboarding,
+        account,
+        setRoute(nextRoute) {
+            route = nextRoute;
+            services.App.RouteChanged.Fire(route);
+            services.Sessions.RoutedChanged.Fire(route.kind === "session" ? { id: route.sessionId } : null);
+        },
+        getComposerText: () => composerText,
+        setComposerText(next, emit = true) {
+            composerText = next;
+            if (emit) services.Composer.TextChanged.Fire(composerText);
+        },
+        setComposerActive(flag) { composerActive = flag; },
+        setServerLive(flag) { serverLive = flag; },
+    };
+}
+
+test("every teammate and the leader expose routine commands listing jobs and schedules, including Scout and Penny routines", async () => {
+    const h = createHarness();
+    const expectedCommands = [
+        "routines",
+        "ollie-routines",
+        "rufus-routines",
+        "tweety-routines",
+        "scout-routines",
+        "hoot-routines",
+        "penny-routines",
+        "rivet-routines",
+        "leader-routines",
+    ];
+    for (const id of expectedCommands) {
+        const cmd = h.commands.get(id);
+        assert.ok(cmd, `Expected command ${id}`);
+        assert.equal(typeof cmd.enabled === "function" ? cmd.enabled() : true, true, `${id} should be enabled`);
+    }
+
+    const expectedByTarget = {
+        ollie: ["signal-hunt", "inbox-check"],
+        rufus: ["trend-scan", "comment-check"],
+        tweety: ["list-refresh", "reply-check"],
+        scout: ["scout-brief", "scout-watch", "brief", "replies", "meetings"],
+        hoot: ["trip", "fares", "week"],
+        penny: ["penny-books", "receipts", "invoices", "month"],
+        rivet: ["status-check"],
+        leader: ["daily-digest"],
+    };
+    for (const [targetId, expectedIds] of Object.entries(expectedByTarget)) {
+        const items = clone(await h.camp.routinesCommand.itemsFor(targetId));
+        assert.deepEqual(items.map((item) => item.id), expectedIds, `Unexpected items for ${targetId}`);
+        for (const item of items) {
+            assert.ok(h.team.scheduleOf(item.schedule), `${targetId}:${item.id} should have a valid schedule`);
+        }
+    }
+
+    const scoutItems = await h.camp.routinesCommand.itemsFor("scout");
+    assert.equal(scoutItems.find((i) => i.id === "scout-brief").schedule, "wd-0730");
+    assert.equal(scoutItems.find((i) => i.id === "scout-brief").on, true);
+    assert.equal(scoutItems.find((i) => i.id === "scout-watch").schedule, "cron:0 8-18 * * *");
+    assert.equal(scoutItems.find((i) => i.id === "scout-watch").on, true);
+
+    const pennyItems = await h.camp.routinesCommand.itemsFor("penny");
+    assert.equal(pennyItems.find((i) => i.id === "penny-books").schedule, "d-1800");
+    assert.equal(pennyItems.find((i) => i.id === "penny-books").on, true);
+
+    h.dialogChoices.push("scout-brief", "off");
+    assert.equal(await h.commands.get("scout-routines").run(), true);
+    const scoutAfterOff = await h.camp.routinesCommand.itemsFor("scout");
+    assert.equal(scoutAfterOff.find((i) => i.id === "scout-brief").on, false);
+    const savedScout = h.roster.team().members.find((m) => m.id === "scout");
+    assert.equal(savedScout.routineStates["scout-brief"].on, false);
+    assert.ok(savedScout.routineStates["scout-brief"].automationId);
+
+    h.dialogChoices.push("scout-brief", "d-0730", true);
+    assert.equal(await h.commands.get("scout-routines").run(), true);
+    assert.equal((await h.camp.routinesCommand.itemsFor("scout")).find((i) => i.id === "scout-brief").schedule, "d-0730");
+    assert.equal((await h.camp.routinesCommand.itemsFor("scout")).find((i) => i.id === "scout-brief").on, true);
+});
+
+test("Hoot’s three preset jobs list, confirm, turn on and turn off through /hoot-routines and /routines, saving state in camp-rosters", async () => {
+    const h = createHarness();
+    const hootSessionId = h.roster.team().members.find((m) => m.id === "hoot").sessionId;
+    h.setRoute({ kind: "session", sessionId: hootSessionId });
+
+    h.dialogChoices.push("trip", "d-0800", false);
+    assert.equal(await h.commands.get("hoot-routines").run(), false);
+    assert.equal(h.automations.size, 0);
+    assert.equal(h.confirmPrompts.length, 1);
+    assert.equal(h.confirmPrompts[0].confirmLabel, "Schedule");
+    assert.match(h.confirmPrompts[0].title, /^Schedule Trip plan\?$/);
+
+    h.dialogChoices.push("trip", "d-0800", true);
+    assert.equal(await h.commands.get("routines").run(), true);
+    assert.equal(h.automations.size, 1);
+
+    let savedRosters = h.services.Store.Value("camp-rosters", { contexts: {} }).Get();
+    let savedHoot = savedRosters.contexts[h.roster.scope()].team.members.find((m) => m.id === "hoot");
+    const tripJob = savedHoot.jobs.find((j) => j.id === "trip");
+    assert.equal(tripJob.on, true);
+    assert.equal(tripJob.schedule, "d-0800");
+    assert.ok(tripJob.automationId);
+    assert.equal(h.automations.get(tripJob.automationId).status, "active");
+
+    for (const [jobId, sched] of [["fares", "hourly"], ["week", "mon-0800"]]) {
+        h.dialogChoices.push(jobId, sched, true);
+        assert.equal(await h.commands.get("hoot-routines").run(), true);
+    }
+    savedHoot = h.roster.team().members.find((m) => m.id === "hoot");
+    assert.deepEqual(savedHoot.jobs.map((j) => j.on), [true, true, true]);
+
+    h.dialogChoices.push("trip", "off");
+    assert.equal(await h.commands.get("hoot-routines").run(), true);
+    savedRosters = h.services.Store.Value("camp-rosters", { contexts: {} }).Get();
+    savedHoot = savedRosters.contexts[h.roster.scope()].team.members.find((m) => m.id === "hoot");
+    const pausedTrip = savedHoot.jobs.find((j) => j.id === "trip");
+    assert.equal(pausedTrip.on, false);
+    assert.equal(pausedTrip.schedule, "d-0800");
+    assert.equal(pausedTrip.automationId, tripJob.automationId);
+    assert.equal(h.automations.get(tripJob.automationId).status, "paused");
+});
+
+test("chat instructions and permission rules match each preset and custom teammate’s tools without contradiction", () => {
+    const h = createHarness();
+    const { team } = h;
+    const panelOnly = h.teammatesApi.register({
+        id: "maple",
+        pluginId: "smore-maple",
+        name: "Maple",
+        role: "Notes review",
+        faceSvg: sampleSvg,
+        line: "Reviews notes",
+        says: "Open /smore-maple",
+        panelId: "smore-maple:main",
+        slash: "/smore-maple",
+        requiresSmoreAuth: false,
+        jobs: [],
+    });
+
+    for (const preset of team.PRESETS) {
+        const member = team.memberFromPreset(preset);
+        const prompt = team.systemPrompt(member);
+        const perms = team.permissionsFor(member);
+        const tools = team.effectiveTools(member) || [];
+        const hasSmoreTool = tools.some((t) => t.kind === "mcp" && t.name === "smore");
+        const hasSmoreRule = perms.some((r) => r.effect === "allow" && r.action === "smore_*");
+        const mentionsSmore = /Use S[’']more MCP/i.test(prompt);
+        const forbidsAll = /Do not use any plugin or MCP server\./.test(prompt);
+
+        assert.equal(mentionsSmore && forbidsAll, false, `${preset.id} must not both require S'more MCP and forbid all MCPs`);
+        assert.equal(mentionsSmore, hasSmoreTool, `${preset.id} S'more prompt mismatch`);
+        assert.equal(hasSmoreRule, hasSmoreTool, `${preset.id} S'more permission mismatch`);
+
+        if (tools.length === 0) {
+            assert.equal(forbidsAll, true, `${preset.id} with empty tools should forbid plugins and MCPs`);
+        } else {
+            assert.equal(forbidsAll, false, `${preset.id} with tools should not forbid all plugins and MCPs`);
+            for (const tool of tools) {
+                assert.ok(prompt.includes(tool.name), `${preset.id} prompt should name ${tool.name}`);
+            }
+        }
+    }
+
+    const scoutMember = team.memberFromPreset(team.presetById("scout"));
+    assert.ok(team.permissionsFor(scoutMember).some((r) => r.effect === "allow" && r.action === "camp-scout-google_*"));
+
+    const customNoTools = team.customMember({ members: [] }, {
+        name: "Briefing",
+        does: "Use S’more MCP to draft notes",
+        tools: [],
+    });
+    const customNoToolsPrompt = team.systemPrompt(customNoTools);
+    assert.doesNotMatch(customNoToolsPrompt, /Use S[’']more MCP/i);
+    assert.match(customNoToolsPrompt, /Do not use any plugin or MCP server\./);
+    assert.equal(team.permissionsFor(customNoTools).some((r) => r.effect === "allow" && r.action === "smore_*"), false);
+
+    const customWithSmore = team.customMember({ members: [] }, {
+        name: "Outreach",
+        does: "Find workspace leads",
+        tools: [{ kind: "mcp", name: "S’more MCP" }],
+    });
+    assert.match(team.systemPrompt(customWithSmore), /Use S’more MCP/);
+    assert.equal(team.permissionsFor(customWithSmore).some((r) => r.effect === "allow" && r.action === "smore_*"), true);
+
+    h.teammatesApi.unregister(panelOnly);
+});
+
+test("smore-linkedin-leads skill is provisioned in packaged builds without pluginRoot, left unchanged when hashes match, listed by catalog discovery and allowed in chat alongside a second channel skill", async () => {
+    const h = createHarness();
+    const catalog = h.load("./camp_member_catalog");
+    const access = h.load("./camp_member_access");
+    const ollieMcp = h.load("./camp_ollie_mcp");
+
+    const tempRoot = mkdtempSync(join(realpathSync(tmpdir()), "camp-skills-"));
+    const emptyCwd = join(tempRoot, "isolated-cwd");
+    const emptyHome = join(tempRoot, "isolated-home");
+    const ollieDir = join(tempRoot, "Ollie");
+    const rufusDir = join(tempRoot, "Rufus");
+    const tweetyDir = join(tempRoot, "Tweety");
+    const realLinkedinSkillDir = resolve(__dirname, "../smore-linkedin/skills/smore-linkedin-leads");
+    mkdirSync(emptyCwd, { recursive: true });
+    mkdirSync(emptyHome, { recursive: true });
+    mkdirSync(ollieDir, { recursive: true });
+    mkdirSync(rufusDir, { recursive: true });
+    mkdirSync(tweetyDir, { recursive: true });
+
+    const packagedPythonProcess = {
+        async RunAsync(spec) {
+            const res = spawnSync("python3", spec.args, {
+                cwd: emptyCwd,
+                input: spec.stdin,
+                encoding: "utf8",
+                env: {
+                    PATH: process.env.PATH,
+                    HOME: emptyHome,
+                    SMORE_OPENWORK_MIGRATION_HOME: emptyHome,
+                    RUNE_DIRS_ROOT: emptyHome,
+                },
+            });
+            return { ok: res.status === 0, stdout: res.stdout || "", stderr: res.stderr || "" };
+        },
+    };
+
+    let invalidated = [];
+    const mockServer = { Invalidate: (path) => invalidated.push(path) };
+    const ollieMember = { id: "ollie", preset: "ollie", pluginId: "smore-linkedin", dir: ollieDir };
+
+    try {
+        const firstRun = await access.provisionSkillsAsync(packagedPythonProcess, ollieMember, {
+            Server: mockServer,
+            strict: false,
+        });
+        assert.equal(firstRun.ok, true);
+        assert.deepEqual(firstRun.written.sort(), ["smore-linkedin-leads/SKILL.md", "smore-linkedin-leads/leads.py"]);
+        assert.deepEqual(firstRun.unchanged, []);
+        assert.deepEqual(firstRun.skipped, []);
+        assert.deepEqual(invalidated, ["/api/skill"]);
+
+        const skillMdPath = join(ollieDir, ".opencode/skills/smore-linkedin-leads/SKILL.md");
+        const leadsPyPath = join(ollieDir, ".opencode/skills/smore-linkedin-leads/leads.py");
+        assert.equal(existsSync(skillMdPath), true);
+        assert.equal(existsSync(leadsPyPath), true);
+
+        const entry = catalog.lookup("smore-linkedin-leads");
+        const writtenSkillMd = readFileSync(skillMdPath);
+        const writtenLeadsPy = readFileSync(leadsPyPath);
+        assert.equal(createHash("sha256").update(writtenSkillMd).digest("hex"), entry.files["SKILL.md"]);
+        assert.equal(createHash("sha256").update(writtenLeadsPy).digest("hex"), entry.files["leads.py"]);
+        assert.equal(writtenSkillMd.equals(readFileSync(join(realLinkedinSkillDir, "SKILL.md"))), true);
+        assert.equal(writtenLeadsPy.equals(readFileSync(join(realLinkedinSkillDir, "leads.py"))), true);
+
+        const fixedTime = new Date("2026-12-31T12:00:00Z");
+        utimesSync(skillMdPath, fixedTime, fixedTime);
+        utimesSync(leadsPyPath, fixedTime, fixedTime);
+        invalidated = [];
+
+        const secondRun = await access.provisionSkillsAsync(packagedPythonProcess, ollieMember, {
+            Server: mockServer,
+            strict: false,
+        });
+        assert.equal(secondRun.ok, true);
+        assert.deepEqual(secondRun.written, []);
+        assert.deepEqual(secondRun.unchanged.sort(), ["smore-linkedin-leads/SKILL.md", "smore-linkedin-leads/leads.py"]);
+        assert.deepEqual(secondRun.skipped, []);
+        assert.deepEqual(invalidated, []);
+        assert.equal(statSync(skillMdPath).mtimeMs, fixedTime.getTime());
+
+        assert.equal(access.allowsSkill(ollieMember, "smore-linkedin-leads"), true);
+        assert.equal(access.allowsSkill(ollieMember, "unlisted-skill"), false);
+        assert.ok(ollieMcp.permissions.some((r) => r.action === "skill" && r.resource === "smore-linkedin-leads" && r.effect === "allow"));
+        assert.ok(h.team.permissionsFor(ollieMember).some((r) => r.action === "skill" && r.resource === "smore-linkedin-leads" && r.effect === "allow"));
+
+        const discovered = await catalog.discover({
+            Server: {
+                IsLive: () => true,
+                IsLocal: () => true,
+                Version: () => "2.6.7",
+                async RequestAsync(_method, path) {
+                    const data = path === "/api/skill"
+                        ? [{
+                            id: "smore-linkedin-leads",
+                            name: "smore-linkedin-leads",
+                            version: "0.2.3",
+                            path: skillMdPath,
+                            content: readFileSync(skillMdPath, "utf8"),
+                            autoinvoke: true,
+                        }]
+                        : path === "/api/plugin"
+                            ? [{ id: "opencode.tool.read", source: { type: "builtin" }, state: { status: "active" }, features: { server: true } }]
+                            : [];
+                    return { ok: true, json: { location: { directory: ollieDir }, data } };
+                },
+            },
+            directory: ollieDir,
+            member: { ...ollieMember, scope: "s1" },
+            scope: "s1",
+            description: "Find LinkedIn leads for my campaign",
+            actions: ["campaigns"],
+            isCurrent: (s) => s === "s1",
+        });
+        assert.equal(discovered.ok, true);
+        assert.ok(discovered.candidates.some((c) => c.id === "smore-linkedin-leads" && c.state === "existing"));
+
+        const secondPluginRoot = join(tempRoot, "plugins");
+        const redditSkillDir = join(secondPluginRoot, "smore-reddit/skills/smore-reddit-signals");
+        mkdirSync(redditSkillDir, { recursive: true });
+        const redditSkillText = "---\nname: smore-reddit-signals\ndescription: Find Reddit signals.\n---\n# Reddit signals\n";
+        writeFileSync(join(redditSkillDir, "SKILL.md"), redditSkillText);
+        const redditHash = createHash("sha256").update(redditSkillText).digest("hex");
+
+        const xSkillText = "---\nname: smore-x-lists\ndescription: Refresh X lists.\n---\n# X lists\n";
+        const xHash = createHash("sha256").update(xSkillText).digest("hex");
+        const xEmbedded = Buffer.from(xSkillText, "utf8").toString("base64url");
+
+        catalog.registerSkill({
+            id: "smore-reddit-signals",
+            pluginId: "smore-reddit",
+            version: "1.0.0",
+            label: "Find Reddit community signals",
+            actions: ["campaigns"],
+            path: "skills/smore-reddit-signals",
+            files: { "SKILL.md": redditHash },
+        });
+        catalog.registerSkill({
+            id: "smore-x-lists",
+            pluginId: "smore-x",
+            version: "1.0.0",
+            label: "Refresh X lists",
+            actions: ["campaigns"],
+            path: "skills/smore-x-lists",
+            files: { "SKILL.md": xHash },
+            embedded: { "SKILL.md": xEmbedded },
+        });
+        try {
+            const rufusMember = { id: "rufus", preset: "rufus", pluginId: "smore-reddit", dir: rufusDir };
+            const redditProvisioned = await access.provisionSkillsAsync(packagedPythonProcess, rufusMember, {
+                pluginRoot: secondPluginRoot,
+            });
+            assert.equal(redditProvisioned.ok, true);
+            assert.deepEqual(redditProvisioned.written, ["smore-reddit-signals/SKILL.md"]);
+            assert.equal(existsSync(join(rufusDir, ".opencode/skills/smore-reddit-signals/SKILL.md")), true);
+            assert.ok(h.team.permissionsFor(rufusMember).some((r) => r.action === "skill" && r.resource === "smore-reddit-signals" && r.effect === "allow"));
+
+            const tweetyMember = { id: "tweety", preset: "tweety", pluginId: "smore-x", dir: tweetyDir };
+            const xProvisioned = await access.provisionSkillsAsync(packagedPythonProcess, tweetyMember, {
+                strict: false,
+            });
+            assert.equal(xProvisioned.ok, true);
+            assert.deepEqual(xProvisioned.written, ["smore-x-lists/SKILL.md"]);
+            assert.equal(readFileSync(join(tweetyDir, ".opencode/skills/smore-x-lists/SKILL.md"), "utf8"), xSkillText);
+            assert.ok(h.team.permissionsFor(tweetyMember).some((r) => r.action === "skill" && r.resource === "smore-x-lists" && r.effect === "allow"));
+        } finally {
+            catalog.unregisterSkill("smore-reddit-signals");
+            catalog.unregisterSkill("smore-x-lists");
+        }
+    } finally {
+        rmSync(tempRoot, { recursive: true, force: true });
+    }
+});
+
+test("built-in teammates and the leader report setup state and waiting count through camp.teammates and render both in the sidebar", () => {
+    const h = createHarness();
+    const workChanged = createSignal();
+    let workItems = [];
+    h.camp.work = {
+        changed: workChanged,
+        read: () => ({ available: true, items: workItems }),
+    };
+    const scope = h.roster.scope();
+    const penny = { ...h.team.memberFromPreset(h.team.presetById("penny")), scope, dir: "/work/Team/penny", sessionId: "ses_penny", ready: true };
+    const rivet = { ...h.team.memberFromPreset(h.team.presetById("rivet")), scope, dir: "/work/Team/rivet", sessionId: "ses_rivet", ready: true };
+    h.roster.save({ stage: "done", rosterScope: scope, members: [...h.roster.team().members, penny, rivet] });
+
+    for (const id of ["scout", "hoot", "penny", "rivet", "leader"]) {
+        assert.equal(typeof h.camp.teammates.handleFor(id), "string", `Expected handle for ${id}`);
+    }
+
+    assert.equal(h.camp.teammates.statusFor("scout").setup.state, "needs_setup");
+    assert.equal(h.camp.teammates.statusFor("penny").setup.state, "needs_setup");
+    assert.equal(h.camp.teammates.statusFor("rivet").setup.state, "needs_setup");
+    assert.equal(h.camp.teammates.statusFor("hoot").setup.state, "ready");
+
+    let scoutRow = h.findNode("side-member-scout");
+    assert.match(scoutRow.label, /Connect Google/);
+    assert.equal(scoutRow.trail.name, "alert-circle");
+
+    let pennyRow = h.findNode("side-member-penny");
+    assert.match(pennyRow.label, /Set up Books/);
+    assert.equal(pennyRow.trail.name, "alert-circle");
+
+    let rivetRow = h.findNode("side-member-rivet");
+    assert.match(rivetRow.label, /Set up Engineering/);
+    assert.equal(rivetRow.trail.name, "alert-circle");
+
+    workItems = [
+        { id: "w1", memberId: "scout", state: "needs-user" },
+        { id: "w2", memberId: "scout", state: "needs-user" },
+        { id: "w3", memberId: "hoot", state: "needs-user" },
+        { id: "w4", memberId: "leader", state: "needs-user" },
+    ];
+    h.camp.teammates.syncBuiltins();
+
+    scoutRow = h.findNode("side-member-scout");
+    assert.deepEqual(clone(scoutRow.trail), { kind: "badge", text: "2", tone: "wait" });
+    assert.match(scoutRow.label, /2 waiting for review/);
+    assert.match(scoutRow.label, /Connect Google/);
+
+    const hootRow = h.findNode("side-member-hoot");
+    assert.deepEqual(clone(hootRow.trail), { kind: "badge", text: "1", tone: "wait" });
+
+    const leaderRow = h.findNode("side-leader");
+    assert.deepEqual(clone(leaderRow.trail), { kind: "badge", text: "1", tone: "wait" });
+    assert.match(leaderRow.label, /1 waiting for review/);
+
+    const pennyHandle = h.camp.teammates.handleFor("penny");
+    assert.equal(h.teammatesApi.setBadge(pennyHandle, 4), true);
+    assert.equal(h.teammatesApi.setSetup(pennyHandle, { state: "ready", summary: "Receipt folder connected." }), true);
+    pennyRow = h.findNode("side-member-penny");
+    assert.equal(pennyRow.trail.text, "4");
+    assert.doesNotMatch(pennyRow.label, /Set up Books/);
+
+    h.roster.save({ stage: "done", rosterScope: scope, members: h.roster.team().members.filter((m) => m.id !== "penny") });
+    assert.equal(h.teammatesApi.setBadge(pennyHandle, 1), false);
+});
+
+test("paused built-in routines resume on workspace return and composer drafts survive relaunch and route switches", async () => {
+    const h = createHarness();
+    const scopeOne = h.roster.scope();
+
+    h.dialogChoices.push("trip", "mon-0800", true);
+    assert.equal(await h.commands.get("hoot-routines").run(), true);
+    const hootAutoId = h.roster.team().members.find((m) => m.id === "hoot").jobs[0].automationId;
+    assert.equal(h.automations.get(hootAutoId).status, "active");
+
+    const olliePreset = h.team.presetById("ollie");
+    const ollieSessionId = h.team.fixedSessionId({ id: "ollie", preset: "ollie", scope: scopeOne });
+    h.setRoute({ kind: "session", sessionId: ollieSessionId });
+    h.setComposerText("Draft outreach note for Ada");
+
+    h.account.Set({ workspaceId: "ws-two" });
+    const scopeTwo = h.roster.scope();
+    const hootTwo = { ...h.team.memberFromPreset(h.team.presetById("hoot")), scope: scopeTwo, dir: "/work/Team/hoot-2", sessionId: `ses_hoot_${h.team.scopeId(scopeTwo)}`, ready: true };
+    h.roster.save({ stage: "done", rosterScope: scopeTwo, members: [hootTwo] });
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+
+    assert.equal(h.automations.get(hootAutoId).status, "paused");
+    const savedInOneWhilePaused = h.services.Store.Value("camp-rosters", { contexts: {} }).Get().contexts[scopeOne].team.members.find((m) => m.id === "hoot");
+    assert.equal(savedInOneWhilePaused.jobs[0].on, false);
+
+    h.account.Set({ workspaceId: "ws-one" });
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+
+    assert.equal(h.automations.get(hootAutoId).status, "active");
+    const resumedHoot = h.roster.team().members.find((m) => m.id === "hoot");
+    assert.equal(resumedHoot.jobs[0].on, true);
+    assert.equal(resumedHoot.jobs[0].schedule, "mon-0800");
+    assert.ok(olliePreset);
+
+    const persistedStores = Object.fromEntries(h.disk.entries());
+    const relaunched = createHarness(persistedStores);
+    relaunched.setComposerText("Other tab text", false);
+    relaunched.setRoute({ kind: "session", sessionId: "ses_camp_leader_main" });
+    relaunched.setComposerText("", false);
+    relaunched.services.Composer.TextChanged.Fire("");
+    relaunched.setRoute({ kind: "session", sessionId: ollieSessionId });
+    assert.equal(relaunched.getComposerText(), "Draft outreach note for Ada");
+
+    relaunched.services.Composer.Submitted.Fire({ sessionId: ollieSessionId });
+    relaunched.setComposerText("", false);
+    relaunched.setRoute({ kind: "session", sessionId: "ses_camp_leader_main" });
+    relaunched.setRoute({ kind: "session", sessionId: ollieSessionId });
+    assert.equal(relaunched.getComposerText(), "");
+});
+
+test("roster sidebarVisibility states opt-in hidden-by-design teammates in one place and shows Penny and Rivet once added", () => {
+    const h = createHarness();
+    assert.equal(h.roster === undefined, false);
+    const rosterMod = h.load("./camp_roster");
+    assert.equal(h.team.sidebarVisibility, rosterMod.sidebarVisibility);
+    assert.equal(h.team.OPT_IN_TEAM, rosterMod.OPT_IN_TEAM);
+
+    const starterSaved = h.roster.team().members;
+    for (const id of ["penny", "rivet"]) {
+        const preset = h.team.presetById(id);
+        const vis = rosterMod.sidebarVisibility(preset, starterSaved);
+        assert.equal(vis.visible, false);
+        assert.equal(vis.hiddenByDesign, true);
+        assert.match(vis.reason, /Opt-in via Camp team \(\+\)/);
+    }
+
+    const withOptIn = [
+        ...starterSaved,
+        h.team.memberFromPreset(h.team.presetById("penny")),
+        h.team.memberFromPreset(h.team.presetById("rivet")),
+    ];
+    for (const id of ["penny", "rivet"]) {
+        const vis = rosterMod.sidebarVisibility(h.team.presetById(id), withOptIn);
+        assert.equal(vis.visible, true);
+        assert.equal(vis.hiddenByDesign, false);
+    }
+    const sidebarIds = h.team.sidebarMembers(withOptIn).map((m) => m.id);
+    assert.ok(sidebarIds.includes("penny"));
+    assert.ok(sidebarIds.includes("rivet"));
+});
+
+test("offline and unprovisioned channel, built-in and leader routine edits fail closed without saving stubs or empty automationIds", async () => {
+    const h = createHarness();
+    const scope = h.roster.scope();
+
+    h.setServerLive(false);
+
+    h.dialogChoices.push("list-refresh", "hourly", true);
+    assert.equal(await h.commands.get("tweety-routines").run(), false);
+    assert.equal(h.roster.team().members.some((m) => m.id === "tweety"), false);
+    assert.match(h.toasts.at(-1), /Check Tweety’s schedule/);
+
+    h.dialogChoices.push("signal-hunt", "hourly", true);
+    assert.equal(await h.commands.get("ollie-routines").run(), false);
+    assert.equal(h.roster.team().members.some((m) => m.id === "ollie"), false);
+
+    h.dialogChoices.push("trip", "d-0800", true);
+    assert.equal(await h.commands.get("hoot-routines").run(), false);
+    assert.equal(h.roster.team().members.find((m) => m.id === "hoot").jobs[0].on, false);
+    assert.equal(h.roster.team().members.find((m) => m.id === "hoot").jobs[0].automationId, "");
+
+    h.dialogChoices.push("receipts", "d-1800", true);
+    assert.equal(await h.commands.get("penny-routines").run(), false);
+    assert.equal(h.roster.team().members.some((m) => m.id === "penny"), false);
+
+    h.dialogChoices.push("daily-digest", "d-0800", true);
+    assert.equal(await h.commands.get("leader-routines").run(), false);
+    const offlineRosters = h.services.Store.Value("camp-rosters", { contexts: {} }).Get();
+    assert.equal(offlineRosters.contexts[scope]?.leaderJobs, undefined);
+    assert.equal(h.automations.size, 0);
+
+    h.setServerLive(true);
+    const realEnsure = h.camp.teammates.ensure;
+    h.camp.teammates.ensure = async () => null;
+    h.dialogChoices.push("list-refresh", "hourly", true);
+    assert.equal(await h.commands.get("tweety-routines").run(), false);
+    assert.equal(h.roster.team().members.some((m) => m.id === "tweety"), false);
+
+    h.camp.teammates.ensure = realEnsure;
+    h.dialogChoices.push("list-refresh", "hourly", true);
+    assert.equal(await h.commands.get("tweety-routines").run(), true);
+    const tweetyPreset = h.team.presetById("tweety");
+    const provisionedTweety = h.team.channelMember(h.roster.team().members, tweetyPreset, scope);
+    assert.ok(provisionedTweety && provisionedTweety.ready);
+    assert.equal(provisionedTweety.pluginId, "smore-x");
+    assert.equal(provisionedTweety.jobs[0].on, true);
+    assert.ok(provisionedTweety.jobs[0].automationId);
+    assert.equal(h.automations.get(provisionedTweety.jobs[0].automationId).status, "active");
+});
+
+test("leader routines survive roster saves and refreshes, Tweety and local workspaceDir switches pause and resume with local directory verification, and manual pauses or rapid A->B->A switches stay safe", async () => {
+    const h = createHarness();
+    const scopeOne = h.roster.scope();
+
+    const rostersStore = h.services.Store.Value("camp-rosters", { contexts: {} });
+    rostersStore.Set({ ...rostersStore.Get(), customTopKey: { keep: 1 } });
+
+    h.serverCalls.length = 0;
+    h.dialogChoices.push("daily-digest", "d-0800", true);
+    assert.equal(await h.commands.get("leader-routines").run(), true);
+    const createLeaderCall = h.serverCalls.find((c) => c.method === "POST" && c.rawPath === "local:/api/experimental/automation");
+    assert.ok(createLeaderCall);
+    assert.equal(createLeaderCall.options.directory, "/work");
+
+    const leaderAutoId = rostersStore.Get().contexts[scopeOne].leaderJobs[0].automationId;
+    assert.ok(leaderAutoId);
+    assert.equal(h.automations.get(leaderAutoId).status, "active");
+
+    const rivetMember = { ...h.team.memberFromPreset(h.team.presetById("rivet")), scope: scopeOne, dir: "/work/Team/rivet", sessionId: h.team.fixedSessionId({ id: "rivet", preset: "rivet", scope: scopeOne }), ready: true };
+    h.sessions.set(rivetMember.sessionId, { id: rivetMember.sessionId, agent: h.team.agentId(rivetMember), location: { directory: rivetMember.dir } });
+    assert.equal(h.roster.save({ stage: "done", rosterScope: scopeOne, members: [...h.roster.team().members, rivetMember] }), true);
+    await h.roster.refresh();
+
+    const afterRefresh = rostersStore.Get();
+    assert.deepEqual(afterRefresh.customTopKey, { keep: 1 });
+    assert.equal(afterRefresh.contexts[scopeOne].leaderJobs[0].on, true);
+    assert.equal(afterRefresh.contexts[scopeOne].leaderJobs[0].schedule, "d-0800");
+    assert.equal(afterRefresh.contexts[scopeOne].leaderJobs[0].automationId, leaderAutoId);
+
+    h.dialogChoices.push("status-check", "twice", true);
+    assert.equal(await h.commands.get("rivet-routines").run(), true);
+    const rivetAutoId = h.roster.team().members.find((m) => m.id === "rivet").jobs[0].automationId;
+    assert.equal(h.automations.get(rivetAutoId).status, "active");
+
+    h.dialogChoices.push("list-refresh", "hourly", true);
+    assert.equal(await h.commands.get("tweety-routines").run(), true);
+    const tweetyMember = h.roster.team().members.find((m) => m.id === "tweety");
+    const tweetyAutoId = tweetyMember.jobs[0].automationId;
+    assert.equal(h.automations.get(tweetyAutoId).status, "active");
+
+    for (const [jobId, sched] of [["trip", "mon-0800"], ["fares", "d-0900"]]) {
+        h.dialogChoices.push(jobId, sched, true);
+        assert.equal(await h.commands.get("hoot-routines").run(), true);
+    }
+    const hootMember = h.roster.team().members.find((m) => m.id === "hoot");
+    const hootTripId = hootMember.jobs.find((j) => j.id === "trip").automationId;
+    const hootFaresId = hootMember.jobs.find((j) => j.id === "fares").automationId;
+    h.automations.get(hootFaresId).status = "paused";
+
+    const foreignAutoId = "auto_foreign";
+    h.automations.set(foreignAutoId, {
+        id: foreignAutoId,
+        sessionID: "ses_foreign",
+        directory: "/elsewhere",
+        status: "active",
+        action: { type: "prompt", prompt: "Other", to: { session: "ses_foreign" } },
+    });
+    const curMembers = clone(h.roster.team().members);
+    curMembers.find((m) => m.id === "hoot").jobs[2].on = true;
+    curMembers.find((m) => m.id === "hoot").jobs[2].automationId = foreignAutoId;
+    h.roster.save({ ...h.roster.team(), members: curMembers });
+
+    h.serverCalls.length = 0;
+    h.onboarding.Set({ ...h.onboarding.Get(), workspaceDir: "/work-two" });
+    for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+
+    assert.equal(h.automations.get(leaderAutoId).status, "paused");
+    assert.equal(h.automations.get(tweetyAutoId).status, "paused");
+    assert.equal(h.automations.get(rivetAutoId).status, "paused");
+    assert.equal(h.automations.get(hootTripId).status, "paused");
+    assert.equal(h.automations.get(hootFaresId).status, "paused");
+    assert.equal(h.automations.get(foreignAutoId).status, "active");
+
+    const leaderPauseCall = h.serverCalls.find((c) => c.method === "POST" && c.rawPath === `local:/api/experimental/automation/${encodeURIComponent(leaderAutoId)}/pause`);
+    assert.ok(leaderPauseCall);
+    assert.equal(leaderPauseCall.options.directory, "/work");
+    const tweetyPauseCall = h.serverCalls.find((c) => c.method === "POST" && c.rawPath === `local:/api/experimental/automation/${encodeURIComponent(tweetyAutoId)}/pause`);
+    assert.ok(tweetyPauseCall);
+    assert.equal(tweetyPauseCall.options.directory, tweetyMember.dir);
+
+    h.serverCalls.length = 0;
+    h.onboarding.Set({ ...h.onboarding.Get(), workspaceDir: "/work" });
+    for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+
+    assert.equal(h.automations.get(leaderAutoId).status, "active");
+    assert.equal(h.automations.get(tweetyAutoId).status, "active");
+    assert.equal(h.automations.get(rivetAutoId).status, "active");
+    assert.equal(h.automations.get(hootTripId).status, "active");
+    assert.equal(h.automations.get(hootFaresId).status, "paused");
+    assert.equal(h.roster.team().members.find((m) => m.id === "hoot").jobs.find((j) => j.id === "fares").on, false);
+    const leaderResumeCall = h.serverCalls.find((c) => c.method === "POST" && c.rawPath === `local:/api/experimental/automation/${encodeURIComponent(leaderAutoId)}/resume`);
+    assert.ok(leaderResumeCall);
+    assert.equal(leaderResumeCall.options.directory, "/work");
+
+    let releasePauseGet = null;
+    h.setBeforeServerRequest((method, rawPath) => {
+        if (method === "GET" && rawPath.startsWith("local:/api/experimental/automation/auto_")) {
+            return new Promise((r) => { releasePauseGet = r; });
+        }
+    });
+    h.account.Set({ workspaceId: "ws-rapid" });
+    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
+    assert.equal(typeof releasePauseGet, "function");
+    h.account.Set({ workspaceId: "ws-one" });
+    const editedTeam = clone(h.roster.team());
+    editedTeam.members.find((m) => m.id === "hoot").name = "Hoot Renamed";
+    h.roster.save(editedTeam);
+    h.setBeforeServerRequest(null);
+    releasePauseGet();
+    for (let i = 0; i < 8; i++) await new Promise(setImmediate);
+    assert.equal(h.automations.get(hootTripId).status, "active");
+    assert.equal(h.roster.team().members.find((m) => m.id === "hoot").name, "Hoot Renamed");
+
+    const localH = createHarness({
+        onboarding: { stage: "done", account: "out", userId: "", workspaceDir: "/local-a", leaderSessionId: "ses_camp_leader_local" },
+        account: {},
+    });
+    localH.dialogChoices.push("trip", "d-0800", true);
+    assert.equal(await localH.commands.get("hoot-routines").run(), true);
+    const localAutoId = localH.roster.team().members.find((m) => m.id === "hoot").jobs[0].automationId;
+    assert.equal(localH.automations.get(localAutoId).status, "active");
+
+    localH.onboarding.Set({ ...localH.onboarding.Get(), workspaceDir: "/local-b" });
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+    assert.equal(localH.automations.get(localAutoId).status, "paused");
+
+    localH.onboarding.Set({ ...localH.onboarding.Get(), workspaceDir: "/local-a" });
+    for (let i = 0; i < 6; i++) await new Promise(setImmediate);
+    assert.equal(localH.automations.get(localAutoId).status, "active");
+    assert.equal(localH.roster.team().members.find((m) => m.id === "hoot").jobs[0].on, true);
+});
+
+test("camp_member_access refresh and permits enforce marker integrity, session skill deny rules, revision, scope and revocation", async () => {
+    const h = createHarness();
+    const accessMod = h.load("./camp_member_access");
+    let verifyOk = true;
+    const access = accessMod.install(h.camp, { verify: async () => verifyOk });
+    const scope = h.roster.scope();
+
+    const ownRow = {
+        id: "own-1",
+        preset: "",
+        name: "Rowan",
+        role: "Researcher",
+        face: "bird",
+        line: "Research",
+        does: "Research",
+        scope,
+        dir: "/work/Team/own-1",
+        sessionId: h.team.fixedSessionId({ id: "own-1", preset: "", scope }),
+        setup: {
+            phase: "pending",
+            components: [
+                { id: "camp-research", version: "1.0.0", sourceID: "camp-research", status: "ready" },
+            ],
+        },
+        capabilities: ["camp-research"],
+        jobs: [],
+        ready: false,
+    };
+    const initialSession = {
+        id: ownRow.sessionId,
+        agent: h.team.agentId(ownRow),
+        time: { created: 1 },
+        location: { directory: ownRow.dir },
+        ...access.session(ownRow),
+    };
+    initialSession.permissions.unshift({ action: "skill", resource: "*", effect: "deny" });
+    h.sessions.set(ownRow.sessionId, initialSession);
+    h.services.Server.RpcAsync = async (_service, method) => {
+        if (method === "bind") {
+            return { ok: true, json: { output: { revision: "a".repeat(64), receipt: "rcpt-1" } } };
+        }
+        return { ok: true, json: { output: true } };
+    };
+    h.roster.save({ stage: "done", rosterScope: scope, members: [...h.roster.team().members, ownRow] });
+
+    const refreshed = await access.refresh(ownRow, ownRow.setup.components, () => true);
+    assert.equal(refreshed.ok, true);
+
+    const storedPerms = h.sessions.get(ownRow.sessionId).permissions;
+    assert.equal(storedPerms.some((r) => r.action === "skill" && r.resource === "camp-research" && r.effect === "allow"), false);
+    assert.equal(storedPerms[0].action, "skill");
+    assert.equal(storedPerms[0].effect, "deny");
+
+    const readyOwn = {
+        ...ownRow,
+        ready: true,
+        setup: { ...ownRow.setup, phase: "active", revision: refreshed.revision },
+    };
+    h.roster.save({ stage: "done", rosterScope: scope, members: h.roster.team().members.map((m) => m.id === "own-1" ? readyOwn : m) });
+
+    assert.equal(await access.permits(readyOwn, refreshed.revision, "camp-research"), false);
+
+    h.sessions.get(ownRow.sessionId).permissions = storedPerms.slice(1);
+    assert.equal(await access.permits(readyOwn, refreshed.revision, "camp-research"), true);
+    assert.equal(await access.permits(readyOwn, "", "camp-research"), false);
+    assert.equal(await access.permits(readyOwn, "b".repeat(64), "camp-research"), false);
+
+    verifyOk = false;
+    assert.equal(await access.permits(readyOwn, refreshed.revision, "camp-research"), false);
+    verifyOk = true;
+    assert.equal(await access.permits(readyOwn, refreshed.revision, "camp-research"), true);
+
+    assert.equal(access.revoke(readyOwn, "b".repeat(64)), false);
+    assert.equal(access.revoke(readyOwn, refreshed.revision), true);
+    assert.equal(await access.permits(readyOwn, refreshed.revision, "camp-research"), false);
+
+    const tamperedSession = clone(h.sessions.get(ownRow.sessionId));
+    tamperedSession.permissions.pop();
+    h.sessions.set(ownRow.sessionId, tamperedSession);
+    assert.equal((await access.refresh(readyOwn, [], () => true)).ok, false);
+
+    const olliePreset = h.team.presetById("ollie");
+    const ensuredOllie = await h.camp.teammates.ensure(olliePreset);
+    assert.ok(ensuredOllie);
+    assert.equal(await access.permits(ensuredOllie, undefined, "smore-linkedin-leads"), true);
+    assert.equal(await access.permits(ensuredOllie, "a".repeat(64), "smore-linkedin-leads"), false);
+    assert.equal(await access.permits({ ...ensuredOllie, id: "scout", preset: "scout", pluginId: "smore-linkedin" }, undefined, "smore-linkedin-leads"), false);
+
+    const savedOlliePerms = clone(h.sessions.get(ensuredOllie.sessionId).permissions);
+    h.sessions.get(ensuredOllie.sessionId).permissions = [...savedOlliePerms, { action: "skill", resource: "*", effect: "deny" }];
+    assert.equal(await access.permits(ensuredOllie, undefined, "smore-linkedin-leads"), false);
+    h.sessions.get(ensuredOllie.sessionId).permissions = savedOlliePerms;
+    assert.equal(await access.permits(ensuredOllie, undefined, "smore-linkedin-leads"), true);
+
+    h.ctx.Disposing.Fire();
+    assert.equal(await access.permits(ensuredOllie, undefined, "smore-linkedin-leads"), false);
+});
+
+test("modified teammate parity modules contain zero code comments", () => {
+    const files = [
+        "init.js",
+        "camp_owners.js",
+        "camp_routines.js",
+        "camp_roster.js",
+        "camp_team.js",
+        "camp_rivet.js",
+        "camp_member_access.js",
+        "camp_member_catalog.js",
+        "camp_ollie_mcp.js",
+        "camp_channel_relay.js",
+        "camp_plugin_teammates.js",
+        "camp_sidebar.js",
+        "camp_routines_command.js",
+        "camp_routines_command.test.cjs",
+        "camp_ollie_mcp.test.cjs",
+        "camp_channel_relay.test.cjs",
+        "camp_plugin_teammates.test.cjs",
+        "camp_smore_mcp.test.cjs",
+        "camp_roster.test.cjs",
+    ];
+    const lineSlash = "/" + "/";
+    const blockStart = "/" + "*";
+    function hasJsComment(src) {
+        let i = 0;
+        let canRegex = true;
+        while (i < src.length) {
+            const ch = src[i];
+            if (ch === "'" || ch === "\"" || ch === "`") {
+                const quote = ch;
+                i += 1;
+                while (i < src.length) {
+                    if (src[i] === "\\") { i += 2; continue; }
+                    if (src[i] === quote) { i += 1; break; }
+                    i += 1;
+                }
+                canRegex = false;
+                continue;
+            }
+            if (src.startsWith(lineSlash, i) || src.startsWith(blockStart, i)) return true;
+            if (ch === "/" && canRegex) {
+                i += 1;
+                let inClass = false;
+                while (i < src.length) {
+                    if (src[i] === "\\") { i += 2; continue; }
+                    if (src[i] === "[") inClass = true;
+                    else if (src[i] === "]") inClass = false;
+                    else if (src[i] === "/" && !inClass) { i += 1; break; }
+                    i += 1;
+                }
+                canRegex = false;
+                continue;
+            }
+            if (!/\s/.test(ch)) {
+                canRegex = "=(,[!:?&|;{}+-*~^%<>".includes(ch);
+            }
+            i += 1;
+        }
+        return false;
+    }
+    for (const file of files) {
+        const src = readFileSync(join(__dirname, file), "utf8");
+        assert.equal(hasJsComment(src), false, `Unexpected code comment in ${file}`);
+    }
+});
