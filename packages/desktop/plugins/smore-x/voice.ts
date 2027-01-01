@@ -85,13 +85,13 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
     try { return await audio.ListInputDevicesAsync() || [] } catch { return [] }
   }
 
-  async function chooseMic(menu: MenuService) {
-    if (take) return
+  async function chooseMic(menu: MenuService, anchorKey = "mic-options", canChoose = active) {
+    if (take || !canChoose()) return
     const inputs = await devices()
-    if (take || !active()) return
+    if (take || !canChoose()) return
     const { deviceId, live } = prefs.Get()
     const choice = await menu.OpenAsync({
-      anchorKey: "mic-options", label: "Dictation settings", side: "top", minWidth: 240,
+      anchorKey, label: "Dictation settings", side: "top", minWidth: 240,
       items: [
         { kind: "group", title: "Microphone" },
         { id: "default", title: "System default", detail: inputs.find(d => d.isDefault)?.name, checked: !deviceId },
@@ -102,7 +102,7 @@ export function createVoice(server: ServerService, active: () => boolean, redraw
         { id: "live", title: "Live preview", checked: live },
       ],
     })
-    if (take || !choice || !active()) return
+    if (take || !choice || !canChoose()) return
     const selected = inputs.find((_, n) => choice === `input-${n}`)
     const next = {
       deviceId: choice === "default" ? "" : selected?.id ?? deviceId,

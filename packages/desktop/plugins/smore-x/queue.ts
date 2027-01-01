@@ -7,25 +7,32 @@ export const dmLimit = 4000
 
 export function workspaceFiles(workspace: WorkspaceService, store: StoreService, system: SystemService) {
   const lock = store.Memory("outbox-write", { id: "", until: 0 })
-  async function read(path: string) {
+  async function read(path: string, current?: () => boolean) {
+    if (current && !current()) throw new Error("The folder changed.")
     const file = await workspace.ReadFileAsync(path)
+    if (current && !current()) throw new Error("The folder changed.")
     if (!file.error && file.text) return file.text
-    if (!(await workspace.StatAsync(path)).exists) return ""
+    if (!(await workspace.StatAsync(path)).exists) {
+      if (current && !current()) throw new Error("The folder changed.")
+      return ""
+    }
     throw new Error(`Couldn’t read ${path}. Check the file before reloading.`)
   }
-  async function write(path: string, before: string, value: unknown, current: () => boolean, selected?: string) {
+  async function write(path: string, before: string, value: unknown, current: () => boolean, selected?: string, onCommit?: () => void) {
     if (!current()) throw new Error("The folder changed.")
     if (lock.Get().until > Date.now()) throw new Error("Another window is saving. Reload before continuing.")
     const id = system.RandomId()
     lock.Set({ id, until: Date.now() + 30000 })
     try {
-      const disk = await read(path)
+      const disk = await read(path, current)
+      if (!current() || lock.Get().id !== id) throw new Error("The folder changed.")
       const serialize = () => JSON.stringify(value, null, 2) + "\n"
       if (disk === serialize()) return disk
       if (disk !== before && (!selected || !before || !disk || !mergeUpdates(value as OutreachQueue, selected, before, disk)))
         throw new Error("The file changed on disk. Copy any unsaved edits before reloading.")
       if (!current() || lock.Get().id !== id) throw new Error("The folder changed.")
       const raw = serialize()
+      onCommit?.()
       if (!(await workspace.WriteFileAsync(path, raw, { createDirs: true })).ok)
         throw new Error(`Couldn’t save ${path}. Check folder permissions.`)
       return raw
