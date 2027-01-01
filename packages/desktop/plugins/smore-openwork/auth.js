@@ -121,13 +121,16 @@ function create(services, originArg) {
         if (!Secrets || !Secrets.Available()) {
             return "";
         }
-        let stored = "";
+        let stored;
         try {
-            stored = (await Secrets.GetAsync(TOKEN_SECRET)) || "";
+            stored = await Secrets.GetAsync(TOKEN_SECRET);
         } catch (_err) {
             return null;
         }
-        if (stored && !isDeviceToken(stored)) {
+        if (stored == null || stored === "") {
+            return "";
+        }
+        if (!isDeviceToken(stored)) {
             return null;
         }
         return stored;

@@ -1473,3 +1473,27 @@ test("switching workspaces follows the open channel without taking over a later 
     assert.equal(f.services.App.Route().sessionId, "ordinary");
     assert.equal(f.panels.has("ordinary"), false);
 });
+
+test("built-in members register with camp.teammates and show setup state and waiting count in sidebar rows", () => {
+    const f = fixture();
+    const scoutHandle = f.camp.teammates.handleFor("scout");
+    const leaderHandle = f.camp.teammates.handleFor("leader");
+    assert.equal(typeof scoutHandle, "string");
+    assert.equal(typeof leaderHandle, "string");
+
+    assert.equal(f.camp.teammates.statusFor("scout").setup.state, "needs_setup");
+    let scoutRow = f.find("side-member-scout");
+    assert.equal(scoutRow.trail, "alert-circle");
+    assert.match(scoutRow.label, /Connect Google/);
+
+    assert.equal(f.api.setBadge(scoutHandle, 3), true);
+    scoutRow = f.find("side-member-scout");
+    assert.deepEqual(clone(scoutRow.trail), { text: "3", tone: "wait" });
+    assert.match(scoutRow.label, /3 waiting for review/);
+
+    assert.equal(f.api.setSetup(scoutHandle, { state: "ready", summary: "Google connected." }), true);
+    assert.equal(f.api.setBadge(scoutHandle, 0), true);
+    scoutRow = f.find("side-member-scout");
+    assert.equal(scoutRow.trail, null);
+    assert.equal(scoutRow.label, "Scout");
+});

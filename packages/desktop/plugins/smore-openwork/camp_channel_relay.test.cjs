@@ -62,7 +62,7 @@ function fixture(t, opts = {}) {
         defer: (fn) => Promise.resolve().then(fn),
         delay(s, fn) {
             delays.push(s);
-            return setTimeout(fn, Math.min(s, 0.05) * 1000);
+            return setTimeout(fn, (s < 90 ? Math.min(s, 0.05) : s) * 1000);
         },
         cancel: clearTimeout,
         wait: () => new Promise((resolve) => setTimeout(resolve, 1)),
@@ -599,5 +599,105 @@ test("pauseRoutines pauses and saves routines on immediate workspace switch even
     await f.until(() => commentJob.status === "active");
     assert.equal(f.currentRufus().sessionId, fixedSessionId);
     assert.deepEqual(f.currentRufus().jobs.map((j) => j.on), [false, true]);
+    grant.Withdraw();
+});
+
+test("local workspaceDir switch pauses active Rufus relay routines and resumes them on return", async (t) => {
+    const f = fixture(t);
+    const initialDir = f.onboarding.Get().workspaceDir;
+    const secondDir = `${initialDir}-second`;
+    require("node:fs").mkdirSync(secondDir, { recursive: true });
+    t.after(() => require("node:fs").rmSync(secondDir, { recursive: true, force: true }));
+
+    const grant = f.connect("work");
+    await f.ready(1);
+
+    f.choices.push("trend-scan", "wd-0900", true);
+    await f.commands.get("rufus-routines").run();
+    const rufusOne = f.currentRufus();
+    const trendJob = f.jobs.get(rufusOne.jobs[0].automationId);
+    assert.equal(trendJob.status, "active");
+
+    f.onboarding.Set({ ...f.onboarding.Get(), workspaceDir: secondDir });
+    await f.until(() => trendJob.status === "paused");
+    await f.ready(2);
+    assert.deepEqual(f.currentRufus().jobs.map((j) => j.on), [false, false]);
+
+    f.onboarding.Set({ ...f.onboarding.Get(), workspaceDir: initialDir });
+    await f.ready(3);
+    await f.until(() => trendJob.status === "active");
+    assert.equal(f.currentRufus().jobs[0].on, true);
+    assert.equal(f.currentRufus().jobs[0].schedule, "wd-0900");
+
+    grant.Withdraw();
+});
+
+test("in-flight Rufus workspace-switch pause cannot repopulate resume entries across sign-out and sign-in prunes foreign profiles", async (t) => {
+    const f = fixture(t);
+    const Server = f.camp.ctx.GetService("Server");
+    const Store = f.camp.ctx.GetService("Store");
+    const pausedStore = Store.Value("camp-channel-routines", { entries: {} });
+
+    let grant = f.connect("work");
+    await f.ready(1);
+    const workScope = f.roster.scope();
+
+    f.choices.push("trend-scan", "hourly", true);
+    await f.commands.get("rufus-routines").run();
+    const rufusOne = f.currentRufus();
+    const trendJob = f.jobs.get(rufusOne.jobs[0].automationId);
+    assert.equal(trendJob.status, "active");
+
+    let releasePause = null;
+    const origRequestAsync = Server.RequestAsync;
+    Server.RequestAsync = async (method, path, body, options) => {
+        if (method === "POST" && String(path).endsWith("/pause") && !releasePause) {
+            await new Promise((resolve) => { releasePause = resolve; });
+        }
+        return origRequestAsync(method, path, body, options);
+    };
+
+    f.state.workspaceId = "work-two";
+    f.account.Set({ workspaceId: "work-two" });
+    f.camp.changed.Fire();
+    grant.Withdraw();
+
+    await f.until(() => typeof releasePause === "function");
+
+    f.state.account = "none";
+    f.camp.changed.Fire();
+    assert.deepEqual(pausedStore.Get().entries, {});
+
+    Server.RequestAsync = origRequestAsync;
+    releasePause();
+
+    await f.until(() => trendJob.status === "paused");
+    await next();
+    await next();
+    assert.deepEqual(pausedStore.Get().entries, {});
+
+    const staleKey = JSON.stringify(["rufus", "work", "stale-profile", workScope, rufusOne.sessionId]);
+    pausedStore.Set({
+        entries: {
+            [staleKey]: [{
+                id: "trend-scan",
+                automationId: trendJob.id,
+                schedule: "hourly",
+                prompt: rufusOne.jobs[0].prompt,
+            }],
+        },
+    });
+
+    f.state.account = "in";
+    f.state.workspaceId = "work";
+    f.account.Set({ workspaceId: "work" });
+    f.camp.changed.Fire();
+
+    assert.equal(pausedStore.Get().entries[staleKey], undefined);
+
+    grant = f.connect("work");
+    await f.ready(2);
+    assert.equal(trendJob.status, "paused");
+    assert.deepEqual(f.currentRufus().jobs.map((j) => j.on), [false, false]);
     grant.Withdraw();
 });

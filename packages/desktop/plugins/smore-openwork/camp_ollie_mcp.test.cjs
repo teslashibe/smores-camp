@@ -963,3 +963,104 @@ test("a late registration cannot restore a signed-out grant or delete the next r
     assert.equal(await pending, null);
     assert.equal(f.tools.length, 2);
 });
+
+test("Ollie pauses active routines on workspace switch, resumes them on return and allows smore-linkedin-leads skill", async (t) => {
+    const f = fixture(t);
+    let grant = f.connect("work");
+    await f.until(() => f.commands.has("ollie-routines"));
+
+    assert.ok(f.state.session.permissions.some((r) => r.action === "skill" && r.resource === "smore-linkedin-leads" && r.effect === "allow"));
+
+    f.choices.push("signal-hunt", "hourly", true);
+    await f.commands.get("ollie-routines").run();
+    f.choices.push("inbox-check", "hourly", true);
+    await f.commands.get("ollie-routines").run();
+    const saved = f.store.Get().members.find((m) => m.id === "ollie");
+    const huntJob = f.jobs.get(saved.jobs[0].automationId);
+    const inboxJob = f.jobs.get(saved.jobs[1].automationId);
+    assert.equal(huntJob.status, "active");
+    assert.equal(inboxJob.status, "active");
+    assert.equal(saved.jobs[0].on, true);
+    assert.equal(saved.jobs[1].on, true);
+    inboxJob.status = "paused";
+
+    f.state.workspaceId = "work-two";
+    f.account.Set({ workspaceId: "work-two" });
+    f.camp.changed.Fire();
+    grant.Withdraw();
+
+    await f.until(() => huntJob.status === "paused");
+    assert.equal(f.store.Get().members.find((m) => m.id === "ollie").jobs[0].on, false);
+    assert.equal(f.store.Get().members.find((m) => m.id === "ollie").jobs[1].on, false);
+
+    const grantTwo = f.connect("work-two");
+    await f.ready(2);
+    assert.equal(f.store.Get().members.find((m) => m.id === "ollie").jobs[0].on, false);
+
+    f.state.workspaceId = "work";
+    f.account.Set({ workspaceId: "work" });
+    f.camp.changed.Fire();
+    grantTwo.Withdraw();
+    grant = f.connect("work");
+    await f.ready(3);
+
+    await f.until(() => huntJob.status === "active");
+    const resumed = f.store.Get().members.find((m) => m.id === "ollie");
+    assert.equal(resumed.jobs[0].on, true);
+    assert.equal(resumed.jobs[0].schedule, "hourly");
+    assert.equal(inboxJob.status, "paused");
+    assert.equal(resumed.jobs[1].on, false);
+
+    grant.Withdraw();
+});
+
+test("in-flight Ollie workspace-switch pause cannot repopulate camp-channel-routines after sign-out or re-sign-in", async (t) => {
+    const f = fixture(t);
+    const pausedStore = f.services.Store.Value("camp-channel-routines", { entries: {} });
+    let grant = f.connect("work");
+    await f.until(() => f.commands.has("ollie-routines"));
+
+    f.choices.push("signal-hunt", "hourly", true);
+    await f.commands.get("ollie-routines").run();
+    const saved = f.store.Get().members.find((m) => m.id === "ollie");
+    const huntJob = f.jobs.get(saved.jobs[0].automationId);
+    assert.equal(huntJob.status, "active");
+
+    let releasePause = null;
+    const origRequestAsync = f.services.Server.RequestAsync;
+    f.services.Server.RequestAsync = async (method, path, body, options) => {
+        if (method === "POST" && String(path).endsWith("/pause") && !releasePause) {
+            await new Promise((resolve) => { releasePause = resolve; });
+        }
+        return origRequestAsync(method, path, body, options);
+    };
+
+    f.state.workspaceId = "work-two";
+    f.account.Set({ workspaceId: "work-two" });
+    f.camp.changed.Fire();
+    grant.Withdraw();
+
+    await f.until(() => typeof releasePause === "function");
+
+    f.state.account = "none";
+    f.camp.changed.Fire();
+    f.state.account = "in";
+    f.state.workspaceId = "work";
+    f.account.Set({ workspaceId: "work" });
+    f.camp.changed.Fire();
+    assert.deepEqual(pausedStore.Get().entries, {});
+
+    f.services.Server.RequestAsync = origRequestAsync;
+    releasePause();
+
+    await f.until(() => huntJob.status === "paused");
+    await next();
+    await next();
+    assert.deepEqual(pausedStore.Get().entries, {});
+
+    grant = f.connect("work");
+    await f.ready(2);
+    assert.equal(huntJob.status, "paused");
+    assert.equal(f.store.Get().members.find((m) => m.id === "ollie").jobs[0].on, false);
+    grant.Withdraw();
+});
