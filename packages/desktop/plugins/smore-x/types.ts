@@ -1,6 +1,6 @@
 export type OutreachMode = "reply" | "dm"
 export type Field = OutreachMode | "notes"
-export type Screen = "draft" | "list" | "settings"
+export type Tab = "Dashboard" | "Lists" | "Outbox" | "Settings"
 export type OutreachStatus = "pending" | "approved" | "skipped" | "queued" | "sent" | "checking" | "submitted"
 export type FilterTab = "all" | OutreachStatus | "blocked" | "history"
 

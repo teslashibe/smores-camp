@@ -6,7 +6,7 @@ contract = "1.22"
 entry = "camp.ts"
 os = ["macos"]
 description = "Build X lists, write replies and review each send in S’more Camp with /smore-x"
-capabilities = ["workspace-write", "microphone", "server-rpc", "network", "secrets", "process"]
+capabilities = ["workspace-write", "microphone", "server-rpc", "network", "secrets", "process", "embeds"]
 
 [[stores]]
 name = "view-state"
@@ -17,8 +17,4 @@ name = "microphone"
 
 [[stores]]
 name = "settings"
-scope = "global"
-
-[[stores]]
-name = "hourly"
 scope = "global"
