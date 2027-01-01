@@ -62,7 +62,7 @@ function fixture(t, opts = {}) {
         defer: (fn) => Promise.resolve().then(fn),
         delay(s, fn) {
             delays.push(s);
-            return setTimeout(fn, Math.min(s, 0.05) * 1000);
+            return setTimeout(fn, (s < 90 ? Math.min(s, 0.05) : s) * 1000);
         },
         cancel: clearTimeout,
         wait: () => new Promise((resolve) => setTimeout(resolve, 1)),
@@ -599,5 +599,35 @@ test("pauseRoutines pauses and saves routines on immediate workspace switch even
     await f.until(() => commentJob.status === "active");
     assert.equal(f.currentRufus().sessionId, fixedSessionId);
     assert.deepEqual(f.currentRufus().jobs.map((j) => j.on), [false, true]);
+    grant.Withdraw();
+});
+
+test("local workspaceDir switch pauses active Rufus relay routines and resumes them on return", async (t) => {
+    const f = fixture(t);
+    const initialDir = f.onboarding.Get().workspaceDir;
+    const secondDir = `${initialDir}-second`;
+    require("node:fs").mkdirSync(secondDir, { recursive: true });
+    t.after(() => require("node:fs").rmSync(secondDir, { recursive: true, force: true }));
+
+    const grant = f.connect("work");
+    await f.ready(1);
+
+    f.choices.push("trend-scan", "wd-0900", true);
+    await f.commands.get("rufus-routines").run();
+    const rufusOne = f.currentRufus();
+    const trendJob = f.jobs.get(rufusOne.jobs[0].automationId);
+    assert.equal(trendJob.status, "active");
+
+    f.onboarding.Set({ ...f.onboarding.Get(), workspaceDir: secondDir });
+    await f.until(() => trendJob.status === "paused");
+    await f.ready(2);
+    assert.deepEqual(f.currentRufus().jobs.map((j) => j.on), [false, false]);
+
+    f.onboarding.Set({ ...f.onboarding.Get(), workspaceDir: initialDir });
+    await f.ready(3);
+    await f.until(() => trendJob.status === "active");
+    assert.equal(f.currentRufus().jobs[0].on, true);
+    assert.equal(f.currentRufus().jobs[0].schedule, "wd-0900");
+
     grant.Withdraw();
 });
