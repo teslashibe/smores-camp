@@ -76,7 +76,7 @@ export async function connectedAccounts(api: Contract, current: () => boolean, w
   }
 }
 
-export async function restoreAccount(api: Contract, saved: Record<string, string> | undefined, current: () => boolean): Promise<Account | undefined> {
+export async function restoreAccount(api: Contract, saved: Record<string, string> | undefined, current: () => boolean): Promise<(Pick<Account, "connectionId" | "sender"> & Partial<Account>) | undefined> {
   if (!current()) return
   const connectionId = saved?.connectionId
   const sender = saved?.sender

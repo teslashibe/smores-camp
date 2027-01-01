@@ -656,24 +656,32 @@ export function postWorkflow(api: Contract, current: () => boolean) {
   let feed: Trends | undefined
   let benchmarks: Benchmarks | undefined
 
+  function hydrate(saved: { watching?: Watchlist; community?: string; feed?: Trends; benchmarks?: Benchmarks }) {
+    if (saved.watching) watching = saved.watching
+    if (saved.community !== undefined) community = saved.community
+    if (saved.feed !== undefined) feed = saved.feed
+    if (saved.benchmarks !== undefined) benchmarks = saved.benchmarks
+  }
   function updateList(value: Watchlist) {
     watching = value
     results = undefined
-    if (!value.subreddits.some(s => s.name === community)) {
+    if (!value.subreddits.some(s => s.name.toLowerCase() === community.toLowerCase())) {
       community = ""
       feed = undefined
       benchmarks = undefined
     }
   }
-  async function browse(name: string, error: (problem: unknown) => void) {
-    community = subredditName(name)
-    feed = undefined
-    benchmarks = undefined
-    const [trends, top] = await Promise.allSettled([getTrends(api, community), getTopPosts(api, community)])
-    if (!current() || name !== community) return
+  async function browse(name: string, error: (problem: unknown) => void, saved?: { feed?: Trends; benchmarks?: Benchmarks }) {
+    const target = subredditName(name)
+    community = target
+    feed = saved?.feed
+    benchmarks = saved?.benchmarks
+    const [trends, top] = await Promise.allSettled([getTrends(api, target), getTopPosts(api, target)])
+    if (!current() || target !== community) return false
     if (top.status === "fulfilled") benchmarks = top.value
     if (trends.status === "fulfilled") feed = trends.value
     for (const result of [top, trends]) if (result.status === "rejected") error(result.reason)
+    return top.status === "fulfilled" || trends.status === "fulfilled"
   }
   async function search(query: string) {
     const rows = await searchSubreddits(api, query)
@@ -714,7 +722,7 @@ export function postWorkflow(api: Contract, current: () => boolean) {
     }
     return next
   }
-  return { updateList, browse, search, reviewed, review, snapshot, read, rank,
+  return { hydrate, updateList, browse, search, reviewed, review, snapshot, read, rank,
     draft: (item: Item) => drafts.get(item.id),
     get community() { return community }, get watching() { return watching }, get results() { return results },
     get feed() { return feed }, get benchmarks() { return benchmarks } }
