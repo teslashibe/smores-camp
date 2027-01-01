@@ -128,7 +128,7 @@ function create(services, originArg) {
             return null;
         }
         if (stored && !isDeviceToken(stored)) {
-            return null;
+            return "";
         }
         return stored;
     }

@@ -134,3 +134,27 @@ test("a member check never overwrites an edit made while waiting for registratio
     assert.equal(calls(), 1);
     assert.equal(f.roster.read().members.length, 0);
 });
+
+test("sidebarVisibility marks Penny and Rivet as hidden by design until opted in", () => {
+    const mod = {};
+    const source = readFileSync(require.resolve("./camp_roster"), "utf8");
+    vm.runInNewContext(source, { module: mod, task: { spawn() {}, wait: async () => {} }, require: () => ({}) });
+    const { sidebarVisibility, OPT_IN_TEAM } = mod.exports;
+    assert.ok(OPT_IN_TEAM.penny);
+    assert.ok(OPT_IN_TEAM.rivet);
+    assert.deepEqual(JSON.parse(JSON.stringify(sidebarVisibility({ id: "penny" }, []))), {
+        visible: false,
+        hiddenByDesign: true,
+        reason: OPT_IN_TEAM.penny,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(sidebarVisibility({ id: "rivet" }, []))), {
+        visible: false,
+        hiddenByDesign: true,
+        reason: OPT_IN_TEAM.rivet,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(sidebarVisibility({ id: "penny" }, [{ id: "penny", preset: "penny" }]))), {
+        visible: true,
+        hiddenByDesign: false,
+        reason: "saved",
+    });
+});

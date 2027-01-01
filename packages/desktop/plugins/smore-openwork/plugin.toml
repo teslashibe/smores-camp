@@ -189,3 +189,7 @@ scope = "global"
 [[stores]]
 name = "camp-smore-chats"
 scope = "global"
+
+[[stores]]
+name = "camp-channel-routines"
+scope = "global"
