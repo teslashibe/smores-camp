@@ -23,6 +23,8 @@ const git = { connected: true, github_login: "octo", github_user_id: 92 };
 const required = { eligible: false, reason: "git_account_required", connectUrl: start };
 const attempt = { workspace_id: ws, task_id: row.task_id, attempt_id: "a1", state: "running", branch: "feat/dev" };
 const evidence = { task: blocked, attempts: [attempt], sessions: [{ ...attempt, role: "worker", harness: "kit-27", harness_version: "3.2.1", model: input.model }], reviews: [{ ...attempt, repo_id: "17", review_id: "rev", state: "changes_requested", patch_tree_digest: "abc", findings: [{path:"f.go",line:4,message:"Check edge case"}] }], blockers: [blocker] };
+const laneStatus = { workspace_id: ws, active_priority: 1, workspace_limit: 4, workspace_remaining: 3, user_active_priority: 1, user_limit: 2, user_remaining: 1, reserved_normal_floor: 2 };
+const taskLane = { workspace_id: ws, task_id: row.task_id, lane: "normal", task_lane_events: [] };
 const plain = v => JSON.parse(JSON.stringify(v));
 const ok = (json, status = 200) => ({ status, json });
 function loader(overrides = {}, globals = {}) {
@@ -203,6 +205,7 @@ async function desktop(role = "member") {
         "GET repos":ok({repos:[repo]}), "POST repos":ok(repo,201), "POST repos/installations":ok(null,204), "GET harnesses":ok({harnesses:[harness]}), "GET runners":ok({runners:[runner]}),
         "POST preflight":ok({eligible:true}), "GET git/status":ok(git), "GET git/connect/start":ok({connectUrl:link}),
         "POST tasks":ok(row,201), "GET tasks":ok({tasks:[blocked]}), "GET tasks/job.a-1":ok(blocked),
+        "GET lane":ok(laneStatus), "GET tasks/job.a-1/lane":ok(taskLane),
         "GET tasks/job.a-1/evidence":ok(evidence), "DELETE tasks/job.a-1":ok(null,204), "POST tasks/job.a-1/answer":ok(null,204),
     };
     const Http = { FetchAsync: async r=>{
@@ -284,11 +287,11 @@ test("real init, account_ui, auth, cloud and Home use the native Rivet commands;
 });
 test("one approved launch with discovered harness and model, board polling, evidence and disposal",async()=>{
     const f=await desktop();
-    await f.run("rivet-run","launch","17",harness.name,input.model,input.prompt,true);
-    assert.deepEqual(f.names(),["GET repos","POST preflight","GET git/status","GET harnesses","POST tasks","GET tasks"]);
-    assert.deepEqual(f.calls[4].json,input);
+    await f.run("rivet-run","launch","17",harness.name,input.model,input.prompt,"normal",true);
+    assert.deepEqual(f.names(),["GET repos","POST preflight","GET git/status","GET harnesses","GET lane","POST tasks","GET tasks"]);
+    assert.deepEqual(f.calls[5].json,{...input,lane:"normal"});
     const approval=f.dialogs.at(-1).body;
-    for(const value of ["Workspace A","octo",repo.full_name,harness.name,input.model,input.prompt,"charges"]) assert.ok(approval.includes(value));
+    for(const value of ["Workspace A","octo",repo.full_name,harness.name,input.model,input.prompt,"Normal queue","charges"]) assert.ok(approval.includes(value));
     assert.equal(f.timers.size,1);
     const cards=f.camp.work.read().items;
     assert.equal(cards[1].state,"needs-user");
@@ -324,7 +327,7 @@ test("Git refusal offers bound browser flow, never a generic URL, token or task"
 });
 test("user cancellation and changed workspace or identity prevent mutations",async()=>{
     const f=await desktop();
-    await f.run("rivet-run","launch","17",harness.name,input.model,input.prompt,false);
+    await f.run("rivet-run","launch","17",harness.name,input.model,input.prompt,"normal",false);
     await f.run("rivet-cloud","repos","add",repo.full_name,"create",false);
     assert.ok(f.names().every(k=>!["POST tasks","POST repos"].includes(k)));
     await f.run("rivet-cloud","tasks",null);
@@ -350,7 +353,7 @@ test("approved repo creation, answer and cancellation handle 201 and 204",async(
 test("uncertain launch never retries; stale reads never cross account boundaries",async()=>{
     const f=await desktop();
     f.routes["POST tasks"]=ok(null,0);
-    await f.run("rivet-run","launch","17",harness.name,input.model,input.prompt,true);
+    await f.run("rivet-run","launch","17",harness.name,input.model,input.prompt,"normal",true);
     assert.equal(f.names().filter(k=>k==="POST tasks").length,1);
     assert.match(f.notices.at(-1)[0],/before retrying/);
     f.routes["GET tasks"]=ok({tasks:[{...row,user_id:"unrelated"}]});

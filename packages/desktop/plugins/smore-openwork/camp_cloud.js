@@ -1,12 +1,13 @@
+const lane = require("./camp_cloud_lane");
 const ROOT = "/api/camp/";
 const GIT_START = "git/connect/start";
 const STATES = {
-    queued: "queued", running: "running", reviewing: "verifying", blocked: "needs-user",
+    queued: "queued", waiting_for_machine: "queued", running: "running", reviewing: "verifying", blocked: "needs-user",
     succeeded: "done", failed: "failed", canceled: "cancelled", archived: "done",
 };
 
 function active(row) {
-    return ["queued", "running", "reviewing", "blocked"].includes(row.state);
+    return ["queued", "waiting_for_machine", "running", "reviewing", "blocked"].includes(row.state);
 }
 
 function workspace(value) {
@@ -66,7 +67,8 @@ function validTask(row, id, user) {
     return object(row) && row.workspace_id === id && identifier(row.task_id) && identifier(row.user_id) &&
         (!user || row.user_id === user) && repoId(row.repo_id) && text(row.prompt) && identifier(row.harness) &&
         text(row.model) && text(row.state) && Object.prototype.hasOwnProperty.call(STATES, row.state) &&
-        (row.blocker === undefined || row.state === "blocked" && validBlocker(row.blocker) && row.blocker.answer === undefined);
+        (row.blocker === undefined || row.state === "blocked" && validBlocker(row.blocker) && row.blocker.answer === undefined) &&
+        lane.validTaskLaneFields(row);
 }
 
 function validEvidence(body, id, user, key) {
@@ -100,7 +102,7 @@ function answerFits(value) {
 
 function validSpec(input) {
     const fields = ["repo_id", "prompt", "harness", "model", "effort", "subagents", "subagent_model",
-        "subagent_effort", "depends_on", "owned_paths", "connectors"];
+        "subagent_effort", "depends_on", "owned_paths", "connectors", ...lane.SPEC_LANE_FIELDS];
     if (!object(input) || !Object.keys(input).every(key => fields.includes(key)) || !repoId(input.repo_id) ||
         !text(input.prompt) || !identifier(input.harness) || !text(input.model)) return false;
     for (const key of ["model", "effort", "subagent_model", "subagent_effort"]) {
@@ -110,7 +112,8 @@ function validSpec(input) {
     return (input.subagents === undefined || typeof input.subagents === "boolean") &&
         (input.depends_on === undefined || distinctIds(input.depends_on)) &&
         (input.connectors === undefined || distinctIds(input.connectors)) &&
-        (input.owned_paths === undefined || every(input.owned_paths, relativePath));
+        (input.owned_paths === undefined || every(input.owned_paths, relativePath)) &&
+        lane.validSpecLaneFields(input);
 }
 
 function failure(reason, status) {
@@ -140,7 +143,7 @@ function create(session, user) {
             const reasons = { 400: "invalid_request", 402: "budget_exceeded", 403: "forbidden", 404: "not_found",
                 409: "conflict", 413: "too_large", 429: "rate_limited" };
             const code = res.json?.code || res.json?.error;
-            const known = ["camp_unavailable", "camp_git_unavailable", "identity_changed", "workspace_open_required"];
+            const known = ["camp_unavailable", "camp_git_unavailable", "identity_changed", "workspace_open_required", ...lane.LANE_ERROR_CODES];
             return failure(known.includes(code) ? code : reasons[res.status] || "unavailable", res.status);
         }
         if (status === 204) return { ok: true };
@@ -210,8 +213,12 @@ function create(session, user) {
             if (!validSpec(input)) return failure("invalid_request");
             const body = { ...input };
             return request(id, "POST", "tasks", body, 201, row => validTask(row, id, user) &&
-                ["repo_id", "harness", "model", "prompt"].every(key => row[key] === body[key]) && { task: row });
+                ["repo_id", "harness", "model", "prompt"].every(key => row[key] === body[key]) &&
+                (!body.lane || row.lane === undefined || row.lane === body.lane) && { task: row });
         },
+        laneStatus: id => lane.laneStatus(request, id),
+        taskLane: (id, key) => lane.taskLane(request, id, key),
+        setTaskLane: (id, key, input) => lane.setTaskLane(request, id, user, key, input, validTask),
         async task(id, key) {
             if (!identifier(key)) return failure("invalid_request");
             return request(id, "GET", `tasks/${key}`, null, 200, row =>
@@ -236,10 +243,11 @@ function create(session, user) {
 
 function card(row, memberId) {
     return {
-        id: `cloud:${row.workspace_id}:${row.task_id}`, memberId, state: STATES[row.state], location: "Camp Cloud",
+        id: `cloud:${row.workspace_id}:${row.task_id}`, memberId, state: STATES[row.state],
         title: row.prompt.slice(0, 160), origin: { kind: "direct", key: row.task_id },
         updatedAt: Date.parse(row.completed_at || row.created_at) || 0,
         questions: row.blocker ? [{ id: row.blocker.blocker_id, text: row.blocker.question }] : [],
+        ...lane.cardLaneMeta(row),
     };
 }
 
@@ -360,9 +368,15 @@ function install(camp) {
         function confirm(title, body, confirmLabel, destructive) {
             return dialog("ConfirmAsync", { title, body: `${bound.label}\n${body}`, confirmLabel, destructive: Boolean(destructive) });
         }
+        async function confirmOptional(title, body, confirmLabel) {
+            check();
+            const result = await Dialog.ConfirmAsync({ title, body: `${bound.label}\n${body}`, confirmLabel, destructive: false });
+            check();
+            return result === true;
+        }
         async function call(name, ...args) {
             check();
-            const write = ["addRepo", "bindInstallation", "createTask", "answer", "cancelTask"].includes(name);
+            const write = ["addRepo", "bindInstallation", "createTask", "answer", "cancelTask", "setTaskLane"].includes(name);
             if (write || name === "gitConnect") {
                 const who = await session.account();
                 check();
@@ -388,9 +402,11 @@ function install(camp) {
                 git_account_required: "Check your GitHub connection and push access to the repository.",
                 camp_git_unavailable: "GitHub connection is unavailable.", too_large: "Shorten the request and try again.",
             };
+            const isPriority = (name === "createTask" ? args[0]?.lane : name === "setTaskLane" ? args[1]?.lane : "") === "priority";
+            const laneMessage = lane.laneErrorMessage(result, name, isPriority);
             const unknown = write && (result.reason === "offline" || result.status >= 500 || result.status >= 200 && result.status < 300);
             Toast.Info(unknown ? "Camp didn’t confirm the change. Check the workspace before retrying." :
-                messages[result.reason] || "Camp Cloud is unavailable. Try again later.");
+                laneMessage || messages[result.reason] || "Camp Cloud is unavailable. Try again later.");
             throw closed;
         }
         async function github(repo, statusRead) {
@@ -462,11 +478,14 @@ function install(camp) {
             if (!models.includes(model)) return;
             const prompt = await dialog("PromptAsync", { title: "What should Camp do?", body: repo.full_name, confirmLabel: "Review" });
             if (!text(prompt)) return;
+            const laneSpec = await lane.runLaunchLaneStep({ call, select, dialog, toast: Toast, repoLabel: repo.full_name });
+            if (!laneSpec) return;
             await confirm("Start a Camp Cloud task", [
-                `${repo.full_name} · ${git.github_login}`, `${harness} · ${model}`, prompt,
+                `${repo.full_name} · ${git.github_login}`, `${harness} · ${model}`,
+                lane.formatLaunchLane(laneSpec.lane, laneSpec.priority_reason), prompt,
                 "This runs remotely and may use subagents and incur charges. Camp can push changes and open pull requests as you.",
             ].join("\n\n"), "Start task");
-            const result = await call("createTask", { repo_id: picked, prompt, harness, model });
+            const result = await call("createTask", { repo_id: picked, prompt, harness, model, ...laneSpec });
             check();
             Toast.Success("Camp Cloud accepted the task", result.task.task_id);
             const rows = board?.bound.key === bound.key ? board.rows : [];
@@ -475,24 +494,21 @@ function install(camp) {
         }
         async function detail(taskId, reply) {
             const { task: row } = await call("task", taskId);
-            const summary = `${taskId} · ${row.state} · Repo ${row.repo_id} · ${row.harness} · ${row.model}\n${row.prompt}`;
-            const options = [{ value: "refresh", label: "Refresh status" }, { value: "evidence", label: "View evidence" }];
-            if (row.blocker) options.unshift({ value: "answer", label: "Answer the question" });
-            if (active(row)) options.push({ value: "cancel", label: "Cancel task" });
-            const choice = reply ? "answer" : await select("Camp Cloud task", options, summary + (row.blocker ? `\n${row.blocker.question}` : ""));
+            const { lane: info } = await call("taskLane", taskId);
+            const summary = `${taskId} · ${row.state} · Repo ${row.repo_id} · ${row.harness} · ${row.model}\n${row.prompt}\n${lane.formatTaskLaneDetail(info)}`;
+            const choice = reply ? "answer" : await select("Camp Cloud task", lane.buildDetailOptions(row, info, active(row)), summary + (row.blocker ? `\n${row.blocker.question}` : ""));
             if (choice === "refresh") return detail(taskId, false);
-            if (choice === "evidence") {
-                const { evidence } = await call("evidence", taskId);
-                return Dialog.AlertAsync({ title: "Task evidence · " + taskId, body: evidenceText(evidence) });
-            }
-            if (choice === "answer") {
+            if (choice === "evidence") return Dialog.AlertAsync({ title: "Task evidence · " + taskId, body: evidenceText((await call("evidence", taskId)).evidence) });
+            const handled = await lane.runDetailLaneAction({ choice, taskId, info, isActive: active(row), summary, call, dialog, confirm, confirmOptional, toast: Toast, alert: spec => Dialog.AlertAsync(spec) });
+            if (handled === "done") return;
+            if (handled !== "refresh" && choice === "answer") {
                 if (!row.blocker) return Toast.Info("This task no longer has a question.");
                 const answer = await dialog("PromptAsync", { title: "Answer Camp", body: row.blocker.question, confirmLabel: "Review" });
                 if (!text(answer)) return;
                 await confirm("Send this answer?", `${summary}\n${row.blocker.question}\n${answer}\nThe task may resume and incur charges.`, "Send answer");
                 await call("answer", taskId, row.blocker.blocker_id, answer);
                 Toast.Success("Answer sent");
-            } else if (choice === "cancel" && active(row)) {
+            } else if (handled !== "refresh" && choice === "cancel" && active(row)) {
                 await confirm("Cancel this Camp Cloud task?", summary, "Cancel task", true);
                 await call("cancelTask", taskId);
                 Toast.Success("Cancellation requested");
@@ -500,6 +516,7 @@ function install(camp) {
             await refresh();
         }
         if (action === "git") return github();
+        if (action === "lane") return Dialog.AlertAsync({ title: `Priority Lane · ${bound.label}`, body: lane.formatLaneStatus((await call("laneStatus")).status) });
         if (action === "repos" || action === "launch") return repositories(action === "launch");
         if (action === "detail") return detail(key, false);
         if (action === "tasks" || action === "reply") {
@@ -534,6 +551,7 @@ function install(camp) {
                         options: [
                             { value: "local", label: camp.text.thisComputer, description: "Local engineering" },
                             { value: "tasks", label: "Open Camp Cloud tasks" },
+                            { value: "lane", label: "Priority Lane status" },
                             { value: "launch", label: "Review a new Camp Cloud task" },
                             { value: "repos", label: "Repositories and push access" },
                             { value: "git", label: "GitHub connection" },
