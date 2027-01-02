@@ -233,13 +233,16 @@ function liveCards(e, view) {
         const reply = item.state === "done" && item.result?.kind === "answer" && item.result.verified && Boolean(item.result.messageId);
         const title = item.title || item.brief || item.result && item.result.summary || "Job " + item.id;
         const origin = { direct: "Direct", scheduled: "Scheduled", leader: "Camp leader" }[item.origin && item.origin.kind] || "Job";
-        cards[kind].push({ key: item.id, member, title, action: item.question && item.question.kind === "permission" ? "review" : "answer", time: (kind === "history" ? new Date(item.updatedAt).toLocaleDateString() + " · " : "") + clock(e, item.updatedAt),
+        cards[kind].push({ key: item.id, member, title, badge: item.badge || undefined, priority: item.priority === true, action: item.question && item.question.kind === "permission" ? "review" : "answer", time: (kind === "history" ? new Date(item.updatedAt).toLocaleDateString() + " · " : "") + clock(e, item.updatedAt),
             reply, status: reply ? "Replied" : labels[item.state] || item.state, details: [item.deliveryMessageId ? "Delivered" : "", origin, item.location || "Local"].filter(Boolean).join(" · "), questions: (item.questions || []).length, questionText: (item.questions || []).slice(0, 3).map((question) => question.text).join("\n"),
             open: view.Handler(() => e.camp.work.open(item.id, false)), output: item.result && item.result.verified ? view.Handler(() => e.camp.work.open(item.id, true)) : null,
             remote: item.remote && e.camp.openLinkedRemote ? view.Handler(() => task.spawn(() => e.camp.openLinkedRemote(item.remote))) : null,
             parent: item.parentWorkId ? view.Handler(() => e.camp.work.open(item.parentWorkId, false)) : null,
         });
     }
+    const pinPriority = (list) => list.filter((card) => card.priority).concat(list.filter((card) => !card.priority));
+    cards.needs = pinPriority(cards.needs);
+    cards.working = pinPriority(cards.working);
     return cards;
 }
 
